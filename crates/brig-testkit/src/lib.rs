@@ -1,8 +1,10 @@
+mod checkout;
 mod home;
 mod program;
 mod sbx;
 mod scenario;
 
+pub use checkout::{fixture_checkout, git};
 pub use home::{BrigHome, RunningCoordinator};
 pub use program::built_program;
 pub use rustix::process::Signal;

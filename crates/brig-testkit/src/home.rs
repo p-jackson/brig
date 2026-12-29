@@ -87,6 +87,8 @@ impl BrigHome {
         let child = Command::new(&self.program)
             .args(["coordinator", "run"])
             .env("BRIG_HOME", &self.root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(stderr)

@@ -2,16 +2,17 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, HistoryFilter, Malformed, NewTasks, ProjectName, ProjectRename, TaskFilter,
-    TaskId,
+    AttachmentId, GitHubRepository, HistoryFilter, Malformed, NewRepository, NewTasks, ProjectName,
+    ProjectRename, RepositoryName, TaskFilter, TaskId,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
-    self, AddTasksRequest, AddTasksResponse, CreateProjectRequest, CreateProjectResponse,
+    self, AddRepositoryRequest, AddRepositoryResponse, AddTasksRequest, AddTasksResponse,
+    CheckRepositoryRequest, CheckRepositoryResponse, CreateProjectRequest, CreateProjectResponse,
     GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
     GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
-    ListProjectsResponse, ListTasksRequest, ListTasksResponse, RenameProjectRequest,
-    RenameProjectResponse, host_side_change,
+    ListProjectsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
+    ListTasksResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -21,8 +22,8 @@ use tonic::{Code, Request, Response, Status};
 
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
-    Attachment, Change, ChangeError, Claim, Coordinator, Door, HostSideChange, Project, ReadError,
-    StoreError, Task, TaskSummary, Unknown,
+    Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door,
+    HostSideChange, Project, ReadError, Repository, StoreError, Task, TaskSummary, Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -75,6 +76,48 @@ impl HostService for Host {
         Ok(Response::new(ListProjectsResponse {
             projects: projects.into_iter().map(Into::into).collect(),
         }))
+    }
+
+    async fn add_repository(
+        &self,
+        request: Request<AddRepositoryRequest>,
+    ) -> Result<Response<AddRepositoryResponse>, Status> {
+        let repository: NewRepository = checked(request)?;
+        self.0
+            .add_repository(&repository, Door::Socket)
+            .await
+            .map_err(refused)?;
+        Ok(Response::new(AddRepositoryResponse {}))
+    }
+
+    async fn list_repositories(
+        &self,
+        _: Request<ListRepositoriesRequest>,
+    ) -> Result<Response<ListRepositoriesResponse>, Status> {
+        let repositories = self.0.repositories().await.map_err(failed)?;
+        Ok(Response::new(ListRepositoriesResponse {
+            repositories: repositories.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn check_repository(
+        &self,
+        request: Request<CheckRepositoryRequest>,
+    ) -> Result<Response<CheckRepositoryResponse>, Status> {
+        let name: RepositoryName = checked(request)?;
+        self.0
+            .check_repository(&name)
+            .await
+            .map_err(|error| match error {
+                CheckRepositoryError::Unknown(unknown) => not_found(&unknown),
+                CheckRepositoryError::Checkout(_)
+                | CheckRepositoryError::Moved { .. }
+                | CheckRepositoryError::OriginMoved { .. } => {
+                    Status::failed_precondition(error.to_string())
+                }
+                CheckRepositoryError::Store(error) => failed(error),
+            })?;
+        Ok(Response::new(CheckRepositoryResponse {}))
     }
 
     async fn add_tasks(
@@ -148,8 +191,15 @@ fn refused(error: ChangeError) -> Status {
 fn code_of(error: &ChangeError) -> Code {
     match error {
         ChangeError::Unknown(_) => Code::NotFound,
-        ChangeError::ProjectNameTaken(_) => Code::AlreadyExists,
-        ChangeError::DependencyInAnotherProject { .. } => Code::InvalidArgument,
+        ChangeError::ProjectNameTaken(_) | ChangeError::RepositoryNameTaken(_) => {
+            Code::AlreadyExists
+        }
+        ChangeError::DependencyInAnotherProject { .. }
+        | ChangeError::NoSetupScript { .. }
+        | ChangeError::SetupScriptInCheckout { .. } => Code::InvalidArgument,
+        ChangeError::Checkout(_)
+        | ChangeError::CheckoutHoldsSetupScript { .. }
+        | ChangeError::RepositoryNotTaken(_) => Code::FailedPrecondition,
         ChangeError::InTask { reason, .. } => code_of(reason),
         ChangeError::Store(_) => Code::Internal,
     }
@@ -177,6 +227,21 @@ fn failed(error: StoreError) -> Status {
 impl From<Project> for host::Project {
     fn from(project: Project) -> Self {
         Self { name: project.name }
+    }
+}
+
+impl From<Repository> for host::Repository {
+    fn from(repository: Repository) -> Self {
+        Self {
+            name: repository.name,
+            path: repository.path,
+            kits: repository.kits,
+            setup_script: repository.setup_script,
+            github_token_command: repository.github_token_command,
+            github: repository
+                .github
+                .map(|GitHubRepository { owner, name }| host::GitHubRepository { owner, name }),
+        }
     }
 }
 
@@ -265,6 +330,9 @@ impl From<Change> for host_side_change::Change {
                 project,
                 title,
             }),
+            Change::RepositoryAdded { name, path } => {
+                Self::RepositoryAdded(host::RepositoryAdded { name, path })
+            }
         }
     }
 }

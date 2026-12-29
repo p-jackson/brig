@@ -23,7 +23,7 @@ pub use malformed::Malformed;
 pub use moves::{Move, NewMove};
 pub use name::NotAName;
 pub use project::{ProjectName, ProjectRename};
-pub use repository::RepositoryName;
+pub use repository::{GitHubRepository, NewRepository, RepositoryName};
 pub use stage::Stage;
 pub use task::{NewTask, Priority, RiskLevel, TaskFilter, TaskId, TaskKind, TaskState};
 pub use words::NotAWord;

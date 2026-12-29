@@ -8,6 +8,7 @@ use super::Store;
 use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::projects::project_id;
+use super::repositories::repository_id;
 use crate::{Change, ChangeError, Claim, Dependency, Door, ReadError, Task, TaskSummary, Unknown};
 
 impl Store {
@@ -109,7 +110,10 @@ async fn project_to_add_to(
         .await?
         .ok_or_else(|| Unknown::Project(task.project.clone()))?;
     if let Some(repository) = &task.repository {
-        return Err(Unknown::Repository(repository.clone()).into());
+        return Err(match repository_id(connection, repository).await? {
+            Some(_) => ChangeError::RepositoryNotTaken(repository.clone()),
+            None => Unknown::Repository(repository.clone()).into(),
+        });
     }
     for &dependency in &task.depends_on {
         let its_project = query_scalar!("SELECT project_id FROM tasks WHERE id = ?1", dependency.0)

@@ -80,7 +80,8 @@ mod tests {
             r#"INSERT INTO host_side_changes (at_ms, door, change) VALUES
              (1, 'socket', '{"kind":"project_created","name":"web"}'),
              (2, 'board', '{"kind":"project_renamed","old_name":"web","new_name":"site"}'),
-             (3, 'socket', '{"kind":"task_added","task_id":1,"project":"site","title":"Look"}')"#,
+             (3, 'socket', '{"kind":"task_added","task_id":1,"project":"site","title":"Look"}'),
+             (4, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}')"#,
         )
         .execute(&store.pool)
         .await
@@ -100,12 +101,17 @@ mod tests {
             project: "site".into(),
             title: "Look".into(),
         };
+        let registered = Change::RepositoryAdded {
+            name: "brig".into(),
+            path: "/srv/brig".into(),
+        };
         assert_eq!(
             store.history(&HistoryFilter::default()).await.unwrap(),
             [
                 entry(1, Door::Socket, created),
                 entry(2, Door::Board, renamed),
                 entry(3, Door::Socket, added),
+                entry(4, Door::Socket, registered),
             ]
         );
     }

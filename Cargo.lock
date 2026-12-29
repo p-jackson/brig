@@ -267,6 +267,8 @@ dependencies = [
  "anyhow",
  "brig-board",
  "brig-coordinator",
+ "brig-domain",
+ "brig-proto",
  "jiff",
  "rustix",
  "serde_json",

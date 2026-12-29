@@ -2,21 +2,21 @@ use std::collections::BTreeSet;
 use std::io;
 use std::ops::RangeInclusive;
 
-use brig_domain::WorkerToken;
+use brig_domain::{RepositoryName, WorkerToken};
 use jiff::Timestamp;
 
-use crate::StoreError;
 use crate::coordinator::Coordinator;
 use crate::store::StoredWorker;
 use crate::worker_port::{WorkerPort, listen_on_free_port};
+use crate::{StoreError, Unknown};
 
 /// What the host side says of a Worker it registers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewWorker {
     /// The Worker's name, which no other Worker has.
     pub name: String,
-    /// The name of the Worker's Repository, or none.
-    pub repository_name: Option<String>,
+    /// The name of the Worker's Repository, which is registered, or none.
+    pub repository_name: Option<RepositoryName>,
     /// The version of the `brig-worker` its Sandbox is made with.
     pub brig_worker_version: String,
     /// The hash of the kits its Sandbox is made with.
@@ -66,6 +66,9 @@ pub enum RegisterWorkerError {
     /// Another Worker has the name.
     #[error("there is already a Worker named {0}")]
     NameTaken(String),
+    /// The Repository it was to be made for is not registered.
+    #[error(transparent)]
+    Unknown(#[from] Unknown),
     /// Every port in the configured range belongs to a Worker or is in use.
     #[error("no port from {} to {} is free", .0.start(), .0.end())]
     NoFreePort(RangeInclusive<u16>),
@@ -104,15 +107,15 @@ impl Coordinator {
         let of_others: BTreeSet<u16> = known.iter().map(|worker| worker.port).collect();
         let (port, listener) = listen_on_free_port(&self.config.worker_ports, &of_others).await?;
         let token_hash = token.hash();
-        let added = self.store.add_pending_worker(&worker, &token_hash, port);
-        let Some(id) = added.await? else {
-            return Err(RegisterWorkerError::NameTaken(worker.name));
-        };
+        let id = self
+            .store
+            .add_pending_worker(&worker, &token_hash, port)
+            .await?;
         tracing::info!(worker = worker.name, port, "registered a Worker");
         self.open(WorkerPort {
             worker: id,
             worker_name: worker.name,
-            repository_name: worker.repository_name,
+            repository_name: worker.repository_name.map(|name| name.to_string()),
             token_hash,
             listener,
         });
@@ -161,7 +164,7 @@ mod tests {
 
     use super::*;
     use crate::Clock;
-    use crate::server::tests::{Served, new_worker};
+    use crate::server::tests::{Served, new_worker, register_repository};
 
     async fn standings(coordinator: &Coordinator) -> Vec<(String, WorkerStanding)> {
         let workers = coordinator.workers().await.unwrap();
@@ -175,10 +178,11 @@ mod tests {
     async fn a_worker_is_pending_until_it_is_confirmed() {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
-        let first = coordinator
-            .register_worker(new_worker("ada"))
-            .await
-            .unwrap();
+        let ada = NewWorker {
+            repository_name: Some(register_repository(coordinator, "brig").await),
+            ..new_worker("ada")
+        };
+        let first = coordinator.register_worker(ada).await.unwrap();
         let second = coordinator
             .register_worker(new_worker("grace"))
             .await
@@ -225,6 +229,19 @@ mod tests {
         let refused = coordinator.register_worker(new_worker("ada")).await;
         assert!(matches!(refused, Err(RegisterWorkerError::NameTaken(name)) if name == "ada"));
         assert_eq!(coordinator.workers().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_made_only_for_a_registered_repository() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let ada = NewWorker {
+            repository_name: Some("brig".parse().unwrap()),
+            ..new_worker("ada")
+        };
+        let refused = coordinator.register_worker(ada).await.unwrap_err();
+        assert_eq!(refused.to_string(), "there is no Repository named `brig`");
+        assert_eq!(coordinator.workers().await.unwrap(), []);
     }
 
     #[tokio::test]

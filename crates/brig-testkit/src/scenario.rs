@@ -1,8 +1,12 @@
 use std::fs;
 
 use anyhow::{Context, Result, bail};
-use brig_coordinator::{Clock, NewWorker, Paths, with_coordinator};
+use brig_coordinator::{Clock, Coordinator, Door, NewWorker, Paths, with_coordinator};
+use brig_domain::RepositoryName;
+use brig_proto::host::AddRepositoryRequest;
 use tokio::runtime::Builder;
+
+use crate::checkout::fixture_checkout;
 
 const CONFIG: &str = "worker_ports = \"os\"\nboard_port = \"os\"\n";
 
@@ -44,12 +48,16 @@ fn live_workers(
         paths,
         Clock::system(),
         async |coordinator| {
+            let repository_name = match repository_name {
+                None => None,
+                Some(name) => Some(register_a_fixture(coordinator, paths, name).await?),
+            };
             let mut workers = Vec::with_capacity(names.len());
             for &name in names {
                 let registration = coordinator
                     .register_worker(NewWorker {
                         name: name.into(),
-                        repository_name: repository_name.map(Into::into),
+                        repository_name: repository_name.clone(),
                         brig_worker_version: "0.1.0".into(),
                         kit_hash: "0".repeat(64),
                     })
@@ -64,4 +72,27 @@ fn live_workers(
             Ok(workers)
         },
     ))?
+}
+
+async fn register_a_fixture(
+    coordinator: &Coordinator,
+    paths: &Paths,
+    name: &str,
+) -> Result<RepositoryName> {
+    let checkout = paths.config_file().with_file_name("checkouts").join(name);
+    fixture_checkout(&checkout, "https://github.com/p-jackson/brig.git")?;
+    let request = AddRepositoryRequest {
+        name: name.into(),
+        path: checkout
+            .into_os_string()
+            .into_string()
+            .ok()
+            .context("the checkout's path is not UTF-8")?,
+        ..Default::default()
+    };
+    let repository = request.try_into()?;
+    coordinator
+        .add_repository(&repository, Door::Socket)
+        .await?;
+    Ok(repository.name)
 }

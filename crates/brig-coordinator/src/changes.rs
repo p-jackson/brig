@@ -1,8 +1,10 @@
+use std::io;
+
 use brig_domain::{AttachmentId, ProjectName, RepositoryName, TaskId, TaskKey};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::StoreError;
+use crate::{CheckoutError, StoreError};
 
 /// A way the host side reaches the Coordinator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
@@ -52,12 +54,21 @@ pub enum Change {
         /// The title it was given.
         title: String,
     },
+    /// A Repository was registered.
+    RepositoryAdded {
+        /// The name it was given.
+        name: String,
+        /// The path of its checkout.
+        path: String,
+    },
 }
 
 impl Change {
     pub(crate) fn task_id(&self) -> Option<i64> {
         match self {
-            Self::ProjectCreated { .. } | Self::ProjectRenamed { .. } => None,
+            Self::ProjectCreated { .. }
+            | Self::ProjectRenamed { .. }
+            | Self::RepositoryAdded { .. } => None,
             Self::TaskAdded { task_id, .. } => Some(*task_id),
         }
     }
@@ -106,6 +117,39 @@ pub enum ChangeError {
     /// A Project has this name already.
     #[error("there is already a Project named `{0}`")]
     ProjectNameTaken(ProjectName),
+    /// A Repository has this name already.
+    #[error("there is already a Repository named `{0}`")]
+    RepositoryNameTaken(RepositoryName),
+    /// No Sandbox may be made from the checkout.
+    #[error(transparent)]
+    Checkout(#[from] CheckoutError),
+    /// The setup script is not there.
+    #[error("could not find the setup script {script}: {reason}")]
+    NoSetupScript {
+        /// The script.
+        script: String,
+        /// What the attempt ended in.
+        reason: io::Error,
+    },
+    /// The setup script is where a Worker could read it.
+    #[error("the setup script {script} is inside the checkout {checkout}: keep it outside")]
+    SetupScriptInCheckout {
+        /// The script.
+        script: String,
+        /// The checkout, of any Repository.
+        checkout: String,
+    },
+    /// The checkout has another Repository's setup script in it.
+    #[error("the setup script {script} of the Repository `{repository}` is inside the checkout")]
+    CheckoutHoldsSetupScript {
+        /// The Repository that has the script.
+        repository: String,
+        /// The script.
+        script: String,
+    },
+    /// A new Task named a Repository, which no Task can yet.
+    #[error("the Repository `{0}` is registered, and no Task can name one yet")]
+    RepositoryNotTaken(RepositoryName),
     /// A new Task was to depend on a Task of another Project.
     #[error(
         "Task {dependency} is not in the Project `{project}`, so no Task there can depend on it"

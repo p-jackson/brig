@@ -198,8 +198,9 @@ pub mod tests {
     use std::future::{pending, ready};
     use std::path::PathBuf;
 
-    use brig_proto::host::GetStatusRequest;
+    use brig_domain::RepositoryName;
     use brig_proto::host::host_service_client::HostServiceClient;
+    use brig_proto::host::{AddRepositoryRequest, GetStatusRequest};
     use brig_proto::send_protocol_version;
     use brig_proto::worker::worker_service_client::WorkerServiceClient;
     use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
@@ -214,8 +215,9 @@ pub mod tests {
     use tonic::transport::{Channel, Endpoint};
 
     use super::*;
+    use crate::checkout::Checkout;
     use crate::store::Store;
-    use crate::{Config, NewWorker, Paths, WorkerPorts};
+    use crate::{Config, Door, NewWorker, Paths, WorkerPorts};
 
     pub struct Served {
         pub coordinator: Arc<Coordinator>,
@@ -286,10 +288,30 @@ pub mod tests {
         }
     }
 
+    pub async fn register_repository(coordinator: &Coordinator, name: &str) -> RepositoryName {
+        let request = AddRepositoryRequest {
+            name: name.into(),
+            path: "/srv/checkout".into(),
+            ..Default::default()
+        };
+        let repository = request.try_into().unwrap();
+        let checkout = Checkout {
+            path: "/srv/checkout".into(),
+            github: None,
+        };
+        let at = coordinator.clock.now();
+        coordinator
+            .store
+            .add_repository(&repository, &checkout, at, Door::Socket)
+            .await
+            .unwrap();
+        repository.name
+    }
+
     pub fn new_worker(name: &str) -> NewWorker {
         NewWorker {
             name: name.into(),
-            repository_name: Some("brig".into()),
+            repository_name: None,
             brig_worker_version: "0.1.0".into(),
             kit_hash: "c0ffee".into(),
         }
