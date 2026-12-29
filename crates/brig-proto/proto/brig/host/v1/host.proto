@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package brig.host.v1;
+
+// What the host side may ask of the Coordinator. Served on the unix socket that
+// only the Operator's account can open.
+service HostService {
+  // Says which Coordinator is running and how it is.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+}
+
+// Carries nothing: there is one Coordinator to ask about.
+message GetStatusRequest {}
+
+// The running Coordinator.
+message GetStatusResponse {
+  // The version of Brig the Coordinator was built from.
+  string version = 1;
+  // The commit the Coordinator was built from, in hex.
+  string commit = 2;
+  // The protocol version the Coordinator speaks.
+  uint32 protocol_version = 3;
+}
