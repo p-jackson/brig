@@ -1,6 +1,8 @@
 mod command_line;
 mod configuration;
 mod coordinator;
+mod history;
+mod project;
 mod status;
 
 use anyhow::Result;

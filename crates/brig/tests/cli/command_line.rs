@@ -25,6 +25,18 @@ fn bad_usage_exits_2() {
         &["coordinator", "stop"],
         &["status", "--yaml"],
         &["coordinator", "run", "--json"],
+        &["coordinator", "history", "--since", "yesterday"],
+        &["coordinator", "history", "--since", "26-12-29"],
+        &["coordinator", "history", "--since", "2026-1-2"],
+        &["coordinator", "history", "--since", "+2026-12-29"],
+        &["coordinator", "history", "--since", "2026- 12- 29"],
+        &["coordinator", "history", "--since", "2026-02-30"],
+        &["coordinator", "history", "--since", "2026-12-29T10:00"],
+        &["project"],
+        &["project", "add"],
+        &["project", "rename", "web"],
+        &["project", "remove", "web"],
+        &["project", "archive", "web"],
     ] {
         home.brig(arguments).assert().code(2).stdout_eq("");
     }

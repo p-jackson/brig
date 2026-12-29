@@ -4,9 +4,9 @@ use anyhow::Result;
 use brig_coordinator::{COMMIT, Paths, VERSION};
 use brig_proto::host::{GetStatusRequest, GetStatusResponse};
 use serde::Serialize;
-use tokio::runtime::Runtime;
 
-use crate::client::{CallError, connect};
+use crate::client::{CallError, call};
+use crate::output::print_json;
 
 #[derive(Serialize)]
 struct Report {
@@ -20,7 +20,9 @@ struct Report {
 }
 
 pub fn show(paths: &Paths, json: bool) -> Result<()> {
-    match Runtime::new()?.block_on(get_status(paths)) {
+    match call(paths, async |client| {
+        client.get_status(GetStatusRequest {}).await
+    }) {
         Ok(status) => print(&Report::of_the_coordinator(status), json),
         Err(error @ CallError::Refused(_)) => Err(error.into()),
         Err(error) => {
@@ -28,11 +30,6 @@ pub fn show(paths: &Paths, json: bool) -> Result<()> {
             Err(error.into())
         }
     }
-}
-
-async fn get_status(paths: &Paths) -> Result<GetStatusResponse, CallError> {
-    let mut client = connect(paths).await?;
-    Ok(client.get_status(GetStatusRequest {}).await?.into_inner())
 }
 
 impl Report {
@@ -58,11 +55,10 @@ impl Report {
 }
 
 fn print(report: &Report, json: bool) -> Result<()> {
-    let mut stdout = io::stdout().lock();
     if json {
-        writeln!(stdout, "{}", serde_json::to_string_pretty(report)?)?;
-        return Ok(());
+        return print_json(report);
     }
+    let mut stdout = io::stdout().lock();
     writeln!(stdout, "Version: {} ({})", report.version, report.commit)?;
     if let Some(protocol_version) = report.protocol_version {
         writeln!(stdout, "Protocol version: {protocol_version}")?;

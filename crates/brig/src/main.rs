@@ -1,5 +1,8 @@
 mod client;
 mod coordinator;
+mod history;
+mod output;
+mod project;
 mod status;
 
 use std::io::{self, Write};
@@ -9,6 +12,7 @@ use anyhow::Result;
 use brig_board as _;
 use brig_coordinator::{Paths, VERSION_AND_COMMIT};
 use clap::{Args, Parser, Subcommand};
+use jiff::civil::Date;
 
 use crate::client::CallError;
 
@@ -25,8 +29,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(subcommand, about = "Run the Coordinator")]
+    #[command(subcommand, about = "Run the Coordinator and read its record")]
     Coordinator(CoordinatorCommand),
+    #[command(subcommand, about = "Create, rename and list Projects")]
+    Project(ProjectCommand),
     #[command(about = "Show how the Coordinator is")]
     Status(Output),
 }
@@ -35,6 +41,24 @@ enum Command {
 enum CoordinatorCommand {
     #[command(about = "Run the Coordinator in the foreground until Ctrl-C")]
     Run,
+    #[command(about = "Show the record of what the host side changed")]
+    History {
+        #[arg(long, value_name = "DATE", value_parser = history::parse_date)]
+        #[arg(help = "Start from this day, such as 2026-12-29")]
+        since: Option<Date>,
+        #[command(flatten)]
+        output: Output,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectCommand {
+    #[command(about = "Create a Project")]
+    Add { name: String },
+    #[command(about = "Give a Project another name")]
+    Rename { old: String, new: String },
+    #[command(about = "List the Projects")]
+    List(Output),
 }
 
 #[derive(Args)]
@@ -44,7 +68,7 @@ struct Output {
 }
 
 fn main() -> ExitCode {
-    match run(&Cli::parse().command) {
+    match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let _ = writeln!(io::stderr(), "error: {}", format!("{error:#}").trim_end());
@@ -53,10 +77,20 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: &Command) -> Result<()> {
+fn run(command: Command) -> Result<()> {
     let paths = Paths::from_environment()?;
     match command {
-        Command::Coordinator(CoordinatorCommand::Run) => coordinator::run(&paths),
+        Command::Coordinator(command) => match command {
+            CoordinatorCommand::Run => coordinator::run(&paths),
+            CoordinatorCommand::History { since, output } => {
+                history::show(&paths, since, output.json)
+            }
+        },
+        Command::Project(command) => match command {
+            ProjectCommand::Add { name } => project::add(&paths, name),
+            ProjectCommand::Rename { old, new } => project::rename(&paths, old, new),
+            ProjectCommand::List(output) => project::list(&paths, output.json),
+        },
         Command::Status(output) => status::show(&paths, output.json),
     }
 }
@@ -64,6 +98,6 @@ fn run(command: &Command) -> Result<()> {
 fn exit_code(error: &anyhow::Error) -> u8 {
     match error.downcast_ref() {
         Some(CallError::NotRunning | CallError::NotReachable(_)) => NOT_REACHABLE,
-        Some(CallError::Refused(_)) | None => FAILED,
+        Some(CallError::Refused(_) | CallError::TooLong(_)) | None => FAILED,
     }
 }

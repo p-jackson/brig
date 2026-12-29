@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT at_ms, door AS \"door: Door\", change AS \"change: Json<Change>\"\n             FROM host_side_changes WHERE ?1 IS NULL OR at_ms >= ?1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "at_ms",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "host_side_changes",
+            "name": "at_ms"
+          }
+        }
+      },
+      {
+        "name": "door: Door",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "host_side_changes",
+            "name": "door"
+          }
+        }
+      },
+      {
+        "name": "change: Json<Change>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "host_side_changes",
+            "name": "change"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "67a67a5ed308158d5a878d38ecabe98dd36fc9805a2606638985c18d7498007a"
+}

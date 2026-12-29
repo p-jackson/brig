@@ -1,3 +1,6 @@
+mod changes;
+mod projects;
+
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};

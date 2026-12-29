@@ -27,6 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     tonic_prost_build::configure()
         .build_client(false)
+        .generate_default_stubs(true)
         .codec_path("crate::StrictCodec")
         .compile_fds(descriptors.clone())?;
 

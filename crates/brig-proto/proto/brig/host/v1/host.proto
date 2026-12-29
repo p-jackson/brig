@@ -7,6 +7,15 @@ package brig.host.v1;
 service HostService {
   // Says which Coordinator is running and how it is.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+  // Creates a Project. ALREADY_EXISTS when the name is taken.
+  rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
+  // Gives a Project another name. NOT_FOUND when there is no such Project, and
+  // ALREADY_EXISTS when the new name is taken, by the Project itself included.
+  rpc RenameProject(RenameProjectRequest) returns (RenameProjectResponse);
+  // Lists every Project, by name.
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // Reads the record of host-side changes, oldest first.
+  rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
 }
 
 // Carries nothing: there is one Coordinator to ask about.
@@ -23,4 +32,91 @@ message GetStatusResponse {
   // How long the Coordinator has been up, in milliseconds. Absent from a
   // Coordinator built before this field was.
   optional uint64 uptime_ms = 4;
+}
+
+// The Project to create.
+message CreateProjectRequest {
+  // 1 to 48 bytes of lower-case letters, digits and `-`, starting with a letter.
+  string name = 1;
+}
+
+// The Project was created.
+message CreateProjectResponse {}
+
+// The Project to rename.
+message RenameProjectRequest {
+  // The name the Project has.
+  string old_name = 1;
+  // The name it gets, of the same shape as in CreateProjectRequest.
+  string new_name = 2;
+}
+
+// The Project was renamed.
+message RenameProjectResponse {}
+
+// Carries nothing: every Project is listed.
+message ListProjectsRequest {}
+
+// Every Project.
+message ListProjectsResponse {
+  // The Projects, by name.
+  repeated Project projects = 1;
+}
+
+// A name that groups Tasks.
+message Project {
+  // The name, which no other Project has.
+  string name = 1;
+}
+
+// Which part of the record to read.
+message GetHistoryRequest {
+  // Leaves out what was changed before this time, in milliseconds since the
+  // Unix epoch. Absent, nothing is left out.
+  optional int64 since_ms = 1;
+}
+
+// The part of the record that was asked for.
+message GetHistoryResponse {
+  // The changes, oldest first.
+  repeated HostSideChange changes = 1;
+}
+
+// One change the host side made.
+message HostSideChange {
+  // When it was made, in milliseconds since the Unix epoch.
+  int64 at_ms = 1;
+  // The door it came through.
+  Door door = 2;
+  // What was changed. Absent when this build does not know the kind of change.
+  oneof change {
+    // A Project was created.
+    ProjectCreated project_created = 3;
+    // A Project was renamed.
+    ProjectRenamed project_renamed = 4;
+  }
+}
+
+// A way the host side reaches the Coordinator.
+enum Door {
+  // No door. Never sent.
+  DOOR_UNSPECIFIED = 0;
+  // The board.
+  DOOR_BOARD = 1;
+  // The unix socket.
+  DOOR_SOCKET = 2;
+}
+
+// A Project was created.
+message ProjectCreated {
+  // The name it was given.
+  string name = 1;
+}
+
+// A Project was renamed.
+message ProjectRenamed {
+  // The name it had.
+  string old_name = 1;
+  // The name it got.
+  string new_name = 2;
 }

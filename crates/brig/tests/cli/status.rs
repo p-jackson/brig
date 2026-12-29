@@ -191,3 +191,24 @@ Protocol version: 1
 "#]])
         .stderr_eq("");
 }
+
+#[test]
+fn a_coordinator_that_does_not_know_a_command_has_to_be_restarted() {
+    let home = new_home().unwrap();
+    std::fs::create_dir(home.paths().data_directory()).unwrap();
+    let runtime = Runtime::new().unwrap();
+    let _context = runtime.enter();
+    let listener = tokio::net::UnixListener::bind(home.paths().socket()).unwrap();
+    runtime.spawn(Server::builder().serve_with_incoming(
+        HostServiceServer::new(WithoutUptime),
+        UnixListenerStream::new(listener),
+    ));
+    home.brig(["project", "list"])
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: it does not know this command: restart the Coordinator
+
+"#]]);
+}
