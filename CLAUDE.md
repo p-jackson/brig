@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-New tickets are GitHub issues in `p-jackson/brig`, with their blocking edges as native issue dependencies. The v1 spec and the finished build tickets 01 to 16 stay as local markdown under `.scratch/`. See `docs/agents/issue-tracker.md`.
+New tickets are GitHub issues in `p-jackson/brig`, with their blocking edges as native issue dependencies. The v1 spec and the finished build tickets 01 to 16 stay as local markdown under `.scratch/`. Before starting work on a ticket, claim it by assigning it to the account `gh` is signed in as (`@me`), and never start one that already has an assignee. See `docs/agents/issue-tracker.md`.
 
 ### Domain docs
 
