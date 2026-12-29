@@ -1,4 +1,6 @@
 mod ci;
+mod comments;
+mod exports;
 mod process;
 mod tools;
 mod worker_dependencies;

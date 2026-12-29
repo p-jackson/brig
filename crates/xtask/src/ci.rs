@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
+use crate::comments;
 use crate::process::{cargo, run};
 use crate::tools::Tools;
 use crate::worker_dependencies;
@@ -11,6 +12,7 @@ pub fn run_checks(root: &Path) -> Result<()> {
     step("format", || {
         run(cargo(root).args(["fmt", "--all", "--check"]))
     })?;
+    step("comment", || comments::check(root))?;
     step("spelling", || run(&mut tools.typos()))?;
     step("lints", || {
         run(cargo(root)
