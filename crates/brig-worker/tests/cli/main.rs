@@ -1,5 +1,6 @@
 mod command_line;
 mod hello;
+mod stopping;
 
 use anyhow::Result;
 use brig_testkit::{BrigHome, built_program};

@@ -50,7 +50,7 @@ fn a_running_coordinator_is_shown() {
         .code(0)
         .stdout_eq(str![[r#"
 Version: [VERSION] ([COMMIT])
-Protocol version: 1
+Protocol version: 2
 Up for: [..]s
 
 "#]])
@@ -69,7 +69,7 @@ fn json_holds_the_same() {
   "reachable": true,
   "version": "[VERSION]",
   "commit": "[COMMIT]",
-  "protocol_version": 1,
+  "protocol_version": 2,
   "uptime_ms": [..]
 }
 

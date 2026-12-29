@@ -20,3 +20,37 @@ message HelloResponse {
   // The name of the Worker's Repository. Absent for a Worker made for none.
   optional string repository_name = 2;
 }
+
+// Why a call was refused. It travels as the details of the gRPC error status,
+// at most 4 KiB. A Refusal for the caller's identity, for a message over its cap
+// or for a call that does not exist carries none.
+message Refusal {
+  // The reason.
+  RefusalReason reason = 1;
+  // The field of the request that failed. Absent when no one field did.
+  optional string field = 2;
+}
+
+// Every reason a Refusal can give.
+enum RefusalReason {
+  // No reason. Never sent.
+  REFUSAL_REASON_UNSPECIFIED = 0;
+  // The protocol version header is missing or names a version the Coordinator
+  // does not speak. The number never changes, because this is the one reason
+  // that crosses between versions.
+  REFUSAL_REASON_VERSION = 1;
+  // The HTTP method or the content type is not that of a gRPC call.
+  REFUSAL_REASON_NOT_GRPC = 2;
+  // The body is not exactly one whole message.
+  REFUSAL_REASON_NOT_ONE_MESSAGE = 3;
+  // The message is not protobuf.
+  REFUSAL_REASON_NOT_PROTOBUF = 4;
+  // The message has an unknown field or is not in its canonical encoding.
+  REFUSAL_REASON_NOT_CANONICAL = 5;
+  // A field does not hold what it should.
+  REFUSAL_REASON_FIELD = 6;
+  // The Coordinator is stopping. The same call can be made again.
+  REFUSAL_REASON_STOPPING = 7;
+  // The Coordinator failed, by a bug or a database error.
+  REFUSAL_REASON_COORDINATOR_FAILED = 8;
+}

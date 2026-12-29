@@ -280,6 +280,7 @@ dependencies = [
  "brig-proto",
  "brig-testkit",
  "clap",
+ "h2",
  "snapbox",
  "thiserror",
  "tokio",

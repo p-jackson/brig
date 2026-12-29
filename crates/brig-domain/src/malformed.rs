@@ -18,3 +18,13 @@ pub enum Malformed {
         field: &'static str,
     },
 }
+
+impl Malformed {
+    /// The field that failed, as the message calls it.
+    #[must_use]
+    pub fn field(&self) -> &'static str {
+        match self {
+            Self::Name { field, .. } | Self::Time { field } => field,
+        }
+    }
+}

@@ -8,13 +8,14 @@ use brig_proto::host::{
     GetStatusRequest, GetStatusResponse, ListProjectsRequest, ListProjectsResponse,
     RenameProjectRequest, RenameProjectResponse, host_side_change,
 };
+use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
-use tonic::service::interceptor::InterceptedService;
+use tonic::body::Body;
+use tonic::codegen::http;
 use tonic::{Request, Response, Status};
 
+use crate::gate::{Check, Gate, check_grpc};
 use crate::{Change, ChangeError, Coordinator, Door, HostSideChange, Project, StoreError};
-
-type Check = fn(Request<()>) -> Result<Request<()>, Status>;
 
 pub struct Host(Arc<Coordinator>);
 
@@ -81,8 +82,9 @@ impl HostService for Host {
 }
 
 fn checked<Q, T: TryFrom<Q, Error = Malformed>>(request: Request<Q>) -> Result<T, Status> {
-    T::try_from(request.into_inner())
-        .map_err(|malformed| Status::invalid_argument(malformed.to_string()))
+    T::try_from(request.into_inner()).map_err(|malformed| {
+        Refusal::of_field(malformed.field()).status_saying(malformed.to_string())
+    })
 }
 
 fn refused(error: ChangeError) -> Status {
@@ -94,7 +96,8 @@ fn refused(error: ChangeError) -> Status {
 }
 
 fn failed(error: StoreError) -> Status {
-    let answer = Status::internal(format!("{error}: the Coordinator's log says why"));
+    let answer = Refusal::from(RefusalReason::CoordinatorFailed)
+        .status_saying(format!("{error}: the Coordinator's log says why"));
     let error: Box<dyn Error> = error.into();
     tracing::error!(error, "a call from the host side failed");
     answer
@@ -131,21 +134,18 @@ impl From<Change> for host_side_change::Change {
     }
 }
 
-pub fn host_service(
-    coordinator: Arc<Coordinator>,
-) -> InterceptedService<HostServiceServer<Host>, Check> {
-    HostServiceServer::with_interceptor(Host(coordinator), check_protocol_version)
+pub fn host_service(coordinator: Arc<Coordinator>) -> Gate<HostServiceServer<Host>, impl Check> {
+    Gate::new(HostServiceServer::new(Host(coordinator)), check)
 }
 
-fn check_protocol_version(request: Request<()>) -> Result<Request<()>, Status> {
-    if has_supported_protocol_version(request.metadata().as_ref()) {
-        Ok(request)
-    } else {
-        Err(Status::failed_precondition(format!(
-            "the running Coordinator speaks protocol version {PROTOCOL_VERSION} and this call does \
-             not: restart the Coordinator"
-        )))
+fn check(request: &http::Request<Body>) -> Result<(), Status> {
+    if !has_supported_protocol_version(request.headers()) {
+        return Err(Refusal::from(RefusalReason::Version).status_saying(format!(
+            "the running Coordinator speaks protocol version {PROTOCOL_VERSION} and this call \
+             does not: restart the Coordinator"
+        )));
     }
+    check_grpc(request)
 }
 
 #[cfg(test)]
@@ -277,7 +277,10 @@ mod tests {
         }
         let since_ms = Some(i64::MAX);
         let refusal = client.get_history(GetHistoryRequest { since_ms }).await;
-        assert_eq!(refusal.unwrap_err().code(), Code::InvalidArgument);
+        let refusal = refusal.unwrap_err();
+        assert_eq!(refusal.code(), Code::InvalidArgument);
+        let detail = Refusal::from_status(&refusal);
+        assert_eq!(detail, Some(Refusal::of_field("since_ms")));
     }
 
     #[tokio::test]
@@ -322,6 +325,8 @@ mod tests {
         let channel = served.host_channel().await;
         let refusal = send_unknown_field(channel.clone(), PROTOCOL_VERSION).await;
         assert_eq!(refusal.code(), Code::InvalidArgument);
+        let detail = Refusal::from_status(&refusal);
+        assert_eq!(detail, Some(RefusalReason::NotCanonical.into()));
         let refusal = send_unknown_field(channel, PROTOCOL_VERSION + 1).await;
         assert_eq!(refusal.code(), Code::FailedPrecondition);
     }

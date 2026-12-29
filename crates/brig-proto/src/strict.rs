@@ -6,6 +6,8 @@ use tonic::Status;
 use tonic::codec::{Codec, DecodeBuf, Decoder};
 use tonic_prost::ProstEncoder;
 
+use crate::worker::{Refusal, RefusalReason};
+
 /// Why [`decode_strict`] refused a message.
 #[derive(Debug, thiserror::Error)]
 pub enum StrictDecodeError {
@@ -19,7 +21,11 @@ pub enum StrictDecodeError {
 
 impl From<StrictDecodeError> for Status {
     fn from(error: StrictDecodeError) -> Self {
-        Self::invalid_argument(error.to_string())
+        let reason = match error {
+            StrictDecodeError::Malformed(_) => RefusalReason::NotProtobuf,
+            StrictDecodeError::NotCanonical => RefusalReason::NotCanonical,
+        };
+        Refusal::from(reason).status_saying(error.to_string())
     }
 }
 

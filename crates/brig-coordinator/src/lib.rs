@@ -4,6 +4,7 @@ mod board_listener;
 mod changes;
 mod clock;
 mod config;
+mod connection;
 mod coordinator;
 mod feed;
 mod gate;

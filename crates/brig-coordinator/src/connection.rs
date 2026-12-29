@@ -1,0 +1,377 @@
+use std::io::{self, ErrorKind, IoSlice};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, ready};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tonic::transport::Server;
+use tonic::transport::server::Connected;
+
+use crate::Clock;
+
+const BETWEEN_PINGS: Duration = Duration::from_secs(30);
+const TIME_TO_ANSWER_A_PING: Duration = Duration::from_secs(20);
+const WINDOW_BYTES: u32 = 65_535;
+const MOST_STREAMS: u32 = 8;
+const MOST_RESETS_AFTER_ERRORS: usize = 32;
+const TIME_TO_FINISH_THE_HANDSHAKE: Duration = Duration::from_secs(10);
+const PREFACE_BYTES: usize = 24;
+const REST_OF_FRAME_HEADER_BYTES: usize = 6;
+
+type Moment = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+pub fn http2_server() -> Server {
+    Server::builder()
+        .accept_http1(false)
+        .http2_keepalive_interval(Some(BETWEEN_PINGS))
+        .http2_keepalive_timeout(Some(TIME_TO_ANSWER_A_PING))
+        .initial_stream_window_size(WINDOW_BYTES)
+        .initial_connection_window_size(WINDOW_BYTES)
+        .max_concurrent_streams(MOST_STREAMS)
+        .http2_max_local_error_reset_streams(Some(MOST_RESETS_AFTER_ERRORS))
+}
+
+pub struct Admission {
+    places: Option<Arc<Semaphore>>,
+    clock: Clock,
+    cut: watch::Receiver<()>,
+}
+
+impl Admission {
+    pub fn new(most: Option<usize>, clock: Clock, cut: watch::Receiver<()>) -> Self {
+        Self {
+            places: most.map(|most| Arc::new(Semaphore::new(most))),
+            clock,
+            cut,
+        }
+    }
+
+    pub fn admit<C>(&self, io: C) -> Option<Connection<C>> {
+        let place = match &self.places {
+            Some(places) => Some(Arc::clone(places).try_acquire_owned().ok()?),
+            None => None,
+        };
+        let (clock, admitted_at) = (self.clock.clone(), self.clock.now());
+        let mut cut = self.cut.clone();
+        Some(Connection {
+            io,
+            handshake: Some(Handshake {
+                received: Vec::new(),
+                time_is_up: Box::pin(async move {
+                    clock
+                        .sleep_since(admitted_at, TIME_TO_FINISH_THE_HANDSHAKE)
+                        .await;
+                }),
+            }),
+            cut: Box::pin(async move {
+                let _ = cut.changed().await;
+            }),
+            ended: None,
+            _place: place,
+        })
+    }
+}
+
+pub struct Connection<C> {
+    io: C,
+    handshake: Option<Handshake>,
+    cut: Moment,
+    ended: Option<ErrorKind>,
+    _place: Option<OwnedSemaphorePermit>,
+}
+
+struct Handshake {
+    received: Vec<u8>,
+    time_is_up: Moment,
+}
+
+impl Handshake {
+    fn is_finished(&self) -> bool {
+        match self.received.get(PREFACE_BYTES..) {
+            Some([high, middle, low, rest @ ..]) => {
+                let settings_bytes = u32::from_be_bytes([0, *high, *middle, *low]) as usize;
+                rest.len() >= REST_OF_FRAME_HEADER_BYTES + settings_bytes
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<C> Connection<C> {
+    fn check_open(&mut self, context: &mut Context<'_>) -> io::Result<()> {
+        if self.ended.is_none() {
+            if self.cut.as_mut().poll(context).is_ready() {
+                self.ended = Some(ErrorKind::ConnectionAborted);
+            } else if let Some(handshake) = &mut self.handshake
+                && handshake.time_is_up.as_mut().poll(context).is_ready()
+            {
+                self.ended = Some(ErrorKind::TimedOut);
+            }
+        }
+        self.ended.map_or(Ok(()), |kind| Err(kind.into()))
+    }
+}
+
+impl<C: Connected> Connected for Connection<C> {
+    type ConnectInfo = C::ConnectInfo;
+
+    fn connect_info(&self) -> Self::ConnectInfo {
+        self.io.connect_info()
+    }
+}
+
+impl<C: AsyncRead + Unpin> AsyncRead for Connection<C> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.check_open(context)?;
+        let already_filled = buffer.filled().len();
+        ready!(Pin::new(&mut self.io).poll_read(context, buffer))?;
+        if let Some(handshake) = &mut self.handshake {
+            let read = buffer.filled().get(already_filled..).unwrap_or_default();
+            handshake.received.extend_from_slice(read);
+            if handshake.is_finished() {
+                self.handshake = None;
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<C: AsyncWrite + Unpin> AsyncWrite for Connection<C> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.check_open(context)?;
+        Pin::new(&mut self.io).poll_write(context, bytes)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        slices: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.check_open(context)?;
+        Pin::new(&mut self.io).poll_write_vectored(context, slices)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(context)
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "these tests time hyper's pings with tokio's paused time"
+)]
+mod tests {
+    use jiff::Timestamp;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpStream, UnixStream};
+    use tokio::time::{Instant, pause, timeout};
+
+    use super::*;
+    use crate::server::tests::{Served, new_worker};
+
+    const PATIENCE: Duration = Duration::from_secs(20);
+    const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    const EMPTY_SETTINGS: &[u8] = b"\0\0\0\x04\0\0\0\0\0";
+    const SETTINGS: u8 = 4;
+    const GO_AWAY: u8 = 7;
+
+    trait Raw: AsyncRead + AsyncWrite + Unpin {}
+
+    impl<C: AsyncRead + AsyncWrite + Unpin> Raw for C {}
+
+    struct Doors {
+        served: Served,
+        port: u16,
+    }
+
+    impl Doors {
+        async fn open(clock: Clock) -> Self {
+            let served = Served::new(clock).await;
+            let registered = served.coordinator.register_worker(new_worker("ada")).await;
+            let port = registered.unwrap().port;
+            Self { served, port }
+        }
+
+        async fn worker_port(&self) -> TcpStream {
+            TcpStream::connect(("127.0.0.1", self.port)).await.unwrap()
+        }
+
+        async fn both(&self) -> [Box<dyn Raw>; 2] {
+            let socket = UnixStream::connect(self.served.socket()).await.unwrap();
+            [Box::new(self.worker_port().await), Box::new(socket)]
+        }
+    }
+
+    async fn read_frame(connection: &mut (impl Raw + ?Sized)) -> io::Result<(u8, Vec<u8>)> {
+        let mut header = [0; 9];
+        connection.read_exact(&mut header).await?;
+        let length = u32::from_be_bytes([0, header[0], header[1], header[2]]);
+        let mut payload = vec![0; length as usize];
+        connection.read_exact(&mut payload).await?;
+        Ok((header[3], payload))
+    }
+
+    async fn read_until_closed(connection: &mut (impl Raw + ?Sized)) -> Vec<u8> {
+        let mut received = Vec::new();
+        let _ = timeout(PATIENCE * 5, connection.read_to_end(&mut received))
+            .await
+            .unwrap();
+        received
+    }
+
+    async fn is_admitted(connection: &mut (impl Raw + ?Sized)) -> bool {
+        let answer = timeout(PATIENCE, read_frame(connection)).await.unwrap();
+        answer.is_ok_and(|(kind, _)| kind == SETTINGS)
+    }
+
+    #[tokio::test]
+    async fn a_worker_port_takes_sixteen_connections_and_the_socket_any_number() {
+        let doors = Doors::open(Clock::system()).await;
+        let mut held = Vec::new();
+        for _ in 0..16 {
+            let mut connection = doors.worker_port().await;
+            assert!(is_admitted(&mut connection).await);
+            held.push(connection);
+        }
+        assert!(!is_admitted(&mut doors.worker_port().await).await);
+        let mut on_the_socket = Vec::new();
+        for _ in 0..20 {
+            let mut connection = UnixStream::connect(doors.served.socket()).await.unwrap();
+            assert!(is_admitted(&mut connection).await);
+            on_the_socket.push(connection);
+        }
+
+        held.pop();
+        let place_is_free = async { while !is_admitted(&mut doors.worker_port().await).await {} };
+        timeout(PATIENCE, place_is_free).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_does_not_finish_its_handshake_is_dropped_after_ten_seconds() {
+        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
+        let doors = Doors::open(Clock::set_by(clock)).await;
+        let only_the_preface = PREFACE.to_vec();
+        let part_of_the_settings = [PREFACE, b"\0\0\x06\x04\0\0\0\0\0\0\x03"].concat();
+        let mut stalled = Vec::new();
+        for sent in [Vec::new(), only_the_preface, part_of_the_settings] {
+            for mut connection in doors.both().await {
+                connection.write_all(&sent).await.unwrap();
+                assert!(is_admitted(&mut *connection).await);
+                stalled.push(connection);
+            }
+        }
+        let mut finished = doors.both().await;
+        for connection in &mut finished {
+            let handshake = [PREFACE, EMPTY_SETTINGS].concat();
+            connection.write_all(&handshake).await.unwrap();
+            assert!(is_admitted(&mut **connection).await);
+            let (kind, _) = read_frame(&mut **connection).await.unwrap();
+            assert_eq!(kind, SETTINGS);
+        }
+
+        time.send_modify(|now| *now += TIME_TO_FINISH_THE_HANDSHAKE);
+        for mut connection in stalled {
+            read_until_closed(&mut *connection).await;
+        }
+        for mut connection in finished {
+            let ping = b"\0\0\x08\x06\0\0\0\0\0brigbrig";
+            connection.write_all(ping).await.unwrap();
+            let answer = timeout(PATIENCE, read_frame(&mut *connection)).await;
+            assert_eq!(answer.unwrap().unwrap().1, b"brigbrig");
+        }
+    }
+
+    #[tokio::test]
+    async fn both_doors_announce_the_same_limits() {
+        let doors = Doors::open(Clock::system()).await;
+        for mut connection in doors.both().await {
+            let (kind, settings) = read_frame(&mut *connection).await.unwrap();
+            assert_eq!(kind, SETTINGS);
+            let settings: Vec<(u8, u32)> = settings
+                .chunks(6)
+                .map(|entry| {
+                    let value = [entry[2], entry[3], entry[4], entry[5]];
+                    (entry[1], u32::from_be_bytes(value))
+                })
+                .collect();
+            let (most_streams, window) = (3, 4);
+            assert!(settings.contains(&(most_streams, 8)), "{settings:?}");
+            assert!(settings.contains(&(window, 65_535)), "{settings:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_stops_answering_pings_is_dropped() {
+        let doors = Doors::open(Clock::system()).await;
+        let mut silent = doors.both().await;
+        for connection in &mut silent {
+            let handshake = [PREFACE, EMPTY_SETTINGS].concat();
+            connection.write_all(&handshake).await.unwrap();
+            assert!(is_admitted(&mut **connection).await);
+            assert!(is_admitted(&mut **connection).await);
+        }
+        pause();
+        let silent_from = Instant::now();
+        for connection in &mut silent {
+            read_until_closed(&mut **connection).await;
+            let waited = silent_from.elapsed().as_secs();
+            assert!((49..=51).contains(&waited), "{waited}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_whose_requests_keep_breaking_the_protocol_is_dropped() {
+        let doors = Doors::open(Clock::system()).await;
+        for (requests, is_dropped) in [(32, false), (40, true)] {
+            for mut connection in doors.both().await {
+                let mut sent = [PREFACE, EMPTY_SETTINGS].concat();
+                for request in 0..requests {
+                    let stream: u32 = 2 * request + 1;
+                    sent.extend(b"\0\0\0\x01\x05");
+                    sent.extend(stream.to_be_bytes());
+                }
+                sent.extend(b"\0\0\x08\x06\0\0\0\0\0brigbrig");
+                let _ = connection.write_all(&sent).await;
+                let ended_by = loop {
+                    let frame = timeout(PATIENCE, read_frame(&mut *connection)).await;
+                    match frame.unwrap() {
+                        Ok((GO_AWAY, _)) | Err(_) => break "dropped",
+                        Ok((_, payload)) if payload == b"brigbrig" => break "answered",
+                        Ok(_) => {}
+                    }
+                };
+                assert_eq!(ended_by == "dropped", is_dropped, "{requests}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn http_1_is_refused() {
+        let doors = Doors::open(Clock::system()).await;
+        for mut connection in doors.both().await {
+            let request = b"GET / HTTP/1.1\r\nhost: localhost\r\n\r\n";
+            connection.write_all(request).await.unwrap();
+            let answer = read_until_closed(&mut *connection).await;
+            assert!(!String::from_utf8_lossy(&answer).contains("HTTP/1.1"));
+        }
+    }
+}
