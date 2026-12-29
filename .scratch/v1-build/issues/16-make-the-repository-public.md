@@ -29,7 +29,7 @@ An agent does the check, the clean-up and the workflow. The Operator decides wha
 **Ready for strangers**
 
 - [x] CI runs for a pull request from a fork, through `pull_request` and never `pull_request_target`, with a read-only token and no secrets. A push to a branch of this repository still runs the checks once, not twice.
-- [x] A `SECURITY.md` says how to report a vulnerability privately.
+- [x] There is no `SECURITY.md`, by the Operator's decision. This ticket first asked for one.
 - [x] The README says nothing about contributions, by the Operator's decision: the repository is open on principle, and not because others are expected to use it or add to it.
 - [x] The spec's CI section says the repository is public.
 - [x] `cargo xtask ci` passes.
