@@ -19,6 +19,7 @@ tonic = { workspace = true, features = ["channel", "codegen"] }
 [dev-dependencies]
 brig-testkit.workspace = true
 snapbox.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "test-util"] }
 tonic = { workspace = true, features = ["server"] }
 

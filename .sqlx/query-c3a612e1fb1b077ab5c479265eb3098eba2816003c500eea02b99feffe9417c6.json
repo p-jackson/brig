@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO claims (task_id, worker_id, brig_worker_version, kit_hash, claimed_at_ms)\n         SELECT ?1, id, brig_worker_version, kit_hash, ?2 FROM workers WHERE id = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c3a612e1fb1b077ab5c479265eb3098eba2816003c500eea02b99feffe9417c6"
+}

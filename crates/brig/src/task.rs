@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use anyhow::{Context, Result};
 use brig_coordinator::Paths;
-use brig_domain::{NotAWord, Priority, RiskLevel, TaskKind, TaskState};
+use brig_domain::{NotAWord, Priority, RiskLevel, Stage, TaskKind, TaskState};
 use brig_proto::host;
 use brig_proto::host::{AddTasksRequest, GetTaskRequest, ListTasksRequest, NewTask};
 use clap::Args;
@@ -104,6 +104,19 @@ struct Summary {
     priority: &'static str,
     depends_on: Vec<i64>,
     state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    holder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<&'static str>,
+}
+
+impl Summary {
+    fn standing(&self) -> String {
+        match (&self.holder, self.stage) {
+            (Some(holder), Some(stage)) => format!("{} by {holder}, {stage}", self.state),
+            _ => self.state.into(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -170,20 +183,17 @@ pub fn list(paths: &Paths, filter: Filter, json: bool) -> Result<()> {
     }
     let tasks = report.tasks;
     let id_width = widest(tasks.iter().map(|task| task.id.to_string()));
-    let state_width = widest(tasks.iter().map(|task| task.state));
+    let standing_width = widest(tasks.iter().map(Summary::standing));
     let project_width = widest(tasks.iter().map(|task| &task.project));
     let mut stdout = io::stdout().lock();
-    for Summary {
-        id,
-        state,
-        project,
-        title,
-        ..
-    } in tasks
-    {
+    for task in tasks {
+        let standing = task.standing();
+        let Summary {
+            id, project, title, ..
+        } = task;
         writeln!(
             stdout,
-            "{id:>id_width$}  {state:<state_width$}  {project:<project_width$}  {title}"
+            "{id:>id_width$}  {standing:<standing_width$}  {project:<project_width$}  {title}"
         )?;
     }
     Ok(())
@@ -204,6 +214,12 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "Task {}: {}", summary.id, summary.title)?;
     writeln!(stdout, "State: {}", summary.state)?;
+    if let Some(holder) = &summary.holder {
+        writeln!(stdout, "Worker: {holder}")?;
+    }
+    if let Some(stage) = summary.stage {
+        writeln!(stdout, "Stage: {stage}")?;
+    }
     writeln!(stdout, "Project: {}", summary.project)?;
     writeln!(stdout, "Kind: {}", summary.kind)?;
     writeln!(stdout, "Priority: {}", summary.priority)?;
@@ -247,6 +263,11 @@ impl From<host::TaskSummary> for Summary {
             }),
             priority: Priority::from_wire(task.priority()).map_or(UNKNOWN, Priority::as_str),
             state: state_in_words(&task),
+            stage: task
+                .claim
+                .as_ref()
+                .map(|claim| Stage::from_wire(claim.stage()).map_or(UNKNOWN, Stage::as_str)),
+            holder: task.claim.map(|claim| claim.worker),
             project: task.project,
             title: task.title,
             ticket: task.ticket,

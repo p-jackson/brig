@@ -18,6 +18,10 @@ pub enum RefusalKind {
     Size,
     /// A request that is not what it should be.
     Malformed,
+    /// A Task the caller may not name.
+    NotAllowed,
+    /// A call that cannot be accepted where the caller stands now.
+    OutOfOrder,
     /// The same call may succeed when it is made again.
     TryAgain,
     /// A bug or a database error.
@@ -35,6 +39,7 @@ impl RefusalKind {
             Code::FailedPrecondition => Self::Version,
             Code::OutOfRange => Self::Size,
             Code::InvalidArgument => Self::Malformed,
+            Code::PermissionDenied => Self::NotAllowed,
             Code::Unavailable => Self::TryAgain,
             _ => Self::CoordinatorsFault,
         }
@@ -44,9 +49,10 @@ impl RefusalKind {
         match self {
             Self::Identity => Code::Unauthenticated,
             Self::UnknownCall => Code::Unimplemented,
-            Self::Version => Code::FailedPrecondition,
+            Self::Version | Self::OutOfOrder => Code::FailedPrecondition,
             Self::Size => Code::OutOfRange,
             Self::Malformed => Code::InvalidArgument,
+            Self::NotAllowed => Code::PermissionDenied,
             Self::TryAgain => Code::Unavailable,
             Self::CoordinatorsFault => Code::Internal,
         }
@@ -61,6 +67,8 @@ impl fmt::Display for RefusalKind {
             Self::Version => "version",
             Self::Size => "size",
             Self::Malformed => "malformed",
+            Self::NotAllowed => "not allowed",
+            Self::OutOfOrder => "out of order",
             Self::TryAgain => "try again",
             Self::CoordinatorsFault => "Coordinator's fault",
         })
@@ -78,6 +86,8 @@ impl RefusalReason {
             | Self::NotProtobuf
             | Self::NotCanonical
             | Self::Field => RefusalKind::Malformed,
+            Self::NotAllowed => RefusalKind::NotAllowed,
+            Self::NoTaskHeld | Self::WorkerPending => RefusalKind::OutOfOrder,
             Self::Stopping => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -149,6 +159,11 @@ impl fmt::Display for Refusal {
             RefusalReason::Field => "a field does not hold what it should",
             RefusalReason::Stopping => "the Coordinator is stopping",
             RefusalReason::CoordinatorFailed => "the Coordinator failed, and its log says why",
+            RefusalReason::NotAllowed => "this Worker may not name that Task",
+            RefusalReason::NoTaskHeld => {
+                "this Worker holds no Task: `brig-worker next` asks for one"
+            }
+            RefusalReason::WorkerPending => "the host side has not finished making this Worker",
         })?;
         match &self.field {
             Some(field) => write!(formatter, ": `{field}`"),
@@ -169,15 +184,24 @@ mod tests {
 
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
-        assert_eq!(
-            every_reason().last(),
-            Some(RefusalReason::CoordinatorFailed)
-        );
+        assert_eq!(every_reason().last(), Some(RefusalReason::WorkerPending));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));
-            assert_eq!(RefusalKind::without_detail(status.code()), reason.kind());
+            assert_eq!(status.code(), reason.kind().code());
             assert!(status.details().len() <= LONGEST_DETAIL, "{reason:?}");
+        }
+    }
+
+    #[test]
+    fn only_out_of_order_needs_its_detail_to_be_told() {
+        for kind in every_reason().map(RefusalReason::kind) {
+            let told = RefusalKind::without_detail(kind.code());
+            if kind == RefusalKind::OutOfOrder {
+                assert_eq!(told, RefusalKind::Version);
+            } else {
+                assert_eq!(told, kind);
+            }
         }
     }
 

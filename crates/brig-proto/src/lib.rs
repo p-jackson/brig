@@ -38,6 +38,7 @@ pub mod host {
     clippy::default_trait_access,
     clippy::doc_markdown,
     clippy::must_use_candidate,
+    clippy::too_many_lines,
     reason = "tonic generates this code"
 )]
 pub mod worker {

@@ -1,6 +1,6 @@
 use std::fs;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use brig_coordinator::{Clock, NewWorker, Paths, with_coordinator};
 use tokio::runtime::Builder;
 
@@ -25,27 +25,43 @@ pub fn empty(paths: &Paths) -> Result<()> {
 }
 
 pub fn one_live_worker(paths: &Paths) -> Result<LiveWorker> {
+    let mut workers = live_workers(paths, &["brig-1"], Some("brig"))?;
+    workers.pop().context("no Worker was registered")
+}
+
+pub fn live_workers_with_no_repository(paths: &Paths, names: &[&str]) -> Result<Vec<LiveWorker>> {
+    live_workers(paths, names, None)
+}
+
+fn live_workers(
+    paths: &Paths,
+    names: &[&str],
+    repository_name: Option<&str>,
+) -> Result<Vec<LiveWorker>> {
     empty(paths)?;
     let runtime = Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(with_coordinator(
         paths,
         Clock::system(),
         async |coordinator| {
-            let name = "brig-1";
-            let registration = coordinator
-                .register_worker(NewWorker {
+            let mut workers = Vec::with_capacity(names.len());
+            for &name in names {
+                let registration = coordinator
+                    .register_worker(NewWorker {
+                        name: name.into(),
+                        repository_name: repository_name.map(Into::into),
+                        brig_worker_version: "0.1.0".into(),
+                        kit_hash: "0".repeat(64),
+                    })
+                    .await?;
+                coordinator.confirm_worker(name).await?;
+                workers.push(LiveWorker {
                     name: name.into(),
-                    repository_name: Some("brig".into()),
-                    brig_worker_version: "0.1.0".into(),
-                    kit_hash: "0".repeat(64),
-                })
-                .await?;
-            coordinator.confirm_worker(name).await?;
-            Ok(LiveWorker {
-                name: name.into(),
-                token: registration.token.as_str().into(),
-                port: registration.port,
-            })
+                    token: registration.token.as_str().into(),
+                    port: registration.port,
+                });
+            }
+            Ok(workers)
         },
     ))?
 }

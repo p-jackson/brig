@@ -1,0 +1,259 @@
+use std::env;
+use std::fs::{self, File, Permissions};
+use std::io::{self, ErrorKind};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::client::UsageError;
+
+const NAME: &str = "SANDBOX_NAME";
+
+pub struct Sandbox {
+    home: PathBuf,
+}
+
+impl Sandbox {
+    pub fn from_environment() -> Result<Self, UsageError> {
+        let is_sandbox = env::var_os(NAME).is_some_and(|name| !name.is_empty());
+        let home = env::home_dir().filter(|home| home.is_absolute());
+        match home {
+            Some(home) if is_sandbox => Ok(Self { home }),
+            _ => Err(UsageError::NotASandbox),
+        }
+    }
+
+    pub fn working_directory(&self) -> PathBuf {
+        self.home.join("workspace")
+    }
+
+    pub fn wait_for_other_starts(&self) -> Result<File> {
+        let path = self.home.join(".brig-worker.lock");
+        File::create(&path)
+            .and_then(|file| file.lock().map(|()| file))
+            .with_context(|| format!("could not lock {}", path.display()))
+    }
+
+    pub fn reset_without_a_clone(&self) -> Result<()> {
+        let could_not_delete = |path: &Path| format!("could not delete {}", path.display());
+        let directory = self.working_directory();
+        for path in self.memory_directories()? {
+            delete(&path).with_context(|| could_not_delete(&path))?;
+        }
+        if !is_directory(&directory)? {
+            delete(&directory).with_context(|| could_not_delete(&directory))?;
+        }
+        fs::create_dir_all(&directory)
+            .with_context(|| format!("could not make {}", directory.display()))?;
+        let _ = let_owner_change(&directory);
+        for path in entries(&directory)? {
+            delete(&path).with_context(|| could_not_delete(&path))?;
+        }
+        Ok(())
+    }
+
+    fn memory_directories(&self) -> Result<Vec<PathBuf>> {
+        let mut found = entries(&self.home.join(".claude/projects"))?;
+        found.retain(|project| project.is_dir());
+        Ok(found
+            .into_iter()
+            .map(|project| project.join("memory"))
+            .collect())
+    }
+}
+
+fn entries(directory: &Path) -> Result<Vec<PathBuf>> {
+    let listed = match fs::read_dir(directory) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        listed => listed.and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect()
+        }),
+    };
+    listed.with_context(|| format!("could not list {}", directory.display()))
+}
+
+fn is_directory(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| format!("could not read {}", path.display())),
+    }
+}
+
+fn delete(path: &Path) -> io::Result<()> {
+    match delete_as_it_is(path) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            if let Some(parent) = path.parent() {
+                let _ = let_owner_change(parent);
+            }
+            let_owner_change_all_under(path)?;
+            delete_as_it_is(path)
+        }
+        deleted => deleted,
+    }
+}
+
+fn let_owner_change_all_under(path: &Path) -> io::Result<()> {
+    let mut waiting = vec![path.to_owned()];
+    while let Some(path) = waiting.pop() {
+        if fs::symlink_metadata(&path)?.is_dir() {
+            let_owner_change(&path)?;
+            for entry in fs::read_dir(&path)? {
+                waiting.push(entry?.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn let_owner_change(directory: &Path) -> io::Result<()> {
+    let mode = fs::metadata(directory)?.permissions().mode();
+    if mode & 0o700 == 0o700 {
+        return Ok(());
+    }
+    fs::set_permissions(directory, Permissions::from_mode(mode | 0o700))
+}
+
+fn delete_as_it_is(path: &Path) -> io::Result<()> {
+    let deleted = fs::symlink_metadata(path).and_then(|metadata| {
+        if metadata.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+    });
+    match deleted {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        deleted => deleted,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn sandbox() -> (TempDir, Sandbox) {
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().to_owned();
+        (directory, Sandbox { home })
+    }
+
+    fn write(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "text").unwrap();
+    }
+
+    fn names(directory: &Path) -> Vec<String> {
+        let mut names: Vec<_> = entries(directory)
+            .unwrap()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_working_directory_is_emptied_in_place() {
+        let (_directory, sandbox) = sandbox();
+        let working = sandbox.working_directory();
+        for file in ["notes.md", ".hidden", "deep/er/file", ".git/config"] {
+            write(&working.join(file));
+        }
+        let before = fs::metadata(&working).unwrap().ino();
+        for _ in 0..2 {
+            sandbox.reset_without_a_clone().unwrap();
+            assert_eq!(names(&working), Vec::<String>::new());
+            assert_eq!(fs::metadata(&working).unwrap().ino(), before);
+        }
+    }
+
+    #[test]
+    fn a_home_with_nothing_in_it_gets_a_working_directory() {
+        let (_directory, sandbox) = sandbox();
+        sandbox.reset_without_a_clone().unwrap();
+        assert_eq!(names(&sandbox.home), ["workspace"]);
+    }
+
+    #[test]
+    fn claudes_memory_goes_and_everything_else_of_the_home_stays() {
+        let (_directory, sandbox) = sandbox();
+        let claude = sandbox.home.join(".claude");
+        for file in [
+            "projects/-one/memory/MEMORY.md",
+            "projects/-one/1.jsonl",
+            "projects/-two/memory/deep/note.md",
+            "projects/-two/1/subagents/memory/2.jsonl",
+            "projects/loose",
+            "memory/kept.md",
+            "settings.json",
+        ] {
+            write(&claude.join(file));
+        }
+        sandbox.reset_without_a_clone().unwrap();
+        assert_eq!(names(&claude), ["memory", "projects", "settings.json"]);
+        assert_eq!(names(&claude.join("projects/-one")), ["1.jsonl"]);
+        assert_eq!(names(&claude.join("projects/-two")), ["1"]);
+        assert!(
+            claude
+                .join("projects/-two/1/subagents/memory/2.jsonl")
+                .exists()
+        );
+        assert!(claude.join("projects/loose").exists());
+        assert!(claude.join("memory/kept.md").exists());
+    }
+
+    #[test]
+    fn what_is_read_only_is_deleted_too() {
+        let (_directory, sandbox) = sandbox();
+        let working = sandbox.working_directory();
+        let project = sandbox.home.join(".claude/projects/-one");
+        let elsewhere = sandbox.home.join("elsewhere");
+        write(&elsewhere.join("kept"));
+        write(&working.join("cache/module/file"));
+        write(&project.join("memory/MEMORY.md"));
+        symlink(&elsewhere, working.join("cache/link")).unwrap();
+        let lock = |path: &Path, mode| {
+            fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+        };
+        lock(&elsewhere, 0o500);
+        lock(&working.join("cache/module"), 0o000);
+        lock(&working.join("cache"), 0o555);
+        lock(&working, 0o000);
+        lock(&project.join("memory"), 0o500);
+        lock(&project, 0o500);
+        sandbox.reset_without_a_clone().unwrap();
+        assert_eq!(names(&working), Vec::<String>::new());
+        assert_eq!(names(&project), Vec::<String>::new());
+        assert_eq!(names(&elsewhere), ["kept"]);
+        let mode = fs::metadata(&elsewhere).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o500);
+    }
+
+    #[test]
+    fn a_link_is_deleted_and_what_it_leads_to_is_not() {
+        let (_directory, sandbox) = sandbox();
+        let elsewhere = sandbox.home.join("elsewhere");
+        write(&elsewhere.join("kept"));
+        let working = sandbox.working_directory();
+        symlink(&elsewhere, &working).unwrap();
+        sandbox.reset_without_a_clone().unwrap();
+        assert!(is_directory(&working).unwrap());
+        symlink(&elsewhere, working.join("directory")).unwrap();
+        symlink("gone", working.join("broken")).unwrap();
+        let project = sandbox.home.join(".claude/projects/-one");
+        fs::create_dir_all(&project).unwrap();
+        symlink(&elsewhere, project.join("memory")).unwrap();
+        sandbox.reset_without_a_clone().unwrap();
+        assert_eq!(names(&working), Vec::<String>::new());
+        assert_eq!(names(&project), Vec::<String>::new());
+        assert_eq!(names(&elsewhere), ["kept"]);
+    }
+}

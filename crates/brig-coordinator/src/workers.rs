@@ -3,6 +3,7 @@ use std::io;
 use std::ops::RangeInclusive;
 
 use brig_domain::WorkerToken;
+use jiff::Timestamp;
 
 use crate::StoreError;
 use crate::coordinator::Coordinator;
@@ -44,6 +45,8 @@ pub struct Worker {
     pub kit_hash: String,
     /// Whether the Worker can work, and if not, why.
     pub standing: WorkerStanding,
+    /// When the Coordinator last accepted a call from it. None when it never has.
+    pub last_check_in_at: Option<Timestamp>,
 }
 
 /// Whether a Worker can work, and if not, why.
@@ -101,15 +104,13 @@ impl Coordinator {
         let of_others: BTreeSet<u16> = known.iter().map(|worker| worker.port).collect();
         let (port, listener) = listen_on_free_port(&self.worker_ports, &of_others).await?;
         let token_hash = token.hash();
-        if !self
-            .store
-            .add_pending_worker(&worker, &token_hash, port)
-            .await?
-        {
+        let added = self.store.add_pending_worker(&worker, &token_hash, port);
+        let Some(id) = added.await? else {
             return Err(RegisterWorkerError::NameTaken(worker.name));
-        }
+        };
         tracing::info!(worker = worker.name, port, "registered a Worker");
         self.open(WorkerPort {
+            worker: id,
             worker_name: worker.name,
             repository_name: worker.repository_name,
             token_hash,
@@ -138,6 +139,7 @@ impl Coordinator {
                 repository_name: worker.repository_name,
                 brig_worker_version: worker.brig_worker_version,
                 kit_hash: worker.kit_hash,
+                last_check_in_at: worker.last_check_in_at,
             })
             .collect())
     }
@@ -192,6 +194,7 @@ mod tests {
             brig_worker_version: "0.1.0".into(),
             kit_hash: "c0ffee".into(),
             standing: WorkerStanding::Live,
+            last_check_in_at: None,
         };
         assert_eq!(coordinator.workers().await.unwrap()[0], expected);
         let pending = ("grace".to_owned(), WorkerStanding::Pending);

@@ -284,6 +284,7 @@ dependencies = [
  "clap",
  "h2",
  "snapbox",
+ "tempfile",
  "thiserror",
  "tokio",
  "tonic",

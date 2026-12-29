@@ -1,13 +1,26 @@
+use std::error::Error;
+use std::sync::Arc;
+
+use brig_domain::{Stage, TaskId};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
-use brig_proto::worker::{HelloRequest, HelloResponse};
+use brig_proto::worker::{
+    self, CheckInRequest, CheckInResponse, ConfirmStartRequest, ConfirmStartResponse,
+    GetTaskRequest, GetTaskResponse, HeldTask, HelloRequest, HelloResponse,
+    ListProjectTasksRequest, ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask,
+    RefusalReason, TaskTitle, next_task_response,
+};
 use tonic::{Request, Response, Status};
 
+use crate::claims::WorkerCallError;
 use crate::gate::{Check, Gate, worker_check};
 use crate::worker_port::WorkerPort;
+use crate::{Coordinator, Task, TaskSummary};
 
 const LONGEST_MESSAGE: usize = 64 * 1024;
 
 pub struct Caller {
+    coordinator: Arc<Coordinator>,
+    worker: i64,
     worker_name: String,
     repository_name: Option<String>,
 }
@@ -16,15 +29,138 @@ pub struct Caller {
 #[deny(clippy::missing_trait_methods)]
 impl WorkerService for Caller {
     async fn hello(&self, _: Request<HelloRequest>) -> Result<Response<HelloResponse>, Status> {
+        self.coordinator.hello(self.worker).await.map_err(refused)?;
         Ok(Response::new(HelloResponse {
             worker_name: self.worker_name.clone(),
             repository_name: self.repository_name.clone(),
         }))
     }
+
+    async fn next_task(
+        &self,
+        _: Request<NextTaskRequest>,
+    ) -> Result<Response<NextTaskResponse>, Status> {
+        let next = self.coordinator.next_task(self.worker).await;
+        let answer = match next.map_err(refused)? {
+            None => next_task_response::Answer::None(NoTask {}),
+            Some(next) if next.is_newly_claimed => {
+                next_task_response::Answer::NewlyClaimed(next.task.into())
+            }
+            Some(next) => next_task_response::Answer::Resumed(next.task.into()),
+        };
+        Ok(Response::new(NextTaskResponse {
+            answer: Some(answer),
+        }))
+    }
+
+    async fn confirm_start(
+        &self,
+        request: Request<ConfirmStartRequest>,
+    ) -> Result<Response<ConfirmStartResponse>, Status> {
+        let task = TaskId(request.into_inner().task_id);
+        let confirmed = self.coordinator.confirm_start(self.worker, task).await;
+        confirmed.map_err(refused)?;
+        Ok(Response::new(ConfirmStartResponse {
+            is_held_by_caller: true,
+        }))
+    }
+
+    async fn check_in(
+        &self,
+        _: Request<CheckInRequest>,
+    ) -> Result<Response<CheckInResponse>, Status> {
+        let held = self.coordinator.check_in(self.worker).await;
+        Ok(Response::new(CheckInResponse {
+            held: held
+                .map_err(refused)?
+                .map(|(id, title)| TaskTitle { id: id.0, title }),
+        }))
+    }
+
+    async fn list_project_tasks(
+        &self,
+        _: Request<ListProjectTasksRequest>,
+    ) -> Result<Response<ListProjectTasksResponse>, Status> {
+        let tasks = self.coordinator.tasks_in_held_project(self.worker);
+        let tasks = tasks.await.map_err(refused)?;
+        Ok(Response::new(ListProjectTasksResponse {
+            tasks: tasks.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn get_task(
+        &self,
+        request: Request<GetTaskRequest>,
+    ) -> Result<Response<GetTaskResponse>, Status> {
+        let id = TaskId(request.into_inner().task_id);
+        let read = self.coordinator.task_in_held_project(self.worker, id);
+        let (task, is_held_by_caller) = read.await.map_err(refused)?;
+        Ok(Response::new(GetTaskResponse {
+            is_held_by_caller,
+            task: Some(worker::Task {
+                summary: Some(task.summary.into()),
+                description: task.description,
+            }),
+        }))
+    }
 }
 
-pub fn worker_service(port: &WorkerPort) -> Gate<WorkerServiceServer<Caller>, impl Check + use<>> {
+fn refused(error: WorkerCallError) -> Status {
+    match error {
+        WorkerCallError::Refused(reason) => reason.status(),
+        WorkerCallError::Store(error) => {
+            let error: Box<dyn Error> = error.into();
+            tracing::error!(error, "a Worker's call failed");
+            RefusalReason::CoordinatorFailed.status()
+        }
+    }
+}
+
+impl From<Task> for HeldTask {
+    fn from(task: Task) -> Self {
+        let stage = task.summary.claim.as_ref().map(|claim| claim.stage);
+        let accepted_next = stage.map_or(&[][..], Stage::accepted_next);
+        Self {
+            stage: stage.map_or(worker::Stage::Unspecified, Into::into).into(),
+            accepted_next: accepted_next
+                .iter()
+                .map(|&accepted| worker::Move::from(accepted).into())
+                .collect(),
+            task: Some(worker::Task {
+                summary: Some(task.summary.into()),
+                description: task.description,
+            }),
+            dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<TaskSummary> for worker::TaskSummary {
+    fn from(task: TaskSummary) -> Self {
+        Self {
+            id: task.id.0,
+            kind: worker::TaskKind::from(task.kind).into(),
+            title: task.title,
+            ticket: task.ticket,
+            is_part_of_ticket: task.is_part_of_ticket,
+            minimum_risk: task
+                .minimum_risk
+                .map(|level| worker::RiskLevel::from(level).into()),
+            priority: worker::Priority::from(task.priority).into(),
+            depends_on: task.depends_on.into_iter().map(|id| id.0).collect(),
+            state: worker::TaskState::from(task.state).into(),
+            holder: task.claim.map(|claim| claim.worker),
+        }
+    }
+}
+
+pub fn worker_service(
+    coordinator: Arc<Coordinator>,
+    port: &WorkerPort,
+) -> Gate<WorkerServiceServer<Caller>, impl Check + use<>> {
     let caller = Caller {
+        coordinator,
+        worker: port.worker,
         worker_name: port.worker_name.clone(),
         repository_name: port.repository_name.clone(),
     };
@@ -34,25 +170,28 @@ pub fn worker_service(port: &WorkerPort) -> Gate<WorkerServiceServer<Caller>, im
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error;
     use std::future::poll_fn;
 
     use brig_proto::RefusalKind;
-    use brig_proto::host::GetStatusResponse;
-    use brig_proto::worker::{Refusal, RefusalReason};
-    use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER};
+    use brig_proto::host::{self, AddTasksRequest, GetStatusResponse};
+    use brig_proto::worker::Refusal;
+    use brig_proto::worker::next_task_response::Answer;
+    use brig_proto::worker::worker_service_client::WorkerServiceClient;
+    use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, send_protocol_version};
     use tonic::Code;
     use tonic::body::Body;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
     use tonic::codegen::{Service, http};
-    use tonic::metadata::MetadataMap;
+    use tonic::metadata::{MetadataMap, MetadataValue};
+    use tonic::service::Interceptor;
+    use tonic::service::interceptor::InterceptedService;
     use tonic::transport::{Channel, Endpoint};
     use tonic_prost::ProstCodec;
 
     use super::*;
     use crate::server::tests::{Served, new_worker};
-    use crate::{Clock, Registration};
+    use crate::{Clock, Door, Registration};
 
     const HELLO: &str = "/brig.worker.v1.WorkerService/Hello";
     const NO_SUCH_METHOD: &str = "/brig.worker.v1.WorkerService/Goodbye";
@@ -271,7 +410,7 @@ mod tests {
         header + message
     }
 
-    fn told(status: &Status) -> (RefusalKind, Option<RefusalReason>) {
+    fn kind_and_reason(status: &Status) -> (RefusalKind, Option<RefusalReason>) {
         let reason = Refusal::from_status(status).map(|refusal| refusal.reason());
         assert_eq!(status.details().is_empty(), reason.is_none());
         (RefusalKind::without_detail(status.code()), reason)
@@ -292,34 +431,52 @@ mod tests {
             body: framed(&"x".repeat(MESSAGE_CAP + 1)),
         };
         let identity = (RefusalKind::Identity, None);
-        assert_eq!(told(&sent.clone().answer(ada.port).await), identity);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            identity
+        );
 
         sent.authorization = bearer(&ada);
         let unknown_call = (RefusalKind::UnknownCall, None);
-        assert_eq!(told(&sent.clone().answer(ada.port).await), unknown_call);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            unknown_call
+        );
 
         sent.path = HELLO;
         let version = (RefusalKind::Version, Some(RefusalReason::Version));
-        assert_eq!(told(&sent.clone().answer(ada.port).await), version);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            version
+        );
 
         sent.version = PROTOCOL_VERSION;
         let not_grpc = (RefusalKind::Malformed, Some(RefusalReason::NotGrpc));
-        assert_eq!(told(&sent.clone().answer(ada.port).await), not_grpc);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            not_grpc
+        );
         sent.method = "POST";
-        assert_eq!(told(&sent.clone().answer(ada.port).await), not_grpc);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            not_grpc
+        );
 
         sent.content_type = "application/grpc";
         let size = (RefusalKind::Size, None);
-        assert_eq!(told(&sent.clone().answer(ada.port).await), size);
+        assert_eq!(kind_and_reason(&sent.clone().answer(ada.port).await), size);
 
         sent.body = framed(&"\x07".repeat(MESSAGE_CAP));
         let not_protobuf = (RefusalKind::Malformed, Some(RefusalReason::NotProtobuf));
-        assert_eq!(told(&sent.clone().answer(ada.port).await), not_protobuf);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            not_protobuf
+        );
 
         let unknown_field = "\x78\x01";
         sent.body = framed(unknown_field);
         let not_canonical = (RefusalKind::Malformed, Some(RefusalReason::NotCanonical));
-        assert_eq!(told(&sent.answer(ada.port).await), not_canonical);
+        assert_eq!(kind_and_reason(&sent.answer(ada.port).await), not_canonical);
     }
 
     #[tokio::test]
@@ -337,17 +494,24 @@ mod tests {
             let mut sent = Sent::hello(&ada);
             sent.content_type = content_type;
             let answer = sent.answer(ada.port).await;
-            assert_eq!(told(&answer), not_grpc, "{content_type}");
+            assert_eq!(kind_and_reason(&answer), not_grpc, "{content_type}");
         }
         for method in ["GET", "PUT", "OPTIONS"] {
             let mut sent = Sent::hello(&ada);
             sent.method = method;
-            assert_eq!(told(&sent.answer(ada.port).await), not_grpc, "{method}");
+            assert_eq!(
+                kind_and_reason(&sent.answer(ada.port).await),
+                not_grpc,
+                "{method}"
+            );
         }
         let mut compressed = Sent::hello(&ada);
         compressed.encoding = Some("gzip");
         let unknown_call = (RefusalKind::UnknownCall, None);
-        assert_eq!(told(&compressed.answer(ada.port).await), unknown_call);
+        assert_eq!(
+            kind_and_reason(&compressed.answer(ada.port).await),
+            unknown_call
+        );
 
         let not_one_message = (RefusalKind::Malformed, Some(RefusalReason::NotOneMessage));
         for body in [
@@ -361,8 +525,185 @@ mod tests {
             let mut sent = Sent::hello(&ada);
             sent.body.clone_from(&body);
             let answer = sent.answer(ada.port).await;
-            assert_eq!(told(&answer), not_one_message, "{body:?}");
+            assert_eq!(kind_and_reason(&answer), not_one_message, "{body:?}");
         }
+    }
+
+    async fn client(
+        registration: &Registration,
+    ) -> WorkerServiceClient<InterceptedService<Channel, impl Interceptor + use<>>> {
+        let authorization: MetadataValue<_> = bearer(registration).parse().unwrap();
+        let channel = channel(registration.port).await;
+        WorkerServiceClient::with_interceptor(channel, move |mut request: Request<()>| {
+            let metadata = request.metadata_mut();
+            metadata.insert("authorization", authorization.clone());
+            send_protocol_version(request)
+        })
+    }
+
+    async fn coordinator_with_tasks(served: &Served) -> Registration {
+        let coordinator = &served.coordinator;
+        for name in ["web", "api"] {
+            let name = name.parse().unwrap();
+            let created = coordinator.create_project(&name, Door::Socket);
+            created.await.unwrap();
+        }
+        let new_task = |project: &str, title: &str, depends_on: &[i64]| host::NewTask {
+            project: project.into(),
+            kind: host::TaskKind::Report.into(),
+            title: title.into(),
+            description: Some(format!("{title}?")),
+            depends_on: depends_on.into(),
+            ..Default::default()
+        };
+        for task in [
+            new_task("web", "One", &[]),
+            new_task("api", "Secret", &[]),
+            new_task("web", "Two", &[1]),
+        ] {
+            let tasks = AddTasksRequest { tasks: vec![task] }.try_into().unwrap();
+            coordinator.add_tasks(&tasks, Door::Socket).await.unwrap();
+        }
+        let mut ada = new_worker("ada");
+        ada.repository_name = None;
+        let registration = coordinator.register_worker(ada).await.unwrap();
+        coordinator.confirm_worker("ada").await.unwrap();
+        registration
+    }
+
+    fn told(refused: &Status) -> (Code, RefusalReason) {
+        let detail = Refusal::from_status(refused).unwrap();
+        assert_eq!(refused.message(), detail.to_string());
+        (refused.code(), detail.reason())
+    }
+
+    fn summary(id: i64, title: &str) -> worker::TaskSummary {
+        worker::TaskSummary {
+            id,
+            kind: worker::TaskKind::Report.into(),
+            title: title.into(),
+            priority: worker::Priority::Normal.into(),
+            state: worker::TaskState::Ready.into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_task_only_three_calls_are_answered() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        client.hello(HelloRequest {}).await.unwrap();
+        let held = client.check_in(CheckInRequest {}).await.unwrap();
+        assert_eq!(held.into_inner().held, None);
+        let confirmed = client.confirm_start(ConfirmStartRequest { task_id: 1 });
+        let confirmed = confirmed.await.unwrap_err();
+        let listed = client.list_project_tasks(ListProjectTasksRequest {});
+        let listed = listed.await.unwrap_err();
+        let read = client.get_task(GetTaskRequest { task_id: 1 }).await;
+        for refused in [confirmed, listed, read.unwrap_err()] {
+            let expected = (Code::FailedPrecondition, RefusalReason::NoTaskHeld);
+            assert_eq!(told(&refused), expected);
+        }
+        client.next_task(NextTaskRequest {}).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_claimed_task_comes_with_what_it_depends_on_and_what_is_accepted_next() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        sqlx::query("UPDATE tasks SET completed_at_ms = 1 WHERE id <> 3")
+            .execute(served.coordinator.store.pool())
+            .await
+            .unwrap();
+        let mut client = client(&ada).await;
+        let held = HeldTask {
+            task: Some(worker::Task {
+                summary: Some(worker::TaskSummary {
+                    depends_on: vec![1],
+                    state: worker::TaskState::Claimed.into(),
+                    holder: Some("ada".into()),
+                    ..summary(3, "Two")
+                }),
+                description: Some("Two?".into()),
+            }),
+            dependencies: vec![worker::TaskSummary {
+                state: worker::TaskState::Complete.into(),
+                ..summary(1, "One")
+            }],
+            stage: worker::Stage::Plan.into(),
+            accepted_next: vec![worker::Move::Plan.into()],
+        };
+        let next = client.next_task(NextTaskRequest {}).await.unwrap();
+        let newly_claimed = Answer::NewlyClaimed(held.clone());
+        assert_eq!(next.into_inner().answer, Some(newly_claimed));
+        for _ in 0..2 {
+            let confirmed = client.confirm_start(ConfirmStartRequest { task_id: 3 });
+            assert!(confirmed.await.unwrap().into_inner().is_held_by_caller);
+        }
+        let next = client.next_task(NextTaskRequest {}).await.unwrap();
+        assert_eq!(next.into_inner().answer, Some(Answer::Resumed(held)));
+        let held = client.check_in(CheckInRequest {}).await.unwrap();
+        let title = "Two".into();
+        assert_eq!(held.into_inner().held, Some(TaskTitle { id: 3, title }));
+    }
+
+    #[tokio::test]
+    async fn a_worker_reads_its_own_project_and_no_other() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        let one = worker::TaskSummary {
+            state: worker::TaskState::Claimed.into(),
+            holder: Some("ada".into()),
+            ..summary(1, "One")
+        };
+        let two = worker::TaskSummary {
+            depends_on: vec![1],
+            state: worker::TaskState::Blocked.into(),
+            ..summary(3, "Two")
+        };
+        let listed = client.list_project_tasks(ListProjectTasksRequest {}).await;
+        assert_eq!(
+            listed.unwrap().into_inner().tasks,
+            [one.clone(), two.clone()]
+        );
+        for (task_id, summary, is_held_by_caller) in [(1, one, true), (3, two, false)] {
+            let read = client.get_task(GetTaskRequest { task_id }).await.unwrap();
+            let description = Some(format!("{}?", summary.title));
+            let expected = GetTaskResponse {
+                is_held_by_caller,
+                task: Some(worker::Task {
+                    summary: Some(summary),
+                    description,
+                }),
+            };
+            assert_eq!(read.into_inner(), expected);
+        }
+
+        let mut answers = Vec::new();
+        for task_id in [2, 99, 0, -1] {
+            let read = client.get_task(GetTaskRequest { task_id }).await;
+            answers.push(read.unwrap_err());
+            let confirmed = client.confirm_start(ConfirmStartRequest { task_id }).await;
+            answers.push(confirmed.unwrap_err());
+        }
+        for refused in answers {
+            let expected = (Code::PermissionDenied, RefusalReason::NotAllowed);
+            assert_eq!(told(&refused), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_database_that_fails_is_the_coordinators_fault() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        served.coordinator.store.close().await;
+        let refused = client.next_task(NextTaskRequest {}).await.unwrap_err();
+        let expected = (Code::Internal, RefusalReason::CoordinatorFailed);
+        assert_eq!(told(&refused), expected);
     }
 
     #[tokio::test]

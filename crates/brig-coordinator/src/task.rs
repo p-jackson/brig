@@ -1,4 +1,4 @@
-use brig_domain::{Priority, RiskLevel, TaskId, TaskKind, TaskState};
+use brig_domain::{Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState};
 
 /// A Task without its description.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,17 @@ pub struct TaskSummary {
     pub depends_on: Vec<TaskId>,
     /// Where it stands.
     pub state: TaskState,
+    /// The hold a Worker has on it, when one has.
+    pub claim: Option<Claim>,
+}
+
+/// A Worker's hold on a Task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    /// The Worker's name.
+    pub worker: String,
+    /// The Stage the Task is in.
+    pub stage: Stage,
 }
 
 /// A Task in full.

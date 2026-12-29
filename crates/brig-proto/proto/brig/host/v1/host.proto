@@ -168,6 +168,16 @@ message TaskSummary {
   repeated int64 depends_on = 9;
   // Where it stands.
   TaskState state = 10;
+  // The hold a Worker has on it. Absent when none has.
+  optional Claim claim = 11;
+}
+
+// A Worker's hold on a Task.
+message Claim {
+  // The Worker's name.
+  string worker = 1;
+  // The Stage the Task is in.
+  Stage stage = 2;
 }
 
 // What a Task is expected to produce.
@@ -214,6 +224,16 @@ enum TaskState {
   TASK_STATE_READY = 2;
   // It produced what it was expected to.
   TASK_STATE_COMPLETE = 3;
+  // A Worker holds it.
+  TASK_STATE_CLAIMED = 4;
+}
+
+// A step in a Worker's progress through a claimed Task.
+enum Stage {
+  // No Stage. Never sent.
+  STAGE_UNSPECIFIED = 0;
+  // Working out what to do.
+  STAGE_PLAN = 1;
 }
 
 // Which part of the record to read.

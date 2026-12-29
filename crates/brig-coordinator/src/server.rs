@@ -49,7 +49,7 @@ pub async fn serve<B: Future<Output = ()>>(
         cut,
     };
     let host = listeners.clone().serve(
-        host_service(coordinator),
+        host_service(Arc::clone(&coordinator)),
         UnixListenerStream::new(socket),
         None,
     );
@@ -59,7 +59,7 @@ pub async fn serve<B: Future<Output = ()>>(
         Ok(())
     };
     let workers = async {
-        serve_worker_ports(worker_ports, listeners).await;
+        serve_worker_ports(coordinator, worker_ports, listeners).await;
         Ok(())
     };
     let deadline = async {
@@ -111,14 +111,19 @@ impl Listeners {
     }
 }
 
-async fn serve_worker_ports(mut ports: UnboundedReceiver<WorkerPort>, listeners: Listeners) {
+async fn serve_worker_ports(
+    coordinator: Arc<Coordinator>,
+    mut ports: UnboundedReceiver<WorkerPort>,
+    listeners: Listeners,
+) {
     let mut servers = JoinSet::new();
     let mut stop = std::pin::pin!(wait_for(listeners.stopped.clone()));
     loop {
         tokio::select! {
             () = &mut stop => break,
             Some(port) = ports.recv() => {
-                servers.spawn(serve_worker_port(port, listeners.clone()));
+                let coordinator = Arc::clone(&coordinator);
+                servers.spawn(serve_worker_port(coordinator, port, listeners.clone()));
             }
             Some(ended) = servers.join_next() => log_failure(ended),
         }
@@ -128,8 +133,12 @@ async fn serve_worker_ports(mut ports: UnboundedReceiver<WorkerPort>, listeners:
     }
 }
 
-async fn serve_worker_port(port: WorkerPort, listeners: Listeners) -> Result<(), transport::Error> {
-    let service = worker_service(&port);
+async fn serve_worker_port(
+    coordinator: Arc<Coordinator>,
+    port: WorkerPort,
+    listeners: Listeners,
+) -> Result<(), transport::Error> {
+    let service = worker_service(coordinator, &port);
     let connections = TcpIncoming::from(port.listener).with_nodelay(Some(true));
     let most = Some(MOST_CONNECTIONS_TO_A_WORKER_PORT);
     listeners.serve(service, connections, most).await

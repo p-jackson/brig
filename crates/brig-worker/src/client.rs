@@ -35,6 +35,8 @@ pub enum UsageError {
     Url,
     #[error("{TOKEN} is not a token")]
     Token,
+    #[error("this is not a Sandbox, and the command deletes files that only a Sandbox can lose")]
+    NotASandbox,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -352,6 +354,14 @@ mod tests {
             (
                 field,
                 "refused: malformed: a field does not hold what it should: `task_id`",
+            ),
+            (
+                RefusalReason::NotAllowed.status(),
+                "refused: not allowed: this Worker may not name that Task",
+            ),
+            (
+                RefusalReason::NoTaskHeld.status(),
+                "refused: out of order: this Worker holds no Task: `brig-worker next` asks for one",
             ),
             (
                 RefusalReason::CoordinatorFailed.status(),
