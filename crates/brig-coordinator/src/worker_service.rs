@@ -391,7 +391,7 @@ mod tests {
     use tonic_prost::ProstCodec;
 
     use super::*;
-    use crate::server::tests::{Served, new_worker};
+    use crate::server::tests::{Served, new_worker, register_repository};
     use crate::{Clock, Config, Door, Registration};
 
     const HELLO: &str = "/brig.worker.v1.WorkerService/Hello";
@@ -466,14 +466,14 @@ mod tests {
     async fn a_worker_registered_while_it_runs_is_answered_with_its_name_and_repository() {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
+        let mut with_a_repository = new_worker("ada");
+        with_a_repository.repository_name = Some(register_repository(coordinator, "brig").await);
         let ada = coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(with_a_repository)
             .await
             .unwrap();
-        let mut without_a_repository = new_worker("grace");
-        without_a_repository.repository_name = None;
         let grace = coordinator
-            .register_worker(without_a_repository)
+            .register_worker(new_worker("grace"))
             .await
             .unwrap();
         let pending = hello(&ada).await;
@@ -769,9 +769,10 @@ mod tests {
             let tasks = AddTasksRequest { tasks: vec![task] }.try_into().unwrap();
             coordinator.add_tasks(&tasks, Door::Socket).await.unwrap();
         }
-        let mut ada = new_worker("ada");
-        ada.repository_name = None;
-        let registration = coordinator.register_worker(ada).await.unwrap();
+        let registration = coordinator
+            .register_worker(new_worker("ada"))
+            .await
+            .unwrap();
         coordinator.confirm_worker("ada").await.unwrap();
         registration
     }

@@ -7,6 +7,7 @@ mod history;
 mod one_file;
 mod project;
 mod refusal;
+mod repo;
 mod skill;
 mod status;
 mod task;

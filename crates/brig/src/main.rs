@@ -8,6 +8,7 @@ mod history;
 mod output;
 mod project;
 mod refusal;
+mod repo;
 mod skill;
 mod status;
 mod task;
@@ -48,6 +49,8 @@ enum Command {
     Project(ProjectCommand),
     #[command(subcommand, about = "Read what the Coordinator refused the Workers")]
     Refusal(RefusalCommand),
+    #[command(subcommand, about = "Register, list and check Repositories")]
+    Repo(RepoCommand),
     #[command(subcommand, about = "Install the Lead's skills")]
     Skill(SkillCommand),
     #[command(about = "Show how the Coordinator is")]
@@ -89,6 +92,16 @@ enum ProjectCommand {
 #[derive(Subcommand)]
 enum RefusalCommand {
     #[command(about = "List the Refusals, one row for each Worker and kind")]
+    List(Output),
+}
+
+#[derive(Subcommand)]
+enum RepoCommand {
+    #[command(about = "Register a git checkout as a Repository")]
+    Add(repo::Add),
+    #[command(about = "Check that a Repository's checkout is still clean")]
+    Check { name: String },
+    #[command(about = "List the Repositories and what each was registered with")]
     List(Output),
 }
 
@@ -183,6 +196,11 @@ fn run(command: Command) -> Result<()> {
             ProjectCommand::List(output) => project::list(&paths, output.json),
         },
         Command::Refusal(RefusalCommand::List(output)) => refusal::list(&paths, output.json),
+        Command::Repo(command) => match command {
+            RepoCommand::Add(repository) => repo::add(&paths, repository),
+            RepoCommand::Check { name } => repo::check(&paths, &name),
+            RepoCommand::List(output) => repo::list(&paths, output.json),
+        },
         Command::Skill(SkillCommand::Install) => skill::install(),
         Command::Status(output) => status::show(&paths, output.json),
         Command::Task(command) => match command {
@@ -202,7 +220,9 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         return BAD_USAGE;
     }
     match error.downcast_ref() {
-        Some(CallError::NotRunning | CallError::NotReachable(_)) => NOT_REACHABLE,
+        Some(CallError::NotRunning | CallError::NotReachable(_) | CallError::TookTooLong) => {
+            NOT_REACHABLE
+        }
         Some(CallError::Refused(_) | CallError::TooLong(_)) | None => FAILED,
     }
 }

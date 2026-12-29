@@ -11,6 +11,7 @@ publish.workspace = true
 anyhow.workspace = true
 brig-board.workspace = true
 brig-coordinator.workspace = true
+brig-domain.workspace = true
 brig-proto.workspace = true
 jiff.workspace = true
 rustix.workspace = true
@@ -19,9 +20,6 @@ snapbox.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tracing-subscriber.workspace = true
-
-[dev-dependencies]
-brig-domain.workspace = true
 
 [lints]
 workspace = true

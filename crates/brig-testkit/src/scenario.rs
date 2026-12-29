@@ -3,10 +3,12 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::{Clock, Coordinator, Door, NewWorker, Paths, with_coordinator};
-use brig_proto::host::{AddTasksRequest, NewTask, TaskKind};
+use brig_domain::RepositoryName;
+use brig_proto::host::{AddRepositoryRequest, AddTasksRequest, NewTask, TaskKind};
 use tokio::runtime::Builder;
 
 use crate::browser::browser_command;
+use crate::checkout::fixture_checkout;
 
 const BELOW_WHAT_THE_SYSTEM_GIVES_OUT: u32 = 10_000;
 const PORTS_OF_ONE_PROCESS: u32 = 5;
@@ -59,9 +61,13 @@ fn live_workers(
     repository_name: Option<&str>,
 ) -> Result<Vec<LiveWorker>> {
     build(paths, async |coordinator| {
+        let repository_name = match repository_name {
+            None => None,
+            Some(name) => Some(register_a_fixture(coordinator, paths, name).await?),
+        };
         let mut workers = Vec::with_capacity(names.len());
         for &name in names {
-            workers.push(live_worker(coordinator, name, repository_name).await?);
+            workers.push(live_worker(coordinator, name, repository_name.clone()).await?);
         }
         Ok(workers)
     })
@@ -103,15 +109,38 @@ fn build<T>(paths: &Paths, act: impl AsyncFnOnce(&Coordinator) -> Result<T>) -> 
     ))?
 }
 
+async fn register_a_fixture(
+    coordinator: &Coordinator,
+    paths: &Paths,
+    name: &str,
+) -> Result<RepositoryName> {
+    let checkout = paths.config_file().with_file_name("checkouts").join(name);
+    fixture_checkout(&checkout, "https://github.com/p-jackson/brig.git")?;
+    let request = AddRepositoryRequest {
+        name: name.into(),
+        path: checkout
+            .into_os_string()
+            .into_string()
+            .ok()
+            .context("the checkout's path is not UTF-8")?,
+        ..Default::default()
+    };
+    let repository = request.try_into()?;
+    coordinator
+        .add_repository(&repository, Door::Socket)
+        .await?;
+    Ok(repository.name)
+}
+
 async fn live_worker(
     coordinator: &Coordinator,
     name: &str,
-    repository_name: Option<&str>,
+    repository_name: Option<RepositoryName>,
 ) -> Result<LiveWorker> {
     let registration = coordinator
         .register_worker(NewWorker {
             name: name.into(),
-            repository_name: repository_name.map(Into::into),
+            repository_name,
             brig_worker_version: "0.1.0".into(),
             kit_hash: "0".repeat(64),
         })

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO repositories\n                 (name, path, kits, setup_script, github_token_command, github_owner, github_name)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "35883c5aa9e20f0ac2fea18f09c75ffd6cf7b0d517bc6597730ab93cdd3b9272"
+}

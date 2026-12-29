@@ -6,7 +6,7 @@ use brig_coordinator::Paths;
 use brig_proto::host::host_side_change;
 use brig_proto::host::{
     Door, GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated, ProjectRenamed,
-    TaskAdded, TaskCancelled, TaskReleased,
+    RepositoryAdded, TaskAdded, TaskCancelled, TaskReleased,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -43,6 +43,10 @@ enum Change {
         task_id: i64,
         project: String,
         title: String,
+    },
+    RepositoryAdded {
+        name: String,
+        path: String,
     },
     TaskCancelled {
         task_id: i64,
@@ -149,6 +153,9 @@ impl From<Option<host_side_change::Change>> for Change {
                 project,
                 title,
             },
+            Some(Sent::RepositoryAdded(RepositoryAdded { name, path })) => {
+                Self::RepositoryAdded { name, path }
+            }
             Some(Sent::TaskCancelled(TaskCancelled {
                 task_id,
                 worker,
@@ -187,6 +194,9 @@ impl fmt::Display for Change {
                 formatter,
                 "added Task {task_id} to Project {project}: {title}"
             ),
+            Self::RepositoryAdded { name, path } => {
+                write!(formatter, "registered Repository {name} at {path}")
+            }
             Self::TaskCancelled {
                 task_id,
                 worker,
