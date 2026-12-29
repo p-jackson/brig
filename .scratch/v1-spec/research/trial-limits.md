@@ -250,7 +250,7 @@ Platform summary, from the tickets' own words:
 - Run once, on 2026-12-28, against sbx v0.57.0, `gh` 2.108.0, git 2.56.1 and `gh-stack` v0.3.0, with one throwaway Sandbox (`brig-gh-trial`: claude, clone mode, no kit, no SSH agent, `--memory 4g --cpus 2`) and one private repository on the Operator's personal account, `p-jackson/brig-gh-trial`. The Claude Code version is not stated in this ticket. (L42, L151)
 - No OS is named and macOS is not mentioned. (L42, L136)
 - "The `gh auth token` fallback": "was therefore not run". (L52, L136)
-- "a fine-grained token on an organisation's repository": "The Operator says they may also create them on `Automattic`; whether each one needs an administrator's approval there was not looked at." (L52, L136)
+- "a fine-grained token on an organisation's repository": "The Operator says they may also create them on an organization; whether each one needs an administrator's approval there was not looked at." (L52, L136)
 - "a Repository that requires signed commits, or has branch protection or required checks". The pushed commits were unsigned ("verified: false"), "so a Repository that requires signed commits would refuse them" is stated, not run. (L58, L136)
 - "whether a stack's upper pull requests get CI when they join (the seeded workflow never runs)": the seeded workflow only runs on `workflow_dispatch`. (L136, L148)
 - "a rebase conflict and rerere replaying its resolution". (L136)
