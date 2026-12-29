@@ -1,3 +1,4 @@
+mod attachment;
 mod client;
 mod coordinator;
 mod embedded;
@@ -90,6 +91,12 @@ enum TaskCommand {
         #[command(flatten)]
         output: Output,
     },
+    #[command(about = "Print one Attachment of a Task")]
+    Attachment {
+        id: i64,
+        #[command(flatten)]
+        output: Output,
+    },
     #[command(about = "Show what the host side changed about one Task")]
     History {
         id: i64,
@@ -134,6 +141,7 @@ fn run(command: Command) -> Result<()> {
             TaskCommand::Add(task) => task::add(&paths, task),
             TaskCommand::List { filter, output } => task::list(&paths, filter, output.json),
             TaskCommand::Show { id, output } => task::show(&paths, id, output.json),
+            TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),
             TaskCommand::History { id, output } => history::show_task(&paths, id, output.json),
         },
     }

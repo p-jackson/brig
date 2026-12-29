@@ -11,11 +11,11 @@
 - [x] `NextTask` answers none, newly claimed or resumed. A Worker that already holds a Task gets that Task as resumed.
 - [x] The Coordinator picks the highest priority, then the oldest, among claimable Tasks. A Worker with no Repository is handed only report Tasks that name none. A blocked Task is never handed out, and a pending Worker is never handed a Task.
 - [x] A Worker holds one Task at a time. When two Workers ask at once for the only ready Task, one claims it and the other gets none.
-- [ ] With a Task, the answer carries the host-written fields, each dependency with the report it produced, the Task's standing, and the Moves the Coordinator would accept next.
+- [x] With a Task, the answer carries the host-written fields, each dependency with the report it produced, the Task's standing, and the Moves the Coordinator would accept next.
 - [x] The Claim is recorded with the `brig-worker` version and kit hash copied from its Worker. Claims never expire.
 - [x] `brig-worker next` runs the reset only when the Task is newly claimed, never when it is resumed. For a Worker with no Repository the reset gives an empty working directory and deletes the previous one, and deletes Claude's memory directories while leaving transcripts.
 - [x] `ConfirmStart` is sent once the reset has succeeded. Until then `NextTask` keeps answering "newly claimed", so a reset that died half-way runs again. An identical repeat of `ConfirmStart` is answered in the same way.
-- [ ] `brig-worker next` prints the Task in full: the host-written fields, each dependency and what it produced, the standing and the Moves accepted next. On a newly claimed Task it also says the reset ran.
+- [x] `brig-worker next` prints the Task in full: the host-written fields, each dependency and what it produced, the standing and the Moves accepted next. On a newly claimed Task it also says the reset ran.
 - [x] With no Task held, only `Hello`, `NextTask` and `CheckIn` are answered. Any other call is an out-of-order Refusal with `FailedPrecondition`.
 - [x] `brig-worker tasks` (`ListProjectTasks`) lists every Task in the caller's Project with its title, Task Kind, Repository, state, holder, dependencies, priority and Ticket identifier, and no descriptions.
 - [x] `brig-worker task <id>` (`GetTask`) prints one Task's host-written fields in full.
@@ -42,3 +42,7 @@
 - **A reset that failed** prints the error on standard error and exits 1. Saying it is stuck comes with `Stuck`.
 - **The last check-in** is in what `workers()` returns. Nothing shows it yet.
 - **Beside [07](07-worker-port-limits-typed-refusals-and-shutdown.md),** which was built at the same time. Out of order and version share a status, so a detail was needed to tell them apart. `Refusal`, `RefusalReason`, `RefusalKind` and `Coordinator::call` have the names and shape 07 gives them, holding only what is used here, and the reasons are numbered after 07's. When both are in, keep 07's and add the three reasons `NOT_ALLOWED`, `NO_TASK_HELD` and `WORKER_PENDING` and the two kinds. The protocol version here is 3, because 07 took 2.
+
+### 2026-12-29: the two open boxes
+
+[15](15-report-task-runs-to-completion.md) added the report to each dependency, so both are done.

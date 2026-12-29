@@ -162,7 +162,8 @@ Depends on:
       "title": "Look into caching",
       "state": "ready"
     }
-  ]
+  ],
+  "attachments": []
 }
 
 "#]]);
@@ -271,6 +272,14 @@ error: the Coordinator refused: there is no Task 1
 
 "#]]);
     }
+    home.brig(["task", "attachment", "1"])
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: there is no Attachment 1
+
+"#]]);
     home.brig(["task", "list", "--project", "wbe"])
         .assert()
         .code(1)

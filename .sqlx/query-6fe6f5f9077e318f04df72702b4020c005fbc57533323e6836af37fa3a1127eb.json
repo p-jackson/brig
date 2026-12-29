@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO moves (claim_id, kind, accepted_at_ms) VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "6fe6f5f9077e318f04df72702b4020c005fbc57533323e6836af37fa3a1127eb"
+}

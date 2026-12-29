@@ -1,13 +1,14 @@
-use brig_domain::{NewTask, NewTasks, RiskLevel, Stage, TaskFilter, TaskId, TaskState};
+use brig_domain::{Move, NewTask, NewTasks, RiskLevel, Stage, TaskFilter, TaskId, TaskState};
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
 use sqlx::types::Json;
 use sqlx::{query, query_scalar};
 
 use super::Store;
+use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::projects::project_id;
-use crate::{Change, ChangeError, Claim, Door, ReadError, Task, TaskSummary, Unknown};
+use crate::{Change, ChangeError, Claim, Dependency, Door, ReadError, Task, TaskSummary, Unknown};
 
 impl Store {
     pub async fn add_tasks(
@@ -62,17 +63,30 @@ pub async fn task(
     connection: &mut SqliteConnection,
     id: TaskId,
 ) -> Result<Option<Task>, sqlx::Error> {
-    let mut dependencies = summaries(connection, None, Some(id)).await?;
-    let Some(summary) = dependencies.extract_if(.., |task| task.id == id).next() else {
+    let mut tasks = summaries(connection, None, Some(id)).await?;
+    let Some(summary) = tasks.extract_if(.., |task| task.id == id).next() else {
         return Ok(None);
     };
     let description = query_scalar!("SELECT description FROM tasks WHERE id = ?1", id.0)
-        .fetch_one(connection)
+        .fetch_one(&mut *connection)
         .await?;
+    let attachments = of_task_and_reports_of_its_dependencies(connection, id).await?;
+    let (attachments, mut reports): (Vec<_>, Vec<_>) = attachments
+        .into_iter()
+        .partition(|attachment| attachment.task == id);
+    let dependencies = tasks
+        .into_iter()
+        .map(|task| {
+            let its_own = reports.iter().position(|report| report.task == task.id);
+            let report = its_own.map(|index| reports.swap_remove(index));
+            Dependency { task, report }
+        })
+        .collect();
     Ok(Some(Task {
         summary,
         description,
         dependencies,
+        attachments,
     }))
 }
 
@@ -164,7 +178,9 @@ pub async fn summaries(
                        JOIN tasks AS dependencies ON dependencies.id = dependency_id
                        WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)
                    AS "has_incomplete_dependency!: bool",
-               workers.name AS "holder?"
+               workers.name AS "holder?",
+               (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)
+                   AS "last_move?"
            FROM tasks JOIN projects ON projects.id = tasks.project_id
                LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL
                LEFT JOIN workers ON workers.id = claims.worker_id
@@ -177,6 +193,8 @@ pub async fn summaries(
     )
     .try_map(|row| {
         let undecodable = |error| sqlx::Error::Decode(Box::new(error));
+        let last_move = row.last_move.map(|kind| kind.parse::<Move>());
+        let stage = Stage::after(last_move.transpose().map_err(undecodable)?);
         Ok(TaskSummary {
             id: TaskId(row.id),
             project: row.project,
@@ -195,10 +213,10 @@ pub async fn summaries(
                 row.holder.is_some(),
                 row.has_incomplete_dependency,
             ),
-            claim: row.holder.map(|worker| Claim {
-                worker,
-                stage: Stage::Plan,
-            }),
+            claim: row
+                .holder
+                .zip(stage)
+                .map(|(worker, stage)| Claim { worker, stage }),
         })
     })
     .fetch_all(connection)
@@ -275,7 +293,7 @@ mod tests {
         let dependencies = third
             .dependencies
             .iter()
-            .map(|task| (task.id.0, task.state));
+            .map(|dependency| (dependency.task.id.0, dependency.task.state));
         assert_eq!(
             dependencies.collect::<Vec<_>>(),
             [(first, Complete), (second, Complete)]

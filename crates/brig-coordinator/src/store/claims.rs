@@ -7,21 +7,31 @@ use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
 use sqlx::{query, query_scalar};
 
 use super::Store;
+use super::attachments::may_read_attachments;
 use super::tasks::{summaries, task};
 use crate::claims::{NextTask, WorkerCallError};
 use crate::{StoreError, Task, TaskSummary};
 
-struct Call {
-    transaction: SqliteTransaction<'static>,
+pub struct Call {
+    pub transaction: SqliteTransaction<'static>,
     worker: i64,
-    held: Option<Held>,
+    pub held: Option<Held>,
 }
 
-struct Held {
-    claim: i64,
-    task: TaskId,
+pub struct Held {
+    pub claim: i64,
+    pub task: TaskId,
     project: i64,
-    is_start_confirmed: bool,
+    pub is_start_confirmed: bool,
+}
+
+pub fn holding(held: Option<&Held>, task: TaskId) -> Result<&Held, RefusalReason> {
+    let held = held.ok_or(RefusalReason::NoTaskHeld)?;
+    if held.task == task {
+        Ok(held)
+    } else {
+        Err(RefusalReason::NotAllowed)
+    }
 }
 
 impl Store {
@@ -64,10 +74,7 @@ impl Store {
         at: Timestamp,
     ) -> Result<(), WorkerCallError> {
         let mut call = self.begin_call(worker, at).await?;
-        let held = call.held.as_ref().ok_or(RefusalReason::NoTaskHeld)?;
-        if held.task != task {
-            return Err(RefusalReason::NotAllowed.into());
-        }
+        let held = holding(call.held.as_ref(), task)?;
         let at = at.as_millisecond();
         query!(
             "UPDATE claims SET start_confirmed_at_ms = coalesce(start_confirmed_at_ms, ?1)
@@ -132,14 +139,17 @@ impl Store {
             return Err(RefusalReason::NotAllowed.into());
         }
         let is_held = held.task == id;
-        let task = task(&mut call.transaction, id)
+        let mut task = task(&mut call.transaction, id)
             .await?
             .ok_or(RefusalReason::NotAllowed)?;
+        if !may_read_attachments(&mut call.transaction, held.task, id).await? {
+            task.attachments.clear();
+        }
         call.transaction.commit().await?;
         Ok((task, is_held))
     }
 
-    async fn begin_call(&self, worker: i64, at: Timestamp) -> Result<Call, WorkerCallError> {
+    pub async fn begin_call(&self, worker: i64, at: Timestamp) -> Result<Call, WorkerCallError> {
         let mut transaction = self.begin_change().await?;
         if !check_in(&mut transaction, worker, at).await? {
             return Err(RefusalReason::WorkerPending.into());

@@ -1,9 +1,11 @@
 use std::error::Error;
+use std::path::PathBuf;
 use std::time::Duration;
-use std::{env, iter};
+use std::{env, io, iter};
 
-use brig_proto::worker::Refusal;
+use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
 use brig_proto::worker::worker_service_client::WorkerServiceClient;
+use brig_proto::worker::{Move, Refusal};
 use brig_proto::{RefusalKind, send_protocol_version};
 use h2::Reason;
 use tokio::time::{Instant, sleep, timeout_at};
@@ -25,7 +27,9 @@ const LATER_PAUSE: Duration = Duration::from_secs(15);
 const URL: &str = "BRIG_COORDINATOR_URL";
 const TOKEN: &str = "BRIG_WORKER_TOKEN";
 
-pub type Client = WorkerServiceClient<InterceptedService<Channel, Headers>>;
+type Connection = InterceptedService<Channel, Headers>;
+pub type Client = WorkerServiceClient<Connection>;
+pub type UploadClient = AttachmentServiceClient<Connection>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UsageError {
@@ -37,6 +41,8 @@ pub enum UsageError {
     Token,
     #[error("this is not a Sandbox, and the command deletes files that only a Sandbox can lose")]
     NotASandbox,
+    #[error("could not read the text of {}", path.display())]
+    NotReadable { path: PathBuf, source: io::Error },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +54,11 @@ pub enum CallError {
         source: Box<dyn Error + Send + Sync>,
     },
     #[error("refused: {kind}: {reason}")]
-    Refused { kind: RefusalKind, reason: String },
+    Refused {
+        kind: RefusalKind,
+        reason: String,
+        accepted_next: Vec<Move>,
+    },
 }
 
 impl CallError {
@@ -106,6 +116,22 @@ impl Coordinator {
         &self,
         make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
+        self.retry(async |connection| make(&mut Client::new(connection)).await)
+            .await
+    }
+
+    pub async fn upload<T>(
+        &self,
+        make: impl AsyncFn(&mut UploadClient) -> Result<Response<T>, Status>,
+    ) -> Result<T, CallError> {
+        self.retry(async |connection| make(&mut UploadClient::new(connection)).await)
+            .await
+    }
+
+    async fn retry<T>(
+        &self,
+        make: impl AsyncFn(Connection) -> Result<Response<T>, Status>,
+    ) -> Result<T, CallError> {
         let give_up_at = Instant::now() + RETRY_LIMIT;
         let mut pauses = FIRST_PAUSES.into_iter().chain(iter::repeat(LATER_PAUSE));
         loop {
@@ -124,12 +150,12 @@ impl Coordinator {
 
     async fn call_once<T>(
         &self,
-        make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
+        make: impl AsyncFn(Connection) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
         let connected = self.endpoint.connect().await;
         let channel = connected.map_err(|error| self.not_reachable(true, error))?;
-        let mut client = WorkerServiceClient::with_interceptor(channel, self.headers.clone());
-        match make(&mut client).await {
+        let connection = InterceptedService::new(channel, self.headers.clone());
+        match make(connection).await {
             Ok(answer) => Ok(answer.into_inner()),
             Err(status) => Err(self.error(&status)),
         }
@@ -146,10 +172,12 @@ impl Coordinator {
             Some(refusal) => CallError::Refused {
                 kind: refusal.reason().kind(),
                 reason: refusal.to_string(),
+                accepted_next: refusal.accepted_next().collect(),
             },
             None => CallError::Refused {
                 kind: RefusalKind::without_detail(status.code()),
                 reason: status.message().into(),
+                accepted_next: Vec::new(),
             },
         }
     }
@@ -357,7 +385,7 @@ mod tests {
             ),
             (
                 RefusalReason::NotAllowed.status(),
-                "refused: not allowed: this Worker may not name that Task",
+                "refused: not allowed: this Worker may not name that Task or Attachment",
             ),
             (
                 RefusalReason::NoTaskHeld.status(),

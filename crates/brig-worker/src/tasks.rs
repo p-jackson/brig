@@ -2,8 +2,8 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_proto::worker::{
-    GetTaskRequest, ListProjectTasksRequest, Move, Priority, Stage, TaskKind, TaskState,
-    TaskSummary,
+    Attachment, AttachmentLabel, Dependency, GetTaskRequest, ListProjectTasksRequest, Move,
+    Priority, Stage, TaskKind, TaskState, TaskSummary,
 };
 
 use crate::client::Coordinator;
@@ -73,6 +73,14 @@ pub async fn show(task_id: i64) -> Result<()> {
     if !summary.depends_on.is_empty() {
         writeln!(stdout, "Depends on: {}", ids(&summary.depends_on))?;
     }
+    if !answer.attachments.is_empty() {
+        writeln!(stdout, "Attachments:")?;
+    }
+    for attachment in &answer.attachments {
+        let label = label_in_words(attachment.label());
+        let Attachment { id, worker, .. } = attachment;
+        writeln!(stdout, "  {id}  {label}  by {worker}")?;
+    }
     print_description(&mut stdout, task.description.as_deref())
 }
 
@@ -90,13 +98,18 @@ pub fn print_fields(out: &mut impl Write, task: &TaskSummary) -> Result<()> {
     Ok(())
 }
 
-pub fn print_dependencies(out: &mut impl Write, dependencies: &[TaskSummary]) -> Result<()> {
+pub fn print_dependencies(out: &mut impl Write, dependencies: &[Dependency]) -> Result<()> {
     if !dependencies.is_empty() {
         writeln!(out, "Depends on:")?;
     }
-    for task in dependencies {
-        let state = state_in_words(task.state());
-        writeln!(out, "  {}  {state}  {}", task.id, task.title)?;
+    for Dependency { task, report } in dependencies {
+        if let Some(task) = task {
+            let state = state_in_words(task.state());
+            writeln!(out, "  {}  {state}  {}", task.id, task.title)?;
+        }
+        if let Some(Attachment { id, worker, .. }) = report {
+            writeln!(out, "     Report: Attachment {id}, by {worker}")?;
+        }
     }
     Ok(())
 }
@@ -108,12 +121,21 @@ pub fn print_description(out: &mut impl Write, description: Option<&str>) -> Res
     Ok(())
 }
 
+pub fn print_accepted_next(out: &mut impl Write, moves: &[Move]) -> io::Result<()> {
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let moves = moves.iter().map(|each| words(each.as_str_name(), "MOVE_"));
+    let moves: Vec<String> = moves.collect();
+    writeln!(out, "Accepted next: {}", moves.join(", "))
+}
+
 pub fn stage_in_words(stage: Stage) -> String {
     words(stage.as_str_name(), "STAGE_")
 }
 
-pub fn move_in_words(accepted: Move) -> String {
-    words(accepted.as_str_name(), "MOVE_")
+pub fn label_in_words(label: AttachmentLabel) -> String {
+    words(label.as_str_name(), "ATTACHMENT_LABEL_")
 }
 
 fn row(task: &TaskSummary) -> [String; 8] {

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, attachments.label,\n               workers.name AS worker\n           FROM attachments JOIN claims ON claims.id = attachments.claim_id\n               JOIN workers ON workers.id = claims.worker_id\n           WHERE attachments.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "41225720c0898d650b1b349094962b28f6c7626fe7131bfdacdfd7e3889b78cf"
+}

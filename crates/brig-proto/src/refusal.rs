@@ -3,7 +3,7 @@ use std::fmt;
 use prost::Message;
 use tonic::{Code, Status};
 
-use crate::worker::{Refusal, RefusalReason};
+use crate::worker::{Move, Refusal, RefusalReason};
 
 /// The kind of a Refusal, which decides its gRPC status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,8 +18,10 @@ pub enum RefusalKind {
     Size,
     /// A request that is not what it should be.
     Malformed,
-    /// A Task the caller may not name.
+    /// A Task or an Attachment the caller may not name.
     NotAllowed,
+    /// One more of something the caller has as many of as it may.
+    Count,
     /// A call that cannot be accepted where the caller stands now.
     OutOfOrder,
     /// The same call may succeed when it is made again.
@@ -40,6 +42,7 @@ impl RefusalKind {
             Code::OutOfRange => Self::Size,
             Code::InvalidArgument => Self::Malformed,
             Code::PermissionDenied => Self::NotAllowed,
+            Code::ResourceExhausted => Self::Count,
             Code::Unavailable => Self::TryAgain,
             _ => Self::CoordinatorsFault,
         }
@@ -53,6 +56,7 @@ impl RefusalKind {
             Self::Size => Code::OutOfRange,
             Self::Malformed => Code::InvalidArgument,
             Self::NotAllowed => Code::PermissionDenied,
+            Self::Count => Code::ResourceExhausted,
             Self::TryAgain => Code::Unavailable,
             Self::CoordinatorsFault => Code::Internal,
         }
@@ -68,6 +72,7 @@ impl fmt::Display for RefusalKind {
             Self::Size => "size",
             Self::Malformed => "malformed",
             Self::NotAllowed => "not allowed",
+            Self::Count => "count",
             Self::OutOfOrder => "out of order",
             Self::TryAgain => "try again",
             Self::CoordinatorsFault => "Coordinator's fault",
@@ -85,9 +90,19 @@ impl RefusalReason {
             | Self::NotOneMessage
             | Self::NotProtobuf
             | Self::NotCanonical
-            | Self::Field => RefusalKind::Malformed,
+            | Self::Field
+            | Self::TextTooLong
+            | Self::ControlCharacter
+            | Self::CommitNotTaken => RefusalKind::Malformed,
             Self::NotAllowed => RefusalKind::NotAllowed,
-            Self::NoTaskHeld | Self::WorkerPending => RefusalKind::OutOfOrder,
+            Self::TooManyAttachments => RefusalKind::Count,
+            Self::NoTaskHeld
+            | Self::WorkerPending
+            | Self::StartNotConfirmed
+            | Self::MoveOutOfOrder
+            | Self::AttachmentOfAnotherClaim
+            | Self::AttachmentLabel
+            | Self::AttachmentUsed => RefusalKind::OutOfOrder,
             Self::Stopping => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -105,6 +120,7 @@ impl From<RefusalReason> for Refusal {
         Self {
             reason: reason.into(),
             field: None,
+            accepted_next: Vec::new(),
         }
     }
 }
@@ -113,9 +129,24 @@ impl Refusal {
     /// The Refusal of a request for one of its fields.
     #[must_use]
     pub fn of_field(field: &'static str) -> Self {
+        Self::from(RefusalReason::Field).naming(field)
+    }
+
+    /// The same Refusal, naming the field that failed.
+    #[must_use]
+    pub fn naming(self, field: &'static str) -> Self {
         Self {
-            reason: RefusalReason::Field.into(),
             field: Some(field.into()),
+            ..self
+        }
+    }
+
+    /// The same Refusal, naming the Moves that would be accepted.
+    #[must_use]
+    pub fn accepting(self, moves: impl IntoIterator<Item = Move>) -> Self {
+        Self {
+            accepted_next: moves.into_iter().map(Into::into).collect(),
+            ..self
         }
     }
 
@@ -159,11 +190,30 @@ impl fmt::Display for Refusal {
             RefusalReason::Field => "a field does not hold what it should",
             RefusalReason::Stopping => "the Coordinator is stopping",
             RefusalReason::CoordinatorFailed => "the Coordinator failed, and its log says why",
-            RefusalReason::NotAllowed => "this Worker may not name that Task",
+            RefusalReason::NotAllowed => "this Worker may not name that Task or Attachment",
             RefusalReason::NoTaskHeld => {
                 "this Worker holds no Task: `brig-worker next` asks for one"
             }
             RefusalReason::WorkerPending => "the host side has not finished making this Worker",
+            RefusalReason::TextTooLong => "a text is longer than it may be",
+            RefusalReason::ControlCharacter => {
+                "a text has a control character other than newline and tab"
+            }
+            RefusalReason::CommitNotTaken => "the Coordinator takes no commit from this Worker",
+            RefusalReason::TooManyAttachments => {
+                "this Worker has added as many Attachments to the Task as it may"
+            }
+            RefusalReason::StartNotConfirmed => {
+                "the Task is not started: `brig-worker next` starts it"
+            }
+            RefusalReason::MoveOutOfOrder => "the Stage of the Task does not accept this Move",
+            RefusalReason::AttachmentOfAnotherClaim => {
+                "the Attachment was not written under this Worker's Claim on the Task"
+            }
+            RefusalReason::AttachmentLabel => {
+                "the Attachment does not have the label this Move needs"
+            }
+            RefusalReason::AttachmentUsed => "an earlier Move named the Attachment already",
         })?;
         match &self.field {
             Some(field) => write!(formatter, ": `{field}`"),
@@ -184,7 +234,7 @@ mod tests {
 
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
-        assert_eq!(every_reason().last(), Some(RefusalReason::WorkerPending));
+        assert_eq!(every_reason().last(), Some(RefusalReason::AttachmentUsed));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));
@@ -219,10 +269,18 @@ mod tests {
     }
 
     #[test]
+    fn the_moves_accepted_next_are_carried() {
+        let refusal = Refusal::from(RefusalReason::MoveOutOfOrder).accepting([Move::Report]);
+        let read = Refusal::from_status(&refusal.status()).unwrap();
+        assert_eq!(read, refusal);
+        assert_eq!(read.accepted_next().collect::<Vec<_>>(), [Move::Report]);
+    }
+
+    #[test]
     fn a_status_without_a_detail_this_build_knows_has_none() {
         let unknown = Refusal {
             reason: 1_000,
-            field: None,
+            ..Default::default()
         };
         for details in [Vec::new(), b"\xff".to_vec(), unknown.encode_to_vec()] {
             let status = Status::with_details(Code::Internal, "", details.into());

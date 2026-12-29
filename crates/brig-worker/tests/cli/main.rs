@@ -1,6 +1,7 @@
 mod command_line;
 mod hello;
 mod next;
+mod report;
 mod stopping;
 mod tasks;
 

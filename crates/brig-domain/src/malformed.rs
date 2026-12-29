@@ -1,3 +1,5 @@
+use brig_proto::worker::{Refusal, RefusalReason};
+
 use crate::NotAName;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 
@@ -60,6 +62,23 @@ pub enum Malformed {
     /// A pull-request Task names no Repository.
     #[error("`repository` is missing: a pull-request Task names the one it is worked in")]
     NoRepository,
+    /// A document has nothing in it.
+    #[error("`text` is blank")]
+    BlankText,
+    /// A document is over its cap.
+    #[error("`text` is too long: it holds {found} bytes and may hold {most}")]
+    TextTooLong {
+        /// The most bytes it may hold.
+        most: u32,
+        /// How many it holds.
+        found: usize,
+    },
+    /// A document is not plain text.
+    #[error("`text` has a control character other than newline and tab")]
+    ControlCharacter,
+    /// A report Move carries a commit from a Worker the Coordinator takes none from.
+    #[error("`commit` is set and no commit is taken from this Worker")]
+    CommitNotTaken,
 }
 
 impl Malformed {
@@ -76,7 +95,21 @@ impl Malformed {
             Self::Ticket => "ticket",
             Self::PartOfNoTicket => "is_part_of_ticket",
             Self::NoRepository => "repository",
+            Self::BlankText | Self::TextTooLong { .. } | Self::ControlCharacter => "text",
+            Self::CommitNotTaken => "commit",
         }
+    }
+}
+
+impl From<&Malformed> for Refusal {
+    fn from(malformed: &Malformed) -> Self {
+        let reason = match malformed {
+            Malformed::TextTooLong { .. } => RefusalReason::TextTooLong,
+            Malformed::ControlCharacter => RefusalReason::ControlCharacter,
+            Malformed::CommitNotTaken => RefusalReason::CommitNotTaken,
+            _ => RefusalReason::Field,
+        };
+        Self::from(reason).naming(malformed.field())
     }
 }
 
@@ -93,9 +126,15 @@ mod tests {
             Malformed::Ticket,
             Malformed::PartOfNoTicket,
             Malformed::NoRepository,
+            Malformed::BlankText,
+            Malformed::TextTooLong { most: 1, found: 2 },
+            Malformed::ControlCharacter,
+            Malformed::CommitNotTaken,
         ] {
             let field = format!("`{}` ", malformed.field());
             assert!(malformed.to_string().starts_with(&field), "{malformed}");
+            let refusal = Refusal::from(&malformed);
+            assert_eq!(refusal.field.as_deref(), Some(malformed.field()));
         }
     }
 }

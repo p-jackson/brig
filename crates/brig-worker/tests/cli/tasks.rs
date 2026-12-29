@@ -79,7 +79,7 @@ Depends on: 1
 "#]]);
     run_as(&home, ada, &["task", "3"])
         .code(1)
-        .stdout_eq("refused: not allowed: this Worker may not name that Task\n");
+        .stdout_eq("refused: not allowed: this Worker may not name that Task or Attachment\n");
 }
 
 #[test]

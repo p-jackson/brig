@@ -215,7 +215,7 @@ pub mod tests {
 
     use super::*;
     use crate::store::Store;
-    use crate::{NewWorker, Paths, WorkerPorts};
+    use crate::{Config, NewWorker, Paths, WorkerPorts};
 
     pub struct Served {
         pub coordinator: Arc<Coordinator>,
@@ -226,17 +226,23 @@ pub mod tests {
 
     impl Served {
         pub async fn new(clock: Clock) -> Self {
-            let directory = tempfile::tempdir().unwrap();
-            fs::create_dir(Paths::under(directory.path()).data_directory()).unwrap();
-            Self::on(directory, clock).await
+            Self::configured(clock, Config::default()).await
         }
 
-        async fn on(directory: TempDir, clock: Clock) -> Self {
+        pub async fn configured(clock: Clock, config: Config) -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            fs::create_dir(Paths::under(directory.path()).data_directory()).unwrap();
+            Self::on(directory, clock, config).await
+        }
+
+        async fn on(directory: TempDir, clock: Clock, config: Config) -> Self {
+            let config = Config {
+                worker_ports: WorkerPorts::OperatingSystem,
+                ..config
+            };
             let store = Store::open(&Paths::under(directory.path())).await.unwrap();
             let (coordinator, worker_ports) =
-                Coordinator::start(store, clock, WorkerPorts::OperatingSystem)
-                    .await
-                    .unwrap();
+                Coordinator::start(store, clock, config).await.unwrap();
             let coordinator = Arc::new(coordinator);
             let socket = UnixListener::bind(directory.path().join("s")).unwrap();
             let (stop, stopped) = oneshot::channel();
@@ -263,7 +269,8 @@ pub mod tests {
             self.coordinator.store.close().await;
             fs::remove_file(self.directory.path().join("s")).unwrap();
             between().await;
-            Self::on(self.directory, Clock::system()).await
+            let config = self.coordinator.config.clone();
+            Self::on(self.directory, Clock::system(), config).await
         }
 
         pub fn socket(&self) -> PathBuf {

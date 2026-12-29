@@ -2,14 +2,16 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    HistoryFilter, Malformed, NewTasks, ProjectName, ProjectRename, TaskFilter, TaskId,
+    AttachmentId, HistoryFilter, Malformed, NewTasks, ProjectName, ProjectRename, TaskFilter,
+    TaskId,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
     self, AddTasksRequest, AddTasksResponse, CreateProjectRequest, CreateProjectResponse,
-    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
-    GetTaskResponse, ListProjectsRequest, ListProjectsResponse, ListTasksRequest,
-    ListTasksResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
+    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
+    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
+    ListProjectsResponse, ListTasksRequest, ListTasksResponse, RenameProjectRequest,
+    RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -19,8 +21,8 @@ use tonic::{Request, Response, Status};
 
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
-    Change, ChangeError, Claim, Coordinator, Door, HostSideChange, Project, ReadError, StoreError,
-    Task, TaskSummary, Unknown,
+    Attachment, Change, ChangeError, Claim, Coordinator, Door, HostSideChange, Project, ReadError,
+    StoreError, Task, TaskSummary, Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -107,6 +109,18 @@ impl HostService for Host {
         Ok(Response::new(task.into()))
     }
 
+    async fn get_attachment(
+        &self,
+        request: Request<GetAttachmentRequest>,
+    ) -> Result<Response<GetAttachmentResponse>, Status> {
+        let id = AttachmentId(request.into_inner().id);
+        let (attachment, text) = self.0.attachment(id).await.map_err(unread)?;
+        Ok(Response::new(GetAttachmentResponse {
+            attachment: Some(attachment.into()),
+            text,
+        }))
+    }
+
     async fn get_history(
         &self,
         request: Request<GetHistoryRequest>,
@@ -120,9 +134,8 @@ impl HostService for Host {
 }
 
 fn checked<Q, T: TryFrom<Q, Error = Malformed>>(request: Request<Q>) -> Result<T, Status> {
-    T::try_from(request.into_inner()).map_err(|malformed| {
-        Refusal::of_field(malformed.field()).status_saying(malformed.to_string())
-    })
+    T::try_from(request.into_inner())
+        .map_err(|malformed| Refusal::from(&malformed).status_saying(malformed.to_string()))
 }
 
 fn refused(error: ChangeError) -> Status {
@@ -195,7 +208,23 @@ impl From<Task> for GetTaskResponse {
         Self {
             summary: Some(task.summary.into()),
             description: task.description,
-            dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+            dependencies: task
+                .dependencies
+                .into_iter()
+                .map(|dependency| dependency.task.into())
+                .collect(),
+            attachments: task.attachments.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<Attachment> for host::Attachment {
+    fn from(attachment: Attachment) -> Self {
+        Self {
+            id: attachment.id.0,
+            task_id: attachment.task.0,
+            label: host::AttachmentLabel::from(attachment.label).into(),
+            worker: attachment.worker,
         }
     }
 }

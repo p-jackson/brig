@@ -22,6 +22,8 @@ service HostService {
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   // Reads one Task in full. NOT_FOUND when there is no such Task.
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  // Reads one Attachment. NOT_FOUND when there is no such Attachment.
+  rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse);
   // Reads the record of host-side changes, oldest first. NOT_FOUND when it is
   // asked for a Task there is not.
   rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
@@ -144,6 +146,44 @@ message GetTaskResponse {
   optional string description = 2;
   // The Tasks it depends on, oldest first.
   repeated TaskSummary dependencies = 3;
+  // Its Attachments, oldest first.
+  repeated Attachment attachments = 4;
+}
+
+// The Attachment to read.
+message GetAttachmentRequest {
+  // Its id.
+  int64 id = 1;
+}
+
+// The Attachment that was asked for.
+message GetAttachmentResponse {
+  // Everything but the text.
+  Attachment attachment = 1;
+  // The text, as it was written. It is a Worker's own and not to be trusted.
+  string text = 2;
+}
+
+// A text document on a Task, without its text.
+message Attachment {
+  // The id, which no other Attachment has on any Task.
+  int64 id = 1;
+  // The id of the Task it is on.
+  int64 task_id = 2;
+  // What kind of document it is.
+  AttachmentLabel label = 3;
+  // The name of the Worker that wrote it.
+  string worker = 4;
+}
+
+// What kind of document an Attachment is.
+enum AttachmentLabel {
+  // No label. Never sent.
+  ATTACHMENT_LABEL_UNSPECIFIED = 0;
+  // What the Worker means to do.
+  ATTACHMENT_LABEL_PLAN = 1;
+  // What a report Task was made for.
+  ATTACHMENT_LABEL_REPORT = 2;
 }
 
 // A Task without its description.
@@ -234,6 +274,8 @@ enum Stage {
   STAGE_UNSPECIFIED = 0;
   // Working out what to do.
   STAGE_PLAN = 1;
+  // Finding out what the report will say.
+  STAGE_INVESTIGATE = 2;
 }
 
 // Which part of the record to read.

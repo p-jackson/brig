@@ -1,5 +1,6 @@
 //! The Coordinator: its store, its services, its listeners and its configuration.
 
+mod attachments;
 mod board_listener;
 mod changes;
 mod claims;
@@ -22,6 +23,7 @@ mod worker_port;
 mod worker_service;
 mod workers;
 
+pub use attachments::Attachment;
 pub use board_listener::BoardListener;
 pub use changes::{Change, ChangeError, Door, HostSideChange, ReadError, Unknown};
 pub use clock::Clock;
@@ -35,7 +37,7 @@ pub use server::Stop;
 pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
-pub use task::{Claim, Task, TaskSummary};
+pub use task::{Claim, Dependency, Task, TaskSummary};
 pub use workers::{
     ConfirmWorkerError, NewWorker, RegisterWorkerError, Registration, Worker, WorkerStanding,
 };

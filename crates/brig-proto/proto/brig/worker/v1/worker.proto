@@ -22,6 +22,25 @@ service WorkerService {
   // Reads one Task of that Project in full. PERMISSION_DENIED for any other,
   // whether or not it exists.
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  // Reads one Attachment of the Task the caller holds or of a Task that one
+  // depends on. PERMISSION_DENIED for any other, whether or not it exists.
+  rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse);
+  // Makes the Move that ends the plan Stage. FAILED_PRECONDITION when the Stage
+  // of the Task does not accept it or it cannot rest on the Attachment it names.
+  // Making the last accepted Move again is answered in the same way.
+  rpc Plan(PlanRequest) returns (PlanResponse);
+  // Makes the Move that hands in the report. It completes the Task and ends the
+  // caller's Claim. It is refused as Plan is, and can be made again as Plan can.
+  rpc Report(ReportRequest) returns (ReportResponse);
+}
+
+// Takes the Attachments a Worker writes. Served on the same port, apart from the
+// other calls because its messages may be far longer.
+service AttachmentService {
+  // Adds an Attachment to the Task the caller holds. The same text with the same
+  // label under the same Claim is added once, and answered with the same id each
+  // time. RESOURCE_EXHAUSTED when the Claim has as many as it may.
+  rpc AddAttachment(AddAttachmentRequest) returns (AddAttachmentResponse);
 }
 
 // Carries nothing: the port and its token already say who is calling.
@@ -60,11 +79,20 @@ message HeldTask {
   // The Task.
   Task task = 1;
   // The Tasks it depends on, oldest first.
-  repeated TaskSummary dependencies = 2;
+  repeated Dependency dependencies = 2;
   // The Stage it is in.
   Stage stage = 3;
   // The Moves the Coordinator would accept next, once the start is confirmed.
   repeated Move accepted_next = 4;
+}
+
+// A Task that another depends on, with what it produced.
+message Dependency {
+  // The Task.
+  TaskSummary task = 1;
+  // The report it was completed with, which GetAttachment reads. Absent while it
+  // is not complete.
+  optional Attachment report = 2;
 }
 
 // The Task whose start is confirmed.
@@ -117,6 +145,91 @@ message GetTaskResponse {
   bool is_held_by_caller = 1;
   // The Task.
   Task task = 2;
+  // Its Attachments, oldest first. Empty unless the caller holds the Task or
+  // holds one that depends on it.
+  repeated Attachment attachments = 3;
+}
+
+// The Attachment to read.
+message GetAttachmentRequest {
+  // Its id.
+  int64 attachment_id = 1;
+}
+
+// The Attachment that was asked for.
+message GetAttachmentResponse {
+  // Everything but the text.
+  Attachment attachment = 1;
+  // The text, as it was written.
+  string text = 2;
+}
+
+// The Attachment to add.
+message AddAttachmentRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // What kind of document it is.
+  AttachmentLabel label = 2;
+  // The text, which is never changed afterwards. It is not blank, has no control
+  // character but newline and tab, and is at most 1 MiB unless the Coordinator
+  // is configured otherwise.
+  string text = 3;
+}
+
+// The Attachment was added, or was there already.
+message AddAttachmentResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // The Attachment's id.
+  int64 attachment_id = 2;
+}
+
+// The plan Move of a report Task.
+message PlanRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // The id of an Attachment labelled plan, written under this Claim and named by
+  // no Move before.
+  int64 plan_attachment_id = 2;
+}
+
+// The plan Move was accepted.
+message PlanResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // The Stage the Task is in now.
+  Stage stage = 2;
+  // The Moves the Coordinator would accept next.
+  repeated Move accepted_next = 3;
+}
+
+// The report Move.
+message ReportRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // The id of an Attachment labelled report, written under this Claim and named
+  // by no Move before.
+  int64 report_attachment_id = 2;
+  // A commit to keep with the report. Refused from a Worker with no Repository.
+  optional string commit = 3;
+}
+
+// The report Move was accepted, and the Task is complete.
+message ReportResponse {
+  // Whether the caller holds the Task, which it no longer does.
+  bool is_held_by_caller = 1;
+}
+
+// A text document on a Task, without its text.
+message Attachment {
+  // The id, which no other Attachment has on any Task.
+  int64 id = 1;
+  // The id of the Task it is on.
+  int64 task_id = 2;
+  // What kind of document it is.
+  AttachmentLabel label = 3;
+  // The name of the Worker that wrote it.
+  string worker = 4;
 }
 
 // What the host side wrote about a Task, and where it stands.
@@ -159,6 +272,16 @@ enum TaskKind {
   TASK_KIND_PULL_REQUEST = 1;
   // A written report.
   TASK_KIND_REPORT = 2;
+}
+
+// What kind of document an Attachment is.
+enum AttachmentLabel {
+  // No label. Refused.
+  ATTACHMENT_LABEL_UNSPECIFIED = 0;
+  // What the Worker means to do.
+  ATTACHMENT_LABEL_PLAN = 1;
+  // What a report Task was made for.
+  ATTACHMENT_LABEL_REPORT = 2;
 }
 
 // How soon a Task is handed out, compared with others.
@@ -205,6 +328,8 @@ enum Stage {
   STAGE_UNSPECIFIED = 0;
   // Working out what to do.
   STAGE_PLAN = 1;
+  // Finding out what the report will say.
+  STAGE_INVESTIGATE = 2;
 }
 
 // A Worker's statement that a Stage has ended.
@@ -213,6 +338,8 @@ enum Move {
   MOVE_UNSPECIFIED = 0;
   // The plan is written.
   MOVE_PLAN = 1;
+  // The report is handed in.
+  MOVE_REPORT = 2;
 }
 
 // Why a call was refused. It travels as the details of the gRPC error status,
@@ -223,6 +350,9 @@ message Refusal {
   RefusalReason reason = 1;
   // The field of the request that failed. Absent when no one field did.
   optional string field = 2;
+  // The Moves the Coordinator would accept next, when a Move was refused for
+  // what came before it.
+  repeated Move accepted_next = 3;
 }
 
 // Every reason a Refusal can give.
@@ -247,11 +377,29 @@ enum RefusalReason {
   REFUSAL_REASON_STOPPING = 7;
   // The Coordinator failed, by a bug or a database error.
   REFUSAL_REASON_COORDINATOR_FAILED = 8;
-  // The call names a Task the caller may not name. Whether it exists is not
-  // said.
+  // The call names a Task or an Attachment the caller may not name. Whether it
+  // exists is not said.
   REFUSAL_REASON_NOT_ALLOWED = 9;
   // The call needs a Task, and the caller holds none.
   REFUSAL_REASON_NO_TASK_HELD = 10;
   // The host side has not confirmed the caller.
   REFUSAL_REASON_WORKER_PENDING = 11;
+  // A text is longer than it may be.
+  REFUSAL_REASON_TEXT_TOO_LONG = 12;
+  // A text has a control character other than newline and tab.
+  REFUSAL_REASON_CONTROL_CHARACTER = 13;
+  // The Move carries a commit, and the Coordinator takes none from the caller.
+  REFUSAL_REASON_COMMIT_NOT_TAKEN = 14;
+  // The Claim has as many Attachments as it may.
+  REFUSAL_REASON_TOO_MANY_ATTACHMENTS = 15;
+  // The start of the Task is not confirmed, and no Move is accepted before it is.
+  REFUSAL_REASON_START_NOT_CONFIRMED = 16;
+  // The Stage of the Task does not accept the Move.
+  REFUSAL_REASON_MOVE_OUT_OF_ORDER = 17;
+  // The Attachment the Move names was not written under this Claim.
+  REFUSAL_REASON_ATTACHMENT_OF_ANOTHER_CLAIM = 18;
+  // The Attachment the Move names does not have the label the Move needs.
+  REFUSAL_REASON_ATTACHMENT_LABEL = 19;
+  // An earlier Move named the Attachment.
+  REFUSAL_REASON_ATTACHMENT_USED = 20;
 }
