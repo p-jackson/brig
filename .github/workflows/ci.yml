@@ -58,4 +58,4 @@ jobs:
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace
       - run: cargo xtask build
-      - run: cargo test --locked --workspace -- --ignored one_file::
+      - run: "cargo test --locked --workspace -- --ignored one_file::"
