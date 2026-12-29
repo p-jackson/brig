@@ -5,7 +5,9 @@ use brig_coordinator::{Clock, Coordinator, Door, NewWorker, Paths, with_coordina
 use brig_proto::host::{AddTasksRequest, NewTask, TaskKind};
 use tokio::runtime::Builder;
 
-const CONFIG: &str = "worker_ports = \"os\"\nboard_port = \"os\"\n";
+const BELOW_WHAT_THE_SYSTEM_GIVES_OUT: u32 = 10_000;
+const PORTS_OF_ONE_PROCESS: u32 = 5;
+const SHARES: u32 = 2_000;
 
 pub struct LiveWorker {
     pub id: i64,
@@ -23,7 +25,11 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
 }
 
 pub fn empty(paths: &Paths) -> Result<()> {
-    fs::write(paths.config_file(), CONFIG)?;
+    let share = std::process::id() % SHARES;
+    let first = BELOW_WHAT_THE_SYSTEM_GIVES_OUT + share * PORTS_OF_ONE_PROCESS;
+    let last = first + PORTS_OF_ONE_PROCESS - 1;
+    let config = format!("worker_ports = \"{first}-{last}\"\nboard_port = \"os\"\n");
+    fs::write(paths.config_file(), config)?;
     Ok(())
 }
 
