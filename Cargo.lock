@@ -209,9 +209,11 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jiff",
+ "serde",
  "tempfile",
  "tokio",
  "topcoat",
+ "tracing",
 ]
 
 [[package]]

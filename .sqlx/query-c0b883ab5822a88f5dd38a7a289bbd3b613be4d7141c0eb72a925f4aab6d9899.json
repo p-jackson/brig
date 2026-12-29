@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO board_sessions (secret_hash, started_at_ms, last_used_at_ms)\n             VALUES (?1, ?2, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c0b883ab5822a88f5dd38a7a289bbd3b613be4d7141c0eb72a925f4aab6d9899"
+}

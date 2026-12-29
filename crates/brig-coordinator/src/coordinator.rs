@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use jiff::Timestamp;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::board_sessions::BoardLinks;
 use crate::feed::Feed;
 use crate::refusals::Refusals;
 use crate::silence::Listening;
@@ -29,6 +31,8 @@ pub struct Coordinator {
     pub(crate) config: Config,
     pub(crate) taken_ports: BTreeSet<u16>,
     pub(crate) refusals: Arc<Refusals>,
+    pub(crate) board_address: SocketAddr,
+    pub(crate) board_links: BoardLinks,
     pub(crate) feed: Feed,
     pub(crate) listening: Listening,
     pub(crate) heard: Notify,
@@ -41,6 +45,7 @@ impl Coordinator {
         store: Store,
         clock: Clock,
         config: Config,
+        board_address: SocketAddr,
     ) -> Result<(Self, UnboundedReceiver<WorkerPort>), StoreError> {
         let (opened, to_serve) = unbounded_channel();
         let mut coordinator = Self {
@@ -52,6 +57,8 @@ impl Coordinator {
             config,
             taken_ports: BTreeSet::new(),
             refusals: Arc::default(),
+            board_address,
+            board_links: BoardLinks::default(),
             feed: Feed::new(),
             opened,
         };

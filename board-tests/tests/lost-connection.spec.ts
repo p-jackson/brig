@@ -18,6 +18,7 @@ async function addButtons(page: Page): Promise<void> {
 
 test("a Coordinator that is gone leaves a red banner and a grey board", async ({ home, page }) => {
   const coordinator = await home.startCoordinator();
+  await home.signIn(page);
   await openLive(page, coordinator.url);
   await addButtons(page);
   const banner = page.getByRole("alert");
@@ -42,6 +43,7 @@ test("a Coordinator that is gone leaves a red banner and a grey board", async ({
 
 test("a Coordinator that is back brings the board back with no reload", async ({ home, page }) => {
   const first = await home.startCoordinator();
+  await home.signIn(page);
   await openLive(page, first.url);
   await addButtons(page);
   await first.kill();
@@ -73,6 +75,7 @@ test("a Coordinator that is back but cannot show the board leaves the banner", a
     });
   });
   const coordinator = await home.startCoordinator();
+  await home.signIn(page);
   await openLive(page, coordinator.url);
   await addButtons(page);
   await coordinator.kill();

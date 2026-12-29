@@ -987,7 +987,7 @@ What each does is set out where it belongs in this spec. The points that belong 
   - A second holder for the same Worker is refused.
   - It returns when the Worker's standing changes: nothing to do, a Task claimable for it, holding a Task, or removed.
   - It has no time limit. A dead holder is seen at once because its socket closes, and a call that drops reads as "no pane" at once.
-- **`OpenBoard`** asks the Coordinator to open the Operator's browser itself and answers only "opened". **`EndBoardSessions`** ends every board session.
+- **`OpenBoard`** asks the Coordinator to open the Operator's browser itself and answers only "opened". When the command fails within 3 seconds the answer says so, without the link. One that is still running by then counts as opened. **`EndBoardSessions`** ends every board session.
 - **`ListTasks`** takes the two-week fold as a filter.
 - **`ListRefusals`** can be read by the Lead; marking Refusals seen is board-only.
 - **`GetStatus`** gives the version and commit, the protocol version, how long the Coordinator has been up, whether the Alert command last worked, and the counts every board view shows.
@@ -1372,7 +1372,12 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 
 - `brig board` asks the Coordinator to open the Operator's browser itself. The one-time link works once and for 60 seconds.
 - A session is stored hashed, survives a Coordinator restart, and lasts 30 days from its last use. `brig board sign-out` ends every board session.
-- The board checks the `Host` and `Origin` headers and has no route that changes anything on a GET.
+- The link's secret is the fragment of its address. The page it opens posts the secret back, and that post redeems it, so opening the address changes nothing.
+- Asking for a page or for a live region is a use of the session. A live region that stays open is not.
+- Without a session every address answers with a page that says to run `brig board`, assets and the sign-in page aside. An open board goes to that page as soon as its session ends.
+- The board checks the `Host` and `Origin` headers and has no route that changes anything on a GET. It answers only at its own address, `127.0.0.1` and the port, and not at `localhost`.
+- The cookie's name has the board's port in it, so two Coordinators on one machine keep separate sessions. The browser keeps the cookie for longer than the session lasts, and the Coordinator alone decides when a session has ended.
+- **Two limits on who can take a session.** A browser sends cookies to every port of `127.0.0.1`, so another web server the Operator opens at that address is sent the board's cookie. And the link is an argument of `browser_command`, so a process of the same user can read it from the process list in the moment before the browser redeems it.
 
 ### In progress
 

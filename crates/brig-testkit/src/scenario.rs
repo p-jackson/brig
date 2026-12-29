@@ -1,13 +1,17 @@
 use std::fs;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::{Clock, Coordinator, Door, NewWorker, Paths, with_coordinator};
 use brig_proto::host::{AddTasksRequest, NewTask, TaskKind};
 use tokio::runtime::Builder;
 
+use crate::browser::browser_command;
+
 const BELOW_WHAT_THE_SYSTEM_GIVES_OUT: u32 = 10_000;
 const PORTS_OF_ONE_PROCESS: u32 = 5;
 const SHARES: u32 = 2_000;
+const OPENED: &str = "opened";
 
 pub struct LiveWorker {
     pub id: i64,
@@ -28,9 +32,16 @@ pub fn empty(paths: &Paths) -> Result<()> {
     let share = std::process::id() % SHARES;
     let first = BELOW_WHAT_THE_SYSTEM_GIVES_OUT + share * PORTS_OF_ONE_PROCESS;
     let last = first + PORTS_OF_ONE_PROCESS - 1;
-    let config = format!("worker_ports = \"{first}-{last}\"\nboard_port = \"os\"\n");
+    let browser = browser_command(&opened_in(paths))?;
+    let config = format!(
+        "worker_ports = \"{first}-{last}\"\nboard_port = \"os\"\nbrowser_command = {browser}\n"
+    );
     fs::write(paths.config_file(), config)?;
     Ok(())
+}
+
+pub fn opened_in(paths: &Paths) -> PathBuf {
+    paths.config_file().with_file_name(OPENED)
 }
 
 pub fn one_live_worker(paths: &Paths) -> Result<LiveWorker> {

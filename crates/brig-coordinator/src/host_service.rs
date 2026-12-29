@@ -8,10 +8,11 @@ use brig_domain::{
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
     self, AddTasksRequest, AddTasksResponse, CancelTaskRequest, CancelTaskResponse,
-    CreateProjectRequest, CreateProjectResponse, GetAttachmentRequest, GetAttachmentResponse,
-    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
-    GetTaskResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
-    ListRefusalsResponse, ListTasksRequest, ListTasksResponse, ReleaseTaskRequest,
+    CreateProjectRequest, CreateProjectResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
+    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
+    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
+    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListTasksRequest,
+    ListTasksResponse, OpenBoardRequest, OpenBoardResponse, ReleaseTaskRequest,
     ReleaseTaskResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
@@ -22,8 +23,8 @@ use tonic::{Code, Request, Response, Status};
 
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
-    Attachment, Change, ChangeError, Claim, Coordinator, Door, HostSideChange, Project, ReadError,
-    RefusalRow, StoreError, Task, TaskSummary, Unknown,
+    Attachment, Change, ChangeError, Claim, Coordinator, Door, HostSideChange, OpenBoardError,
+    Project, ReadError, RefusalRow, Task, TaskSummary, Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -162,6 +163,22 @@ impl HostService for Host {
             rows: rows.into_iter().map(Into::into).collect(),
         }))
     }
+
+    async fn open_board(
+        &self,
+        _: Request<OpenBoardRequest>,
+    ) -> Result<Response<OpenBoardResponse>, Status> {
+        self.0.open_board().await.map_err(not_opened)?;
+        Ok(Response::new(OpenBoardResponse {}))
+    }
+
+    async fn end_board_sessions(
+        &self,
+        _: Request<EndBoardSessionsRequest>,
+    ) -> Result<Response<EndBoardSessionsResponse>, Status> {
+        self.0.end_board_sessions().await.map_err(failed)?;
+        Ok(Response::new(EndBoardSessionsResponse {}))
+    }
 }
 
 fn checked<Q, T: TryFrom<Q, Error = Malformed>>(request: Request<Q>) -> Result<T, Status> {
@@ -200,7 +217,16 @@ fn not_found(unknown: &Unknown) -> Status {
     Status::not_found(unknown.to_string())
 }
 
-fn failed(error: StoreError) -> Status {
+fn not_opened(error: OpenBoardError) -> Status {
+    match error {
+        OpenBoardError::Link(_) => failed(error),
+        OpenBoardError::Browser(_) => Status::failed_precondition(format!(
+            "{error}: `browser_command` in the configuration file is what opens it"
+        )),
+    }
+}
+
+fn failed(error: impl Error + Send + Sync + 'static) -> Status {
     let answer = Refusal::from(RefusalReason::CoordinatorFailed)
         .status_saying(format!("{error}: the Coordinator's log says why"));
     let error: Box<dyn Error> = error.into();

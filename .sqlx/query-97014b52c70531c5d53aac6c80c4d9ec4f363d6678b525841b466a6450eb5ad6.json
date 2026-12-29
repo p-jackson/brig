@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE board_sessions SET ended_at_ms = ?1 WHERE ended_at_ms IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "97014b52c70531c5d53aac6c80c4d9ec4f363d6678b525841b466a6450eb5ad6"
+}

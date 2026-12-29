@@ -37,6 +37,11 @@ service HostService {
   // Lists what the Coordinator refused each Worker, folded to one row for each
   // Worker and kind.
   rpc ListRefusals(ListRefusalsRequest) returns (ListRefusalsResponse);
+  // Opens the Operator's browser on a one-time link to the board. The link is
+  // never in the answer. FAILED_PRECONDITION when the browser did not open.
+  rpc OpenBoard(OpenBoardRequest) returns (OpenBoardResponse);
+  // Ends every board session, and every link that has not been used.
+  rpc EndBoardSessions(EndBoardSessionsRequest) returns (EndBoardSessionsResponse);
 }
 
 // Carries nothing: there is one Coordinator to ask about.
@@ -489,6 +494,18 @@ enum RefusalGroup {
   // A connection was in trouble, which an honest Worker's can be.
   REFUSAL_GROUP_CONNECTION_EVENT = 4;
 }
+
+// Carries nothing: there is one board to open.
+message OpenBoardRequest {}
+
+// The browser was opened. Carries nothing, the link least of all.
+message OpenBoardResponse {}
+
+// Carries nothing: every session is ended.
+message EndBoardSessionsRequest {}
+
+// Every board session was ended.
+message EndBoardSessionsResponse {}
 
 // A Task was cancelled.
 message TaskCancelled {

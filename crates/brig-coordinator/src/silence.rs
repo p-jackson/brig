@@ -262,7 +262,9 @@ mod tests {
         }
 
         async fn told(&mut self) {
-            let told = self.updates.wait_for(Update::Silence);
+            let told = async {
+                while !matches!(self.updates.next().await, None | Some(Update::Silence)) {}
+            };
             tokio::select! {
                 () = told => {}
                 _ = &mut self.watching => panic!("the watch ended"),

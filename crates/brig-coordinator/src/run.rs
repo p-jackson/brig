@@ -1,11 +1,11 @@
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use tonic::transport;
 
-use crate::board_listener::number;
+use crate::board_listener::configured_address;
 use crate::coordinator::Coordinator;
 use crate::server::{Stop, serve};
 use crate::socket::SocketHold;
@@ -71,7 +71,8 @@ pub async fn with_coordinator<T>(
     act: impl AsyncFnOnce(&Arc<Coordinator>) -> T,
 ) -> Result<T, RunError> {
     hold_and_open(paths, async |config, _, store| {
-        let (coordinator, _) = Coordinator::start(store, clock, config).await?;
+        let board = configured_address(config.board_port);
+        let (coordinator, _) = Coordinator::start(store, clock, config, board).await?;
         Ok(act(&Arc::new(coordinator)).await)
     })
     .await
@@ -101,18 +102,20 @@ async fn run_on<B: Future<Output = ()>>(
     let board_listener = BoardListener::open(config.board_port, clock.clone())
         .await
         .map_err(|source| RunError::BoardPort {
-            address: (Ipv4Addr::LOCALHOST, number(config.board_port)).into(),
+            address: configured_address(config.board_port),
             config_file: paths.config_file().to_owned(),
             source,
         })?;
-    let (coordinator, worker_ports) = Coordinator::start(store, clock, config.clone()).await?;
+    let address = board_listener.address();
+    let (coordinator, worker_ports) =
+        Coordinator::start(store, clock, config.clone(), address).await?;
     let coordinator = Arc::new(coordinator);
     let socket = hold.listen()?;
     let run = coordinator.record_start().await?;
     tracing::info!(
         version = VERSION_AND_COMMIT,
         socket = %paths.socket().display(),
-        board = %format_args!("http://{}", board_listener.address()),
+        board = %coordinator.board_origin(),
         ?config,
         "the Coordinator is running"
     );

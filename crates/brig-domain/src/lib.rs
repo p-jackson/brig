@@ -2,7 +2,9 @@
 
 mod attachment;
 mod batch;
+mod board_secret;
 mod duration;
+mod hex;
 mod history;
 mod malformed;
 mod moves;
@@ -19,6 +21,7 @@ mod worker_token;
 
 pub use attachment::{AttachmentId, AttachmentLabel, NewAttachment};
 pub use batch::{NewTasks, TaskKey};
+pub use board_secret::{BoardSecret, BoardSecretHash};
 pub use duration::in_words;
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
