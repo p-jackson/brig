@@ -42,6 +42,14 @@ macro_rules! words {
                 }
             }
         }
+
+        impl From<$name> for brig_proto::worker::$name {
+            fn from(value: $name) -> Self {
+                match value {
+                    $($name::$variant => Self::$variant),+
+                }
+            }
+        }
     };
 }
 

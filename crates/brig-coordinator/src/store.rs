@@ -1,4 +1,5 @@
 mod changes;
+mod claims;
 mod projects;
 mod tasks;
 
@@ -61,6 +62,7 @@ pub struct Store {
 }
 
 pub struct StoredWorker {
+    pub id: i64,
     pub name: String,
     pub repository_name: Option<String>,
     pub token_hash: TokenHash,
@@ -68,6 +70,7 @@ pub struct StoredWorker {
     pub brig_worker_version: String,
     pub kit_hash: String,
     pub is_confirmed: bool,
+    pub last_check_in_at: Option<Timestamp>,
 }
 
 impl Store {
@@ -168,7 +171,7 @@ impl Store {
         worker: &NewWorker,
         token_hash: &TokenHash,
         port: u16,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<i64>, StoreError> {
         let token_hash = &token_hash.as_bytes()[..];
         let inserted = query!(
             "INSERT INTO workers
@@ -184,7 +187,7 @@ impl Store {
         )
         .execute(&self.pool)
         .await?;
-        Ok(inserted.rows_affected() > 0)
+        Ok((inserted.rows_affected() > 0).then(|| inserted.last_insert_rowid()))
     }
 
     pub async fn confirm_worker(&self, name: &str, at: Timestamp) -> Result<bool, StoreError> {
@@ -200,17 +203,15 @@ impl Store {
     }
 
     pub async fn workers(&self) -> Result<Vec<StoredWorker>, StoreError> {
-        let rows = query!(
-            r#"SELECT name, repository_name, token_hash AS "token_hash: [u8; 32]",
-                   port AS "port: u16", brig_worker_version, kit_hash, confirmed_at_ms
+        query!(
+            r#"SELECT id AS "id!", name, repository_name, token_hash AS "token_hash: [u8; 32]",
+                   port AS "port: u16", brig_worker_version, kit_hash, confirmed_at_ms,
+                   last_check_in_at_ms
                FROM workers ORDER BY name"#
         )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(StoreError::Read)?;
-        Ok(rows
-            .into_iter()
-            .map(|row| StoredWorker {
+        .try_map(|row| {
+            Ok(StoredWorker {
+                id: row.id,
                 name: row.name,
                 repository_name: row.repository_name,
                 token_hash: TokenHash::from_bytes(row.token_hash),
@@ -218,8 +219,21 @@ impl Store {
                 brig_worker_version: row.brig_worker_version,
                 kit_hash: row.kit_hash,
                 is_confirmed: row.confirmed_at_ms.is_some(),
+                last_check_in_at: row
+                    .last_check_in_at_ms
+                    .map(Timestamp::from_millisecond)
+                    .transpose()
+                    .map_err(|error| sqlx::Error::Decode(error.into()))?,
             })
-            .collect())
+        })
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+
+    #[cfg(test)]
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
     }
 
     pub async fn close(&self) {

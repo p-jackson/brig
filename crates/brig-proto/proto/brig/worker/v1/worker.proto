@@ -5,9 +5,23 @@ package brig.worker.v1;
 // What a Worker may ask of the Coordinator. Served on the Worker's own port, to
 // a caller that is not trusted.
 service WorkerService {
-  // Says which Worker the caller is. It changes nothing, and it is the only call
-  // a pending Worker is answered.
+  // Says which Worker the caller is. It is the only call a pending Worker is
+  // answered.
   rpc Hello(HelloRequest) returns (HelloResponse);
+  // Asks for work. A Worker that holds a Task is given that Task, and any other
+  // claims the one the Coordinator picks.
+  rpc NextTask(NextTaskRequest) returns (NextTaskResponse);
+  // Says that the Sandbox was reset for the Task that was newly claimed. Until
+  // then NextTask keeps answering that it is. PERMISSION_DENIED for any Task but
+  // the one the caller holds.
+  rpc ConfirmStart(ConfirmStartRequest) returns (ConfirmStartResponse);
+  // Lets the Coordinator hear from a Worker that has nothing else to say.
+  rpc CheckIn(CheckInRequest) returns (CheckInResponse);
+  // Lists every Task in the Project of the Task the caller holds.
+  rpc ListProjectTasks(ListProjectTasksRequest) returns (ListProjectTasksResponse);
+  // Reads one Task of that Project in full. PERMISSION_DENIED for any other,
+  // whether or not it exists.
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
 }
 
 // Carries nothing: the port and its token already say who is calling.
@@ -19,4 +33,206 @@ message HelloResponse {
   string worker_name = 1;
   // The name of the Worker's Repository. Absent for a Worker made for none.
   optional string repository_name = 2;
+}
+
+// Carries nothing: the Coordinator picks.
+message NextTaskRequest {}
+
+// The Task to work on, when there is one.
+message NextTaskResponse {
+  // What became of the request. Never absent.
+  oneof answer {
+    // The caller holds no Task, and there is none it can claim.
+    NoTask none = 1;
+    // The caller holds this Task, and has yet to confirm that it reset its
+    // Sandbox for it.
+    HeldTask newly_claimed = 2;
+    // The caller holds this Task and has confirmed its start.
+    HeldTask resumed = 3;
+  }
+}
+
+// There is no Task to work on.
+message NoTask {}
+
+// The Task a Worker holds, with all it needs to begin or to carry on.
+message HeldTask {
+  // The Task.
+  Task task = 1;
+  // The Tasks it depends on, oldest first.
+  repeated TaskSummary dependencies = 2;
+  // The Stage it is in.
+  Stage stage = 3;
+  // The Moves the Coordinator would accept next, once the start is confirmed.
+  repeated Move accepted_next = 4;
+}
+
+// The Task whose start is confirmed.
+message ConfirmStartRequest {
+  // Its id.
+  int64 task_id = 1;
+}
+
+// The start is confirmed.
+message ConfirmStartResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+}
+
+// Carries nothing: that the call was made is what counts.
+message CheckInRequest {}
+
+// The Coordinator heard from the Worker.
+message CheckInResponse {
+  // The Task the caller holds. Absent when it holds none.
+  optional TaskTitle held = 1;
+}
+
+// A Task by its id and title.
+message TaskTitle {
+  // The id.
+  int64 id = 1;
+  // The title.
+  string title = 2;
+}
+
+// Carries nothing: the Task the caller holds says which Project.
+message ListProjectTasksRequest {}
+
+// The Project's Tasks.
+message ListProjectTasksResponse {
+  // The Tasks, oldest first.
+  repeated TaskSummary tasks = 1;
+}
+
+// The Task to read.
+message GetTaskRequest {
+  // Its id.
+  int64 task_id = 1;
+}
+
+// The Task that was asked for.
+message GetTaskResponse {
+  // Whether the caller holds it.
+  bool is_held_by_caller = 1;
+  // The Task.
+  Task task = 2;
+}
+
+// What the host side wrote about a Task, and where it stands.
+message Task {
+  // Everything but the description.
+  TaskSummary summary = 1;
+  // The description, when it has one.
+  optional string description = 2;
+}
+
+// A Task without its description.
+message TaskSummary {
+  // The id, which no other Task has in any Project.
+  int64 id = 1;
+  // What it is expected to produce.
+  TaskKind kind = 2;
+  // The title.
+  string title = 3;
+  // The Ticket identifier, when it has one.
+  optional string ticket = 4;
+  // Whether it is only part of its Ticket.
+  bool is_part_of_ticket = 5;
+  // The least Risk Level any of its Changes may have, when it has one.
+  optional RiskLevel minimum_risk = 6;
+  // The priority.
+  Priority priority = 7;
+  // The ids of the Tasks it depends on, oldest first.
+  repeated int64 depends_on = 8;
+  // Where it stands.
+  TaskState state = 9;
+  // The name of the Worker that holds it. Absent when none does.
+  optional string holder = 10;
+}
+
+// What a Task is expected to produce.
+enum TaskKind {
+  // No kind. Never sent.
+  TASK_KIND_UNSPECIFIED = 0;
+  // One pull request or a stack of them.
+  TASK_KIND_PULL_REQUEST = 1;
+  // A written report.
+  TASK_KIND_REPORT = 2;
+}
+
+// How soon a Task is handed out, compared with others.
+enum Priority {
+  // No priority. Never sent.
+  PRIORITY_UNSPECIFIED = 0;
+  // After every other.
+  PRIORITY_LOW = 1;
+  // What a Task has unless told otherwise.
+  PRIORITY_NORMAL = 2;
+  // Before every other.
+  PRIORITY_HIGH = 3;
+}
+
+// How much could go wrong with a Change.
+enum RiskLevel {
+  // No level. Never sent.
+  RISK_LEVEL_UNSPECIFIED = 0;
+  // Little.
+  RISK_LEVEL_LOW = 1;
+  // Something.
+  RISK_LEVEL_MEDIUM = 2;
+  // A lot.
+  RISK_LEVEL_HIGH = 3;
+}
+
+// Where a Task stands.
+enum TaskState {
+  // No state. Never sent.
+  TASK_STATE_UNSPECIFIED = 0;
+  // Unclaimed, and it depends on a Task that is not complete.
+  TASK_STATE_BLOCKED = 1;
+  // Unclaimed, with nothing in its way.
+  TASK_STATE_READY = 2;
+  // It produced what it was expected to.
+  TASK_STATE_COMPLETE = 3;
+  // A Worker holds it.
+  TASK_STATE_CLAIMED = 4;
+}
+
+// A step in the progress through a claimed Task.
+enum Stage {
+  // No Stage. Never sent.
+  STAGE_UNSPECIFIED = 0;
+  // Working out what to do.
+  STAGE_PLAN = 1;
+}
+
+// A Worker's statement that a Stage has ended.
+enum Move {
+  // No Move. Never sent.
+  MOVE_UNSPECIFIED = 0;
+  // The plan is written.
+  MOVE_PLAN = 1;
+}
+
+// Why a call was refused. It travels as the details of the gRPC error status. A
+// Refusal without one is told by its status alone.
+message Refusal {
+  // The reason.
+  RefusalReason reason = 1;
+}
+
+// Every reason a Refusal can give.
+enum RefusalReason {
+  // No reason. Never sent.
+  REFUSAL_REASON_UNSPECIFIED = 0;
+  // The Coordinator failed, by a bug or a database error.
+  REFUSAL_REASON_COORDINATOR_FAILED = 8;
+  // The call names a Task the caller may not name. Whether it exists is not
+  // said.
+  REFUSAL_REASON_NOT_ALLOWED = 9;
+  // The call needs a Task, and the caller holds none.
+  REFUSAL_REASON_NO_TASK_HELD = 10;
+  // The host side has not confirmed the caller.
+  REFUSAL_REASON_WORKER_PENDING = 11;
 }

@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, repository_name, token_hash AS \"token_hash: [u8; 32]\",\n                   port AS \"port: u16\", brig_worker_version, kit_hash, confirmed_at_ms\n               FROM workers ORDER BY name",
+  "query": "SELECT id AS \"id!\", name, repository_name, token_hash AS \"token_hash: [u8; 32]\",\n                   port AS \"port: u16\", brig_worker_version, kit_hash, confirmed_at_ms,\n                   last_check_in_at_ms\n               FROM workers ORDER BY name",
   "describe": {
     "columns": [
       {
-        "name": "name",
+        "name": "id!",
         "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "repository_name",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "token_hash: [u8; 32]",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "port: u16",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "brig_worker_version",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "kit_hash",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,12 +82,23 @@
       },
       {
         "name": "confirmed_at_ms",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "workers",
             "name": "confirmed_at_ms"
+          }
+        }
+      },
+      {
+        "name": "last_check_in_at_ms",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "last_check_in_at_ms"
           }
         }
       }
@@ -86,13 +108,15 @@
     },
     "nullable": [
       false,
+      false,
       true,
       false,
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "453a76a3de66ba618e85ea3a037c4fd2aa1d1c607c66ad051230aefe3efe3a81"
+  "hash": "5dbaea3adeac73f916dfbb411e47787777683a29d65ea3688fade4216a1d0260"
 }

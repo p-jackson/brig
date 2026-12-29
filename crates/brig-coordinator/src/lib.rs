@@ -2,6 +2,7 @@
 
 mod board_listener;
 mod changes;
+mod claims;
 mod clock;
 mod config;
 mod coordinator;
@@ -33,7 +34,7 @@ pub use server::Stop;
 pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
-pub use task::{Task, TaskSummary};
+pub use task::{Claim, Task, TaskSummary};
 pub use workers::{
     ConfirmWorkerError, NewWorker, RegisterWorkerError, Registration, Worker, WorkerStanding,
 };

@@ -16,8 +16,8 @@ use tonic::service::interceptor::InterceptedService;
 use tonic::{Request, Response, Status};
 
 use crate::{
-    Change, ChangeError, Coordinator, Door, HostSideChange, Project, ReadError, StoreError, Task,
-    TaskSummary, Unknown,
+    Change, ChangeError, Claim, Coordinator, Door, HostSideChange, Project, ReadError, StoreError,
+    Task, TaskSummary, Unknown,
 };
 
 type Check = fn(Request<()>) -> Result<Request<()>, Status>;
@@ -173,6 +173,16 @@ impl From<TaskSummary> for host::TaskSummary {
             priority: host::Priority::from(task.priority).into(),
             depends_on: task.depends_on.into_iter().map(|id| id.0).collect(),
             state: host::TaskState::from(task.state).into(),
+            claim: task.claim.map(Into::into),
+        }
+    }
+}
+
+impl From<Claim> for host::Claim {
+    fn from(claim: Claim) -> Self {
+        Self {
+            worker: claim.worker,
+            stage: host::Stage::from(claim.stage).into(),
         }
     }
 }

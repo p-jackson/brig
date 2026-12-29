@@ -2,17 +2,20 @@ use std::env;
 use std::error::Error;
 use std::time::Duration;
 
-use brig_proto::send_protocol_version;
+use brig_proto::worker::Refusal;
 use brig_proto::worker::worker_service_client::WorkerServiceClient;
+use brig_proto::{RefusalKind, send_protocol_version};
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::service::Interceptor;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
-use tonic::{Code, Request, Status};
+use tonic::{Request, Response, Status};
 
 const CALL_LIMIT: Duration = Duration::from_secs(30);
 const URL: &str = "BRIG_COORDINATOR_URL";
 const TOKEN: &str = "BRIG_WORKER_TOKEN";
+
+pub type Client = WorkerServiceClient<InterceptedService<Channel, Headers>>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UsageError {
@@ -22,6 +25,8 @@ pub enum UsageError {
     Url,
     #[error("{TOKEN} is not a token")]
     Token,
+    #[error("this is not a Sandbox, and the command deletes files that only a Sandbox can lose")]
+    NotASandbox,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -32,12 +37,25 @@ pub enum CallError {
         source: Box<dyn Error + Send + Sync>,
     },
     #[error("refused: {kind}: {reason}")]
-    Refused { kind: &'static str, reason: String },
+    Refused { kind: RefusalKind, reason: String },
+}
+
+#[derive(Clone)]
+pub struct Headers {
+    authorization: MetadataValue<Ascii>,
+}
+
+impl Interceptor for Headers {
+    fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
+        let metadata = request.metadata_mut();
+        metadata.insert("authorization", self.authorization.clone());
+        send_protocol_version(request)
+    }
 }
 
 pub struct Coordinator {
     endpoint: Endpoint,
-    authorization: MetadataValue<Ascii>,
+    headers: Headers,
 }
 
 impl Coordinator {
@@ -56,37 +74,36 @@ impl Coordinator {
         authorization.set_sensitive(true);
         Ok(Self {
             endpoint,
-            authorization,
+            headers: Headers { authorization },
         })
     }
 
-    pub async fn connect(
+    pub async fn call<T>(
         &self,
-    ) -> Result<WorkerServiceClient<InterceptedService<Channel, impl Interceptor + use<>>>, CallError>
-    {
-        let channel = self
-            .endpoint
-            .connect()
-            .await
-            .map_err(|error| self.not_reachable(error))?;
-        let authorization = self.authorization.clone();
-        Ok(WorkerServiceClient::with_interceptor(
-            channel,
-            move |mut request: Request<()>| {
-                let metadata = request.metadata_mut();
-                metadata.insert("authorization", authorization.clone());
-                send_protocol_version(request)
-            },
-        ))
+        make: impl AsyncFnOnce(&mut Client) -> Result<Response<T>, Status>,
+    ) -> Result<T, CallError> {
+        let connected = self.endpoint.connect().await;
+        let channel = connected.map_err(|error| self.not_reachable(error))?;
+        let mut client = WorkerServiceClient::with_interceptor(channel, self.headers.clone());
+        match make(&mut client).await {
+            Ok(answer) => Ok(answer.into_inner()),
+            Err(status) => Err(self.error(&status)),
+        }
     }
 
-    pub fn error(&self, status: &Status) -> CallError {
+    fn error(&self, status: &Status) -> CallError {
         if status.source().is_some() {
             return self.not_reachable(status.message());
         }
-        CallError::Refused {
-            kind: kind(status.code()),
-            reason: status.message().into(),
+        match Refusal::from_status(status) {
+            Some(refusal) => CallError::Refused {
+                kind: refusal.reason().kind(),
+                reason: refusal.to_string(),
+            },
+            None => CallError::Refused {
+                kind: RefusalKind::without_detail(status.code()),
+                reason: status.message().into(),
+            },
         }
     }
 
@@ -103,15 +120,4 @@ fn variable(name: &'static str) -> Result<String, UsageError> {
         .ok()
         .filter(|value| !value.is_empty())
         .ok_or(UsageError::NotSet(name))
-}
-
-fn kind(code: Code) -> &'static str {
-    match code {
-        Code::Unauthenticated => "identity",
-        Code::Unimplemented => "unknown call",
-        Code::FailedPrecondition => "version",
-        Code::OutOfRange => "size",
-        Code::InvalidArgument => "malformed",
-        _ => "Coordinator's fault",
-    }
 }

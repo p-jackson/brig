@@ -1,4 +1,4 @@
-use brig_domain::{NewTask, NewTasks, RiskLevel, TaskFilter, TaskId, TaskState};
+use brig_domain::{NewTask, NewTasks, RiskLevel, Stage, TaskFilter, TaskId, TaskState};
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
 use sqlx::types::Json;
@@ -7,7 +7,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::changes::record_change;
 use super::projects::project_id;
-use crate::{Change, ChangeError, Door, ReadError, Task, TaskSummary, Unknown};
+use crate::{Change, ChangeError, Claim, Door, ReadError, Task, TaskSummary, Unknown};
 
 impl Store {
     pub async fn add_tasks(
@@ -53,21 +53,27 @@ impl Store {
 
     pub async fn task(&self, id: TaskId) -> Result<Task, ReadError> {
         let mut transaction = self.pool.begin().await?;
-        let description = query_scalar!("SELECT description FROM tasks WHERE id = ?1", id.0)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(Unknown::Task(id))?;
-        let mut dependencies = summaries(&mut transaction, None, Some(id)).await?;
-        let summary = dependencies
-            .extract_if(.., |task| task.id == id)
-            .next()
-            .ok_or(Unknown::Task(id))?;
-        Ok(Task {
-            summary,
-            description,
-            dependencies,
-        })
+        let task = task(&mut transaction, id).await?;
+        Ok(task.ok_or(Unknown::Task(id))?)
     }
+}
+
+pub async fn task(
+    connection: &mut SqliteConnection,
+    id: TaskId,
+) -> Result<Option<Task>, sqlx::Error> {
+    let mut dependencies = summaries(connection, None, Some(id)).await?;
+    let Some(summary) = dependencies.extract_if(.., |task| task.id == id).next() else {
+        return Ok(None);
+    };
+    let description = query_scalar!("SELECT description FROM tasks WHERE id = ?1", id.0)
+        .fetch_one(connection)
+        .await?;
+    Ok(Some(Task {
+        summary,
+        description,
+        dependencies,
+    }))
 }
 
 async fn project_to_add_to(
@@ -141,7 +147,7 @@ pub async fn has_task(executor: impl SqliteExecutor<'_>, id: TaskId) -> Result<b
     .await
 }
 
-async fn summaries(
+pub async fn summaries(
     connection: &mut SqliteConnection,
     project: Option<i64>,
     task_and_its_dependencies: Option<TaskId>,
@@ -157,8 +163,11 @@ async fn summaries(
                EXISTS (SELECT 1 FROM task_dependencies
                        JOIN tasks AS dependencies ON dependencies.id = dependency_id
                        WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)
-                   AS "has_incomplete_dependency!: bool"
+                   AS "has_incomplete_dependency!: bool",
+               workers.name AS "holder?"
            FROM tasks JOIN projects ON projects.id = tasks.project_id
+               LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL
+               LEFT JOIN workers ON workers.id = claims.worker_id
            WHERE (?1 IS NULL OR tasks.project_id = ?1)
                AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN
                    (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))
@@ -181,7 +190,15 @@ async fn summaries(
                 .transpose()?,
             priority: row.priority.parse().map_err(undecodable)?,
             depends_on: row.depends_on.0.into_iter().map(TaskId).collect(),
-            state: TaskState::of(row.is_complete, row.has_incomplete_dependency),
+            state: TaskState::of(
+                row.is_complete,
+                row.holder.is_some(),
+                row.has_incomplete_dependency,
+            ),
+            claim: row.holder.map(|worker| Claim {
+                worker,
+                stage: Stage::Plan,
+            }),
         })
     })
     .fetch_all(connection)

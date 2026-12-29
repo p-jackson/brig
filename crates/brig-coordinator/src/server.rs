@@ -34,7 +34,7 @@ pub async fn serve<B: Future<Output = ()>>(
     let clock = coordinator.clock.clone();
     let (running, stopped) = watch::channel(());
     let host = Server::builder().serve_with_incoming_shutdown(
-        host_service(coordinator),
+        host_service(Arc::clone(&coordinator)),
         pause_after_failures(UnixListenerStream::new(socket), clock.clone()),
         wait_for(stopped.clone()),
     );
@@ -44,7 +44,7 @@ pub async fn serve<B: Future<Output = ()>>(
         Ok(())
     };
     let workers = async {
-        serve_worker_ports(worker_ports, clock.clone(), stopped).await;
+        serve_worker_ports(coordinator, worker_ports, stopped).await;
         Ok(())
     };
     let deadline = async {
@@ -63,8 +63,8 @@ pub async fn serve<B: Future<Output = ()>>(
 }
 
 async fn serve_worker_ports(
+    coordinator: Arc<Coordinator>,
     mut ports: UnboundedReceiver<WorkerPort>,
-    clock: Clock,
     stopped: watch::Receiver<()>,
 ) {
     let mut servers = JoinSet::new();
@@ -73,7 +73,8 @@ async fn serve_worker_ports(
         tokio::select! {
             () = &mut stop => break,
             Some(port) = ports.recv() => {
-                servers.spawn(serve_worker_port(port, clock.clone(), stopped.clone()));
+                let coordinator = Arc::clone(&coordinator);
+                servers.spawn(serve_worker_port(coordinator, port, stopped.clone()));
             }
             Some(ended) = servers.join_next() => log_failure(ended),
         }
@@ -84,11 +85,12 @@ async fn serve_worker_ports(
 }
 
 async fn serve_worker_port(
+    coordinator: Arc<Coordinator>,
     port: WorkerPort,
-    clock: Clock,
     stopped: watch::Receiver<()>,
 ) -> Result<(), transport::Error> {
-    let service = worker_service(&port);
+    let clock = coordinator.clock.clone();
+    let service = worker_service(coordinator, &port);
     let connections = TcpIncoming::from(port.listener).with_nodelay(Some(true));
     Server::builder()
         .serve_with_incoming_shutdown(

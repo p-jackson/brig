@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claims SET start_confirmed_at_ms = coalesce(start_confirmed_at_ms, ?1)\n             WHERE id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "40047c1d68f2ef08087c5c76e9e8110d94b11492184d1971120f17b57ca76518"
+}

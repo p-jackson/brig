@@ -9,6 +9,7 @@ use crate::store::StoredWorker;
 use crate::{RegisterWorkerError, WorkerPorts};
 
 pub struct WorkerPort {
+    pub worker: i64,
     pub worker_name: String,
     pub repository_name: Option<String>,
     pub token_hash: TokenHash,
@@ -19,6 +20,7 @@ impl WorkerPort {
     pub async fn open(worker: StoredWorker) -> io::Result<Self> {
         Ok(Self {
             listener: listen_on(worker.port).await?,
+            worker: worker.id,
             worker_name: worker.name,
             repository_name: worker.repository_name,
             token_hash: worker.token_hash,

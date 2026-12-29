@@ -1,0 +1,162 @@
+use std::io::{self, Write};
+
+use anyhow::Result;
+use brig_proto::worker::{
+    GetTaskRequest, ListProjectTasksRequest, Move, Priority, Stage, TaskKind, TaskState,
+    TaskSummary,
+};
+
+use crate::client::Coordinator;
+
+const HEADINGS: [&str; 8] = [
+    "ID",
+    "STATE",
+    "HELD BY",
+    "KIND",
+    "PRIORITY",
+    "TICKET",
+    "DEPENDS ON",
+    "TITLE",
+];
+
+pub async fn list() -> Result<()> {
+    let answer = Coordinator::from_environment()?
+        .call(async |client| {
+            let request = ListProjectTasksRequest {};
+            client.list_project_tasks(request).await
+        })
+        .await?;
+    let rows: Vec<[String; 8]> = [HEADINGS.map(Into::into)]
+        .into_iter()
+        .chain(answer.tasks.iter().map(row))
+        .collect();
+    let widths = rows.iter().fold([0; 8], |mut widths, row| {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = cell.len().max(*width);
+        }
+        widths
+    });
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "accepted")?;
+    for row in rows {
+        let cells = row.iter().zip(widths);
+        let cells: Vec<String> = cells
+            .map(|(cell, width)| format!("{cell:width$}"))
+            .collect();
+        writeln!(stdout, "{}", cells.join("  ").trim_end())?;
+    }
+    Ok(())
+}
+
+pub async fn show(task_id: i64) -> Result<()> {
+    let answer = Coordinator::from_environment()?
+        .call(async |client| client.get_task(GetTaskRequest { task_id }).await)
+        .await?;
+    let task = answer.task.unwrap_or_default();
+    let summary = task.summary.unwrap_or_default();
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "accepted")?;
+    writeln!(
+        stdout,
+        "Held by this Worker: {}",
+        if answer.is_held_by_caller {
+            "yes"
+        } else {
+            "no"
+        }
+    )?;
+    print_fields(&mut stdout, &summary)?;
+    writeln!(stdout, "State: {}", state_in_words(summary.state()))?;
+    if let Some(holder) = &summary.holder {
+        writeln!(stdout, "Held by: {holder}")?;
+    }
+    if !summary.depends_on.is_empty() {
+        writeln!(stdout, "Depends on: {}", ids(&summary.depends_on))?;
+    }
+    print_description(&mut stdout, task.description.as_deref())
+}
+
+pub fn print_fields(out: &mut impl Write, task: &TaskSummary) -> Result<()> {
+    writeln!(out, "Task {}: {}", task.id, task.title)?;
+    writeln!(out, "Kind: {}", kind_in_words(task.kind()))?;
+    writeln!(out, "Priority: {}", priority_in_words(task.priority()))?;
+    if task.minimum_risk.is_some() {
+        let level = words(task.minimum_risk().as_str_name(), "RISK_LEVEL_");
+        writeln!(out, "Minimum Risk Level: {level}")?;
+    }
+    if let Some(ticket) = ticket(task) {
+        writeln!(out, "Ticket: {ticket}")?;
+    }
+    Ok(())
+}
+
+pub fn print_dependencies(out: &mut impl Write, dependencies: &[TaskSummary]) -> Result<()> {
+    if !dependencies.is_empty() {
+        writeln!(out, "Depends on:")?;
+    }
+    for task in dependencies {
+        let state = state_in_words(task.state());
+        writeln!(out, "  {}  {state}  {}", task.id, task.title)?;
+    }
+    Ok(())
+}
+
+pub fn print_description(out: &mut impl Write, description: Option<&str>) -> Result<()> {
+    if let Some(description) = description {
+        writeln!(out, "\n{}", description.trim_end())?;
+    }
+    Ok(())
+}
+
+pub fn stage_in_words(stage: Stage) -> String {
+    words(stage.as_str_name(), "STAGE_")
+}
+
+pub fn move_in_words(accepted: Move) -> String {
+    words(accepted.as_str_name(), "MOVE_")
+}
+
+fn row(task: &TaskSummary) -> [String; 8] {
+    let or_none = |cell: Option<String>| cell.unwrap_or_else(|| "-".into());
+    [
+        task.id.to_string(),
+        state_in_words(task.state()),
+        or_none(task.holder.clone()),
+        kind_in_words(task.kind()),
+        priority_in_words(task.priority()),
+        or_none(ticket(task)),
+        or_none((!task.depends_on.is_empty()).then(|| ids(&task.depends_on))),
+        task.title.clone(),
+    ]
+}
+
+fn ticket(task: &TaskSummary) -> Option<String> {
+    let ticket = task.ticket.as_ref()?;
+    Some(if task.is_part_of_ticket {
+        format!("part of {ticket}")
+    } else {
+        ticket.clone()
+    })
+}
+
+fn ids(ids: &[i64]) -> String {
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    ids.join(", ")
+}
+
+fn state_in_words(state: TaskState) -> String {
+    words(state.as_str_name(), "TASK_STATE_")
+}
+
+fn kind_in_words(kind: TaskKind) -> String {
+    words(kind.as_str_name(), "TASK_KIND_")
+}
+
+fn priority_in_words(priority: Priority) -> String {
+    words(priority.as_str_name(), "PRIORITY_")
+}
+
+fn words(name: &str, prefix: &str) -> String {
+    let word = name.strip_prefix(prefix).unwrap_or(name);
+    word.to_ascii_lowercase().replace('_', "-")
+}
