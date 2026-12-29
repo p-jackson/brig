@@ -1,0 +1,13 @@
+[package]
+name = "board"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+topcoat.workspace = true
+tokio.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+http = "1"

@@ -1,0 +1,7 @@
+### 4 profile, placeholder as Bearer -> HTTP 200 
+{"account":{"uuid":"string","full_name":"string","display_name":"string","email":"string","has_claude_max":"boolean","has_claude_pro":"boolean","created_at":"string"},"organization":{"uuid":"string","name":"string","organization_type":"string","billing_type":"
+### 4 profile, no Authorization header -> HTTP 200 
+{"account":{"uuid":"string","full_name":"string","display_name":"string","email":"string","has_claude_max":"boolean","has_claude_pro":"boolean","created_at":"string"},"organization":{"uuid":"string","name":"string","organization_type":"string","billing_type":"
+### 4 profile, proxy bypassed -> HTTP 000 curl: (35) TLS connect error: error:0A000126:SSL routines::unexpected eof while reading
+### 5 connector list -> HTTP 403 
+Blocked by local rule for api.anthropic.com:443 

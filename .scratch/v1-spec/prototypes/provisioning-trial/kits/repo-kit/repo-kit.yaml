@@ -1,0 +1,18 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Repository kit (trial stand-in)
+description: Stands in for a kit a Repository is registered with. A tool, a variable, a skill and a network rule.
+version: "0.0.1"
+provides: ["repo-kit-trial@0.0.1"]
+
+capabilities:
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/repo-kit/skills/repo-skill
+
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - example.org:443

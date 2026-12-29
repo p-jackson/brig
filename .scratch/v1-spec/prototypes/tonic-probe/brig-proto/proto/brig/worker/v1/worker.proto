@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package brig.worker.v1;
+
+// Called by untrusted Workers over a per-Worker TCP port.
+service WorkerService {
+  rpc NextTask(NextTaskRequest) returns (NextTaskResponse);
+  // Stands in for a long poll: the server holds the call for hold_seconds
+  // (capped at 600) and then answers.
+  rpc AwaitDecision(AwaitDecisionRequest) returns (AwaitDecisionResponse);
+  rpc AddAttachment(AddAttachmentRequest) returns (AddAttachmentResponse);
+}
+
+message NextTaskRequest {
+  string worker_id = 1;
+}
+
+message NextTaskResponse {
+  string task_id = 1;
+  string title = 2;
+}
+
+message AwaitDecisionRequest {
+  string task_id = 1;
+  uint32 hold_seconds = 2;
+}
+
+message AwaitDecisionResponse {
+  bool decided = 1;
+  uint32 held_seconds = 2;
+}
+
+message AddAttachmentRequest {
+  string label = 1;
+  bytes content = 2;
+}
+
+message AddAttachmentResponse {
+  uint64 byte_count = 1;
+  string sha256_hex = 2;
+}

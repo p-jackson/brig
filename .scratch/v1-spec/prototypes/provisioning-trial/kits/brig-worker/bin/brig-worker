@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stand-in for the brig-worker binary. `mark` leaves a line the host can read.
+mkdir -p "$HOME/brig-trial"
+case "$1" in
+  mark)
+    printf '%s pid=%s ppid=%s cwd=%s token=%s url=%s\n' "$(date -u +%FT%TZ)" "$$" "$PPID" "$PWD" \
+      "${BRIG_WORKER_TOKEN:+set}" "${BRIG_COORDINATOR_URL:-unset}" >> "$HOME/brig-trial/marks.log"
+    echo "brig-worker stand-in: mark $(wc -l < "$HOME/brig-trial/marks.log")"
+    ;;
+  *) echo "brig-worker stand-in; BRIG_COORDINATOR_URL=${BRIG_COORDINATOR_URL:-unset}" ;;
+esac

@@ -1,0 +1,355 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway. Three board layouts, switchable via ?variant=A|B|C. Answers the "Board" ticket. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board prototype</title><style>
+/* PROTOTYPE, throwaway. */
+:root { color-scheme: light dark;
+  --bg: light-dark(#f4f6f7, #14181b); --card: light-dark(#fff, #1c2226); --ink: light-dark(#182126, #e3e9ec); --dim: light-dark(#58666e, #97a6ae);
+  --line: light-dark(#d8dfe3, #2f383e); --you: light-dark(#a35200, #f3a951); --youbg: light-dark(#fff1de, #35270f); --bad: light-dark(#b3261e, #ff8f85); --badbg: light-dark(#fdeae8, #3a1c1a);
+  --go: light-dark(#0b5f8a, #6cc3ee); --gobg: light-dark(#e2f1f8, #14303f); --ok: light-dark(#2a6e3f, #7fcf97); --btn: light-dark(#0b5f8a, #2180ad); }
+* { box-sizing: border-box; } body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; padding-bottom: 80px; }
+h1, h2, h3, p, ul, ol { margin: 0; } h1, h2, h3 { line-height: 1.25; text-wrap: balance; } code { font: .9em ui-monospace, monospace; overflow-wrap: anywhere; }
+button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; } button:hover:not(:disabled) { border-color: var(--dim); }
+button:disabled { opacity: .45; cursor: not-allowed; } :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+.primary { background: var(--btn); border-color: var(--btn); color: #fff; font-weight: 600; } .danger { background: var(--bad); border-color: var(--bad); color: light-dark(#fff, #2a0b09); font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; } .fine { color: var(--dim); font-size: 13px; margin-top: 8px; } .big { font-size: 18px; max-width: 62ch; }
+textarea { display: block; width: 100%; min-height: 84px; margin: 6px 0 10px; padding: 8px 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; } .reply label { font-weight: 600; } .reply p { margin-bottom: 10px; }
+.causes, .why, .crit, .self, .notes, .plain { list-style: none; padding: 0; } .causes li { display: grid; grid-template-columns: 92px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); } .causes li:first-child { border: 0; }
+.by { font-size: 13px; color: var(--dim); padding-top: 1px; } .by.coordinator { color: var(--go); }
+.why li, .self li { padding: 3px 0; } .crit { margin: 10px 0; } .crit li { padding: 3px 0; } .crit b { color: var(--ok); font-size: 13px; margin-right: 4px; } .crit span { color: var(--dim); font-size: 13px; } .self { color: var(--dim); font-size: 14px; }
+.changes { width: 100%; border-collapse: collapse; margin: 6px 0; } .changes td { padding: 8px 8px 8px 0; border-top: 1px solid var(--line); vertical-align: top; } .changes tr:first-child td { border: 0; } .changes b { font-weight: 500; } .changes .read b { font-weight: 700; }
+.look code { display: block; font-size: 13px; color: var(--dim); } .num { font-size: 13px; color: var(--dim); white-space: nowrap; } .num i { font-style: normal; } .add { color: var(--ok); } .del { color: var(--bad); } .flag { color: var(--you); font-weight: 600; font-size: 13px; white-space: nowrap; }
+.risk { font-size: 13px; color: var(--dim); } .risk.high { color: var(--bad); font-weight: 600; } .risk.medium { color: var(--you); }
+.cmd { display: inline-flex; gap: 14px; align-items: center; background: var(--bg); margin-top: 6px; } .cmd span { font-size: 12px; color: var(--dim); } blockquote { margin: 6px 0; padding: 8px 14px; background: var(--bg); border-radius: 6px; }
+.fu { padding: 12px 0; border-top: 1px solid var(--line); } .fu header { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; } .fu header span { color: var(--dim); font-size: 13px; } .fu ul { padding-left: 18px; margin-top: 4px; }
+.notes li { padding: 8px 0; border-top: 1px solid var(--line); } .notes li span { color: var(--dim); font-size: 13px; } .tick { color: var(--dim); }
+#switch { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; gap: 6px; align-items: center; white-space: nowrap; background: #111; color: #fff; padding: 6px 8px; border-radius: 99px; box-shadow: 0 4px 20px #0006; font-size: 13px; } #switch button { background: #333; border-color: #444; border-radius: 99px; padding: 4px 11px; color: #fff; } #switch b { min-width: 92px; text-align: center; } #switch span { width: 1px; height: 18px; background: #555; margin: 0 4px; }
+#toast { position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--bg); padding: 9px 16px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; max-width: 90vw; } #toast.on { opacity: 1; }
+
+/* A: Inbox */
+.A { display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: 100vh; } .A .cut { grid-column: 1 / -1; background: var(--badbg); color: var(--bad); padding: 10px 20px; position: sticky; top: 0; z-index: 5; }
+.A nav { border-right: 1px solid var(--line); padding: 20px 12px 90px; } .A nav h1 { font-size: 18px; padding: 0 10px; } .A nav h2 { font-size: 13px; color: var(--dim); font-weight: 600; padding: 20px 10px 6px; } .A nav i { font-style: normal; font-weight: 400; color: var(--dim); }
+.ai { display: grid; width: 100%; text-align: left; background: none; border-color: transparent; padding: 9px 10px; } .ai b { font-weight: 600; line-height: 1.3; } .ai span { font-size: 13px; color: var(--dim); } .ai em { font-style: normal; font-size: 13px; } .ai.you em, .ai.silent em { color: var(--you); } .ai.stuck em { color: var(--bad); } .ai.work b { font-weight: 400; }
+.A .on { background: var(--card); border-color: var(--line); } .al { display: flex; justify-content: space-between; width: 100%; background: none; border-color: transparent; padding: 6px 10px; } .none { padding: 4px 10px; color: var(--dim); }
+.A main { padding: 32px 40px 90px; max-width: 900px; } .A main > h1, .ah h1 { font-size: 26px; } .ah p, .lead { color: var(--dim); } .A main section { margin-top: 26px; } .A main section h2 { font-size: 16px; margin-bottom: 6px; } .A main h3 { font-size: 14px; margin: 18px 0 4px; } .A .act { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; } .A .theirs { border-top: 1px solid var(--line); padding-top: 20px; } .A .lead { margin-bottom: 14px; }
+.plain li { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; border-top: 1px solid var(--line); gap: 0 16px; } .plain b { font-weight: 500; } .plain span { color: var(--dim); font-size: 13px; grid-row: 2; } .plain em { font-style: normal; font-size: 14px; grid-column: 2; grid-row: 1 / 3; text-align: right; }
+
+/* B: Workers */
+.B { padding: 24px 28px; } .bh { display: flex; gap: 20px; align-items: baseline; margin-bottom: 16px; flex-wrap: wrap; } .bh h1 { font-size: 22px; } .bh b { color: var(--you); } .conn { margin-left: auto; color: var(--dim); font-size: 14px; } .conn i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 7px; }
+.stale .conn { color: var(--bad); font-weight: 600; } .stale .conn i { background: var(--bad); } .stale .lanes, .stale .under { filter: grayscale(1); opacity: .55; }
+.lanes { display: grid; gap: 6px; } .lane { display: grid; grid-template-columns: 130px minmax(180px, 1fr) minmax(0, 2.6fr) 165px; gap: 18px; align-items: center; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; min-height: 66px; } .lane small { display: block; color: var(--dim); font-size: 13px; } .lane b { font-weight: 600; line-height: 1.3; display: block; } .lane .st { text-align: right; font-size: 14px; color: var(--dim); }
+.lane.you { background: var(--youbg); border-color: var(--you); } .lane.stuck { background: var(--badbg); border-color: var(--bad); } .lane.you .st { color: var(--you); font-weight: 600; } .lane.stuck .st { color: var(--bad); font-weight: 600; } .lane.silent .who small { color: var(--you); font-weight: 600; } .lane.free { background: none; border-style: dashed; color: var(--dim); } .lane.free .what { grid-column: 2 / -1; }
+.trk { display: flex; gap: 8px; align-items: end; } .trk .g { min-width: 0; } .trk .g > small { font-size: 12px; } .cells { display: flex; gap: 2px; } .cells span { font-size: 12px; padding: 2px 6px; border-radius: 3px; white-space: nowrap; background: var(--bg); color: var(--dim); overflow: hidden; text-overflow: ellipsis; } .cells .past { background: var(--gobg); color: var(--go); } .cells .now { background: var(--btn); color: #fff; font-weight: 600; flex-shrink: 0; } .you .cells .now { background: var(--you); color: var(--card); } .stuck .cells .now { background: var(--bad); color: var(--card); }
+.under { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; margin-top: 34px; } .under h2 { font-size: 16px; margin-bottom: 8px; } .under h2:not(:first-child) { margin-top: 26px; } .under ol, .under ul:not(.fu ul) { list-style: none; padding: 0; } .under li b { font-weight: 500; } .under > div > ol li, .under > div > ul:not(.notes) li { padding: 7px 0; border-top: 1px solid var(--line); } .under li > span { display: block; color: var(--dim); font-size: 13px; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100vw); overflow: auto; background: var(--card); border-left: 1px solid var(--line); box-shadow: -10px 0 40px #0003; padding: 22px 26px 90px; z-index: 20; display: grid; gap: 14px; align-content: start; } .drawer h1 { font-size: 22px; } .drawer .x { position: absolute; top: 16px; right: 18px; } .drawer > .cmd { justify-self: start; } .drawer footer { border-top: 1px solid var(--line); padding-top: 14px; } .drawer summary { cursor: pointer; font-weight: 600; }
+
+/* C: Projects */
+.C { max-width: 1320px; margin: 0 auto; padding: 0 24px; } .C > header { position: sticky; top: 0; z-index: 5; background: var(--bg); display: flex; gap: 20px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; } .C h1 { font-size: 18px; } .tabs { display: flex; gap: 4px; flex-wrap: wrap; } .tabs button { background: none; border-color: transparent; padding: 4px 10px; } .tabs .on { background: var(--card); border-color: var(--line); font-weight: 600; } .live { margin-left: auto; color: var(--ok); font-size: 14px; } .live.off { background: var(--bad); color: var(--card); padding: 3px 10px; border-radius: 4px; font-weight: 600; }
+.C section { margin-top: 26px; } .C section > h2 { font-size: 16px; margin-bottom: 6px; } .C section > h2 span { font-weight: 400; color: var(--dim); font-size: 13px; margin-left: 8px; } .r { border-top: 1px solid var(--line); } .r > button { display: grid; grid-template-columns: 44px minmax(0, 2.2fr) 84px 170px 130px minmax(0, 1.5fr); gap: 12px; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 7px 6px; font-size: 14px; } .r > button:hover { background: var(--card); } .r .id, .r s { color: var(--dim); text-decoration: none; } .r small { color: var(--dim); font-size: 12px; } .r .late { color: var(--you); } .r .stt span { color: var(--dim); font-size: 13px; }
+.r.you .stt { color: var(--you); font-weight: 600; } .r.stuck .stt { color: var(--bad); font-weight: 600; } .r.you .ti, .r.stuck .ti { font-weight: 600; } .r.done, .r.idle { color: var(--dim); } .r.o { background: var(--card); } .in { padding: 8px 20px 22px 62px; } .in h3 { font-size: 14px; margin: 14px 0 4px; } .cols { display: grid; grid-template-columns: 1fr 1.25fr; gap: 36px; } .in > .reply { max-width: 640px; margin-top: 12px; } .in > ul { padding-left: 18px; } .pad { padding: 16px 0; }
+.mini { display: inline-flex; gap: 4px; } .mini i { display: inline-flex; gap: 1px; } .mini u { width: 7px; height: 12px; background: var(--line); } .mini .past { background: var(--go); opacity: .5; } .mini .now { background: var(--go); } .you .mini .now { background: var(--you); } .stuck .mini .now { background: var(--bad); }
+@media (max-width: 1000px) { .A, .cols, .under { grid-template-columns: minmax(0, 1fr); } .A nav { border-right: 0; border-bottom: 1px solid var(--line); padding-bottom: 20px; } .A main { padding: 24px 20px; } .lane { grid-template-columns: 1fr 1fr; } .trk { grid-column: 1 / -1; flex-wrap: wrap; } .r > button { grid-template-columns: 40px 1fr; } .r > button > span:nth-child(n+3) { grid-column: 2; } .in { padding-left: 16px; } }
+.changes td > code { white-space: nowrap; }
+</style></head>
+<body><div id="app"></div><div id="toast" role="status"></div><div id="switch"></div>
+<script>
+// PROTOTYPE, throwaway. Made-up Tasks shaped like the Task model and factory loop answers.
+// Minutes are "minutes ago". Nothing is saved; reload to reset.
+const WORKERS = [
+  { name: 'shop-api-1', repo: 'shop-api', seen: 0.3 },
+  { name: 'shop-api-2', repo: 'shop-api', seen: 0.6 },
+  { name: 'shop-api-3', repo: 'shop-api', seen: 190 },
+  { name: 'shop-web-1', repo: 'shop-web', seen: 0.2 },
+  { name: 'shop-web-2', repo: 'shop-web', seen: 47 },
+  { name: 'shop-web-3', repo: 'shop-web', seen: 0.4 },
+  { name: 'research-1', repo: null, seen: 0.5 },
+  { name: 'shop-api-4', repo: 'shop-api', seen: 0.1 },
+];
+
+const TASKS = [
+  { id: 41, project: 'Webhook reliability', title: 'Retry failed invoice webhooks', kind: 'pull request', repo: 'shop-api',
+    ticket: 'ENG-412', worker: 'shop-api-1', state: 'review', since: 22, deps: [], stage: 'verdict', change: 3, round: 1,
+    changes: [
+      { title: 'Record every delivery attempt', risk: 'low', areas: [], commit: 'a1c9e02', read: false, files: 6, add: 142, del: 18, rounds: 1 },
+      { title: 'Retry queue and its table', risk: 'high', areas: ['Schema change'], commit: '7be4410', read: true, files: 9, add: 318, del: 41, rounds: 3,
+        look: ['migrations/0092_delivery_attempts.sql', 'src/webhooks/retry.rs'] },
+      { title: 'Show attempts in the admin', risk: 'low', areas: [], commit: '03fd9aa', read: false, files: 4, add: 87, del: 3, rounds: 1 },
+    ],
+    causes: [
+      { by: 'worker', text: 'Change 2 has a Risk Level of high' },
+      { by: 'worker', text: 'Change 2 touches a Sensitive Area: Schema change' },
+      { by: 'coordinator', text: 'Change 2 matches the path rule migrations/**', files: ['migrations/0092_delivery_attempts.sql'] },
+    ],
+    why: ['Adds a table that every delivery writes to; a wrong index would slow the send path.', 'Retries stop after 8 attempts over 24 hours. The Ticket did not say, so this is an assumption.', 'Changes 1 and 3 are routine and need no close read.'],
+    criteria: [['Failed deliveries are retried with backoff', true, 'integration test, 8 attempts simulated'], ['No duplicate delivery after a success', true, 'property test'], ['Admin shows attempts', true, 'ran the app and looked at it']],
+    checks: 'cargo test and cargo clippy passed on all three commits', reviews: ['Code review: pass, round 3', 'Security review: pass, round 3', 'Interface review: pass, round 1'] },
+  { id: 42, project: 'Cart polish', title: 'Remember cart contents after sign-in', kind: 'pull request', repo: 'shop-web',
+    ticket: 'acme/shop-web#218', partOf: true, worker: 'shop-web-3', state: 'review', since: 4, deps: [], stage: 'verdict', change: 1, round: 1, sentBack: 1,
+    changes: [{ title: 'Merge guest and account carts', risk: 'medium', areas: [], commit: 'e90b7d1', read: true, files: 5, add: 96, del: 22, rounds: 1, look: ['src/cart/merge.ts'] }],
+    causes: [{ by: 'coordinator', text: 'You sent this Task back before, so it returns to you. The Worker recommended opening the pull request.' }],
+    why: ['Quantities are now summed and capped at stock, as your feedback asked.', 'The merge runs once per sign-in; a second tab does not repeat it.'],
+    criteria: [['Guest items survive sign-in', true, 'browser test'], ['Quantities are summed, not replaced', true, 'unit test']],
+    feedback: 'Replacing the quantity loses items. Sum them and cap at stock.',
+    checks: 'npm test and tsc passed on e90b7d1', reviews: ['Code review: pass, round 1', 'Security review: pass, round 1'] },
+  { id: 44, project: 'Webhook reliability', title: 'Drop the legacy CSV importer', kind: 'pull request', repo: 'shop-api',
+    worker: 'shop-api-2', state: 'stuck', since: 61, deps: [], stage: 'implement', change: 1, round: 1,
+    changes: [{ title: 'Remove importer and its routes', risk: 'medium', areas: [], commit: null, files: 0 }],
+    stuck: 'The description says nothing uses POST /import/csv, but config/partners.toml lists two partners pointing at it. Should I remove it anyway, or keep the route and return 410?' },
+  { id: 39, project: 'Webhook reliability', title: 'Cap webhook payload size', kind: 'pull request', repo: 'shop-api',
+    worker: 'shop-api-3', state: 'approved', since: 175, deps: [], stage: 'opening', change: 1, round: 1,
+    changes: [{ title: 'Refuse payloads over 256 KiB', risk: 'high', areas: [], commit: '5cc0318', read: true, files: 3, add: 41, del: 2, rounds: 1 }] },
+  { id: 38, project: 'Cart polish', title: 'Fix keyboard focus in the cart drawer', kind: 'pull request', repo: 'shop-web',
+    ticket: 'acme/shop-web#204', worker: 'shop-web-1', state: 'working', since: 34, deps: [], stage: 'self-review', change: 1, round: 2,
+    changes: [{ title: 'Trap and restore focus', risk: 'low', areas: [], commit: 'b27d9f4', files: 3, add: 58, del: 12 }] },
+  { id: 45, project: 'Cart polish', title: 'Replace the date picker', kind: 'pull request', repo: 'shop-web',
+    worker: 'shop-web-2', state: 'working', since: 112, deps: [], stage: 'implement', change: 1, round: 1,
+    changes: [{ title: 'Swap in the native picker', risk: 'low', areas: [], commit: null }, { title: 'Delete the old one', risk: 'low', areas: [], commit: null }] },
+  { id: 46, project: 'Queue choice', title: 'Compare queue libraries for the retry worker', kind: 'report', repo: null,
+    worker: 'research-1', state: 'working', since: 18, deps: [], stage: 'investigate' },
+  { id: 47, project: 'Webhook reliability', title: 'Alert when a webhook gives up', kind: 'pull request', repo: 'shop-api', state: 'blocked', since: 200, deps: [41], prio: 'high' },
+  { id: 48, project: 'Webhook reliability', title: 'Backfill attempts for December', kind: 'pull request', repo: 'shop-api', state: 'blocked', since: 200, deps: [41, 47], prio: 'normal' },
+  { id: 49, project: 'Cart polish', title: 'Shrink the cart bundle', kind: 'pull request', repo: 'shop-web', state: 'claimable', since: 90, deps: [], prio: 'normal' },
+  { id: 50, project: 'Queue choice', title: 'Prototype the chosen queue', kind: 'report', repo: 'shop-api', state: 'blocked', since: 90, deps: [46], prio: 'normal' },
+  { id: 36, project: 'Cart polish', title: 'Lazy-load cart images', kind: 'pull request', repo: 'shop-web', state: 'done', since: 260, deps: [], by: 'shop-web-1', prs: ['acme/shop-web#231'], draft: true },
+  { id: 33, project: 'Queue choice', title: 'Measure current webhook volume', kind: 'report', repo: 'shop-api', state: 'done', since: 410, deps: [], by: 'shop-api-1', kept: 'd4418c7' },
+  { id: 35, project: 'Webhook reliability', title: 'Sign outgoing webhooks', kind: 'pull request', repo: 'shop-api', state: 'done', since: 520, deps: [], by: 'shop-api-2', prs: ['acme/shop-api#877', 'acme/shop-api#878'], draft: false },
+];
+
+const FOLLOWUPS = [
+  { task: 36, by: 'shop-web-1', ago: 262, items: ['Product images have no width or height, so the page jumps as they load.', 'src/cart/legacy.ts is imported nowhere.'] },
+  { task: 35, by: 'shop-api-2', ago: 530, items: ['The signing key is read from disk on every request.', 'Two webhook tests sleep for 3 seconds each.'] },
+  { task: 33, by: 'shop-api-1', ago: 411, items: ['Volume triples on the first of the month; the retry queue should be sized for that.'] },
+  { task: 41, by: 'shop-api-1', ago: 25, items: ['The admin table has no paging and will get slow once attempts are listed.'] },
+];
+
+const REFUSALS = [
+  { worker: 'shop-web-2', ago: 49, text: 'Attachment of 3.2 MiB refused: over the 1 MiB limit' },
+  { worker: 'shop-api-3', ago: 192, text: 'Token refused: used on the port that belongs to shop-api-1' },
+];
+const WORKTREES = [{ task: 35, path: '~/brig/shop-api-review-35', note: 'you edited 2 files, so it was kept' }];
+
+// PROTOTYPE, throwaway. Plain JS so it opens with a double click. The real board would be topcoat.
+const NAMES = { A: 'Inbox', B: 'Workers', C: 'Projects' };
+const q = new URLSearchParams(location.search);
+const S = {
+  variant: NAMES[q.get('variant')] ? q.get('variant') : 'A',
+  quiet: q.get('day') === 'quiet', live: true, cutAt: null,
+  sel: null, view: 'main', drafts: {}, mode: {}, filter: 'all', open: new Set(),
+};
+let tasks, workers, refusals;
+function reset() {
+  tasks = structuredClone(TASKS); workers = structuredClone(WORKERS); refusals = structuredClone(REFUSALS);
+  if (S.quiet) {
+    refusals = [];
+    for (const w of workers) w.seen = Math.min(w.seen, 0.6);
+    const set = (id, o) => Object.assign(T(id), o);
+    set(41, { state: 'working', stage: 'checks', change: 2 });
+    set(42, { state: 'working', stage: 'implement' });
+    set(44, { state: 'working' });
+    set(39, { state: 'done', prs: ['acme/shop-api#881'], by: 'shop-api-3' });
+  }
+  S.sel = null; S.open = new Set(); S.view = 'main'; S.filter = 'all'; S.drafts = {}; S.mode = {};
+}
+const T = id => tasks.find(t => t.id === id);
+const W = n => workers.find(w => w.name === n);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ago = m => m < 1 ? 'just now' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`;
+const clock = d => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const silent = t => t.worker && W(t.worker) && W(t.worker).seen > 15;
+const needs = () => tasks.filter(t => ['review', 'stuck'].includes(t.state));
+const quietOnes = () => tasks.filter(t => silent(t));
+const projects = () => [...new Set(tasks.map(t => t.project))];
+const taskOf = w => tasks.find(t => t.worker === w.name && !['done', 'cancelled'].includes(t.state));
+
+const STATE = {
+  review: 'Review first', stuck: 'Stuck', approved: 'Approved, not yet opened', working: 'Working',
+  blocked: 'Blocked', claimable: 'Ready to claim', done: 'Complete', cancelled: 'Cancelled',
+};
+function stageText(t) {
+  if (t.state === 'blocked') return `Waits for ${t.deps.filter(d => T(d)?.state !== 'done').map(d => '#' + d).join(', ')}`;
+  if (t.state === 'review') return 'Review first';
+  if (t.state === 'stuck') return `Stuck in ${t.stage}`;
+  if (['claimable', 'done', 'cancelled', 'approved'].includes(t.state)) return STATE[t.state];
+  if (t.kind === 'report' || t.stage === 'plan') return cap(t.stage);
+  const c = t.changes.length > 1 ? `Change ${t.change} of ${t.changes.length}, ` : '';
+  const r = t.round > 1 ? `, round ${t.round} of 3` : '';
+  return cap(c + t.stage + r);
+}
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const tone = t => t.state === 'review' ? 'you' : t.state === 'stuck' ? 'stuck' : t.state === 'done' ? 'done' : silent(t) ? 'silent' : t.state === 'working' ? 'work' : 'idle';
+
+// Stage track: one block per Stage, grouped by Change.
+function track(t) {
+  const order = ['implement', 'checks', 'self-review'];
+  const st = (i, now) => i < now ? 'past' : i === now ? 'now' : 'next';
+  if (t.kind === 'report') {
+    const l = ['plan', 'investigate', 'report'], n = l.indexOf(t.stage);
+    return [{ name: '', cells: l.map((x, i) => [x, st(i, n)]) }];
+  }
+  if (!t.changes) return [];
+  const flat = ['plan', ...t.changes.flatMap(() => order), 'verdict', 'opening'];
+  let now = t.stage === 'plan' ? 0 : t.stage === 'verdict' ? flat.length - 2 : t.stage === 'opening' ? flat.length - 1 : 1 + (t.change - 1) * 3 + order.indexOf(t.stage);
+  return [
+    { name: '', cells: [['plan', st(0, now)]] },
+    ...t.changes.map((c, i) => ({ name: t.changes.length > 1 ? `Change ${i + 1}` : '', cells: order.map((x, j) => [x, st(1 + i * 3 + j, now)]) })),
+    { name: '', cells: [['verdict', st(flat.length - 2, now)], ['open', st(flat.length - 1, now)]] },
+  ];
+}
+
+// In a stack only the Change being worked on shows its Stages; the others fold to one block.
+const fold = gs => gs.map(g => !g.name || g.cells.some(c => c[1] === 'now') ? g : { name: '', cells: [[g.name.toLowerCase(), g.cells[0][1]]] });
+
+// ---- shared fragments (content only, each variant arranges them) ----
+const claim = t => `<span class="claim">${esc(t.worker || t.by)} says</span>`;
+const risk = r => `<span class="risk ${r}">${r}</span>`;
+const kindOf = t => t.kind === 'report' ? 'report' : 'pull request';
+function ticket(t) { return t.ticket ? `<span class="tick">${t.partOf ? 'part of ' : ''}${esc(t.ticket)}</span>` : ''; }
+function causes(t) {
+  return `<ul class="causes">${t.causes.map(c => `<li><b class="by ${c.by}">${c.by === 'worker' ? 'Worker' : 'Coordinator'}</b><span>${esc(c.text)}${c.files ? `<br><code>${c.files.map(esc).join('<br>')}</code>` : ''}</span></li>`).join('')}</ul>`;
+}
+function changes(t) {
+  return `<table class="changes"><tbody>${t.changes.map((c, i) => `<tr class="${c.read ? 'read' : ''}">
+    <td>${i + 1}</td><td><b>${esc(c.title)}</b>${c.look ? `<div class="look">${c.look.map(f => `<code>${esc(f)}</code>`).join('')}</div>` : ''}</td>
+    <td>${risk(c.risk)}</td><td class="num">${c.files ? `${c.files} files <i class="add">+${c.add}</i> <i class="del">−${c.del}</i>` : ''}</td>
+    <td><code>${c.commit || '—'}</code></td><td class="flag">${c.read ? 'Read this' : ''}</td></tr>`).join('')}</tbody></table>`;
+}
+const why = t => `<ul class="why">${t.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul>`;
+const criteria = t => `<ul class="crit">${t.criteria.map(([c, ok, how]) => `<li><b>${ok ? 'Met' : 'Not met'}</b> ${esc(c)} <span>${esc(how)}</span></li>`).join('')}</ul>`;
+const cmd = c => `<button class="cmd" data-act="copy" data-text="${esc(c)}" title="Copy"><code>${esc(c)}</code><span>Copy</span></button>`;
+const selfAccount = t => `<ul class="self">${[t.checks, ...t.reviews].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+
+function decide(t) {
+  const off = S.live ? '' : 'disabled', m = S.mode[t.id];
+  const box = (label, act, btn, ph) => `<div class="reply"><label for="r${t.id}">${label}</label><textarea id="r${t.id}" data-draft="${t.id}" placeholder="${ph}">${esc(S.drafts[t.id] || '')}</textarea>
+    <div class="row"><button class="primary" data-act="${act}" data-id="${t.id}" ${off}>${btn}</button><button data-act="mode" data-id="${t.id}" data-m="">Back</button></div></div>`;
+  if (t.state === 'stuck') return m === 'release'
+    ? `<div class="reply"><p>Release #${t.id}? It goes back to the queue and starts again from scratch. Work that was not pushed is lost.</p><div class="row"><button class="danger" data-act="release" data-id="${t.id}" ${off}>Release the Task</button><button data-act="mode" data-id="${t.id}" data-m="">Back</button></div></div>`
+    : `<div class="reply"><label for="r${t.id}">Guidance for ${esc(t.worker)}</label><textarea id="r${t.id}" data-draft="${t.id}" placeholder="The Worker reads this and carries on">${esc(S.drafts[t.id] || '')}</textarea>
+      <div class="row"><button class="primary" data-act="guide" data-id="${t.id}" ${off}>Send guidance</button><button data-act="mode" data-id="${t.id}" data-m="release" ${off}>Release…</button></div></div>`;
+  if (m === 'back') return box('What should change?', 'sendback', 'Send back', 'Kept on the Task as feedback');
+  if (m === 'reject') return `<div class="reply"><p>Reject #${t.id}? The Task is cancelled and its Worker is told to stop.</p><div class="row"><button class="danger" data-act="reject" data-id="${t.id}" ${off}>Reject the Task</button><button data-act="mode" data-id="${t.id}" data-m="">Back</button></div></div>`;
+  const n = t.changes.length;
+  return `<div class="row"><button class="primary" data-act="approve" data-id="${t.id}" ${off}>Approve ${n === 1 ? 'this commit' : `these ${n} commits`}</button>
+    <button data-act="mode" data-id="${t.id}" data-m="back" ${off}>Send back…</button><button data-act="mode" data-id="${t.id}" data-m="reject" ${off}>Reject…</button></div>
+    <p class="fine">Covers ${t.changes.map(c => `<code>${c.commit}</code>`).join(' ')}. ${esc(t.worker)} then pushes and opens ${n === 1 ? 'the pull request' : `${n} stacked pull requests`}.</p>`;
+}
+const followups = () => FOLLOWUPS.map(f => `<article class="fu"><header><b>${esc(T(f.task).title)}</b><span>#${f.task} · ${esc(T(f.task).project)} · ${esc(f.by)}, ${ago(f.ago)}</span></header><ul>${f.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></article>`).join('');
+const notices = () => [
+  ...refusals.map(r => `<li><b>Refused</b> ${esc(r.worker)}: ${esc(r.text)} <span>${ago(r.ago)}</span></li>`),
+  ...WORKTREES.map(w => `<li><b>Kept</b> <code>${esc(w.path)}</code>: ${esc(w.note)} <span>#${w.task}</span></li>`),
+  ...tasks.filter(t => t.kept).map(t => `<li><b>Kept</b> prototype commit <code>${t.kept}</code> <span>#${t.id}</span></li>`),
+].join('');
+const doneLine = t => t.prs ? `${t.prs.map(esc).join(', ')} <span>${t.draft ? 'draft, opened unattended' : 'ready, you approved it'}</span>` : 'Report handed in';
+
+// ================= A: Inbox. What needs a decision comes first; the rest is one quiet list. =================
+function VariantA() {
+  const n = needs(), late = tasks.filter(t => silent(t) && !n.includes(t)), rest = tasks.filter(t => t.state === 'working' && !silent(t));
+  const all = [...n, ...late];
+  if (S.view === 'main' && !T(S.sel)) S.sel = (all[0] || rest[0])?.id;
+  const item = t => `<button class="ai ${tone(t)} ${S.view === 'main' && S.sel === t.id ? 'on' : ''}" data-act="sel" data-id="${t.id}"><b>${esc(t.title)}</b><span>${esc(t.project)} · ${esc(t.worker)}</span><em>${silent(t) && t.state === 'working' ? `Silent for ${ago(W(t.worker).seen)}` : stageText(t)}</em></button>`;
+  const t = T(S.sel);
+  return `<div class="A">${S.live ? '' : `<div class="cut" role="alert"><b>Not connected to the Coordinator.</b> This is how things stood at ${clock(S.cutAt)}. You cannot decide anything until it is back.</div>`}
+  <nav><h1>Board</h1>
+    <h2>Needs you <i>${n.length}</i></h2>${n.length ? n.map(item).join('') : '<p class="none">Nothing is waiting for you.</p>'}
+    ${late.length ? `<h2>Gone quiet <i>${late.length}</i></h2>${late.map(item).join('')}` : ''}
+    <h2>Working <i>${rest.length}</i></h2>${rest.map(item).join('')}
+    <h2>Look through</h2>
+    <button class="al ${S.view === 'fu' ? 'on' : ''}" data-act="view" data-v="fu">Follow-ups <i>${FOLLOWUPS.length}</i></button>
+    <button class="al ${S.view === 'q' ? 'on' : ''}" data-act="view" data-v="q">Queue <i>${tasks.filter(x => ['blocked', 'claimable'].includes(x.state)).length}</i></button>
+    <button class="al ${S.view === 'd' ? 'on' : ''}" data-act="view" data-v="d">Complete <i>${tasks.filter(x => x.state === 'done').length}</i></button>
+    <button class="al ${S.view === 'n' ? 'on' : ''}" data-act="view" data-v="n">Refusals and leftovers <i>${refusals.length + WORKTREES.length + 1}</i></button>
+  </nav><main>${S.view === 'fu' ? `<h1>Follow-ups</h1><p class="lead">Suggested by Workers. Nothing here becomes a Task until you ask the Lead.</p>${followups()}`
+    : S.view === 'n' ? `<h1>Refusals and leftovers</h1><ul class="notes">${notices()}</ul>`
+    : S.view === 'q' ? `<h1>Queue</h1>${plainList(['claimable', 'blocked'])}` : S.view === 'd' ? `<h1>Complete</h1>${plainList(['done'])}`
+    : t ? readA(t) : ''}</main></div>`;
+}
+const plainList = ss => projects().map(p => { const l = tasks.filter(t => t.project === p && ss.includes(t.state)); return l.length ? `<h3>${esc(p)}</h3><ul class="plain">${l.map(t => `<li><b>${esc(t.title)}</b><span>#${t.id} · ${kindOf(t)} · ${esc(t.repo || 'no Repository')}</span><em>${t.state === 'done' ? doneLine(t) : stageText(t)}</em></li>`).join('')}</ul>` : ''; }).join('');
+function readA(t) {
+  const head = `<header class="ah"><p>${esc(t.project)} · #${t.id} · ${esc(t.repo || 'no Repository')} ${ticket(t)}</p><h1>${esc(t.title)}</h1></header>`;
+  if (t.state === 'review') return `${head}<section class="act">${decide(t)}</section>
+    <section><h2>Why it came to you</h2>${causes(t)}</section>
+    ${t.feedback ? `<section><h2>Your last feedback</h2><blockquote>${esc(t.feedback)}</blockquote></section>` : ''}
+    <section><h2>What to read</h2>${changes(t)}<p class="fine">Open it in your own tools:</p>${cmd(`brig review ${t.id}`)}</section>
+    <section class="theirs"><h2>${claim(t)}</h2>${why(t)}${criteria(t)}<h3>Its own checks and Self-review</h3>${selfAccount(t)}</section>`;
+  if (t.state === 'stuck') return `${head}<section class="theirs"><h2>${claim(t)} it cannot carry on</h2><p class="big">${esc(t.stuck)}</p></section><section class="act">${decide(t)}<p class="fine">Or type in its pane: ${cmd(`brig worker open ${t.worker}`)}</p></section>`;
+  const s = silent(t);
+  return `${head}<section><p class="big">${stageText(t)}</p>${s ? `<p>${esc(t.worker)} last checked in ${ago(W(t.worker).seen)} ago. ${t.state === 'approved' ? 'The pull request opens when a session in its Sandbox picks the Task up again.' : 'Claims never expire, so it keeps this Task until you release it.'}</p>${cmd(`brig worker open ${t.worker}`)}` : `<p>${esc(t.worker)} checked in ${ago(W(t.worker).seen)}.</p>`}</section>${t.changes ? `<section><h2>Changes</h2>${changes(t)}</section>` : ''}`;
+}
+
+// ================= B: Workers. One lane per Worker with its Stage track; details slide over. =================
+function VariantB() {
+  const rank = { you: 0, stuck: 0, silent: 1, work: 2, idle: 3 };
+  const lanes = workers.map(w => ({ w, t: taskOf(w) })).sort((a, b) => (a.t ? rank[tone(a.t)] : 4) - (b.t ? rank[tone(b.t)] : 4));
+  const cell = ([n, s]) => `<span class="${s}">${n}</span>`;
+  const t = T(S.sel);
+  return `<div class="B ${S.live ? '' : 'stale'}"><header class="bh"><h1>Workers</h1><p>${needs().length ? `<b>${needs().length} waiting for you</b>` : 'Nothing is waiting for you'}</p>
+    <p class="conn">${S.live ? `<i></i>Live, ${clock(new Date())}` : `<i></i>Connection lost. Last known at ${clock(S.cutAt)}`}</p></header>
+  <section class="lanes">${lanes.map(({ w, t }) => t ? `<button class="lane ${tone(t)}" data-act="sel" data-id="${t.id}">
+      <span class="who"><b>${esc(w.name)}</b><small>${w.seen > 15 ? `silent ${ago(w.seen)}` : 'checking in'}</small></span>
+      <span class="what"><b>${esc(t.title)}</b><small>${esc(t.project)} · #${t.id}</small></span>
+      <span class="trk">${fold(track(t)).map(g => `<span class="g">${g.name ? `<small>${g.name}</small>` : ''}<span class="cells">${g.cells.map(cell).join('')}</span></span>`).join('')}</span>
+      <span class="st">${t.state === 'review' ? 'Read the Verdict' : t.state === 'stuck' ? 'Answer it' : stageText(t)}</span></button>`
+    : `<div class="lane free"><span class="who"><b>${esc(w.name)}</b><small>checking in</small></span><span class="what">No Task. Nothing for ${esc(w.repo || 'it')} is ready to claim.</span></div>`).join('')}</section>
+  <section class="under"><div><h2>Up next</h2><ol>${tasks.filter(t => ['claimable', 'blocked'].includes(t.state)).sort((a, b) => (a.state === 'blocked') - (b.state === 'blocked')).map(t => `<li><b>${esc(t.title)}</b><span>${esc(t.repo || 'any Worker')} · ${stageText(t)}</span></li>`).join('')}</ol></div>
+    <div><h2>Handed in</h2><ul>${tasks.filter(t => t.state === 'done').map(t => `<li><b>${esc(t.title)}</b><span>${doneLine(t)}</span></li>`).join('')}</ul><h2>Refusals and leftovers</h2><ul class="notes">${notices()}</ul></div>
+    <div><h2>Follow-ups</h2>${followups()}</div></section>
+  ${t ? `<aside class="drawer"><button class="x" data-act="close">Close</button><p>${esc(t.project)} · #${t.id} ${ticket(t)}</p><h1>${esc(t.title)}</h1>
+    ${t.state === 'review' ? `${causes(t)}${t.feedback ? `<blockquote>${esc(t.feedback)}</blockquote>` : ''}${changes(t)}${cmd(`brig review ${t.id}`)}<details><summary>${claim(t)}</summary>${why(t)}${criteria(t)}${selfAccount(t)}</details><footer>${decide(t)}</footer>`
+      : t.state === 'stuck' ? `<p class="big">${esc(t.stuck)}</p><footer>${decide(t)}</footer>`
+      : `<p class="big">${stageText(t)}</p>${t.changes ? changes(t) : ''}${cmd(`brig worker open ${t.worker}`)}`}</aside>` : ''}</div>`;
+}
+
+// ================= C: Projects. Every Task in dependency order; rows open in place. =================
+function VariantC() {
+  const f = S.filter;
+  const depth = t => t.deps.length ? 1 + Math.max(...t.deps.map(d => T(d) ? depth(T(d)) : 0)) : 0;
+  const root = t => t.deps.length ? root(T(t.deps[0])) : t.id;
+  const show = t => f === 'all' || (f === 'you' && ['review', 'stuck'].includes(t.state)) || (f === 'open' && !['done', 'cancelled'].includes(t.state));
+  const mini = t => t.worker && t.state !== 'done' ? `<span class="mini">${track(t).map(g => `<i>${g.cells.map(([n, s]) => `<u class="${s}" title="${n}"></u>`).join('')}</i>`).join('')}</span>` : '';
+  const row = t => { const o = S.open.has(t.id); return `<div class="r ${tone(t)} ${o ? 'o' : ''}"><button data-act="toggle" data-id="${t.id}" aria-expanded="${o}">
+      <span class="id">#${t.id}</span><span class="ti" style="padding-left:${depth(t) * 20}px">${depth(t) ? '<s>└ </s>' : ''}${esc(t.title)}${t.kind === 'report' ? ' <small>report</small>' : ''}</span>
+      <span>${esc(t.repo || '—')}</span><span class="${silent(t) ? 'late' : ''}">${esc(t.worker || t.by || '')}${silent(t) ? `, silent ${ago(W(t.worker).seen)}` : ''}</span><span>${mini(t)}</span><span class="stt">${t.state === 'done' ? doneLine(t) : stageText(t)}</span></button>
+    ${o ? `<div class="in">${t.state === 'review' ? `<div class="cols"><div><h3>Why it came to you</h3>${causes(t)}<h3>${claim(t)}</h3>${why(t)}</div><div><h3>What to read</h3>${changes(t)}${cmd(`brig review ${t.id}`)}<h3>Decide</h3>${decide(t)}</div></div>`
+      : t.state === 'stuck' ? `<p class="big">${esc(t.stuck)}</p>${decide(t)}` : t.changes ? changes(t) : `<p>${kindOf(t)}, ${stageText(t)}</p>`}
+      ${FOLLOWUPS.filter(x => x.task === t.id).map(x => `<h3>Follow-ups from ${esc(x.by)}</h3><ul>${x.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>`).join('')}</div>` : ''}</div>`; };
+  const tab = (k, l) => `<button class="${f === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`;
+  return `<div class="C"><header><h1>Projects</h1><div class="tabs">${tab('all', 'All Tasks')}${tab('open', 'Not complete')}${tab('you', `Needs you (${needs().length})`)}${tab('fu', `Follow-ups (${FOLLOWUPS.length})`)}${tab('log', `Refusals (${refusals.length})`)}</div>
+    <span class="live ${S.live ? '' : 'off'}">${S.live ? 'Live' : `Lost at ${clock(S.cutAt)}`}</span></header>
+  ${f === 'fu' ? `<div class="pad">${followups()}</div>` : f === 'log' ? `<ul class="notes pad">${notices()}</ul>` :
+    projects().map(p => { const l = tasks.filter(t => t.project === p && show(t)).sort((a, b) => root(a) - root(b) || depth(a) - depth(b)); const all = tasks.filter(t => t.project === p);
+      return l.length ? `<section><h2>${esc(p)} <span>${all.filter(t => t.state === 'done').length} of ${all.length} complete</span></h2>${l.map(row).join('')}</section>` : ''; }).join('') || '<p class="pad">Nothing is waiting for you.</p>'}</div>`;
+}
+
+// ---- wiring ----
+function render() {
+  const y = scrollY;
+  document.getElementById('app').innerHTML = { A: VariantA, B: VariantB, C: VariantC }[S.variant]();
+  document.getElementById('switch').innerHTML = `<button data-act="prev" aria-label="Previous layout">←</button><b>${S.variant} (${NAMES[S.variant]})</b><button data-act="next" aria-label="Next layout">→</button><span></span>
+    <button data-act="cut">${S.live ? 'Cut connection' : 'Reconnect'}</button><button data-act="day">${S.quiet ? 'Busy day' : 'Quiet day'}</button><button data-act="reset">Reset</button>`;
+  scrollTo(0, y);
+}
+function url() { const p = new URLSearchParams({ variant: S.variant }); if (S.quiet) p.set('day', 'quiet'); history.replaceState(null, '', '?' + p); }
+let tt; function toast(m) { const e = document.getElementById('toast'); e.textContent = m; e.className = 'on'; clearTimeout(tt); tt = setTimeout(() => e.className = '', 5000); }
+function cycle(d) { const k = Object.keys(NAMES); S.variant = k[(k.indexOf(S.variant) + d + k.length) % k.length]; S.sel = null; url(); render(); scrollTo(0, 0); }
+const ACT = {
+  prev: () => cycle(-1), next: () => cycle(1),
+  cut: () => { S.live = !S.live; S.cutAt = new Date(); render(); },
+  day: () => { S.quiet = !S.quiet; reset(); url(); render(); }, reset: () => { reset(); render(); },
+  sel: d => { S.sel = +d.id; S.view = 'main'; render(); }, close: () => { S.sel = null; render(); },
+  view: d => { S.view = d.v; S.sel = null; render(); }, filter: d => { S.filter = d.f; render(); },
+  toggle: d => { S.open.has(+d.id) ? S.open.delete(+d.id) : S.open.add(+d.id); render(); },
+  mode: d => { S.mode[d.id] = d.m; render(); document.getElementById('r' + d.id)?.focus(); },
+  copy: d => { navigator.clipboard?.writeText(d.text); toast(`Copied: ${d.text}`); },
+  approve: d => { const t = T(+d.id); Object.assign(t, { state: 'approved', stage: 'opening' }); if (S.variant === 'A') S.sel = null; toast(`Approved #${t.id}: ${t.changes.map(c => c.commit).join(', ')}. ${t.worker} is opening it.`); render();
+    setTimeout(() => { if (T(t.id) !== t || t.state !== 'approved') return; Object.assign(t, { state: 'done', by: t.worker, worker: null, draft: false, prs: t.changes.map((_, i) => `acme/${t.repo}#${890 + i}`) }); for (const x of tasks) if (x.state === 'blocked' && x.deps.every(i => T(i).state === 'done')) x.state = 'claimable'; toast(`${t.by} opened ${t.prs.join(', ')}`); render(); }, 6000); },
+  sendback: d => say(d, t => { Object.assign(t, { state: 'working', stage: 'implement', feedback: S.drafts[t.id] }); return `Sent #${t.id} back to ${t.worker}`; }),
+  guide: d => say(d, t => { t.state = 'working'; return `Guidance sent to ${t.worker}`; }),
+  reject: d => { const t = T(+d.id); t.state = 'cancelled'; t.by = t.worker; t.worker = null; S.sel = null; toast(`Rejected #${t.id}. Tasks that depend on it stay blocked.`); render(); },
+  release: d => { const t = T(+d.id); t.state = 'claimable'; t.worker = null; S.sel = null; toast(`Released #${t.id}. It is ready to claim again.`); render(); },
+};
+function say(d, f) { const t = T(+d.id); if (!(S.drafts[t.id] || '').trim()) { toast('Write something for the Worker first.'); document.getElementById('r' + t.id)?.focus(); return; } const m = f(t); delete S.drafts[t.id]; S.mode[t.id] = ''; S.sel = null; toast(m); render(); }
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act](b.dataset); });
+document.addEventListener('input', e => { if (e.target.dataset.draft) S.drafts[e.target.dataset.draft] = e.target.value; });
+document.addEventListener('keydown', e => { if (e.target.closest('input,textarea,[contenteditable]')) return; if (e.key === 'ArrowLeft') cycle(-1); if (e.key === 'ArrowRight') cycle(1); if (e.key === 'Escape' && S.variant === 'B') ACT.close(); });
+reset(); render();
+</script></body></html>

@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "repo-tool stand-in; REPO_KIT_MARK=$REPO_KIT_MARK"

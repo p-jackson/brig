@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["brig-proto", "probe-server", "probe-client"]
+
+[workspace.package]
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[workspace.dependencies]
+# Pinned exactly. No TLS, no gzip/deflate/zstd. Each member picks its own
+# tonic features (see the member manifests).
+tonic = { version = "=0.14.11", default-features = false }
+tonic-prost = { version = "=0.14.11", default-features = false }
+prost = { version = "=0.14.6", default-features = false, features = ["derive", "std"] }
+
+# Same profile as the connectrpc prototype, so sizes and times compare.
+[profile.release]
+opt-level = 2
+strip = true

@@ -1,0 +1,22 @@
+[package]
+name = "proto-server"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+brig-proto = { path = "../brig-proto" }
+# No `server` feature: that one enables hyper/http2 (and so h2). The tower
+# service is driven by hyper's http1 connection builder directly.
+connectrpc.workspace = true
+buffa.workspace = true
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "signal", "sync"] }
+tower-service = "0.3"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
+sha2 = "0.10"
+subtle = "2"

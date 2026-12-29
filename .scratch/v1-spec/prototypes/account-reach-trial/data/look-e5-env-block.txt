@@ -1,0 +1,24 @@
+## settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true,"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false","CLAUDE_CODE_DISABLE_ARTIFACT":"1"}}
+## /mcp
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  2 more notices hidden (ctrl+o to expand)
+  MCP servers
+  2 servers
+    User MCPs (/home/agent/.claude.json)
+  ❯ ✔ mcp-gateway   4 tools
+    Plugin MCPs (/plugin to manage)
+    ✔ easel         1 tool
+## /skills
+  Skills
+  15 skills
+  ❯ ✔ android-widget-builder           claude.ai sync · ~280 tokens
+    ✔ anthropic-skills:deep-research   claude.ai sync · ~200 tokens
+## debug file
+[DEBUG] Artifacts MCP server not added: artifact_tool_off (switched_off)
+[DEBUG] [claudeai-mcp] Disabled via env var
+[DEBUG] [claudeai-mcp] Disabled via env var
+[DEBUG] [skills] now watching skill/command directories: /home/agent/.claude/skills, /home/agent/.claude/skills/synced
+(skills downloaded: 15)
+## synced skills on disk
+15

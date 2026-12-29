@@ -1,0 +1,18 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Trial kit
+description: Throwaway kit for the sbx trial
+version: "0.0.1"
+provides: ["trial-kit@0.0.1"]
+
+capabilities:
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/trial-kit/skills/trial-skill
+
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - localhost:47771

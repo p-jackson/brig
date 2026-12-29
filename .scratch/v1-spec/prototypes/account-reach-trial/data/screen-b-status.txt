@@ -1,0 +1,19 @@
+✻ Cogitated for 9s · done 1:59 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Settings  Status   Config   Usage   Stats
+  Version:                2.1.358
+  Session name:           Listing available tools and skills
+  Session ID:             <uuid>
+  Session kind:           interactive
+  Peer address:           uds:/run/user/1000/cc-socks/517.sock
+  cwd:                    /home/agent/workspace
+  Login method:           Claude subscription account
+  Organization:           <operator email>'s Organization
+  Email:                  <operator email>
+  Proxy:                  http://gateway.docker.internal:3128
+  Additional CA cert(s):  /etc/ssl/certs/ca-certificates.crt
+  Model:                  sonnet (claude-sonnet-5-6)
+  MCP servers:            2 connected, 1 failed · /mcp
+  Setting sources:        User settings
+  Auto mode server:       Disabled
+  ←/→ to switch · esc to close

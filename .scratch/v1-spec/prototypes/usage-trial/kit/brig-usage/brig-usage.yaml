@@ -1,0 +1,23 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: brig-usage (trial stand-in)
+description: Stands in for what the brig-worker kit would gain for usage accounting. Switches on Claude Code's OTLP export, allows the two listener ports, and carries two skills named as Brig's would be.
+version: "0.0.1"
+provides: ["brig-usage-trial@0.0.1"]
+
+capabilities:
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/brig-usage/skills/brig-work
+
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/brig-usage/skills/brig-review-interface
+
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - localhost:47921
+          - localhost:47922

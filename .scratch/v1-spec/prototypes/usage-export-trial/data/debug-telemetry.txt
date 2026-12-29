@@ -1,0 +1,164 @@
+=== Session S0 (/tmp/debug-s0.log)
+2026-12-28T10:00:26.385Z [DEBUG] [3P telemetry] Waiting for remote managed settings fetch before telemetry init
+2026-12-28T10:00:26.385Z [DEBUG] [3P telemetry] Remote managed settings fetch settled, initializing telemetry
+2026-12-28T10:00:26.417Z [DEBUG] [3P telemetry] isTelemetryEnabled=false (CLAUDE_CODE_ENABLE_TELEMETRY=undefined)
+2026-12-28T10:00:26.417Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:00:26.729Z [DEBUG] [3P telemetry] Event dropped (no event logger initialized): mcp_server_connection
+=== Session S1 (/tmp/debug-s1.log)
+2026-12-28T10:01:11.595Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:01:11.595Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:01:11.595Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:01:11.596Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:01:11.596Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:01:11.596Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:01:16.613Z [DEBUG] [3P telemetry] First logs export: SUCCESS
+=== Session S2 (/tmp/debug-s2.log)
+2026-12-28T10:08:21.668Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:08:21.668Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:08:21.669Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:08:21.670Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:08:21.670Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:08:21.670Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:08:26.971Z [DEBUG] [3P telemetry] First logs export: FAILED (16 UNAUTHENTICATED: missing or invalid bearer token)
+2026-12-28T10:08:26.972Z [ERROR] [3P telemetry] OTEL diag error: {"message":"16 UNAUTHENTICATED: missing or invalid bearer token","code":"16","details":"missing or invalid bearer token"
+2026-12-28T10:08:42.251Z [ERROR] [3P telemetry] OTEL diag error: {"message":"16 UNAUTHENTICATED: missing or invalid bearer token","code":"16","details":"missing or invalid bearer token"
+2026-12-28T10:09:27.767Z [ERROR] [3P telemetry] OTEL diag error: {"message":"16 UNAUTHENTICATED: missing or invalid bearer token","code":"16","details":"missing or invalid bearer token"
+2026-12-28T10:10:13.301Z [ERROR] [3P telemetry] OTEL diag error: {"message":"16 UNAUTHENTICATED: missing or invalid bearer token","code":"16","details":"missing or invalid bearer token"
+2026-12-28T10:10:36.614Z [ERROR] [3P telemetry] OTEL diag error: {"message":"16 UNAUTHENTICATED: missing or invalid bearer token","code":"16","details":"missing or invalid bearer token"
+=== Session S3 (/tmp/debug-s3.log)
+2026-12-28T10:10:51.332Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:10:51.332Z [DEBUG] [3P telemetry] getOtlpReaders: types=["otlp"], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:10:51.333Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:10:51.334Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:10:51.334Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:10:51.334Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:10:56.351Z [DEBUG] [3P telemetry] First logs export: SUCCESS
+2026-12-28T10:11:51.342Z [DEBUG] [3P telemetry] First metrics export: FAILED (12 UNIMPLEMENTED: )
+2026-12-28T10:11:51.342Z [ERROR] [3P telemetry] OTEL diag error: {"message":"PeriodicExportingMetricReader: metrics export failed (error Error: 12 UNIMPLEMENTED: )"
+2026-12-28T10:12:51.336Z [ERROR] [3P telemetry] OTEL diag error: {"message":"PeriodicExportingMetricReader: metrics export failed (error Error: 12 UNIMPLEMENTED: )"
+2026-12-28T10:13:37.971Z [ERROR] [3P telemetry] OTEL diag error: {"message":"PeriodicExportingMetricReader: metrics export failed (error Error: 12 UNIMPLEMENTED: )"
+=== Session S4 (/tmp/debug-s4.log)
+2026-12-28T10:13:54.768Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:13:54.768Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:13:54.768Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:13:54.770Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:13:54.770Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:13:54.770Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:13:59.780Z [DEBUG] [3P telemetry] First logs export: FAILED (12 UNIMPLEMENTED: Content is compressed with `gzip` which isn't supported)
+2026-12-28T10:13:59.781Z [ERROR] [3P telemetry] OTEL diag error: {"message":"12 UNIMPLEMENTED: Content is compressed with `gzip` which isn't supported","code":"12","details":"Content is compressed with `gzip` which isn't supported"
+2026-12-28T10:14:15.832Z [ERROR] [3P telemetry] OTEL diag error: {"message":"12 UNIMPLEMENTED: Content is compressed with `gzip` which isn't supported","code":"12","details":"Content is compressed with `gzip` which isn't supported"
+2026-12-28T10:14:25.874Z [ERROR] [3P telemetry] OTEL diag error: {"message":"12 UNIMPLEMENTED: Content is compressed with `gzip` which isn't supported","code":"12","details":"Content is compressed with `gzip` which isn't supported"
+=== Session S5 (/tmp/debug-s5.log)
+2026-12-28T10:14:48.902Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:14:48.902Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:14:48.903Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:14:48.904Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:14:48.904Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:14:48.904Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:14:53.915Z [DEBUG] [3P telemetry] First logs export: SUCCESS
+2026-12-28T10:15:25.455Z [ERROR] [3P telemetry] OTEL diag error: {"message":"8 RESOURCE_EXHAUSTED: trial: over the rate limit","code":"8","details":"trial: over the rate limit"
+2026-12-28T10:15:59.561Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: trial: unavailable","code":"14","details":"trial: unavailable"
+2026-12-28T10:16:34.190Z [ERROR] [3P telemetry] OTEL diag error: {"message":"11 OUT_OF_RANGE: Error, decoded message length too large: found 9222 bytes, the limit is: 2000 bytes","code":"11","details":"Error, decoded message length too large: found 9222 bytes, the limit is: 2000 bytes"
+2026-12-28T10:17:41.905Z [ERROR] [3P telemetry] OTEL diag error: {"message":"13 INTERNAL: trial: internal","code":"13","details":"trial: internal"
+=== Session S6 (/tmp/debug-s6.log)
+2026-12-28T10:18:45.646Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:18:45.647Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:18:45.647Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:18:45.648Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:18:45.648Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:18:45.648Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:18:50.657Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:18:50.662Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:18:50.664Z [DEBUG] [3P telemetry] First logs export: FAILED (14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: )
+2026-12-28T10:18:50.665Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:18:51.658Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:18:51.661Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:18:52.983Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:18:53.466Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:18:55.954Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:18:56.339Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:19:00.542Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:19:00.655Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:19:04.474Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:19:07.442Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:19:07.674Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:29.609Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:29.612Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:29.612Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:20:30.611Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:30.615Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:31.988Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:32.461Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:34.969Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:35.501Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:39.349Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:39.744Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:45.352Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:47.118Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:55.580Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:57.038Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:20:57.164Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:23:14.335Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:14.337Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:14.337Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:23:15.336Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:15.339Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:16.749Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:17.067Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:19.568Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:19.649Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:22.987Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:23.804Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:29.971Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:30.325Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:38.607Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:39.639Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:54.666Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:23:55.609Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:24:23.375Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:24:23.520Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:25:01.132Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:25:08.961Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:26:17.445Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:26:20.871Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:27:11.877Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:28:00.906Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:28:13.891Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:29:09.467Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:29:37.062Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:30:25.924Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:31:09.470Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+2026-12-28T10:31:37.096Z [ERROR] [3P telemetry] OTEL diag error: The proxy answered gRPC with status 502
+2026-12-28T10:32:15.052Z [ERROR] [3P telemetry] OTEL diag error: {"message":"14 UNAVAILABLE: No connection established. Last error: undefined. Resolution note: ","code":"14","details":"No connection established. Last error: undefined. Resolution note: "
+=== Session S7 (/tmp/debug-s7.log)
+2026-12-28T10:34:37.593Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:34:37.593Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:34:37.593Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:34:37.594Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:34:37.595Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:34:37.595Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:34:42.611Z [DEBUG] [3P telemetry] First logs export: SUCCESS
+=== Session S8 (/tmp/debug-s8.log)
+2026-12-28T10:37:31.624Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:37:31.624Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:37:31.624Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:37:31.625Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:37:31.625Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:37:31.625Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:37:36.639Z [DEBUG] [3P telemetry] First logs export: SUCCESS
+=== Session S9 (/tmp/debug-s9.log)
+2026-12-28T10:38:06.294Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:38:06.294Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:38:06.294Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:38:06.295Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:38:06.296Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:38:06.296Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:38:11.313Z [DEBUG] [3P telemetry] First logs export: SUCCESS
+=== Session S10 (/tmp/debug-s10.log)
+2026-12-28T10:39:22.190Z [DEBUG] [3P telemetry] isTelemetryEnabled=true (CLAUDE_CODE_ENABLE_TELEMETRY=1)
+2026-12-28T10:39:22.190Z [DEBUG] [3P telemetry] getOtlpReaders: types=[], interval=60000, protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:39:22.190Z [DEBUG] [3P telemetry] getOtlpLogExporters: types=["otlp"], protocol=grpc, endpoint=http://host.docker.internal:47931
+2026-12-28T10:39:22.191Z [DEBUG] [3P telemetry] Created 1 log exporter(s)
+2026-12-28T10:39:22.191Z [DEBUG] [3P telemetry] Event logger set successfully
+2026-12-28T10:39:22.191Z [DEBUG] [3P telemetry] Exporters that may carry the Authorization of the start: 0, of which 0 follow the host's credential
+2026-12-28T10:39:27.207Z [DEBUG] [3P telemetry] First logs export: SUCCESS

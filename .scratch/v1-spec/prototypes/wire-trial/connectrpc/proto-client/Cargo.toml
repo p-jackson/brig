@@ -1,0 +1,26 @@
+[package]
+name = "proto-client"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["builtin-client"]
+# `--direct` uses connectrpc's own HttpClient. That needs connectrpc's
+# `client` feature, which enables hyper/http2 (h2). Without this feature
+# `--direct` falls back to the hand-written HTTP/1.1 transport and h2 is not
+# in the dependency tree at all.
+builtin-client = ["connectrpc/client"]
+
+[dependencies]
+brig-proto = { path = "../brig-proto" }
+connectrpc.workspace = true
+buffa.workspace = true
+hyper = { version = "1", default-features = false, features = ["http1", "client"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "net", "time", "macros"] }
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
+sha2 = "0.10"

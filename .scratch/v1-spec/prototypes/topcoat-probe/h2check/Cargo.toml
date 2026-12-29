@@ -1,0 +1,16 @@
+# Dependency-graph check only (never built): which Topcoat feature sets pull in h2?
+[package]
+name = "h2check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+no-serve = ["topcoat/asset", "topcoat/discover", "topcoat/router", "topcoat/view"]
+no-serve-runtime = ["no-serve", "topcoat/runtime"]
+defaults = ["topcoat/default"]
+
+[dependencies]
+topcoat = { version = "=0.12.1", default-features = false }

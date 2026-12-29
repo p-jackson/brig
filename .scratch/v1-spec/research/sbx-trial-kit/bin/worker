@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "trial worker stand-in; COORDINATOR_URL=$COORDINATOR_URL"

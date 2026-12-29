@@ -1,0 +1,14 @@
+## settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true}
+## /mcp
+  Claude Code can't start this session yet
+  Claude Code couldn't load your organization's settings: the reply came from a network proxy, not Anthropic (HTTP 403, no request id). Your organization requires these settings before a session can
+  start. Ask IT to allow HTTPS to api.anthropic.com/api/claude_code/policy_limits and api.anthropic.com/api/claude_code/settings, then retry.
+  Retrying automatically in 18s.
+  ❯ 1. Retry now ✔
+    2. Quit
+  enter to confirm · esc to cancel
+## /skills
+## debug file
+## synced skills on disk
+0

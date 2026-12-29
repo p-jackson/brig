@@ -1,0 +1,6 @@
+#!/bin/bash
+# Stand-in for `brig-worker wait`: holds for the given number of seconds, as a held call would, then answers.
+case "$1" in
+  wait) sleep "${2:-100}"; echo "wait: nothing has changed" ;;
+  *) echo "stand-in: only wait is here" >&2; exit 64 ;;
+esac

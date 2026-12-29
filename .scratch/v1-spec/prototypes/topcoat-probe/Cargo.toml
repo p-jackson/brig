@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["board", "server"]
+
+[workspace.dependencies]
+# Minimal feature set for the board: no compression/cookie/font/icon/metadata/session.
+topcoat = { version = "=0.12.1", default-features = false, features = [
+    "asset", "discover", "router", "runtime", "serve", "view", "tower",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time", "fs"] }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+lto = true
+strip = true

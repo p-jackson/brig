@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package probe.v1;
+
+// Not part of the Brig contract. Added for the tonic probe only: the Brig
+// request messages are all flat, so this gives a request with a nested
+// message, a packed repeated field, a map, an explicit-presence field and a
+// oneof to test the unknown-field refusal against.
+service ProbeService {
+  rpc Echo(Canon) returns (Canon);
+}
+
+message Inner {
+  string name = 1;
+  uint32 n = 2;
+}
+
+message Canon {
+  string s = 1;
+  uint32 n = 2;
+  repeated uint32 nums = 3; // packed by default in proto3
+  Inner inner = 4;
+  map<string, string> labels = 5;
+  optional uint32 maybe = 6;
+  oneof choice {
+    string early = 7;
+    string late = 10; // numbered after `between` on purpose
+  }
+  uint32 between = 8;
+  repeated Inner inners = 9;
+  map<string, string> sorted_labels = 11; // generated as a BTreeMap (build.rs)
+}

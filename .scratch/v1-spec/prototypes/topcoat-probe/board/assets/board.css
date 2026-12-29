@@ -1,0 +1,3 @@
+body { font-family: sans-serif; }
+#tasks li[data-stage="approved"] { color: rgb(0, 128, 0); }
+html[data-probe-conn="down"] body { outline: 4px solid rgb(200, 0, 0); }

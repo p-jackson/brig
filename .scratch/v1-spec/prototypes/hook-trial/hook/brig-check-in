@@ -1,0 +1,52 @@
+#!/bin/bash
+# Stand-in for `brig-worker check-in`, run as a PostToolUse hook by the Hook trial.
+# Appends one line for each firing to $D/log.jsonl, then does what $D/mode says:
+#   <action> [main|sub|any] [once|always] [n]
+# action: quiet | fast | exit2 | exit1 | context | block | stop | hang (sleeps 20 s after logging)
+# main counts firings outside a subagent, sub those inside one. The action is taken at the n-th
+# counted firing since the mode was written (default 1): once, or at that one and every one after.
+# fast reads a timestamp file and exits: no stdin, no log, the cost of the real command's common case.
+D=${BRIG_HOOK_DIR:-/home/agent/hook-trial}
+read -r action who times nth < "$D/mode" 2>/dev/null
+action=${action:-quiet}; who=${who:-any}; times=${times:-once}; nth=${nth:-1}
+if [ "$action" = fast ]; then read -r _ < "$D/stamp"; exit 0; fi
+
+t0=$(date +%s%3N)
+input=$(cat)
+agent=$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)
+
+did=quiet
+if [ "$action" != quiet ]; then
+  if [ "$who" = any ] || { [ "$who" = main ] && [ -z "$agent" ]; } || { [ "$who" = sub ] && [ -n "$agent" ]; }; then
+    exec 9>"$D/lock"; flock 9
+    n=$(( $(cat "$D/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$D/count"
+    if [ "$n" -eq "$nth" ] || { [ "$times" = always ] && [ "$n" -gt "$nth" ]; }; then did=$action; fi
+    flock -u 9
+  fi
+fi
+
+env_names=$(env | grep -o -E '^(CLAUDE|BRIG|OTEL|ANTHROPIC|SBX)[A-Z0-9_]*' | sort | tr '\n' ' ')
+line=$(jq -c --argjson t "$t0" --arg did "$did" --arg mode "$action $who $times $nth" \
+  --arg env_session "${CLAUDE_CODE_SESSION_ID-unset}" --arg mark "${BRIG_TRIAL_MARK-unset}" \
+  --arg token "${BRIG_WORKER_TOKEN-unset}" --arg url "${BRIG_COORDINATOR_URL-unset}" \
+  --arg pwd "$PWD" --arg env_names "$env_names" '
+  {t: $t, did: $did, mode: $mode, env_session: $env_session, mark: $mark, token: $token, url: $url, pwd: $pwd,
+   env_names: $env_names,
+   input: (if (.tool_response | tostring | length) > 800
+           then .tool_response = ((.tool_response | tostring)[0:800] + " (cut)") else . end)}' <<<"$input" 2>/dev/null) ||
+  line=$(jq -cn --argjson t "$t0" --arg did "$did" --arg raw "$input" '{t: $t, did: $did, not_json: $raw}')
+ms=$(( $(date +%s%3N) - t0 ))
+exec 8>>"$D/log.jsonl"; flock 8
+printf '%s\n' "${line%?},\"ms\":$ms}" >&8
+flock -u 8
+
+msg=$(cat "$D/message" 2>/dev/null || echo "brig: Task 41 was cancelled by the Operator. Stop work on it now.")
+case "$did" in
+  exit2) echo "$msg" >&2; exit 2 ;;
+  exit1) echo "brig-worker: stand-in failure, the Coordinator did not answer" >&2; exit 1 ;;
+  context) jq -cn --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $m}}' ;;
+  block) jq -cn --arg m "$msg" '{decision: "block", reason: $m}' ;;
+  stop) jq -cn --arg m "$msg" '{continue: false, stopReason: $m}' ;;
+  hang) sleep 20 ;;
+esac
+exit 0

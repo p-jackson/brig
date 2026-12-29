@@ -1,0 +1,61 @@
+=================== server phase H: env [BRIG_AUTH=layer] (front gate: token, then content-type allowlist)
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct next-task
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.5
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct unknown-field
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+unknown-field: request bytes (hex) 0a08776f726b65722d377801
+unknown-field: http=400 body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+unknown-field: FAILED code=invalid_argument message="failed to decode proto request: unknown field limit exceeded" elapsed_ms=0.6
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct no-token
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+no-token: FAILED code=unauthenticated message="missing or invalid bearer token" elapsed_ms=0.4
+[exit 1]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'authorization: Bearer trial-token-abc' --data-binary @run/grpc-frame.bin
+HTTP/1.1 415 Unsupported Media Type
+content-type: application/json
+content-length: 81
+date: Mon, 28 Dec 2026 02:19:18 GMT
+
+{"code":"unknown","message":"only content-type application/proto is served here"}[exit 0]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc-web+proto' -H 'authorization: Bearer trial-token-abc' --data-binary @run/grpc-frame.bin
+HTTP/1.1 415 Unsupported Media Type
+content-type: application/json
+content-length: 81
+date: Mon, 28 Dec 2026 02:19:18 GMT
+
+{"code":"unknown","message":"only content-type application/proto is served here"}[exit 0]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/connect+proto' -H 'authorization: Bearer trial-token-abc' --data-binary @run/grpc-frame.bin
+HTTP/1.1 415 Unsupported Media Type
+content-type: application/json
+content-length: 81
+date: Mon, 28 Dec 2026 02:19:18 GMT
+
+{"code":"unknown","message":"only content-type application/proto is served here"}[exit 0]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/json' -H 'authorization: Bearer trial-token-abc' --data-binary @run/grpc-frame.bin
+HTTP/1.1 415 Unsupported Media Type
+content-type: application/json
+content-length: 81
+date: Mon, 28 Dec 2026 02:19:18 GMT
+
+{"code":"unknown","message":"only content-type application/proto is served here"}[exit 0]
+
+------------------- server log, phase H (run/server-H.log)
+2026-12-28T02:19:17.889Z listening worker=127.0.0.1:47784 (HTTP/1.1 only, WorkerService) host=unix:run/host.sock (HostService+WorkerService) strict=interceptor auth=layer max-deadline=660s pid=24952
+2026-12-28T02:19:18.291Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:19:18.294Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=12 connect-timeout-ms=- status=400 body-read=12 elapsed-ms=0.0 outcome=error body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+2026-12-28T02:19:18.296Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:19:18.302Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/grpc content-length=15 connect-timeout-ms=- status=415 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unknown","message":"only content-type application/proto is served here"}
+2026-12-28T02:19:18.309Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/grpc-web+proto content-length=15 connect-timeout-ms=- status=415 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unknown","message":"only content-type application/proto is served here"}
+2026-12-28T02:19:18.316Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/connect+proto content-length=15 connect-timeout-ms=- status=415 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unknown","message":"only content-type application/proto is served here"}
+2026-12-28T02:19:18.324Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/json content-length=15 connect-timeout-ms=- status=415 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unknown","message":"only content-type application/proto is served here"}
+2026-12-28T02:19:18.326Z stopped

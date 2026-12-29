@@ -1,0 +1,49 @@
+1798423550.949 listening on 127.0.0.1:47781
+1798423550.949 listening on 127.0.0.1:47783
+1798423551.958 echo POST /echo HTTP/1.1 len=3 sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad [host: 127.0.0.1:47781 | user-agent: curl/8.24.0 | accept: */* | content-type: application/proto | content-length: 3]
+1798423551.971 headers GET http://127.0.0.1:47781/headers HTTP/2.0 [user-agent: curl/8.24.0 | accept: */*]
+1798423580.356 headers GET /headers?c=curl-default HTTP/1.1 [host: localhost:47781 | user-agent: curl/8.14.1 | accept: */* | accept-encoding: gzip]
+1798423580.381 headers GET /headers?c=curl-noproxy HTTP/1.1 [host: host.docker.internal:47781 | user-agent: curl/8.14.1 | accept: */*]
+1798423580.388 headers GET /headers?c=hyper HTTP/1.1 [host: host.docker.internal:47781]
+1798423580.393 headers GET /headers?c=reqwest HTTP/1.1 [host: localhost:47781 | user-agent: Go-http-client/1.1 | accept: */* | accept-encoding: gzip]
+1798423580.403 headers GET /headers?c=reqwest-noenv HTTP/1.1 [accept: */* | host: host.docker.internal:47781]
+1798423595.856 echo POST /echo?size=1MiB&path=proxy HTTP/1.1 len=1048576 sha256=189500c2c6de601d52d5c40f25c2fc28c9136d7ab92d893ee8f5b329a4e1351e [host: localhost:47781 | user-agent: curl/8.14.1 | content-length: 1048576 | accept: */* | authorization: Bearer trial-token-123 | connect-protocol-version: 1 | content-type: application/proto | accept-encoding: gzip]
+1798423595.977 echo POST /echo?size=1MiB&path=bypass HTTP/1.1 len=1048576 sha256=189500c2c6de601d52d5c40f25c2fc28c9136d7ab92d893ee8f5b329a4e1351e [host: host.docker.internal:47781 | user-agent: curl/8.14.1 | accept: */* | content-type: application/proto | authorization: Bearer trial-token-123 | connect-protocol-version: 1 | content-length: 1048576]
+1798423596.150 echo POST /echo?size=8MiB&path=proxy HTTP/1.1 len=8388608 sha256=ada4828926d904ea822c830161ad3db7727f8276e019e3e0a9e86bb9d49a8f02 [host: localhost:47781 | user-agent: curl/8.14.1 | content-length: 8388608 | accept: */* | authorization: Bearer trial-token-123 | connect-protocol-version: 1 | content-type: application/proto | expect: 100-continue | accept-encoding: gzip]
+1798423596.343 echo POST /echo?size=8MiB&path=bypass HTTP/1.1 len=8388608 sha256=ada4828926d904ea822c830161ad3db7727f8276e019e3e0a9e86bb9d49a8f02 [host: host.docker.internal:47781 | user-agent: curl/8.14.1 | accept: */* | content-type: application/proto | authorization: Bearer trial-token-123 | connect-protocol-version: 1 | content-length: 8388608 | expect: 100-continue]
+1798423596.737 echo POST /echo?size=32MiB&path=proxy HTTP/1.1 len=33554432 sha256=d472054a96132827e9985533de570b1d7a28ac89a285765139c3a832c616548b [host: localhost:47781 | user-agent: curl/8.14.1 | content-length: 33554432 | accept: */* | authorization: Bearer trial-token-123 | connect-protocol-version: 1 | content-type: application/proto | expect: 100-continue | accept-encoding: gzip]
+1798423597.379 echo POST /echo?size=32MiB&path=bypass HTTP/1.1 len=33554432 sha256=d472054a96132827e9985533de570b1d7a28ac89a285765139c3a832c616548b [host: host.docker.internal:47781 | user-agent: curl/8.14.1 | accept: */* | content-type: application/proto | authorization: Bearer trial-token-123 | connect-protocol-version: 1 | content-length: 33554432 | expect: 100-continue]
+1798423607.713 START hold /hold?secs=300&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423607.728 START hold /hold?secs=30&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423607.729 START stream /stream?every=5&count=61&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423607.737 START hold /hold?secs=60&path=proxy HTTP/1.1 host=localhost:47781
+1798423607.741 START hold /hold?secs=600&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423607.741 START stream /stream?every=5&count=61&path=proxy HTTP/1.1 host=localhost:47781
+1798423607.743 START hold /hold?secs=300&path=proxy HTTP/1.1 host=localhost:47781
+1798423607.743 START hold /hold?secs=60&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423607.744 START hold /hold?secs=30&path=proxy HTTP/1.1 host=localhost:47781
+1798423607.748 START hold /hold?secs=600&path=proxy HTTP/1.1 host=localhost:47781
+1798423620.719 START hold /hold?secs=900&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423620.724 START hold /hold?secs=900&path=proxy HTTP/1.1 host=localhost:47781
+1798423622.715 headers GET http://host.docker.internal:47781/headers?c=h2-bypass HTTP/2.0 [user-agent: curl/8.14.1 | accept: */*]
+1798423622.735 headers GET /headers?c=h2-proxy-forward HTTP/1.1 [host: localhost:47781 | user-agent: curl/8.14.1 | accept: */* | accept-encoding: gzip]
+1798423622.751 headers GET http://host.docker.internal:47781/headers?c=h2-tunnel-hdi HTTP/2.0 [user-agent: curl/8.14.1 | accept: */*]
+1798423622.765 headers GET http://localhost:47781/headers?c=h2-tunnel-localhost HTTP/2.0 [user-agent: curl/8.14.1 | accept: */*]
+1798423622.782 headers GET /headers?c=h1-tunnel-hdi HTTP/1.1 [host: host.docker.internal:47781 | user-agent: curl/8.14.1 | accept: */*]
+1798423622.796 headers GET /headers?c=h2c-upgrade-bypass HTTP/1.1 [host: host.docker.internal:47781 | user-agent: curl/8.14.1 | accept: */* | connection: Upgrade, HTTP2-Settings | upgrade: h2c | http2-settings: AAMAAABkAAQAAQAAAAIAAAAA]
+1798423637.730 ANSWER hold /hold?secs=30&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423637.746 ANSWER hold /hold?secs=30&path=proxy HTTP/1.1 host=localhost:47781
+1798423667.738 ANSWER hold /hold?secs=60&path=proxy HTTP/1.1 host=localhost:47781
+1798423667.745 ANSWER hold /hold?secs=60&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423907.714 ANSWER hold /hold?secs=300&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423907.743 ANSWER hold /hold?secs=300&path=proxy HTTP/1.1 host=localhost:47781
+1798423907.857 END stream /stream?every=5&count=61&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798423907.857 END stream /stream?every=5&count=61&path=proxy HTTP/1.1 host=localhost:47781
+1798424207.742 ANSWER hold /hold?secs=600&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798424207.749 ANSWER hold /hold?secs=600&path=proxy HTTP/1.1 host=localhost:47781
+1798424228.117 DROPPED before completion: hold /hold?secs=900&path=proxy HTTP/1.1 host=localhost:47781
+1798424228.117 DROPPED before completion: hold /hold?secs=900&path=bypass HTTP/1.1 host=host.docker.internal:47781
+1798424233.426 headers GET /headers?c=after-restart-proxy HTTP/1.1 [host: localhost:47781 | user-agent: curl/8.14.1 | accept: */* | accept-encoding: gzip]
+1798424233.438 headers GET /headers?c=after-restart-bypass HTTP/1.1 [host: host.docker.internal:47781 | user-agent: curl/8.14.1 | accept: */*]
+1798424238.970 START hold /hold?secs=100&path=bypass&c=detached HTTP/1.1 host=host.docker.internal:47781
+1798424269.989 DROPPED before completion: hold /hold?secs=100&path=bypass&c=detached HTTP/1.1 host=host.docker.internal:47781

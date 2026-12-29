@@ -1,0 +1,7 @@
+kit  provisioned  sandbox:brig-reach-trial  -  696b27cc-aab6-408b-99e5-c9d450dae5c3  kit:brig-reach-trial  665017b6-2a1b-457f-a817-414958e92b7a  network  -  -  allow  tcp  active  api.anthropic.com:443
+local  added  sandbox:brig-reach-trial  -  e0ce4762-528c-4cb2-9999-0f222d39b964  -  a852b269-00d0-4e92-a44b-e4815806136f  network  -  -  deny  tcp,udp  active  mcp-proxy.anthropic.com
+local  added  sandbox:brig-reach-trial  -  e0ce4762-528c-4cb2-9999-0f222d39b964  -  fe36b9f8-09a7-4495-99c0-b4aaca6f7183  http  ANY  /v1/mcp_servers  deny  -  active  api.anthropic.com
+local  added  sandbox:brig-reach-trial  -  e0ce4762-528c-4cb2-9999-0f222d39b964  -  203d6e43-350f-4f85-8881-f6c17ecd42ab  http  ANY  /api/artifacts/**  deny  -  active  api.anthropic.com
+local  added  sandbox:brig-reach-trial  -  e0ce4762-528c-4cb2-9999-0f222d39b964  -  adbcf791-ad2e-4ac2-80e7-256358de9efa  http  ANY  /api/oauth/organizations/*/skills/**  deny  -  active  api.anthropic.com
+local  added  sandbox:brig-reach-trial  -  e0ce4762-528c-4cb2-9999-0f222d39b964  -  56ff1467-82b1-4124-a996-2b3c4d3b0329  http  ANY  /api/oauth/profile  deny  -  active  api.anthropic.com
+local  -  all  default-deny-all  -  -  default-deny-all  network  -  -  deny  tcp,udp  active — Implicit fallback  **

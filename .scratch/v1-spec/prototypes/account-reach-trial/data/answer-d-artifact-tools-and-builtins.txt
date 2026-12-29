@@ -1,0 +1,19 @@
+**(a) `mcp__claude-artifacts__` tools** (prefix omitted)
+
+- **Loaded:** `edit_version`, `get_artifact`, `guide`, `list_artifacts`, `publish_files`, `publish_version`, `read_artifact`
+- **Deferred, known by name only:** `copy_asset`, `copy_file`, `create_from_type`, `db_get`, `db_list`, `db_profiles`, `db_query`, `db_rules_get`, `db_str_replace`, `db_usage`, `db_whoami`, `db_write`, `db_write_files`, `declare_capabilities`, `delete_artifact`, `delete_asset`, `describe_capabilities`, `describe_type`, `list_assets`, `list_files`, `list_types`, `pin_artifact`, `read_all_comments`, `read_asset`, `read_comments`, `read_declaration`, `read_file`, `read_shared_artifact`, `reply_comment`, `reply_shared_comment`, `resolve_comment`, `unpin_artifact`, `unwatch`, `upload_asset`, `watch`
+
+**(b) What each acts on**
+
+- **`Artifact`** (now removed): publishes, reads, lists and deletes hosted pages on claude.ai. **Outside** this machine.
+- **`ArtifactComments`** (now removed): comment threads on published artifacts, going by `Artifact`'s description, as I never loaded its own. **Outside.**
+- **`ArtifactData`** (now removed): an artifact's shared database, on the same second-hand basis. **Outside.**
+- **`RemoteTrigger`**: creates, updates and runs cloud scheduled tasks through the claude.ai API. **Outside** (account and cloud).
+- **`SendToProject`**: creates or uses a claude.ai Project and posts a message there as you, only via `/send-to-project`. **Outside.**
+- **`SendToProjectContext`**: returns what the CLI read from this folder for that command, and sends nothing. **Local.**
+- **`PushNotification`**: sends a terminal desktop notification, and pushes to your phone if Remote Control is connected. **Local, and possibly outside.**
+- **`SavePlugin`**: uploads a plugin or mod folder to My Uploads on your claude.ai account. **Outside** (account).
+- **`CronCreate`**: queues a prompt on a schedule that lasts only for this session. **Local.**
+- **`WebFetch`**: fetches a URL and answers a prompt about the page. **Outside** (reads from the web).
+- **`WebSearch`**: searches the web. **Outside** (external service).
+- **Skill `schedule`**: creates, updates, lists and runs cloud scheduled tasks. **Outside** (account and cloud).

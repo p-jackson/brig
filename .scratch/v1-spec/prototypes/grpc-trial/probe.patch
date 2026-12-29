@@ -1,0 +1,143 @@
+
+--- a/probe-client/src/main.rs	2026-12-28 17:57:38.333652086 +1300
++++ b/probe-client/src/main.rs	2026-12-28 20:50:00.588101754 +1300
+@@ -12,6 +12,8 @@
+ //!   --endpoint-timeout-ms N Endpoint::timeout (client side only)
+ //!   --keepalive SECS        HTTP/2 keepalive pings from the client
+ //!   --repeat N              run the command N times, a new connection each, and tally
++//!   --show-metadata         next-task only: print the response metadata (headers, then
++//!                           the trailers tonic merged into them)
+ //!
+ //! COMMANDS
+ //!   next-task [--pad BYTES] | list-tasks | await-decision --hold SECS | add-attachment --size BYTES
+@@ -38,6 +40,7 @@
+     endpoint_timeout: Option<Duration>,
+     keepalive: Option<Duration>,
+     repeat: usize,
++    show_metadata: bool,
+     command: Vec<String>,
+ }
+ 
+@@ -56,6 +59,7 @@
+         endpoint_timeout: None,
+         keepalive: None,
+         repeat: 1,
++        show_metadata: false,
+         command: Vec::new(),
+     };
+     let number = |args: &mut dyn Iterator<Item = String>| -> u64 {
+@@ -71,6 +75,7 @@
+             }
+             "--keepalive" => options.keepalive = Some(Duration::from_secs(number(&mut args))),
+             "--repeat" => options.repeat = number(&mut args) as usize,
++            "--show-metadata" => options.show_metadata = true,
+             _ => {
+                 options.command.push(arg);
+                 options.command.extend(args.by_ref());
+@@ -152,8 +157,18 @@
+             let pad = "x".repeat(options.flag("--pad").unwrap_or(0) as usize);
+             let message = worker::NextTaskRequest { worker_id: format!("worker-7{pad}") };
+             let reply = WorkerServiceClient::new(channel).next_task(options.request(message)).await?;
++            let metadata = if options.show_metadata {
++                format!(" metadata={:?}", reply.metadata())
++            } else {
++                String::new()
++            };
+             let reply = reply.into_inner();
+-            Ok(format!("task_id={:?} title_len={} title={:.60?}", reply.task_id, reply.title.len(), reply.title))
++            Ok(format!(
++                "task_id={:?} title_len={} title={:.60?}{metadata}",
++                reply.task_id,
++                reply.title.len(),
++                reply.title
++            ))
+         }
+         "list-tasks" => {
+             let message = host::ListTasksRequest::default();
+
+--- a/probe-server/src/log.rs	2026-12-28 17:57:38.333486411 +1300
++++ b/probe-server/src/log.rs	2026-12-28 20:50:00.587940007 +1300
+@@ -162,8 +162,9 @@
+         let started = Instant::now();
+         let conn = request.extensions().get::<ConnMeta>().cloned();
+         let head = format!(
+-            "{:?} {} content-type={:?} authorization={}",
++            "{:?} authority={} {} content-type={:?} authorization={}",
+             request.version(),
++            request.uri().authority().map(|a| a.as_str()).unwrap_or("-"),
+             request.uri().path(),
+             request.headers().get("content-type").map(|v| v.to_str().unwrap_or("?")).unwrap_or("-"),
+             if request.headers().contains_key("authorization") { "present" } else { "none" },
+
+--- a/probe-server/src/main.rs	2026-12-28 17:57:38.333332779 +1300
++++ b/probe-server/src/main.rs	2026-12-28 20:50:00.587748283 +1300
+@@ -14,6 +14,8 @@
+ //!   BRIG_WINDOW=N                 HTTP/2 stream and connection windows (default: not set)
+ //!   BRIG_MAX_CONNS=N              connection cap on the Worker listener (default: none)
+ //!   BRIG_ACCEPT_HTTP1=1           Server::accept_http1(true) (default: off)
++//!   BRIG_PROBE_ON_WORKER=1        also serve the probe-only ProbeService on the Worker port,
++//!                                 behind the token (gRPC trial: nested unknown field across the boundary)
+ #![cfg_attr(feature = "router", allow(dead_code))]
+ mod auth;
+ mod fuzz_shapes;
+@@ -64,6 +66,20 @@
+         request: Request<worker::AwaitDecisionRequest>,
+     ) -> Result<Response<worker::AwaitDecisionResponse>, Status> {
+         let hold = request.get_ref().hold_seconds.min(MAX_HOLD_SECS);
++        // Says so when the handler is dropped before it answers (peer gone, timeout, keepalive).
++        struct Dropped(std::time::Instant, bool);
++        impl Drop for Dropped {
++            fn drop(&mut self) {
++                if !self.1 {
++                    println!(
++                        "{} await-decision handler DROPPED after {:.1}s without answering",
++                        log::now(),
++                        self.0.elapsed().as_secs_f64()
++                    );
++                }
++            }
++        }
++        let mut guard = Dropped(std::time::Instant::now(), false);
+         println!(
+             "{} await-decision holding {hold}s, grpc-timeout header {:?}",
+             log::now(),
+@@ -71,6 +87,7 @@
+         );
+         tokio::time::sleep(Duration::from_secs(hold.into())).await;
+         println!("{} await-decision answering after {hold}s", log::now());
++        guard.1 = true;
+         Ok(Response::new(worker::AwaitDecisionResponse { decided: false, held_seconds: hold }))
+     }
+ 
+@@ -206,6 +223,21 @@
+         first: worker_with_cap(ATTACHMENT_CAP),
+         second: worker_with_cap(SMALL_CAP),
+     };
++    // gRPC trial only: the probe service on the Worker port, so a nested
++    // unknown field can be sent across the Sandbox boundary.
++    #[cfg(not(feature = "router"))]
++    let worker_service = split::Split {
++        takes: if env("BRIG_PROBE_ON_WORKER").is_some() {
++            |path| path.starts_with("/probe.v1.ProbeService/")
++        } else {
++            |_| false
++        },
++        first: InterceptedService::new(
++            probe_server::ProbeServiceServer::from_arc(coordinator.clone()),
++            |request: Request<()>| Ok(request),
++        ),
++        second: worker_service,
++    };
+     // With tonic's router the generated service sits behind axum's path
+     // matching, so a per-service interceptor is not asked about other paths.
+     #[cfg(feature = "router")]
+@@ -255,7 +287,8 @@
+     let worker_incoming = incoming("worker", env_num("BRIG_MAX_CONNS"), move || {
+         let tcp = tcp.clone();
+         async move {
+-            let (stream, _peer) = tcp.accept().await?;
++            let (stream, peer) = tcp.accept().await?;
++            println!("{} [worker] next connection is from {peer}", log::now());
+             // serve_with_incoming ignores Server::tcp_nodelay, so set it here.
+             stream.set_nodelay(true)?;
+             Ok(stream)

@@ -1,0 +1,491 @@
+
+### [20:56:09.556] setup: mode=Sandbox brig-grpc-trial hold=600s keepalive=30s
+50f7924eac2fc2b34dcc3f020e43f3ca05f8a3a36b289576f9359dd5aaaee511  <scratch>/bin/server
+574be6f00c95ed902a19644d56b67b8b3d9230838c1b77cca2448b0010ec16fb  <scratch>/bin/client-musl
+
+$ sbx exec brig-grpc-trial sha256sum /tmp/probe-client
+574be6f00c95ed902a19644d56b67b8b3d9230838c1b77cca2448b0010ec16fb  /tmp/probe-client
+[exit 0]
+[20:56:09.774] server limits on 127.0.0.1:47911, env [BRIG_KEEPALIVE_SECS=30 BRIG_MAX_STREAMS=8 BRIG_MAX_LOCAL_RESETS=32 BRIG_WINDOW=65535 BRIG_MAX_CONNS=8 BRIG_CAP=split BRIG_PROBE_ON_WORKER=1]
+[20:56:09.776] server defaults on 127.0.0.1:47912, env [BRIG_PROBE_ON_WORKER=1]
+==> <scratch>/out/server-limits.log <==
+20:56:09.794     0.000 listening worker=127.0.0.1:47911 (WorkerService) host=unix:<scratch>/out/limits.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=split timeout=None keepalive=Some("30") max-streams=Some("8") max-local-resets=Some("32") window=Some("65535") max-conns=Some("8") accept-http1=false pid=24463
+
+==> <scratch>/out/server-defaults.log <==
+20:56:09.798     0.000 listening worker=127.0.0.1:47912 (WorkerService) host=unix:<scratch>/out/defaults.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=24466
+
+$ nghttp -nv http://127.0.0.1:47911/   (SETTINGS the limits server announces, from the host)
+[  0.002] recv SETTINGS frame <length=24, flags=0x00, stream_id=0>
+          (niv=4)
+          [SETTINGS_MAX_CONCURRENT_STREAMS(0x03):8]
+          [SETTINGS_INITIAL_WINDOW_SIZE(0x04):65535]
+          [SETTINGS_MAX_FRAME_SIZE(0x05):16384]
+          [SETTINGS_MAX_HEADER_LIST_SIZE(0x06):16384]
+[  0.002] send SETTINGS frame <length=18, flags=0x00, stream_id=0>
+[  0.002] recv SETTINGS frame <length=0, flags=0x01, stream_id=0>
+          ; ACK
+          (niv=0)
+[  0.002] recv (stream_id=1) :status: 200
+[  0.002] recv (stream_id=1) content-type: application/grpc
+[  0.002] recv (stream_id=1) grpc-status: 16
+[  0.002] recv (stream_id=1) grpc-message: missing%20or%20invalid%20bearer%20token
+[  0.002] recv (stream_id=1) date: Mon, 28 Dec 2026 07:56:10 GMT
+[  0.002] recv HEADERS frame <length=90, flags=0x05, stream_id=1>
+          ; END_STREAM | END_HEADERS
+          (padlen=0)
+          ; First response header
+[  0.002] send GOAWAY frame <length=8, flags=0x00, stream_id=0>
+
+### [20:56:10.399] A. where the client runs
+
+$ sbx exec brig-grpc-trial sh -c uname -srm; env | grep -i -E "proxy" | sort; getent hosts host.docker.internal || true
+Linux 7.0.14-sailor.15-x86_64-4k x86_64
+GH_TOKEN=gho_sbxproxymanaged000000000000000000000
+HTTPS_PROXY=http://gateway.docker.internal:3128
+HTTP_PROXY=http://gateway.docker.internal:3128
+JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=gateway.docker.internal -Dhttp.proxyPort=3128 -Dhttps.proxyHost=gateway.docker.internal -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|[::1]|gateway.docker.internal
+MCP_SENTINEL_TOKEN_NAME=proxy-managed
+NODE_USE_ENV_PROXY=1
+NO_PROXY=localhost,127.0.0.1,::1,gateway.docker.internal
+PROXY_CA_CERT_B64=(certificate, cut)
+http_proxy=http://gateway.docker.internal:3128
+https_proxy=http://gateway.docker.internal:3128
+no_proxy=localhost,127.0.0.1,::1,gateway.docker.internal
+fe80::1         host.docker.internal
+[exit 0]
+
+### [20:56:10.598] B. held calls of 600s, started now and left running while everything else runs
+H1: limits server (server pings every 30s), client sends no pings
+H2: limits server, client pings every 30s as well
+H3: defaults server, no pings from either side
+
+### [20:56:12.605] C (limits). typed unary call with a bearer token; response metadata as the client sees it
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --show-metadata next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" metadata=MetadataMap { headers: {"content-type": "application/grpc", "date": "Mon, 28 Dec 2026 07:56:12 GMT", "grpc-status": "0"} } elapsed_ms=3.7
+[exit 0]
+
+the same call framed by hand with curl, to show the trailers on the wire
+
+$ sbx exec brig-grpc-trial sh -c printf '\000\000\000\000\012\012\010worker-7' | curl -sS -v -m 10 --noproxy '*' --http2-prior-knowledge -X POST http://host.docker.internal:47911/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @- -o /tmp/grpc-trial-body.bin 2>&1 | grep -E '^(< [a-zA-Z]|\* (Connected|using HTTP|Uses proxy)|curl:)' | tr -d '\r'; echo "response body: $(wc -c < /tmp/grpc-trial-body.bin) bytes"
+* Connected to host.docker.internal (169.254.1.1) port 47911
+* using HTTP/1.x
+< HTTP/2 200 
+< content-type: application/grpc
+< date: Mon, 28 Dec 2026 07:56:12 GMT
+< grpc-status: 0
+response body: 50 bytes
+[exit 0]
+
+### [20:56:13.641] D (limits). proxy variables: as the Sandbox sets them (above), then all pointing at a dead port
+
+$ sbx exec brig-grpc-trial env HTTP_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 grpc_proxy=http://127.0.0.1:9 /tmp/probe-client http://host.docker.internal:47911 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=3.0
+[exit 0]
+
+### [20:56:13.820] E (limits). 1 MiB attachment, once with hashes, then 20 times
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc add-attachment --size 1048576
+add-attachment: sending 1048576 bytes sha256=ae53d97f4bd6f880921fc104e8bc8017b2dff3f0290df471f19cc5a647105b71
+add-attachment --size 1048576: OK server byte_count=1048576 sha256=ae53d97f4bd6f880921fc104e8bc8017b2dff3f0290df471f19cc5a647105b71 MATCH elapsed_ms=18.8
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --repeat 20 add-attachment --size 1048576
+add-attachment --size 1048576: 20 runs, a new connection each
+   20 x ok
+[exit 0]
+20 round trips took .621807123 s including one sbx exec
+
+### [20:56:15.239] F (limits). a short hold (5 s)
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc await-decision --hold 5
+await-decision --hold 5: OK decided=false held_seconds=5 elapsed_ms=5004.7
+[exit 0]
+
+### [20:56:20.438] G (limits). token refusals: no token and wrong token, small and 20 MB
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --no-token next-task
+next-task: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=2.5
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --wrong-token next-task
+next-task: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=3.0
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --no-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=1ab86acb2ae23a0f0029fb9c0eb2ee5626e7ac423cb96921f9fc6468018b6ff3
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=86.6
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --wrong-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=17a448f88a8382c4322a67c83a2d99a7e25de208c5096cac8be888d3dd55739b
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=43.6
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --no-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --wrong-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+
+### [20:56:23.728] H (limits). over the size cap (1,150,976 bytes for AddAttachment): 1.2 MB, 3 MB, 20 MB
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc add-attachment --size 1200000
+add-attachment: sending 1200000 bytes sha256=903bc2a339c7de726d86f72558c5d9bcb83b5119b67dd8cbb3fe11f9d73f8e89
+add-attachment --size 1200000: FAILED code=OutOfRange message="Error, decoded message length too large: found 1200011 bytes, the limit is: 1150976 bytes" elapsed_ms=5.0
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc add-attachment --size 3000000
+add-attachment: sending 3000000 bytes sha256=2cb80228a5e0f5b7dde6f1c0c7a4feb011b95dddbbb4c0582dbc4a7472cd585e
+add-attachment --size 3000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 3000012 bytes, the limit is: 1150976 bytes" elapsed_ms=9.8
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=c960d0773529d4b9da6ab880dc503f8555074f90f699a4779354ae215705422e
+add-attachment --size 20000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 20000012 bytes, the limit is: 1150976 bytes" elapsed_ms=53.1
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --repeat 20 add-attachment --size 3000000
+add-attachment --size 3000000: 20 runs, a new connection each
+   20 x OutOfRange "Error, decoded message length too large: found 3000012 bytes, the limit is: 1150976 bytes"
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x OutOfRange "Error, decoded message length too large: found 20000012 bytes, the limit is: 1150976 bytes"
+[exit 1]
+
+limits server only: 100 kB to NextTask, whose cap is 64 KiB (BRIG_CAP=split)
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc next-task --pad 100000
+next-task --pad 100000: FAILED code=OutOfRange message="Error, decoded message length too large: found 100012 bytes, the limit is: 65536 bytes" elapsed_ms=3.0
+[exit 1]
+
+### [20:56:26.547] I (limits). strict codec: canonical, unknown field at top level, canonical nested, unknown field nested, unknown at top level of the nested type, malformed
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d37
+raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d37: OK response bytes (hex) 0a097461736b2d3030303112206669727374207461736b20666f7220776f726b65722022776f726b65722d3722 elapsed_ms=2.8
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801
+raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=2.7
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc raw /probe.v1.ProbeService/Echo 22030a0178
+raw /probe.v1.ProbeService/Echo 22030a0178: OK response bytes (hex) 22030a0178 elapsed_ms=3.1
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
+raw /probe.v1.ProbeService/Echo 22050a01787801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=3.0
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
+raw /probe.v1.ProbeService/Echo 400152016c: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=3.7
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0affffff
+raw /brig.worker.v1.WorkerService/NextTask 0affffff: FAILED code=InvalidArgument message="failed to decode Protobuf message: NextTaskRequest.worker_id: invalid varint" elapsed_ms=3.0
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc echo-canon
+echo-canon: OK echoed equal=true elapsed_ms=3.0
+[exit 0]
+
+### [20:56:29.775] J (limits). a host method on the Worker port, with and without the token
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc list-tasks
+list-tasks: FAILED code=Unimplemented message="" elapsed_ms=3.0
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=2.7
+[exit 1]
+
+### [20:56:30.789] C (defaults). typed unary call with a bearer token; response metadata as the client sees it
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --show-metadata next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" metadata=MetadataMap { headers: {"content-type": "application/grpc", "date": "Mon, 28 Dec 2026 07:56:30 GMT", "grpc-status": "0"} } elapsed_ms=2.6
+[exit 0]
+
+the same call framed by hand with curl, to show the trailers on the wire
+
+$ sbx exec brig-grpc-trial sh -c printf '\000\000\000\000\012\012\010worker-7' | curl -sS -v -m 10 --noproxy '*' --http2-prior-knowledge -X POST http://host.docker.internal:47912/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @- -o /tmp/grpc-trial-body.bin 2>&1 | grep -E '^(< [a-zA-Z]|\* (Connected|using HTTP|Uses proxy)|curl:)' | tr -d '\r'; echo "response body: $(wc -c < /tmp/grpc-trial-body.bin) bytes"
+* Connected to host.docker.internal (169.254.1.1) port 47912
+* using HTTP/1.x
+< HTTP/2 200 
+< content-type: application/grpc
+< date: Mon, 28 Dec 2026 07:56:31 GMT
+< grpc-status: 0
+response body: 50 bytes
+[exit 0]
+
+### [20:56:31.782] D (defaults). proxy variables: as the Sandbox sets them (above), then all pointing at a dead port
+
+$ sbx exec brig-grpc-trial env HTTP_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 grpc_proxy=http://127.0.0.1:9 /tmp/probe-client http://host.docker.internal:47912 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=3.6
+[exit 0]
+
+### [20:56:31.959] E (defaults). 1 MiB attachment, once with hashes, then 20 times
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc add-attachment --size 1048576
+add-attachment: sending 1048576 bytes sha256=f210d3e6edf5f75e526580c6e9c6534aa06570acfe5a874de26525db0b311692
+add-attachment --size 1048576: OK server byte_count=1048576 sha256=f210d3e6edf5f75e526580c6e9c6534aa06570acfe5a874de26525db0b311692 MATCH elapsed_ms=21.2
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --repeat 20 add-attachment --size 1048576
+add-attachment --size 1048576: 20 runs, a new connection each
+   20 x ok
+[exit 0]
+20 round trips took .341559686 s including one sbx exec
+
+### [20:56:33.166] F (defaults). a short hold (5 s)
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc await-decision --hold 5
+await-decision --hold 5: OK decided=false held_seconds=5 elapsed_ms=5004.0
+[exit 0]
+
+### [20:56:38.337] G (defaults). token refusals: no token and wrong token, small and 20 MB
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --no-token next-task
+next-task: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=6.2
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --wrong-token next-task
+next-task: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=2.6
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --no-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=ee8b8382cb2faa1a0c679f8742b04481a7b147137b6b3f8667cde7f68b4efa20
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=86.9
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --wrong-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=c71116f658f8583d89ed9e35bff9d732cf9570e2b230951b2310f334fa034214
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=50.4
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --no-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --wrong-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+
+### [20:56:41.555] H (defaults). over the size cap (1,150,976 bytes for AddAttachment): 1.2 MB, 3 MB, 20 MB
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc add-attachment --size 1200000
+add-attachment: sending 1200000 bytes sha256=f5757cfeca478164af1d98247603abaeffe3fc9720a2d7b41275cd2c5f0bd9c2
+add-attachment --size 1200000: FAILED code=OutOfRange message="Error, decoded message length too large: found 1200011 bytes, the limit is: 1150976 bytes" elapsed_ms=7.8
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc add-attachment --size 3000000
+add-attachment: sending 3000000 bytes sha256=b2f2008c39acfcdff9a0eff1358d46e3a674dbdf36abc37f980bd51e70c845f8
+add-attachment --size 3000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 3000012 bytes, the limit is: 1150976 bytes" elapsed_ms=8.2
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=1d5b10caff7da8c2a32bc97843d51f55479a8c66490697622016f13eb5183a2b
+add-attachment --size 20000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 20000012 bytes, the limit is: 1150976 bytes" elapsed_ms=60.9
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --repeat 20 add-attachment --size 3000000
+add-attachment --size 3000000: 20 runs, a new connection each
+   20 x OutOfRange "Error, decoded message length too large: found 3000012 bytes, the limit is: 1150976 bytes"
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x OutOfRange "Error, decoded message length too large: found 20000012 bytes, the limit is: 1150976 bytes"
+[exit 1]
+
+### [20:56:43.946] I (defaults). strict codec: canonical, unknown field at top level, canonical nested, unknown field nested, unknown at top level of the nested type, malformed
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d37
+raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d37: OK response bytes (hex) 0a097461736b2d3030303112206669727374207461736b20666f7220776f726b65722022776f726b65722d3722 elapsed_ms=2.6
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801
+raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=2.5
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc raw /probe.v1.ProbeService/Echo 22030a0178
+raw /probe.v1.ProbeService/Echo 22030a0178: OK response bytes (hex) 22030a0178 elapsed_ms=2.4
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
+raw /probe.v1.ProbeService/Echo 22050a01787801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=3.3
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
+raw /probe.v1.ProbeService/Echo 400152016c: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=2.7
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0affffff
+raw /brig.worker.v1.WorkerService/NextTask 0affffff: FAILED code=InvalidArgument message="failed to decode Protobuf message: NextTaskRequest.worker_id: invalid varint" elapsed_ms=2.5
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc echo-canon
+echo-canon: OK echoed equal=true elapsed_ms=3.7
+[exit 0]
+
+### [20:56:46.438] J (defaults). a host method on the Worker port, with and without the token
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc list-tasks
+list-tasks: FAILED code=Unimplemented message="" elapsed_ms=2.9
+[exit 1]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=2.7
+[exit 1]
+
+### [20:56:47.429] K. a frozen client: SIGSTOP 3 s into a hold, on both servers, left frozen for 65 s, then killed
+
+$ sbx exec brig-grpc-trial sh -c /tmp/probe-client http://host.docker.internal:47911 trial-token-abc await-decision --hold 120 & a=$!; /tmp/probe-client http://host.docker.internal:47912 trial-token-abc await-decision --hold 120 & b=$!; sleep 3; kill -STOP $a $b; echo "frozen at $(date +%T)"; sleep 65; echo "killing at $(date +%T)"; kill -KILL $a $b; wait $a; echo "client on limits server: exit $?"; wait $b; echo "client on defaults server: exit $?"
+frozen at 20:56:50
+killing at 20:57:55
+client on limits server: exit 137
+client on defaults server: exit 137
+Killed
+[exit 0]
+script froze them at about 20:56:47.431 (+3 s). What each server logged for a dropped handler since then:
+limits:
+20:57:37.579    87.801 await-decision handler DROPPED after 50.0s without answering
+defaults:
+20:57:55.584   105.803 await-decision handler DROPPED after 68.0s without answering
+
+### [20:57:56.625] B, continued. waiting for the 600s holds
+[21:06:10.869] all three returned, 600 s after they were started
+H1 (limits, server pings):          await-decision --hold 600: OK decided=false held_seconds=600 elapsed_ms=599989.9 [exit 0]
+H2 (limits, both sides ping):       await-decision --hold 600: OK decided=false held_seconds=600 elapsed_ms=599992.6 [exit 0]
+H3 (defaults, no pings):            await-decision --hold 600: OK decided=false held_seconds=600 elapsed_ms=599992.2 [exit 0]
+server lines for the holds:
+server-limits.log:20:56:10.836     1.059 await-decision holding 600s, grpc-timeout header None
+server-limits.log:20:56:10.846     1.068 await-decision holding 600s, grpc-timeout header None
+server-limits.log:21:06:10.837   601.060 await-decision answering after 600s
+server-limits.log:21:06:10.837   601.060 [worker c3] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=19 socket_read_so_far=558 600000.8ms
+server-limits.log:21:06:10.846   601.069 await-decision answering after 600s
+server-limits.log:21:06:10.846   601.069 [worker c4] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=19 socket_read_so_far=881 600001.1ms
+server-defaults.log:20:56:10.786     1.006 await-decision holding 600s, grpc-timeout header None
+server-defaults.log:21:06:10.787   601.007 await-decision answering after 600s
+server-defaults.log:21:06:10.787   601.007 [worker c1] HTTP/2.0 authority=host.docker.internal:47912 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=19 socket_read_so_far=235 600001.2ms
+
+### [21:06:10.880] L. sbx stop with one held call in flight on each server
+
+$ sbx ls
+SANDBOX           AGENT    STATUS      PORTS   WORKSPACE   CREATED
+brig-grpc-trial   claude   ● running           -           10m
+[exit 0]
+
+[21:06:19.037] $ sbx stop brig-grpc-trial
+Stopped sandbox brig-grpc-trial
+
+real	0m0.277s
+user	0m0.163s
+sys	0m0.051s
+[21:06:19.316] sbx stop returned
+[21:06:19.357] both sbx exec processes have exited
+sbx exec on the host, limits call:   [exit 143] output: 
+sbx exec on the host, defaults call: [exit 143] output: 
+limits server, last lines:
+21:06:11.072   601.294 [worker c128] connection accepted
+21:06:11.072   601.295 await-decision holding 600s, grpc-timeout header None
+21:06:19.169   609.392 [worker c128] connection closed, socket_read=235
+21:06:19.169   609.392 await-decision handler DROPPED after 8.1s without answering
+defaults server, last lines:
+21:06:11.054   601.273 [worker c124] connection accepted
+21:06:11.054   601.273 await-decision holding 600s, grpc-timeout header None
+21:06:19.169   609.388 [worker c124] connection closed, socket_read=235
+21:06:19.169   609.388 await-decision handler DROPPED after 8.1s without answering
+
+$ sbx ls
+SANDBOX           AGENT    STATUS      PORTS   WORKSPACE   CREATED
+brig-grpc-trial   claude   ○ stopped           -           10m
+[exit 0]
+
+### [21:06:20.523] M. first calls after the stop (sbx exec starts the Sandbox again)
+[21:06:20.525]
+  ✓ sandbox brig-grpc-trial — started
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=3.2
+
+real	0m2.105s
+user	0m0.175s
+sys	0m0.074s
+[21:06:22.633]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47912 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=2.7
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc add-attachment --size 1048576
+add-attachment: sending 1048576 bytes sha256=b0c4ca8e977686387e1562cf7e603d6274b9545c1c596de425e51f2bc311e7a4
+add-attachment --size 1048576: OK server byte_count=1048576 sha256=b0c4ca8e977686387e1562cf7e603d6274b9545c1c596de425e51f2bc311e7a4 MATCH elapsed_ms=18.8
+[exit 0]
+
+$ sbx exec brig-grpc-trial /tmp/probe-client http://host.docker.internal:47911 trial-token-abc await-decision --hold 5
+await-decision --hold 5: OK decided=false held_seconds=5 elapsed_ms=5003.9
+[exit 0]
+
+$ sbx exec brig-grpc-trial ls -la /tmp/probe-client
+-rwxr-xr-x 1 agent agent 2364112 Dec 28 20:50 /tmp/probe-client
+[exit 0]
+
+### [21:06:28.408] N. totals from the server logs
+limits server:
+  requests by HTTP version and :authority:
+        2 HTTP/2.0 authority=127.0.0.1:47911
+      127 HTTP/2.0 authority=host.docker.internal:47911
+  connections by peer address:
+      131 connection is from 127.0.0.1
+  requests by path and outcome:
+        2  / authorization=none http=200 grpc-status=16
+        1  /brig.host.v1.HostService/ListTasks authorization=none http=200 grpc-status=16
+        1  /brig.host.v1.HostService/ListTasks authorization=present http=200 grpc-status=12
+       21  /brig.worker.v1.WorkerService/AddAttachment authorization=none http=200 grpc-status=16
+       22  /brig.worker.v1.WorkerService/AddAttachment authorization=present http=200 grpc-status=(trailers)
+       43  /brig.worker.v1.WorkerService/AddAttachment authorization=present http=200 grpc-status=11
+       21  /brig.worker.v1.WorkerService/AddAttachment authorization=present http=200 grpc-status=16
+        4  /brig.worker.v1.WorkerService/AwaitDecision authorization=present http=200 grpc-status=(trailers)
+        1  /brig.worker.v1.WorkerService/NextTask authorization=none http=200 grpc-status=16
+        5  /brig.worker.v1.WorkerService/NextTask authorization=present http=200 grpc-status=(trailers)
+        1  /brig.worker.v1.WorkerService/NextTask authorization=present http=200 grpc-status=11
+        1  /brig.worker.v1.WorkerService/NextTask authorization=present http=200 grpc-status=16
+        2  /brig.worker.v1.WorkerService/NextTask authorization=present http=200 grpc-status=3
+        2  /probe.v1.ProbeService/Echo authorization=present http=200 grpc-status=(trailers)
+        2  /probe.v1.ProbeService/Echo authorization=present http=200 grpc-status=3
+  token refused: body_polled=0 in 42 refusals
+  over the cap: body_polled=16384 in 43 refusals
+  socket_read at close, connections that read over 100 kB: n=22 min=1049385 median=1049402 max=1049402
+  socket_read at close, connections that read 20 kB to 100 kB: n=86 min=65751 median=65785 max=65787
+defaults server:
+  requests by HTTP version and :authority:
+      123 HTTP/2.0 authority=host.docker.internal:47912
+  connections by peer address:
+      125 connection is from 127.0.0.1
+  requests by path and outcome:
+        1  /brig.host.v1.HostService/ListTasks authorization=none http=200 grpc-status=16
+        1  /brig.host.v1.HostService/ListTasks authorization=present http=200 grpc-status=12
+       21  /brig.worker.v1.WorkerService/AddAttachment authorization=none http=200 grpc-status=16
+       21  /brig.worker.v1.WorkerService/AddAttachment authorization=present http=200 grpc-status=(trailers)
+       43  /brig.worker.v1.WorkerService/AddAttachment authorization=present http=200 grpc-status=11
+       21  /brig.worker.v1.WorkerService/AddAttachment authorization=present http=200 grpc-status=16
+        2  /brig.worker.v1.WorkerService/AwaitDecision authorization=present http=200 grpc-status=(trailers)
+        1  /brig.worker.v1.WorkerService/NextTask authorization=none http=200 grpc-status=16
+        5  /brig.worker.v1.WorkerService/NextTask authorization=present http=200 grpc-status=(trailers)
+        1  /brig.worker.v1.WorkerService/NextTask authorization=present http=200 grpc-status=16
+        2  /brig.worker.v1.WorkerService/NextTask authorization=present http=200 grpc-status=3
+        2  /probe.v1.ProbeService/Echo authorization=present http=200 grpc-status=(trailers)
+        2  /probe.v1.ProbeService/Echo authorization=present http=200 grpc-status=3
+  token refused: body_polled=0 in 42 refusals
+  over the cap: body_polled=16384 in 43 refusals
+  socket_read at close, connections that read over 100 kB: n=106 min=164145 median=426433 max=1049411
+
+### [21:06:28.496] stopping the servers
+listeners left on 47911/47912: 0
+[21:06:29.519] done

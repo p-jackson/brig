@@ -1,0 +1,137 @@
+## files under ~/.claude (depth 4, transcripts and caches left out)
+.claude
+.claude/.credentials.json
+.claude/CLAUDE.md
+.claude/backups
+.claude/backups/.claude.json.backup.1798265902846
+.claude/backups/.claude.json.backup.1798462674055
+.claude/debug
+.claude/downloads
+.claude/kits-agent-context
+.claude/plans
+.claude/plugins
+.claude/plugins/known_marketplaces.json
+.claude/plugins/marketplaces
+.claude/plugins/marketplaces/claude-plugins-official
+.claude/plugins/marketplaces/claude-plugins-official/.claude-plugin
+.claude/plugins/marketplaces/claude-plugins-official/.gcs-sha
+.claude/plugins/marketplaces/claude-plugins-official/.gitignore
+.claude/plugins/marketplaces/claude-plugins-official/LICENSE
+.claude/plugins/marketplaces/claude-plugins-official/README.md
+.claude/plugins/marketplaces/claude-plugins-official/external_plugins
+.claude/plugins/marketplaces/claude-plugins-official/plugins
+.claude/plugins/synced
+.claude/plugins/synced/.bucket-<uuid>_<uuid>
+.claude/plugins/synced/<uuid>_<uuid>
+.claude/plugins/synced/<uuid>_<uuid>/.last-complete-round
+.claude/plugins/synced/<uuid>_<uuid>/.marketplaces.json
+.claude/policy-limits.json
+.claude/policy-limits.json.signature.json
+.claude/policy-limits.json.stamp.json
+.claude/remote-settings.json
+.claude/remote-settings.json.synced-at
+.claude/sessions
+.claude/sessions/517.d3e472ee5935cad8ee71e86238c5c2526508d5b433c1257bed9fd4c8dc099776.key
+.claude/sessions/517.json
+.claude/settings.json
+.claude/skills
+.claude/skills/synced
+.claude/skills/synced/.bucket-<uuid>_<uuid>
+.claude/skills/synced/<uuid>_<uuid>
+.claude/skills/synced/<uuid>_<uuid>/.last-complete-round
+.claude/skills/synced/<uuid>_<uuid>/.staging
+.claude/skills/synced/<uuid>_<uuid>/android-widget-builder
+.claude/skills/synced/<uuid>_<uuid>/built-in-browser
+.claude/skills/synced/<uuid>_<uuid>/chrome-browser
+.claude/skills/synced/<uuid>_<uuid>/computer-use
+.claude/skills/synced/<uuid>_<uuid>/deep-research
+.claude/skills/synced/<uuid>_<uuid>/docs
+.claude/skills/synced/<uuid>_<uuid>/docx
+.claude/skills/synced/<uuid>_<uuid>/google-workspace
+.claude/skills/synced/<uuid>_<uuid>/import-memory
+.claude/skills/synced/<uuid>_<uuid>/iphone-widget-builder
+.claude/skills/synced/<uuid>_<uuid>/manifest.json
+.claude/skills/synced/<uuid>_<uuid>/morning
+.claude/skills/synced/<uuid>_<uuid>/pdf
+.claude/skills/synced/<uuid>_<uuid>/pptx
+.claude/skills/synced/<uuid>_<uuid>/skill-creator
+.claude/skills/synced/<uuid>_<uuid>/xlsx
+## skills
+total 16
+drwxr-xr-x 3 agent agent 4096 Dec 29 01:58 .
+drwxr-xr-x 1 agent agent 4096 Dec 29 01:58 ..
+drwxr-xr-x 3 agent agent 4096 Dec 29 01:58 synced
+android-widget-builder
+built-in-browser
+chrome-browser
+computer-use
+deep-research
+docs
+docx
+google-workspace
+import-memory
+iphone-widget-builder
+manifest.json
+morning
+pdf
+pptx
+skill-creator
+xlsx
+## plugins
+.claude/plugins:
+total 24
+drwxr-xr-x 4 agent agent 4096 Dec 29 01:58 .
+drwxr-xr-x 1 agent agent 4096 Dec 29 01:58 ..
+-rw-r--r-- 1 agent agent  275 Dec 29 01:58 known_marketplaces.json
+drwxr-xr-x 3 agent agent 4096 Dec 29 01:58 marketplaces
+drwxr-xr-x 3 agent agent 4096 Dec 29 01:58 synced
+
+.claude/plugins/synced:
+total 12
+drwxr-xr-x 3 agent agent 4096 Dec 29 01:58 .
+drwxr-xr-x 4 agent agent 4096 Dec 29 01:58 ..
+-rw-r--r-- 1 agent agent    0 Dec 29 01:58 .bucket-<uuid>_<uuid>
+drwxr-xr-x 2 agent agent 4096 Dec 29 01:58 <uuid>_<uuid>
+## ~/.claude.json: top-level keys
+additionalModelCostsCache additionalModelOptionsAnsweredAt additionalModelOptionsCache announcementImpressions autoCompactWindowsCache autoUpdates autoUpdatesProtectedForNative cachedArtifactRoster cachedExperimentData cachedExperimentFeatures cachedExtraUsageDisabledReason cachedFeatureFlags cachedFeatureFlagsAt cachedFeatureFlagsWithoutPlanAt cachedGrowthBookFeatures cachedGrowthBookFeaturesAt changelogLastFetched claudeAiMcpEverConnected clientDataCacheSlots closedIssuesLastChecked firstStartTime firstStartVersion hasCompletedOnboarding hasResetAutoModeOptInForDefaultOffer hasSeenAutoDefaultNudge installMethod knownAccounts lastClawdEntranceVersion lastReleaseNotesSeen machineID mcpServers migrationVersion modelAccessCache numStartups oauthAccount officialMarketplaceAutoInstallAttempted officialMarketplaceAutoInstalled orgModelDefaultCache pluginUsage projects seenNotifications userID 
+## ~/.claude.json: oauthAccount fields (names only)
+accountUuid: string
+emailAddress: string
+organizationUuid: string
+hasExtraUsageEnabled: boolean
+billingType: string
+accountCreatedAt: string
+subscriptionCreatedAt: string
+ccOnboardingFlags: object
+claudeCodeTrialEndsAt: null
+claudeCodeTrialDurationDays: null
+seatTier: null
+displayName: string
+fullName: string
+profileFetchedAt: number
+organizationType: string
+organizationRateLimitTier: string
+userRateLimitTier: null
+organizationName: string
+## ~/.claude.json: connectors and artifacts
+{"claudeAiMcpEverConnected":["claude.ai Claude Docs"],"mcpServers":["mcp-gateway"],"artifactRosterFields":["accountUuid","capabilities","fetchedAt","organizationUuid","version"]}
+## credentials file: shape only
+644 agent 286 bytes
+claudeAiOauth.accessToken: xx-xxx-xxxxx (26 chars)
+claudeAiOauth.expiresAt: xxxxxxxxxxxx (13 chars)
+claudeAiOauth.refreshToken: xx-xxx-xxxxx (26 chars)
+claudeAiOauth.scopes.0: xxxx:xxxx_xx (16 chars)
+claudeAiOauth.scopes.1: xxxx:xxxxxxx (14 chars)
+claudeAiOauth.scopes.2: xxxx:xxx_xxx (16 chars)
+claudeAiOauth.scopes.3: xxxx:xxxxxxx (12 chars)
+claudeAiOauth.scopes.4: xxxx:xxxxxxx (27 chars)
+claudeAiOauth.scopes.5: xxxx:xxxxxxx (12 chars)
+claudeAiOauth.scopes.6: xxxx:xxxxxxx (25 chars)
+## managed settings
+none
+## variable names
+CLAUDE_ENV_FILE CLAUDE_MODEL CLAUDE_REASONING_EFFORT MCP_GATEWAY_URL MCP_SENTINEL_TOKEN_NAME SANDBOX_ID SANDBOX_NAME SANDBOX_VM_ID 
+## sudo
+agent has sudo without a password
+## user-level settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true}

@@ -1,0 +1,38 @@
+## files under ~/.claude (depth 4, transcripts and caches left out)
+.claude
+.claude/.credentials.json
+.claude/CLAUDE.md
+.claude/backups
+.claude/backups/.claude.json.backup.1798265902846
+.claude/backups/.claude.json.backup.1798462674055
+.claude/downloads
+.claude/kits-agent-context
+.claude/sessions
+.claude/settings.json
+## skills
+## plugins
+## ~/.claude.json: top-level keys
+firstStartTime firstStartVersion hasCompletedOnboarding hasResetAutoModeOptInForDefaultOffer hasSeenAutoDefaultNudge machineID mcpServers migrationVersion projects seenNotifications userID 
+## ~/.claude.json: oauthAccount fields (names only)
+## ~/.claude.json: connectors and artifacts
+{"claudeAiMcpEverConnected":null,"mcpServers":["mcp-gateway"],"artifactRosterFields":[]}
+## credentials file: shape only
+644 agent 286 bytes
+claudeAiOauth.accessToken: xx-xxx-xxxxx (26 chars)
+claudeAiOauth.expiresAt: xxxxxxxxxxxx (13 chars)
+claudeAiOauth.refreshToken: xx-xxx-xxxxx (26 chars)
+claudeAiOauth.scopes.0: xxxx:xxxx_xx (16 chars)
+claudeAiOauth.scopes.1: xxxx:xxxxxxx (14 chars)
+claudeAiOauth.scopes.2: xxxx:xxx_xxx (16 chars)
+claudeAiOauth.scopes.3: xxxx:xxxxxxx (12 chars)
+claudeAiOauth.scopes.4: xxxx:xxxxxxx (27 chars)
+claudeAiOauth.scopes.5: xxxx:xxxxxxx (12 chars)
+claudeAiOauth.scopes.6: xxxx:xxxxxxx (25 chars)
+## managed settings
+none
+## variable names
+CLAUDE_ENV_FILE CLAUDE_MODEL CLAUDE_REASONING_EFFORT MCP_GATEWAY_URL MCP_SENTINEL_TOKEN_NAME SANDBOX_ID SANDBOX_NAME SANDBOX_VM_ID 
+## sudo
+agent has sudo without a password
+## user-level settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true}

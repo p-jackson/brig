@@ -1,0 +1,7 @@
+{"did":"quiet","agent":null,"ev":"PostToolUse","tool":"Agent","in":"{\"description\":\"Run twelve echo commands\",\"prompt\""}
+{"did":"quiet","agent":"general-purpose","ev":"PostToolUse","tool":"Bash","in":"{\"command\":\"echo sub-1\"}"}
+{"did":"quiet","agent":"general-purpose","ev":"PostToolUse","tool":"Bash","in":"{\"command\":\"echo sub-2\"}"}
+{"did":"quiet","agent":"general-purpose","ev":"PostToolUse","tool":"Bash","in":"{\"command\":\"echo sub-3\"}"}
+{"did":"stop","agent":"general-purpose","ev":"PostToolUse","tool":"Bash","in":"{\"command\":\"echo sub-4\"}"}
+{"did":"quiet","agent":null,"ev":"PostToolUse","tool":"ToolSearch","in":"{\"query\":\"select:SendMessage\",\"max_results\":5}"}
+{"did":"quiet","agent":null,"ev":"PostToolUse","tool":"SendMessage","in":"{\"to\":\"a696123ab1d138e2b\",\"summary\":\"Resend final "}

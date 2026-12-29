@@ -1,0 +1,27 @@
+[package]
+name = "probe-server"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+# Off by default: the server is built without tonic's `router` feature, so
+# axum is not in its graph. `--features router` switches the host socket to
+# tonic's own `Routes` (axum) for comparison.
+router = ["tonic/router"]
+
+[dependencies]
+brig-proto = { path = "../brig-proto" }
+tonic = { workspace = true, features = ["server", "codegen"] }
+tonic-prost.workspace = true
+prost.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "signal", "sync"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tower-service = "0.3"
+tower-layer = "0.3"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
+sha2 = "0.10"
+subtle = "2"

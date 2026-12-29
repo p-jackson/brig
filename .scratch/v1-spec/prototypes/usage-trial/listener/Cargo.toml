@@ -1,0 +1,18 @@
+[package]
+name = "usage-listener"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", features = ["http2"] }
+flate2 = "1"
+opentelemetry-proto = "0.33"
+prost = "0.14"
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tonic = "0.14"
+
+[profile.release]
+opt-level = 1

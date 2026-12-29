@@ -1,0 +1,12 @@
+
+BLOCKED REQUESTS
+SANDBOX           TYPE      HOST                                 PROXY     RULE                 REASON                               LAST SEEN         COUNT
+brig-grpc-trial   network   _http._tcp.gateway.docker.internal   network   <dns proxy policy>   DNS lookup blocked by proxy policy   21:06:22 28-Dec   4
+
+ALLOWED REQUESTS
+SANDBOX           TYPE      HOST                    PROXY         RULE   REASON   LAST SEEN         COUNT
+brig-grpc-trial   network   localhost:47911         transparent                   21:06:23 28-Dec   129
+brig-grpc-trial   network   localhost:47912         transparent                   21:06:22 28-Dec   125
+brig-grpc-trial   network   api.anthropic.com:443   forward                       21:06:22 28-Dec   8
+brig-grpc-trial   network   dhi.io:80               forward                       21:06:22 28-Dec   2
+brig-grpc-trial   network   deb.debian.org:80       forward                       21:06:22 28-Dec   2

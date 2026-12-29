@@ -1,0 +1,1128 @@
+diff -ruN -x target -x Cargo.lock probe-base/brig-proto/build.rs probe/brig-proto/build.rs
+--- probe-base/brig-proto/build.rs	2026-12-28 22:49:47.041390408 +1300
++++ probe/brig-proto/build.rs	2026-12-28 22:49:53.957140917 +1300
+@@ -4,6 +4,8 @@
+ const FILES: &[&str] =
+     &["brig/worker/v1/worker.proto", "brig/host/v1/host.proto", "probe/v1/canon.proto"];
+ 
++const OTEL_FILES: &[&str] = &["opentelemetry/proto/collector/logs/v1/logs_service.proto"];
++
+ fn main() {
+     println!("cargo:rerun-if-changed=proto");
+     let fds = protox::compile(FILES, ["proto"]).unwrap_or_else(|e| panic!("protox: {e:?}"));
+@@ -17,4 +19,11 @@
+         .include_file("_brig.rs")
+         .compile_fds(fds)
+         .unwrap();
++
++    // OpenTelemetry's logs service, from the upstream .proto files copied
++    // under proto/opentelemetry. A second run because it must not get the
++    // strict codec: the messages come from someone else's encoder. It keeps
++    // tonic_prost::ProstCodec, which drops unknown fields.
++    let otel = protox::compile(OTEL_FILES, ["proto"]).unwrap_or_else(|e| panic!("protox (otel): {e:?}"));
++    tonic_prost_build::configure().include_file("_otel.rs").compile_fds(otel).unwrap();
+ }
+diff -ruN -x target -x Cargo.lock probe-base/brig-proto/proto/opentelemetry/proto/collector/logs/v1/logs_service.proto probe/brig-proto/proto/opentelemetry/proto/collector/logs/v1/logs_service.proto
+--- probe-base/brig-proto/proto/opentelemetry/proto/collector/logs/v1/logs_service.proto	1970-01-01 12:00:00.000000000 +1200
++++ probe/brig-proto/proto/opentelemetry/proto/collector/logs/v1/logs_service.proto	2026-12-28 22:49:47.048241301 +1300
+@@ -0,0 +1,77 @@
++// Copyright 2020, OpenTelemetry Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++syntax = "proto3";
++
++package opentelemetry.proto.collector.logs.v1;
++
++import "opentelemetry/proto/logs/v1/logs.proto";
++
++option csharp_namespace = "OpenTelemetry.Proto.Collector.Logs.V1";
++option java_multiple_files = true;
++option java_package = "io.opentelemetry.proto.collector.logs.v1";
++option java_outer_classname = "LogsServiceProto";
++option go_package = "go.opentelemetry.io/proto/otlp/collector/logs/v1";
++
++// Service that can be used to push logs between one Application instrumented with
++// OpenTelemetry and an collector, or between an collector and a central collector (in this
++// case logs are sent/received to/from multiple Applications).
++service LogsService {
++  rpc Export(ExportLogsServiceRequest) returns (ExportLogsServiceResponse) {}
++}
++
++message ExportLogsServiceRequest {
++  // An array of ResourceLogs.
++  // For data coming from a single resource this array will typically contain one
++  // element. Intermediary nodes (such as OpenTelemetry Collector) that receive
++  // data from multiple origins typically batch the data before forwarding further and
++  // in that case this array will contain multiple elements.
++  repeated opentelemetry.proto.logs.v1.ResourceLogs resource_logs = 1;
++}
++
++message ExportLogsServiceResponse {
++  // The details of a partially successful export request.
++  //
++  // If the request is only partially accepted
++  // (i.e. when the server accepts only parts of the data and rejects the rest)
++  // the server MUST initialize the `partial_success` field and MUST
++  // set the `rejected_<signal>` with the number of items it rejected.
++  //
++  // Servers MAY also make use of the `partial_success` field to convey
++  // warnings/suggestions to senders even when the request was fully accepted.
++  // In such cases, the `rejected_<signal>` MUST have a value of `0` and
++  // the `error_message` MUST be non-empty.
++  //
++  // A `partial_success` message with an empty value (rejected_<signal> = 0 and
++  // `error_message` = "") is equivalent to it not being set/present. Senders
++  // SHOULD interpret it the same way as in the full success case.
++  ExportLogsPartialSuccess partial_success = 1;
++}
++
++message ExportLogsPartialSuccess {
++  // The number of rejected log records.
++  //
++  // A `rejected_<signal>` field holding a `0` value indicates that the
++  // request was fully accepted.
++  int64 rejected_log_records = 1;
++
++  // A developer-facing human-readable message in English. It should be used
++  // either to explain why the server rejected parts of the data during a partial
++  // success or to convey warnings/suggestions during a full success. The message
++  // should offer guidance on how users can address such issues.
++  //
++  // error_message is an optional field. An error_message with an empty value
++  // is equivalent to it not being set.
++  string error_message = 2;
++}
+diff -ruN -x target -x Cargo.lock probe-base/brig-proto/proto/opentelemetry/proto/common/v1/common.proto probe/brig-proto/proto/opentelemetry/proto/common/v1/common.proto
+--- probe-base/brig-proto/proto/opentelemetry/proto/common/v1/common.proto	1970-01-01 12:00:00.000000000 +1200
++++ probe/brig-proto/proto/opentelemetry/proto/common/v1/common.proto	2026-12-28 22:49:47.056804846 +1300
+@@ -0,0 +1,154 @@
++// Copyright 2019, OpenTelemetry Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++syntax = "proto3";
++
++package opentelemetry.proto.common.v1;
++
++option csharp_namespace = "OpenTelemetry.Proto.Common.V1";
++option java_multiple_files = true;
++option java_package = "io.opentelemetry.proto.common.v1";
++option java_outer_classname = "CommonProto";
++option go_package = "go.opentelemetry.io/proto/otlp/common/v1";
++
++// Represents any type of attribute value. AnyValue may contain a
++// primitive value such as a string or integer or it may contain an arbitrary nested
++// object containing arrays, key-value lists and primitives.
++message AnyValue {
++  // The value is one of the listed fields. It is valid for all values to be unspecified
++  // in which case this AnyValue is considered to be "empty".
++  oneof value {
++    string string_value = 1;
++    bool bool_value = 2;
++    int64 int_value = 3;
++    double double_value = 4;
++    ArrayValue array_value = 5;
++    KeyValueList kvlist_value = 6;
++    bytes bytes_value = 7;
++    // Reference to the string value in ProfilesDictionary.string_table.
++    //
++    // Note: This is currently used exclusively in the Profiling signal.
++    // Implementers of OTLP receivers for signals other than Profiling should
++    // treat the presence of this value as a non-fatal issue.
++    // Log an error or warning indicating an unexpected field intended for the
++    // Profiling signal and process the data as if this value were absent or
++    // empty, ignoring its semantic content for the non-Profiling signal.
++    //
++    // Status: [Development]
++    int32 string_value_strindex = 8;
++  }
++}
++
++// ArrayValue is a list of AnyValue messages. We need ArrayValue as a message
++// since oneof in AnyValue does not allow repeated fields.
++message ArrayValue {
++  // Array of values. The array may be empty (contain 0 elements).
++  repeated AnyValue values = 1;
++}
++
++// KeyValueList is a list of KeyValue messages. We need KeyValueList as a message
++// since `oneof` in AnyValue does not allow repeated fields. Everywhere else where we need
++// a list of KeyValue messages (e.g. in Span) we use `repeated KeyValue` directly to
++// avoid unnecessary extra wrapping (which slows down the protocol). The 2 approaches
++// are semantically equivalent.
++message KeyValueList {
++  // A collection of key/value pairs of key-value pairs. The list may be empty (may
++  // contain 0 elements).
++  //
++  // The keys MUST be unique (it is not allowed to have more than one
++  // value with the same key).
++  // The behavior of software that receives duplicated keys can be unpredictable.
++  repeated KeyValue values = 1;
++}
++
++// Represents a key-value pair that is used to store Span attributes, Link
++// attributes, etc.
++message KeyValue {
++  // The key name of the pair.
++  // key_ref MUST NOT be set if key is used.
++  string key = 1;
++
++  // The value of the pair.
++  AnyValue value = 2;
++
++  // Reference to the string key in ProfilesDictionary.string_table.
++  // key MUST NOT be set if key_strindex is used.
++  //
++  // Note: This is currently used exclusively in the Profiling signal.
++  // Implementers of OTLP receivers for signals other than Profiling should
++  // treat the presence of this key as a non-fatal issue.
++  // Log an error or warning indicating an unexpected field intended for the
++  // Profiling signal and process the data as if this value were absent or
++  // empty, ignoring its semantic content for the non-Profiling signal.
++  //
++  // Status: [Development]
++  int32 key_strindex = 3;
++}
++
++// InstrumentationScope is a message representing the instrumentation scope information
++// such as the fully qualified name and version. 
++message InstrumentationScope {
++  // A name denoting the Instrumentation scope.
++  // An empty instrumentation scope name means the name is unknown.
++  string name = 1;
++
++  // Defines the version of the instrumentation scope.
++  // An empty instrumentation scope version means the version is unknown.
++  string version = 2;
++
++  // Additional attributes that describe the scope. [Optional].
++  // Attribute keys MUST be unique (it is not allowed to have more than one
++  // attribute with the same key).
++  // The behavior of software that receives duplicated keys can be unpredictable.
++  repeated KeyValue attributes = 3;
++
++  // The number of attributes that were discarded. Attributes
++  // can be discarded because their keys are too long or because there are too many
++  // attributes. If this value is 0, then no attributes were dropped.
++  uint32 dropped_attributes_count = 4;
++}
++
++// A reference to an Entity.
++// Entity represents an object of interest associated with produced telemetry: e.g spans, metrics, profiles, or logs.
++//
++// Status: [Development]
++message EntityRef {
++  // The Schema URL, if known. This is the identifier of the Schema that the entity data
++  // is recorded in. To learn more about Schema URL see
++  // https://opentelemetry.io/docs/specs/otel/schemas/#schema-url
++  //
++  // This schema_url applies to the data in this message and to the Resource attributes
++  // referenced by id_keys and description_keys.
++  // TODO: discuss if we are happy with this somewhat complicated definition of what
++  // the schema_url applies to.
++  //
++  // This field obsoletes the schema_url field in ResourceMetrics/ResourceSpans/ResourceLogs.
++  string schema_url = 1;
++
++  // Defines the type of the entity. MUST not change during the lifetime of the entity.
++  // For example: "service" or "host". This field is required and MUST not be empty
++  // for valid entities.
++  string type = 2;
++
++  // Attribute Keys that identify the entity.
++  // MUST not change during the lifetime of the entity. The Id must contain at least one attribute.
++  // These keys MUST exist in the containing {message}.attributes.
++  repeated string id_keys = 3;
++
++  // Descriptive (non-identifying) attribute keys of the entity.
++  // MAY change over the lifetime of the entity. MAY be empty.
++  // These attribute keys are not part of entity's identity.
++  // These keys MUST exist in the containing {message}.attributes.
++  repeated string description_keys = 4;
++}
+\ No newline at end of file
+diff -ruN -x target -x Cargo.lock probe-base/brig-proto/proto/opentelemetry/proto/logs/v1/logs.proto probe/brig-proto/proto/opentelemetry/proto/logs/v1/logs.proto
+--- probe-base/brig-proto/proto/opentelemetry/proto/logs/v1/logs.proto	1970-01-01 12:00:00.000000000 +1200
++++ probe/brig-proto/proto/opentelemetry/proto/logs/v1/logs.proto	2026-12-28 22:49:47.052343723 +1300
+@@ -0,0 +1,226 @@
++// Copyright 2020, OpenTelemetry Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++syntax = "proto3";
++
++package opentelemetry.proto.logs.v1;
++
++import "opentelemetry/proto/common/v1/common.proto";
++import "opentelemetry/proto/resource/v1/resource.proto";
++
++option csharp_namespace = "OpenTelemetry.Proto.Logs.V1";
++option java_multiple_files = true;
++option java_package = "io.opentelemetry.proto.logs.v1";
++option java_outer_classname = "LogsProto";
++option go_package = "go.opentelemetry.io/proto/otlp/logs/v1";
++
++// LogsData represents the logs data that can be stored in a persistent storage,
++// OR can be embedded by other protocols that transfer OTLP logs data but do not
++// implement the OTLP protocol.
++//
++// The main difference between this message and collector protocol is that
++// in this message there will not be any "control" or "metadata" specific to
++// OTLP protocol.
++//
++// When new fields are added into this message, the OTLP request MUST be updated
++// as well.
++message LogsData {
++  // An array of ResourceLogs.
++  // For data coming from a single resource this array will typically contain
++  // one element. Intermediary nodes that receive data from multiple origins
++  // typically batch the data before forwarding further and in that case this
++  // array will contain multiple elements.
++  repeated ResourceLogs resource_logs = 1;
++}
++
++// A collection of ScopeLogs from a Resource.
++message ResourceLogs {
++  reserved 1000;
++
++  // The resource for the logs in this message.
++  // If this field is not set then resource info is unknown.
++  opentelemetry.proto.resource.v1.Resource resource = 1;
++
++  // A list of ScopeLogs that originate from a resource.
++  repeated ScopeLogs scope_logs = 2;
++
++  // The Schema URL, if known. This is the identifier of the Schema that the resource data
++  // is recorded in. Notably, the last part of the URL path is the version number of the
++  // schema: http[s]://server[:port]/path/<version>. To learn more about Schema URL see
++  // https://opentelemetry.io/docs/specs/otel/schemas/#schema-url
++  // This schema_url applies to the data in the "resource" field. It does not apply
++  // to the data in the "scope_logs" field which have their own schema_url field.
++  string schema_url = 3;
++}
++
++// A collection of Logs produced by a Scope.
++message ScopeLogs {
++  // The instrumentation scope information for the logs in this message.
++  // Semantically when InstrumentationScope isn't set, it is equivalent with
++  // an empty instrumentation scope name (unknown).
++  opentelemetry.proto.common.v1.InstrumentationScope scope = 1;
++
++  // A list of log records.
++  repeated LogRecord log_records = 2;
++
++  // The Schema URL, if known. This is the identifier of the Schema that the log data
++  // is recorded in. Notably, the last part of the URL path is the version number of the
++  // schema: http[s]://server[:port]/path/<version>. To learn more about Schema URL see
++  // https://opentelemetry.io/docs/specs/otel/schemas/#schema-url
++  // This schema_url applies to the data in the "scope" field and all logs in the
++  // "log_records" field.
++  string schema_url = 3;
++}
++
++// Possible values for LogRecord.SeverityNumber.
++enum SeverityNumber {
++  SEVERITY_NUMBER_UNSPECIFIED = 0;
++  SEVERITY_NUMBER_TRACE  = 1;
++  SEVERITY_NUMBER_TRACE2 = 2;
++  SEVERITY_NUMBER_TRACE3 = 3;
++  SEVERITY_NUMBER_TRACE4 = 4;
++  SEVERITY_NUMBER_DEBUG  = 5;
++  SEVERITY_NUMBER_DEBUG2 = 6;
++  SEVERITY_NUMBER_DEBUG3 = 7;
++  SEVERITY_NUMBER_DEBUG4 = 8;
++  SEVERITY_NUMBER_INFO   = 9;
++  SEVERITY_NUMBER_INFO2  = 10;
++  SEVERITY_NUMBER_INFO3  = 11;
++  SEVERITY_NUMBER_INFO4  = 12;
++  SEVERITY_NUMBER_WARN   = 13;
++  SEVERITY_NUMBER_WARN2  = 14;
++  SEVERITY_NUMBER_WARN3  = 15;
++  SEVERITY_NUMBER_WARN4  = 16;
++  SEVERITY_NUMBER_ERROR  = 17;
++  SEVERITY_NUMBER_ERROR2 = 18;
++  SEVERITY_NUMBER_ERROR3 = 19;
++  SEVERITY_NUMBER_ERROR4 = 20;
++  SEVERITY_NUMBER_FATAL  = 21;
++  SEVERITY_NUMBER_FATAL2 = 22;
++  SEVERITY_NUMBER_FATAL3 = 23;
++  SEVERITY_NUMBER_FATAL4 = 24;
++}
++
++// LogRecordFlags represents constants used to interpret the
++// LogRecord.flags field, which is protobuf 'fixed32' type and is to
++// be used as bit-fields. Each non-zero value defined in this enum is
++// a bit-mask.  To extract the bit-field, for example, use an
++// expression like:
++//
++//   (logRecord.flags & LOG_RECORD_FLAGS_TRACE_FLAGS_MASK)
++//
++enum LogRecordFlags {
++  // The zero value for the enum. Should not be used for comparisons.
++  // Instead use bitwise "and" with the appropriate mask as shown above.
++  LOG_RECORD_FLAGS_DO_NOT_USE = 0;
++
++  // Bits 0-7 are used for trace flags.
++  LOG_RECORD_FLAGS_TRACE_FLAGS_MASK = 0x000000FF;
++
++  // Bits 8-31 are reserved for future use.
++}
++
++// A log record according to OpenTelemetry Log Data Model:
++// https://github.com/open-telemetry/oteps/blob/main/text/logs/0097-log-data-model.md
++message LogRecord {
++  reserved 4;
++
++  // time_unix_nano is the time when the event occurred.
++  // Value is UNIX Epoch time in nanoseconds since 00:00:00 UTC on 1 January 1970.
++  // Value of 0 indicates unknown or missing timestamp.
++  fixed64 time_unix_nano = 1;
++
++  // Time when the event was observed by the collection system.
++  // For events that originate in OpenTelemetry (e.g. using OpenTelemetry Logging SDK)
++  // this timestamp is typically set at the generation time and is equal to Timestamp.
++  // For events originating externally and collected by OpenTelemetry (e.g. using
++  // Collector) this is the time when OpenTelemetry's code observed the event measured
++  // by the clock of the OpenTelemetry code. This field MUST be set once the event is
++  // observed by OpenTelemetry.
++  //
++  // For converting OpenTelemetry log data to formats that support only one timestamp or
++  // when receiving OpenTelemetry log data by recipients that support only one timestamp
++  // internally the following logic is recommended:
++  //   - Use time_unix_nano if it is present, otherwise use observed_time_unix_nano.
++  //
++  // Value is UNIX Epoch time in nanoseconds since 00:00:00 UTC on 1 January 1970.
++  // Value of 0 indicates unknown or missing timestamp.
++  fixed64 observed_time_unix_nano = 11;
++
++  // Numerical value of the severity, normalized to values described in Log Data Model.
++  // [Optional].
++  SeverityNumber severity_number = 2;
++
++  // The severity text (also known as log level). The original string representation as
++  // it is known at the source. [Optional].
++  string severity_text = 3;
++
++  // A value containing the body of the log record. Can be for example a human-readable
++  // string message (including multi-line) describing the event in a free form or it can
++  // be a structured data composed of arrays and maps of other values. [Optional].
++  opentelemetry.proto.common.v1.AnyValue body = 5;
++
++  // Additional attributes that describe the specific event occurrence. [Optional].
++  // Attribute keys MUST be unique (it is not allowed to have more than one
++  // attribute with the same key).
++  // The behavior of software that receives duplicated keys can be unpredictable.
++  repeated opentelemetry.proto.common.v1.KeyValue attributes = 6;
++  uint32 dropped_attributes_count = 7;
++
++  // Flags, a bit field. 8 least significant bits are the trace flags as
++  // defined in W3C Trace Context specification. 24 most significant bits are reserved
++  // and must be set to 0. Readers must not assume that 24 most significant bits
++  // will be zero and must correctly mask the bits when reading 8-bit trace flag (use
++  // flags & LOG_RECORD_FLAGS_TRACE_FLAGS_MASK). [Optional].
++  fixed32 flags = 8;
++
++  // A unique identifier for a trace. All logs from the same trace share
++  // the same `trace_id`. The ID is a 16-byte array. An ID with all zeroes OR
++  // of length other than 16 bytes is considered invalid (empty string in OTLP/JSON
++  // is zero-length and thus is also invalid).
++  //
++  // This field is optional.
++  //
++  // The receivers SHOULD assume that the log record is not associated with a
++  // trace if any of the following is true:
++  //   - the field is not present,
++  //   - the field contains an invalid value.
++  bytes trace_id = 9;
++
++  // A unique identifier for a span within a trace, assigned when the span
++  // is created. The ID is an 8-byte array. An ID with all zeroes OR of length
++  // other than 8 bytes is considered invalid (empty string in OTLP/JSON
++  // is zero-length and thus is also invalid).
++  //
++  // This field is optional. If the sender specifies a valid span_id then it SHOULD also
++  // specify a valid trace_id.
++  //
++  // The receivers SHOULD assume that the log record is not associated with a
++  // span if any of the following is true:
++  //   - the field is not present,
++  //   - the field contains an invalid value.
++  bytes span_id = 10;
++
++  // A unique identifier of event category/type.
++  // All events with the same event_name are expected to conform to the same
++  // schema for both their attributes and their body.
++  //
++  // Recommended to be fully qualified and short (no longer than 256 characters).
++  //
++  // Presence of event_name on the log record identifies this record
++  // as an event.
++  //
++  // [Optional].
++  string event_name = 12;
++}
+diff -ruN -x target -x Cargo.lock probe-base/brig-proto/proto/opentelemetry/proto/resource/v1/resource.proto probe/brig-proto/proto/opentelemetry/proto/resource/v1/resource.proto
+--- probe-base/brig-proto/proto/opentelemetry/proto/resource/v1/resource.proto	1970-01-01 12:00:00.000000000 +1200
++++ probe/brig-proto/proto/opentelemetry/proto/resource/v1/resource.proto	2026-12-28 22:49:47.060538899 +1300
+@@ -0,0 +1,45 @@
++// Copyright 2019, OpenTelemetry Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++syntax = "proto3";
++
++package opentelemetry.proto.resource.v1;
++
++import "opentelemetry/proto/common/v1/common.proto";
++
++option csharp_namespace = "OpenTelemetry.Proto.Resource.V1";
++option java_multiple_files = true;
++option java_package = "io.opentelemetry.proto.resource.v1";
++option java_outer_classname = "ResourceProto";
++option go_package = "go.opentelemetry.io/proto/otlp/resource/v1";
++
++// Resource information.
++message Resource {
++  // Set of attributes that describe the resource.
++  // Attribute keys MUST be unique (it is not allowed to have more than one
++  // attribute with the same key).
++  // The behavior of software that receives duplicated keys can be unpredictable.
++  repeated opentelemetry.proto.common.v1.KeyValue attributes = 1;
++
++  // The number of dropped attributes. If the value is 0, then
++  // no attributes were dropped.
++  uint32 dropped_attributes_count = 2;
++
++  // Set of entities that participate in this Resource.
++  //
++  // Note: keys in the references MUST exist in attributes of this message.
++  //
++  // Status: [Development]
++  repeated opentelemetry.proto.common.v1.EntityRef entity_refs = 3;
++}
+diff -ruN -x target -x Cargo.lock probe-base/brig-proto/src/lib.rs probe/brig-proto/src/lib.rs
+--- probe-base/brig-proto/src/lib.rs	2026-12-28 22:49:47.041421908 +1300
++++ probe/brig-proto/src/lib.rs	2026-12-28 22:49:53.957206652 +1300
+@@ -4,6 +4,8 @@
+ pub mod strict;
+ 
+ include!(concat!(env!("OUT_DIR"), "/_brig.rs"));
++// `opentelemetry::proto::{collector::logs::v1, logs::v1, common::v1, resource::v1}`.
++include!(concat!(env!("OUT_DIR"), "/_otel.rs"));
+ 
+ #[cfg(test)]
+ mod canon_tests;
+diff -ruN -x target -x Cargo.lock probe-base/probe-client/src/main.rs probe/probe-client/src/main.rs
+--- probe-base/probe-client/src/main.rs	2026-12-28 22:49:47.041098193 +1300
++++ probe/probe-client/src/main.rs	2026-12-28 22:51:49.335021152 +1300
+@@ -18,6 +18,8 @@
+ //! COMMANDS
+ //!   next-task [--pad BYTES] | list-tasks | await-decision --hold SECS | add-attachment --size BYTES
+ //!   echo-canon              typed probe.v1.Canon round trip (nested, map, oneof)
++//!   export-logs [--records N] [--pad BYTES]   an OpenTelemetry logs export of N request events,
++//!                           each with a filler attribute of BYTES (rehearsal for the Usage export trial)
+ //!   raw PATH HEX            send HEX as the message bytes of a unary call to PATH
+ mod raw;
+ 
+@@ -27,6 +29,11 @@
+ 
+ use brig_proto::brig::host::v1::{self as host, host_service_client::HostServiceClient};
+ use brig_proto::brig::worker::v1::{self as worker, worker_service_client::WorkerServiceClient};
++use brig_proto::opentelemetry::proto::collector::logs::v1::{
++    ExportLogsServiceRequest, logs_service_client::LogsServiceClient,
++};
++use brig_proto::opentelemetry::proto::common::v1::{AnyValue, KeyValue, any_value::Value as Any};
++use brig_proto::opentelemetry::proto::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
+ use brig_proto::probe::v1::{self as probe, probe_service_client::ProbeServiceClient};
+ use bytes::Bytes;
+ use sha2::{Digest, Sha256};
+@@ -219,6 +226,53 @@
+             let reply = ProbeServiceClient::new(channel).echo(options.request(message.clone())).await?;
+             Ok(format!("echoed equal={}", reply.into_inner() == message))
+         }
++        "export-logs" => {
++            let text = |key: &str, value: &str| KeyValue {
++                key: key.into(),
++                value: Some(AnyValue { value: Some(Any::StringValue(value.into())) }),
++                ..Default::default()
++            };
++            let int = |key: &str, value: i64| KeyValue {
++                key: key.into(),
++                value: Some(AnyValue { value: Some(Any::IntValue(value)) }),
++                ..Default::default()
++            };
++            let pad = "x".repeat(options.flag("--pad").unwrap_or(0) as usize);
++            let now = std::time::SystemTime::now()
++                .duration_since(std::time::UNIX_EPOCH)
++                .map(|d| d.as_nanos() as u64)
++                .unwrap_or(0);
++            let records = (0..options.flag("--records").unwrap_or(1))
++                .map(|i| LogRecord {
++                    time_unix_nano: now,
++                    body: Some(AnyValue { value: Some(Any::StringValue("claude_code.api_request".into())) }),
++                    attributes: vec![
++                        text("session.id", "rehearsal-session"),
++                        text("request_id", &format!("req_rehearsal_{i}")),
++                        text("model", "claude-sonnet-5-6[1m]"),
++                        text("speed", "normal"),
++                        text("query_source", "repl_main_thread"),
++                        text("filler", &pad),
++                        int("input_tokens", 8),
++                        int("output_tokens", 1),
++                        int("cache_read_tokens", 0),
++                        int("cache_creation_tokens", 0),
++                        int("duration_ms", 846),
++                        int("cost_usd_micros", 13),
++                    ],
++                    ..Default::default()
++                })
++                .collect();
++            let message = ExportLogsServiceRequest {
++                resource_logs: vec![ResourceLogs {
++                    scope_logs: vec![ScopeLogs { log_records: records, ..Default::default() }],
++                    ..Default::default()
++                }],
++            };
++            let size = prost::Message::encoded_len(&message);
++            let reply = LogsServiceClient::new(channel).export(options.request(message)).await?;
++            Ok(format!("sent {size} bytes, partial_success={:?}", reply.into_inner().partial_success))
++        }
+         "raw" => {
+             let (Some(path), Some(text)) = (options.command.get(1), options.command.get(2)) else {
+                 usage()
+diff -ruN -x target -x Cargo.lock probe-base/probe-server/Cargo.toml probe/probe-server/Cargo.toml
+--- probe-base/probe-server/Cargo.toml	2026-12-28 22:49:47.041965500 +1300
++++ probe/probe-server/Cargo.toml	2026-12-28 22:51:49.334900122 +1300
+@@ -25,3 +25,4 @@
+ bytes = "1"
+ sha2 = "0.10"
+ subtle = "2"
++serde_json = "1"
+diff -ruN -x target -x Cargo.lock probe-base/probe-server/src/log.rs probe/probe-server/src/log.rs
+--- probe-base/probe-server/src/log.rs	2026-12-28 22:49:47.041909203 +1300
++++ probe/probe-server/src/log.rs	2026-12-28 22:51:49.334821292 +1300
+@@ -30,7 +30,11 @@
+ 
+ /// Seconds since the server started, to the millisecond.
+ pub fn now() -> String {
+-    format!("{:9.3}", START.get_or_init(Instant::now).elapsed().as_secs_f64())
++    let unix_ms = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|d| d.as_millis())
++        .unwrap_or(0);
++    format!("{unix_ms} {:9.3}", START.get_or_init(Instant::now).elapsed().as_secs_f64())
+ }
+ 
+ #[derive(Clone)]
+@@ -169,6 +173,23 @@
+             request.headers().get("content-type").map(|v| v.to_str().unwrap_or("?")).unwrap_or("-"),
+             if request.headers().contains_key("authorization") { "present" } else { "none" },
+         );
++        // Usage export trial: what the exporter sends. The token is a
++        // throwaway, so BRIG_LOG_AUTH=1 prints the header as it arrived.
++        let show = |name: &str| {
++            request.headers().get(name).map(|v| v.to_str().unwrap_or("?").to_string()).unwrap_or_else(|| "-".into())
++        };
++        let names: Vec<&str> = request.headers().keys().map(|k| k.as_str()).collect();
++        let head = format!(
++            "{head} user-agent={:?} grpc-encoding={} grpc-timeout={} headers={names:?}{}",
++            show("user-agent"),
++            show("grpc-encoding"),
++            show("grpc-timeout"),
++            if std::env::var("BRIG_LOG_AUTH").is_ok() {
++                format!(" authorization-as-sent={:?}", show("authorization"))
++            } else {
++                String::new()
++            },
++        );
+         let polled = Arc::new(AtomicU64::new(0));
+         let counter = polled.clone();
+         let request = request.map(|inner| Body::new(CountingBody { inner, polled: counter }));
+diff -ruN -x target -x Cargo.lock probe-base/probe-server/src/main.rs probe/probe-server/src/main.rs
+--- probe-base/probe-server/src/main.rs	2026-12-28 22:49:47.041938719 +1300
++++ probe/probe-server/src/main.rs	2026-12-28 22:51:49.334716563 +1300
+@@ -14,12 +14,15 @@
+ //!   BRIG_WINDOW=N                 HTTP/2 stream and connection windows (default: not set)
+ //!   BRIG_MAX_CONNS=N              connection cap on the Worker listener (default: none)
+ //!   BRIG_ACCEPT_HTTP1=1           Server::accept_http1(true) (default: off)
++//!   BRIG_LOGS_CAP=N               decode cap of OpenTelemetry's logs service on the Worker port
++//!                                 (default 4 MiB, tonic's own default). See also src/otlp.rs.
+ //!   BRIG_PROBE_ON_WORKER=1        also serve the probe-only ProbeService on the Worker port,
+ //!                                 behind the token (gRPC trial: nested unknown field across the boundary)
+ #![cfg_attr(feature = "router", allow(dead_code))]
+ mod auth;
+ mod fuzz_shapes;
+ mod log;
++mod otlp;
+ mod split;
+ 
+ use std::future::Future;
+@@ -30,6 +33,7 @@
+ 
+ use brig_proto::brig::host::v1::{self as host, host_service_server as host_server};
+ use brig_proto::brig::worker::v1::{self as worker, worker_service_server as worker_server};
++use brig_proto::opentelemetry::proto::collector::logs::v1::logs_service_server::LogsServiceServer;
+ use brig_proto::probe::v1::{self as probe, probe_service_server as probe_server};
+ use sha2::{Digest, Sha256};
+ use tokio::net::{TcpListener, UnixListener};
+@@ -45,6 +49,7 @@
+ const ATTACHMENT_CAP: usize = 1024 * 1024 + 100 * 1024;
+ const SMALL_CAP: usize = 64 * 1024;
+ const MAX_HOLD_SECS: u32 = 600;
++const LOGS_CAP: usize = 4 * 1024 * 1024;
+ const ADD_ATTACHMENT_PATH: &str = "/brig.worker.v1.WorkerService/AddAttachment";
+ 
+ struct Coordinator;
+@@ -238,6 +243,18 @@
+         ),
+         second: worker_service,
+     };
++    // Usage export trial: OpenTelemetry's logs service as a third service on
++    // the Worker port, behind the same token layer, with a cap of its own.
++    #[cfg(not(feature = "router"))]
++    let worker_service = split::Split {
++        takes: |path| path.starts_with(otlp::PATH_PREFIX),
++        first: InterceptedService::new(
++            LogsServiceServer::new(otlp::Usage::from_env())
++                .max_decoding_message_size(env_num("BRIG_LOGS_CAP").unwrap_or(LOGS_CAP)),
++            |request: Request<()>| Ok(request),
++        ),
++        second: worker_service,
++    };
+     // With tonic's router the generated service sits behind axum's path
+     // matching, so a per-service interceptor is not asked about other paths.
+     #[cfg(feature = "router")]
+@@ -266,8 +283,9 @@
+     let _ = std::fs::remove_file(&socket_path);
+     let unix = Arc::new(UnixListener::bind(&socket_path)?);
+     println!(
+-        "{} listening worker={worker_addr} (WorkerService) host=unix:{socket_path} (HostService+ProbeService+WorkerService) routing={} auth={auth_mode} strict={strict} cap={cap_mode} timeout={:?} keepalive={:?} max-streams={:?} max-local-resets={:?} window={:?} max-conns={:?} accept-http1={} pid={}",
++        "{} listening worker={worker_addr} (WorkerService+LogsService, logs-cap={:?}) host=unix:{socket_path} (HostService+ProbeService+WorkerService) routing={} auth={auth_mode} strict={strict} cap={cap_mode} timeout={:?} keepalive={:?} max-streams={:?} max-local-resets={:?} window={:?} max-conns={:?} accept-http1={} pid={}",
+         log::now(),
++        env("BRIG_LOGS_CAP"),
+         if cfg!(feature = "router") { "tonic Routes/axum" } else { "hand-written split" },
+         env("BRIG_TIMEOUT_SECS"),
+         env("BRIG_KEEPALIVE_SECS"),
+diff -ruN -x target -x Cargo.lock probe-base/probe-server/src/otlp.rs probe/probe-server/src/otlp.rs
+--- probe-base/probe-server/src/otlp.rs	1970-01-01 12:00:00.000000000 +1200
++++ probe/probe-server/src/otlp.rs	2026-12-28 22:51:26.600323721 +1300
+@@ -0,0 +1,378 @@
++//! OpenTelemetry's logs service on the Worker port, for the Usage export
++//! trial. It stands in for the Coordinator's Usage door:
++//!
++//! * the messages are prost types generated from the upstream .proto files,
++//!   decoded by tonic_prost::ProstCodec, which drops unknown fields;
++//! * `row` is the checked conversion: it takes a fixed list of attributes
++//!   from a `claude_code.api_request` record and makes a row, or says which
++//!   field failed;
++//! * everything else here is instrumentation a real server would not have:
++//!   the whole export is written out as JSON, and the answer can be switched
++//!   by a file to see what the exporter does with each refusal.
++//!
++//! Env:
++//!   BRIG_OTLP_DUMP=<file>   every export, decoded, one JSON line each
++//!   BRIG_OTLP_ROWS=<file>   one JSON line per request event: the row or the drop
++//!   BRIG_OTLP_MODE=<file>   read on every export: ok (default), partial,
++//!                           resource-exhausted, unavailable, internal
++use std::collections::{BTreeMap, HashSet};
++use std::fs::{File, OpenOptions};
++use std::io::Write;
++use std::path::PathBuf;
++use std::sync::Mutex;
++use std::time::{SystemTime, UNIX_EPOCH};
++
++use brig_proto::opentelemetry::proto::collector::logs::v1::{
++    ExportLogsPartialSuccess, ExportLogsServiceRequest, ExportLogsServiceResponse,
++    logs_service_server::LogsService,
++};
++use brig_proto::opentelemetry::proto::common::v1::{AnyValue, KeyValue, any_value::Value as Any};
++use brig_proto::opentelemetry::proto::logs::v1::LogRecord;
++use prost::Message;
++use serde_json::{Map, Value, json};
++use tonic::{Request, Response, Status};
++
++use crate::log::{self, ConnMeta};
++
++pub const PATH_PREFIX: &str = "/opentelemetry.proto.collector.logs.v1.LogsService/";
++const REQUEST_EVENT: &str = "claude_code.api_request";
++const LABEL_MAX: usize = 64;
++const TOKENS_MAX: i64 = 1_000_000_000;
++const DURATION_MS_MAX: i64 = 24 * 60 * 60 * 1000;
++const COST_MICROS_MAX: i64 = 10_000_000_000;
++
++pub struct Usage {
++    dump: Option<Mutex<File>>,
++    rows: Option<Mutex<File>>,
++    mode: Option<PathBuf>,
++    seen: Mutex<HashSet<String>>,
++}
++
++fn append(name: &str) -> Option<Mutex<File>> {
++    let path = std::env::var(name).ok()?;
++    let file = OpenOptions::new().create(true).append(true).open(&path);
++    Some(Mutex::new(file.unwrap_or_else(|e| panic!("{name}={path}: {e}"))))
++}
++
++fn unix_ms() -> u64 {
++    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
++}
++
++fn line(file: &Option<Mutex<File>>, value: &Value) {
++    if let Some(file) = file {
++        let mut file = file.lock().expect("log lock");
++        let _ = writeln!(file, "{value}");
++        let _ = file.flush();
++    }
++}
++
++fn any(value: &Option<AnyValue>) -> Value {
++    match value.as_ref().and_then(|v| v.value.as_ref()) {
++        None => Value::Null,
++        Some(Any::StringValue(s)) => json!(s),
++        Some(Any::BoolValue(b)) => json!(b),
++        Some(Any::IntValue(i)) => json!(i),
++        Some(Any::DoubleValue(d)) => json!(d),
++        Some(Any::ArrayValue(a)) => {
++            Value::Array(a.values.iter().map(|v| any(&Some(v.clone()))).collect())
++        }
++        Some(Any::KvlistValue(l)) => attributes(&l.values),
++        Some(Any::BytesValue(b)) => json!({ "bytes": b.len() }),
++        // A kind added upstream after these .proto files were copied.
++        #[allow(unreachable_patterns)]
++        Some(_) => json!("<other kind>"),
++    }
++}
++
++fn attributes(list: &[KeyValue]) -> Value {
++    Value::Object(list.iter().map(|kv| (kv.key.clone(), any(&kv.value))).collect::<Map<_, _>>())
++}
++
++/// What a row keeps. Everything else on the record is never read.
++#[derive(Debug)]
++pub struct Row {
++    pub time_unix_ms: u64,
++    pub session_id: String,
++    pub request_id: String,
++    pub model: String,
++    pub effort: Option<String>,
++    pub speed: String,
++    pub query_source: String,
++    pub skill_name: Option<String>,
++    pub agent_name: Option<String>,
++    pub input_tokens: i64,
++    pub output_tokens: i64,
++    pub cache_read_tokens: i64,
++    pub cache_creation_tokens: i64,
++    pub duration_ms: i64,
++    pub cost_usd_micros: i64,
++}
++
++fn label_ok(text: &str) -> bool {
++    !text.is_empty()
++        && text.len() <= LABEL_MAX
++        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:/[]".contains(&b))
++}
++
++/// The checked conversion. `Err` names the field that failed and why.
++pub fn row(record: &LogRecord) -> Result<Row, String> {
++    let find = |key: &str| {
++        record
++            .attributes
++            .iter()
++            .find(|kv| kv.key == key)
++            .and_then(|kv| kv.value.as_ref())
++            .and_then(|v| v.value.as_ref())
++    };
++    let label = |key: &str| -> Result<Option<String>, String> {
++        match find(key) {
++            None => Ok(None),
++            Some(Any::StringValue(s)) if label_ok(s) => Ok(Some(s.clone())),
++            Some(Any::StringValue(s)) => Err(format!("{key}: not a label ({} bytes)", s.len())),
++            Some(_) => Err(format!("{key}: not a string")),
++        }
++    };
++    let needed = |key: &str| label(key)?.ok_or(format!("{key}: missing"));
++    let number = |key: &str, max: i64| -> Result<i64, String> {
++        match find(key) {
++            None => Err(format!("{key}: missing")),
++            Some(Any::IntValue(n)) if (0..=max).contains(n) => Ok(*n),
++            Some(Any::IntValue(n)) => Err(format!("{key}: {n} out of range")),
++            Some(_) => Err(format!("{key}: not an integer")),
++        }
++    };
++    if record.time_unix_nano == 0 {
++        return Err("time: missing".into());
++    }
++    Ok(Row {
++        time_unix_ms: record.time_unix_nano / 1_000_000,
++        session_id: needed("session.id")?,
++        request_id: needed("request_id")?,
++        model: needed("model")?,
++        effort: label("effort")?,
++        speed: needed("speed")?,
++        query_source: needed("query_source")?,
++        skill_name: label("skill.name")?,
++        agent_name: label("agent.name")?,
++        input_tokens: number("input_tokens", TOKENS_MAX)?,
++        output_tokens: number("output_tokens", TOKENS_MAX)?,
++        cache_read_tokens: number("cache_read_tokens", TOKENS_MAX)?,
++        cache_creation_tokens: number("cache_creation_tokens", TOKENS_MAX)?,
++        duration_ms: number("duration_ms", DURATION_MS_MAX)?,
++        cost_usd_micros: number("cost_usd_micros", COST_MICROS_MAX)?,
++    })
++}
++
++fn event_name(record: &LogRecord) -> String {
++    match record.body.as_ref().and_then(|b| b.value.as_ref()) {
++        Some(Any::StringValue(s)) => s.clone(),
++        _ if !record.event_name.is_empty() => record.event_name.clone(),
++        _ => "<no name>".into(),
++    }
++}
++
++impl Usage {
++    pub fn from_env() -> Self {
++        Self {
++            dump: append("BRIG_OTLP_DUMP"),
++            rows: append("BRIG_OTLP_ROWS"),
++            mode: std::env::var("BRIG_OTLP_MODE").ok().map(PathBuf::from),
++            seen: Mutex::default(),
++        }
++    }
++
++    fn mode(&self) -> String {
++        self.mode
++            .as_ref()
++            .and_then(|path| std::fs::read_to_string(path).ok())
++            .map(|text| text.trim().to_string())
++            .filter(|text| !text.is_empty())
++            .unwrap_or_else(|| "ok".into())
++    }
++}
++
++#[tonic::async_trait]
++impl LogsService for Usage {
++    async fn export(
++        &self,
++        request: Request<ExportLogsServiceRequest>,
++    ) -> Result<Response<ExportLogsServiceResponse>, Status> {
++        let arrived = unix_ms();
++        let mode = self.mode();
++        let conn = request.extensions().get::<ConnMeta>().map(|c| c.id).unwrap_or(0);
++        let headers: Map<String, Value> = request
++            .metadata()
++            .iter()
++            .filter_map(|kv| match kv {
++                tonic::metadata::KeyAndValueRef::Ascii(k, v) => {
++                    let shown = if k.as_str() == "authorization" { "<checked>" } else { v.to_str().unwrap_or("<bytes>") };
++                    Some((k.to_string(), json!(shown)))
++                }
++                tonic::metadata::KeyAndValueRef::Binary(..) => None,
++            })
++            .collect();
++        let message = request.get_ref();
++        let encoded_len = message.encoded_len();
++
++        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
++        let mut records = 0usize;
++        let mut kept = 0usize;
++        let mut dropped = 0usize;
++        let mut again = 0usize;
++        let mut resources = Vec::new();
++        for resource_logs in &message.resource_logs {
++            let mut scopes = Vec::new();
++            for scope_logs in &resource_logs.scope_logs {
++                let mut out = Vec::new();
++                for record in &scope_logs.log_records {
++                    records += 1;
++                    let name = event_name(record);
++                    *kinds.entry(name.clone()).or_default() += 1;
++                    out.push(json!({
++                        "name": name,
++                        "event_name_field": record.event_name,
++                        "time_unix_nano": record.time_unix_nano.to_string(),
++                        "observed_time_unix_nano": record.observed_time_unix_nano.to_string(),
++                        "severity_number": record.severity_number,
++                        "severity_text": record.severity_text,
++                        "body": any(&record.body),
++                        "attributes": attributes(&record.attributes),
++                        "dropped_attributes_count": record.dropped_attributes_count,
++                        "trace_id_len": record.trace_id.len(),
++                        "encoded_len": record.encoded_len(),
++                    }));
++                    if name != REQUEST_EVENT {
++                        continue;
++                    }
++                    match row(record) {
++                        Ok(row) => {
++                            let first = self.seen.lock().expect("seen lock").insert(row.request_id.clone());
++                            kept += 1;
++                            again += usize::from(!first);
++                            line(&self.rows, &json!({
++                                "recv_unix_ms": arrived, "conn": conn, "mode": mode,
++                                "seen_before": !first,
++                                "row": format!("{row:?}"),
++                                "time_unix_ms": row.time_unix_ms,
++                                "request_id": row.request_id,
++                                "session_id": row.session_id,
++                                "model": row.model, "effort": row.effort, "speed": row.speed,
++                                "query_source": row.query_source,
++                                "skill_name": row.skill_name, "agent_name": row.agent_name,
++                                "input_tokens": row.input_tokens, "output_tokens": row.output_tokens,
++                                "cache_read_tokens": row.cache_read_tokens,
++                                "cache_creation_tokens": row.cache_creation_tokens,
++                                "duration_ms": row.duration_ms, "cost_usd_micros": row.cost_usd_micros,
++                            }));
++                        }
++                        Err(why) => {
++                            dropped += 1;
++                            line(&self.rows, &json!({
++                                "recv_unix_ms": arrived, "conn": conn, "mode": mode, "dropped": why,
++                                "attributes": attributes(&record.attributes),
++                            }));
++                        }
++                    }
++                }
++                scopes.push(json!({
++                    "scope": scope_logs.scope.as_ref().map(|s| json!({
++                        "name": s.name, "version": s.version, "attributes": attributes(&s.attributes),
++                    })),
++                    "schema_url": scope_logs.schema_url,
++                    "records": out,
++                }));
++            }
++            resources.push(json!({
++                "resource": resource_logs.resource.as_ref().map(|r| attributes(&r.attributes)),
++                "schema_url": resource_logs.schema_url,
++                "scopes": scopes,
++            }));
++        }
++        line(&self.dump, &json!({
++            "recv_unix_ms": arrived, "conn": conn, "mode": mode, "encoded_len": encoded_len,
++            "records": records, "kinds": kinds, "headers": headers, "resources": resources,
++        }));
++        println!(
++            "{} [worker c{conn}] logs export mode={mode} encoded_len={encoded_len} records={records} request_events={} rows={kept} dropped={dropped} seen_before={again} kinds={kinds:?}",
++            log::now(),
++            kept + dropped,
++        );
++
++        match mode.as_str() {
++            "resource-exhausted" => Err(Status::resource_exhausted("trial: over the rate limit")),
++            "unavailable" => Err(Status::unavailable("trial: unavailable")),
++            "internal" => Err(Status::internal("trial: internal")),
++            "partial" => Ok(Response::new(ExportLogsServiceResponse {
++                partial_success: Some(ExportLogsPartialSuccess {
++                    rejected_log_records: records as i64,
++                    error_message: "trial: rejected".into(),
++                }),
++            })),
++            _ => Ok(Response::new(ExportLogsServiceResponse::default())),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn text(key: &str, value: &str) -> KeyValue {
++        KeyValue {
++            key: key.into(),
++            value: Some(AnyValue { value: Some(Any::StringValue(value.into())) }),
++            ..Default::default()
++        }
++    }
++
++    fn int(key: &str, value: i64) -> KeyValue {
++        KeyValue {
++            key: key.into(),
++            value: Some(AnyValue { value: Some(Any::IntValue(value)) }),
++            ..Default::default()
++        }
++    }
++
++    fn record() -> LogRecord {
++        LogRecord {
++            time_unix_nano: 1_798_445_478_610_000_000,
++            attributes: vec![
++                text("session.id", "7ae2c85f-c313-4139-89a1-14582c872e82"),
++                text("request_id", "req_011CiTnXf6AUtFWz4KdqB6oJ"),
++                text("model", "claude-sonnet-5-6[1m]"),
++                text("speed", "normal"),
++                text("query_source", "agent:builtin:general-purpose"),
++                text("user.email", "someone@example.invalid"),
++                int("input_tokens", 8),
++                int("output_tokens", 1),
++                int("cache_read_tokens", 0),
++                int("cache_creation_tokens", 0),
++                int("duration_ms", 846),
++                int("cost_usd_micros", 13),
++            ],
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn a_request_event_becomes_a_row() {
++        let row = row(&record()).expect("row");
++        assert_eq!(row.model, "claude-sonnet-5-6[1m]");
++        assert_eq!(row.effort, None);
++        assert_eq!(row.time_unix_ms, 1_798_445_478_610);
++    }
++
++    #[test]
++    fn a_bad_field_drops_the_row_and_names_itself() {
++        let mut bad = record();
++        bad.attributes.push(text("skill.name", "has a space"));
++        assert!(row(&bad).unwrap_err().starts_with("skill.name"));
++        let mut bad = record();
++        bad.attributes.retain(|kv| kv.key != "input_tokens");
++        bad.attributes.push(int("input_tokens", -1));
++        assert!(row(&bad).unwrap_err().starts_with("input_tokens"));
++        let mut bad = record();
++        bad.attributes.retain(|kv| kv.key != "model");
++        assert_eq!(row(&bad).unwrap_err(), "model: missing");
++    }
++}

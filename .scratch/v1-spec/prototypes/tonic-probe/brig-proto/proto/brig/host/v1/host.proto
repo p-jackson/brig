@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package brig.host.v1;
+
+// Called by the trusted host CLI over a unix socket.
+service HostService {
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+}
+
+message ListTasksRequest {
+  string state_filter = 1;
+}
+
+message TaskSummary {
+  string task_id = 1;
+  string title = 2;
+  string state = 3;
+}
+
+message ListTasksResponse {
+  repeated TaskSummary tasks = 1;
+}

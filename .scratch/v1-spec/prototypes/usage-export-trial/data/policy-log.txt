@@ -1,0 +1,6 @@
+The lines of `sbx policy log brig-export-trial` for the trial's rule, taken just before the Sandbox was removed.
+Only these three lines were kept; the full log was not saved. The last column is a count.
+
+brig-export-trial   network   localhost:47931   forward-bypass                    23:39:27 28-Dec   15
+brig-export-trial   network   localhost:47931   forward-bypass   <dial failed>    23:31:37 28-Dec   53
+brig-export-trial   network   localhost:47931   transparent                       23:01:54 28-Dec   9

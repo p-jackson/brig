@@ -1,0 +1,41 @@
+  anthropic-skills:deep-research
+  anthropic-skills:docs
+  anthropic-skills:docx
+  anthropic-skills:google-workspace
+  anthropic-skills:import-memory
+  anthropic-skills:iphone-widget-builder
+  anthropic-skills:morning
+  anthropic-skills:pdf
+  anthropic-skills:pptx
+  anthropic-skills:skill-creator
+  anthropic-skills:xlsx
+  (3) MCP server instructions blocks
+  claude.ai Claude Docs
+  (4) About the user
+  Name: none given
+  Email: <operator email>
+  Account: nothing beyond the email address
+  Memory: a memory directory is configured at /home/agent/.claude/projects/-home-agent-workspace/memory/; no saved memories or index contents were shown
+  Other: a private global CLAUDE.md with sandbox environment instructions
+✻ Cogitated for 9s · done 1:59 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Skills
+  15 skills
+  ⌕ Search skills…
+  ❯ ✔ android-widget-builder           claude.ai sync · ~280 tokens
+    ✔ anthropic-skills:deep-research   claude.ai sync · ~200 tokens
+    ✔ built-in-browser                 claude.ai sync · ~280 tokens
+    ✔ chrome-browser                   claude.ai sync · ~260 tokens
+    ✔ computer-use                     claude.ai sync · ~320 tokens
+    ✔ docs                             claude.ai sync · ~340 tokens
+    ✔ docx                             claude.ai sync · ~320 tokens
+    ✔ google-workspace                 claude.ai sync · ~330 tokens
+    ✔ import-memory                    claude.ai sync · ~60 tokens
+    ✔ iphone-widget-builder            claude.ai sync · ~280 tokens
+    ✔ morning                          claude.ai sync · ~120 tokens
+    ✔ pdf                              claude.ai sync · ~150 tokens
+    ✔ pptx                             claude.ai sync · ~330 tokens
+    ✔ skill-creator                    claude.ai sync · ~120 tokens
+    ✔ xlsx                             claude.ai sync · ~320 tokens
+  /deep-research runs a workflow, not your claude.ai skill.
+  ↑/↓ to navigate · space to change · / to search · t to sort · esc to close

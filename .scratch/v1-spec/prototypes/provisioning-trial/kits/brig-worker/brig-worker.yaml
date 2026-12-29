@@ -1,0 +1,16 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: brig-worker (trial stand-in)
+description: Stand-in for Brig's brig-worker kit. A binary and two skills, no rule, no credential.
+version: "0.0.1"
+provides: ["brig-worker-trial@0.0.1"]
+
+capabilities:
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/brig-worker/skills/brig-work
+
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/brig-worker/skills/brig-review-interface

@@ -1,0 +1,92 @@
+1798451995978 22:59:55 listener started
+1798452003310 23:00:03 sandbox created
+1798452024479 23:00:24 S0 start (no telemetry keys in the block)
+1798452040683 23:00:40 S0 prompt sent
+1798452058232 23:00:58 S0 exit
+1798452071068 23:01:11 S1 start (five variables, right token)
+1798452085124 23:01:25 S1 prompt 1 sent (markers)
+1798452092671 23:01:32 S1 prompt 1 idle
+1798452111373 23:01:51 C: worker-style calls beside the exporter
+1798452461081 23:07:41 S1 prompt 2 sent (after 6 idle minutes)
+1798452473631 23:07:53 S1 prompt 3 sent (then pkill at once)
+1798452479174 23:07:59 S1 pkill
+1798452480376 23:08:00 S1 sbx stop
+1798452500660 23:08:20 S2 start (wrong token; Sandbox was stopped)
+1798452516717 23:08:36 S2 prompt 1
+1798452562261 23:09:22 S2 prompt 2
+1798452607804 23:10:07 S2 prompt 3
+1798452636583 23:10:36 S2 exit
+1798452650782 23:10:50 S3 start (metrics exporter added)
+1798452666829 23:11:06 S3 prompt 1
+1798452747378 23:12:27 S3 prompt 2
+1798452817940 23:13:37 S3 exit
+1798452834254 23:13:54 S4 start (gzip asked for)
+1798452850301 23:14:10 S4 prompt 1
+1798452865845 23:14:25 S4 exit
+1798452888359 23:14:48 S5 start (refusals)
+1798452904404 23:15:04 S5 prompt A (ok)
+1798452919954 23:15:19 S5 mode resource-exhausted
+1798452919962 23:15:19 S5 prompt B (resource-exhausted)
+1798452937505 23:15:37 S5 mode ok
+1798452938517 23:15:38 S5 prompt C (ok)
+1798452954062 23:15:54 S5 mode unavailable
+1798452954069 23:15:54 S5 prompt D (unavailable)
+1798452971615 23:16:11 S5 mode ok
+1798452972624 23:16:12 S5 prompt E (ok)
+1798452988683 23:16:28 S5 listener restarted with a 2000-byte cap
+1798452988690 23:16:28 S5 prompt F (over-cap)
+1798453006749 23:16:46 S5 listener restarted with the default cap
+1798453006756 23:16:46 S5 prompt G (ok)
+1798453022303 23:17:02 S5 mode partial
+1798453022309 23:17:02 S5 prompt H (partial)
+1798453039852 23:17:19 S5 mode ok
+1798453040861 23:17:20 S5 prompt I (ok)
+1798453056402 23:17:36 S5 mode internal
+1798453056409 23:17:36 S5 prompt J (internal)
+1798453073955 23:17:53 S5 mode ok
+1798453088504 23:18:08 S5 prompt K (then pkill 3 s later)
+1798453092034 23:18:12 S5 pkill
+1798453093237 23:18:13 S5 sbx stop
+1798453122880 23:18:42 S6 listener stopped (before the Session starts)
+1798453122889 23:18:42 S6 start (listener down)
+1798453138937 23:18:58 S6 prompt A (listener down since before the start)
+1798453154487 23:19:14 S6 listener started (about 30 s after the Session started)
+1798453162496 23:19:22 S6 prompt B (8 s after the listener came up)
+1798453198044 23:19:58 S6 prompt B2 (45 s after the listener came up)
+1798453216099 23:20:16 S6 listener stopped (for 1 minute)
+1798453224113 23:20:24 S6 prompt C (10 s into the 1-minute outage)
+1798453251660 23:20:51 S6 prompt D (40 s into the 1-minute outage)
+1798453269217 23:21:09 S6 listener started (after 1 minute)
+1798453277227 23:21:17 S6 prompt E (8 s after it came back)
+1798453312775 23:21:52 S6 prompt E2 (45 s after it came back)
+1798453330828 23:22:10 S6 listener stopped (for 10 minutes)
+1798453388838 23:23:08 S6 prompt F (1 minute into the 10-minute outage)
+1798453626381 23:27:06 S6 prompt G (5 minutes in)
+1798453863937 23:31:03 S6 prompt H (9 minutes in)
+1798453921496 23:32:01 S6 listener started (after 10 minutes)
+1798453929509 23:32:09 S6 prompt I (8 s after it came back)
+1798453965074 23:32:45 S6 prompt I2 (45 s after it came back)
+1798454022629 23:33:42 S6 prompt I3 (about 2 minutes after it came back)
+1798454040196 23:34:00 S6 asks whether anything went wrong
+1798454053775 23:34:13 S6 exit
+1798454077066 23:34:37 S7 start (long run)
+1798454093108 23:34:53 S7 /brig-work long sent
+1798454188792 23:36:28 S7 stand-in done seen (loop 19)
+1798454193842 23:36:33 S7 idle
+1798454198722 23:36:38 S7 plain prompt
+1798454229829 23:37:09 S7 exit
+1798454251119 23:37:31 S8 start (--model sonnet[1m])
+1798454267181 23:37:47 S8 prompt
+1798454280741 23:38:00 S8 exit
+1798454285778 23:38:05 S9 start (--model sonnet --effort low)
+1798454301833 23:38:21 S9 prompt at low
+1798454310385 23:38:30 S9 /effort high
+1798454317956 23:38:37 S9 prompt at high
+1798454331514 23:38:51 S9 exit
+1798454361669 23:39:21 S10 start (default model; long idle)
+1798454377729 23:39:37 S10 prompt 1
+1798454383280 23:39:43 S10 idle begins
+1798456483290 00:14:43 S10 prompt 2 (after 35 idle minutes)
+1798456500837 00:15:00 S10 prompt 3
+1798456516394 00:15:16 S10 exit
+1798456548974 00:15:48 cleanup begins

@@ -1,0 +1,49 @@
+                                                                                                              │                                                                                       ✕
+                                                                                                              │2 files changed +1                                     /diff to close  source: Current ▾
+✻ Crunched for 4s · done 1:15 AM                                                                              │
+                                                                                                              │notes.md                                                                              +1
+❯ /brig-work reviews                                                                                          │scratch.txt
+                                                                                                              │
+● Skill(code-review)                                                                                          │────────────────────────────────────────────────────────────────────────────────────────
+  ⎿  Running in the background                                                                                │notes.md                                                                         [ ask ]
+                                                                                                              │────────────────────────────────────────────────────────────────────────────────────────
+● The code review is running in the background. I'll start the security review once it finishes.              │ 1  # Notes
+                                                                                                              │ 2 +- fire
+✻ Waiting for 1 background agent to finish                                                                    │ 3
+                                                                                                              │
+● Agent "/code-review low" finished · 5s                                                                      │────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                              │scratch.txt (untracked)
+● Skill(security-review)                                                                                      │────────────────────────────────────────────────────────────────────────────────────────
+  ⎿  Loaded skill                                                                                             │New file not yet staged.
+                                                                                                              │Run `git add :/scratch.txt` to see line counts.
+● Agent(Identify vulnerabilities in diff)                                                                     │
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)                                                      │
+                                                                                                              │
+● I'm waiting for the sub-task that is looking for vulnerabilities.                                           │
+                                                                                                              │
+● Agent "Identify vulnerabilities in diff" finished · 9s                                                      │
+                                                                                                              │
+● Security review: name-option (cc1d26d)                                                                      │
+                                                                                                              │
+  No findings met the reporting threshold.                                                                    │
+                                                                                                              │
+  Excluded: the eval in greet.sh:13 does run the --name value as shell code. The review's rules treat         │
+  command-line flags as trusted, and it found no path for outside input in the files it read. Using           │
+  message="Hello, $name" is still worth doing, because any wrapper that passes outside input to --name would  │
+  make this command injection. No separate false-positive check was run, since no finding qualified.          │
+                                                                                                              │
+  ---                                                                                                         │
+                                                                                                              │
+  REVIEWS DONE                                                                                                │
+  - code-review low: 2 findings, both rated important: the eval injection, and an endless loop when --name is │
+    the last argument.                                                                                        │
+  - security-review: 0 findings.                                                                              │
+                                                                                                              │
+  I didn't fix anything.                                                                                      │
+                                                                                                              │
+✻ Crunched for 27s · done 1:16 AM                                                                             │
+                                                                                                              │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /brig-work long
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · /tasks to see subagents

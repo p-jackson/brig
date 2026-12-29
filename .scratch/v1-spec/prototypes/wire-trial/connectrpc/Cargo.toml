@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["brig-proto", "proto-server", "proto-client"]
+
+[workspace.package]
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[workspace.dependencies]
+# Pinned as a pair: connectrpc 0.10.0 requires buffa ^0.9.2.
+connectrpc = { version = "=0.10.0", default-features = false }
+buffa = { version = "=0.9.2", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 2
+strip = true

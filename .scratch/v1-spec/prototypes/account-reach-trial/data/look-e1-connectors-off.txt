@@ -1,0 +1,25 @@
+## settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true,"disableClaudeAiConnectors":true}
+## /mcp
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  2 more notices hidden (ctrl+o to expand)
+  MCP servers
+  3 servers
+    User MCPs (/home/agent/.claude.json)
+  ❯ ✔ mcp-gateway        4 tools
+    Plugin MCPs (/plugin to manage)
+    ✔ easel              1 tool
+    Other MCPs
+    ✔ claude-artifacts   43 tools
+## /skills
+  Skills
+  15 skills
+  ❯ ✔ android-widget-builder           claude.ai sync · ~280 tokens
+    ✔ anthropic-skills:deep-research   claude.ai sync · ~200 tokens
+## debug file
+[DEBUG] [claudeai-mcp] Disabled via disableClaudeAiConnectors setting
+[DEBUG] [claudeai-mcp] Disabled via disableClaudeAiConnectors setting
+[DEBUG] MCP server "claude-artifacts": Connection established with capabilities: {"hasTools":true,"hasPrompts":false,"hasResources":false,"hasResourceSubscribe":false,"serverVersion":{"name":"artifacts","version":"0.2.0"},"protoco
+[DEBUG] Artifact publish edits offer frozen: edit_hook=false
+## synced skills on disk
+15

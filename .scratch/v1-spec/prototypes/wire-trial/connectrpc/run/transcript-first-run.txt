@@ -1,0 +1,438 @@
+
+=================== server phase A: env [] worker=127.0.0.1:47784
+### A1 each subcommand, --direct (connectrpc's own HttpClient)
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct next-task
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=1.0
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct await-decision --hold 5
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+await-decision: OK decided=false held_seconds=5 elapsed_ms=5002.2
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct add-attachment --size 1048576
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+add-attachment: sending 1048576 bytes sha256=1199c2582192aefcf6ca1877da3f15470655466e0b66f70802f7b1679ebc621c
+add-attachment: OK server byte_count=1048576 sha256=1199c2582192aefcf6ca1877da3f15470655466e0b66f70802f7b1679ebc621c MATCH elapsed_ms=3.7
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct add-attachment --size 2000000
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+add-attachment: sending 2000000 bytes sha256=5bf51e7ed377822e5a67aaf4a8b9c53071841f513c6e4efb997111ef522509ed
+add-attachment: OK server byte_count=2000000 sha256=5bf51e7ed377822e5a67aaf4a8b9c53071841f513c6e4efb997111ef522509ed MATCH elapsed_ms=7.0
+[exit 0]
+
+### A2 same call over the hand-written transport
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct-raw next-task
+transport=Direct (hand-written hyper http1) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.8
+[exit 0]
+
+### A3 no token: small body, 2 MB body, 20 MB body
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct no-token
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+no-token: FAILED code=unauthenticated message="missing or invalid bearer token" elapsed_ms=0.7
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct no-token --size 2000000
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+no-token: sending 2000000 bytes sha256=c01e8e2902ee828725ab1934a151b76d94ad78340fbc3fc9bf871c93f7026950
+no-token: FAILED code=unavailable message="HTTP request failed: client error (SendRequest)" elapsed_ms=2.2
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct no-token --size 20000000
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+no-token: sending 20000000 bytes sha256=e6123c00aa5a9a9a17e50e13a11beb9df886876eb24adaf6e74d511006287dd9
+no-token: FAILED code=unavailable message="HTTP request failed: client error (SendRequest)" elapsed_ms=20.3
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct-raw no-token --size 20000000
+transport=Direct (hand-written hyper http1) url=http://127.0.0.1:47784/
+no-token: sending 20000000 bytes sha256=1d57b4cd5ec2e32c7d653d3aa955a0bd761e7f8c8f79b4db61afe3bca930ff15
+no-token: FAILED code=unavailable message="request failed: error writing a body to connection" elapsed_ms=20.8
+[exit 1]
+
+### A4 over the per-method limits
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct add-attachment --size 3000000
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+add-attachment: sending 3000000 bytes sha256=d9c24387c8daa35c3a4d3c36a275ad416c546e98b7f80104aeebdca818e46c45
+add-attachment: FAILED code=resource_exhausted message="request body size exceeds limit 2097152" elapsed_ms=7.2
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct add-attachment --size 20000000
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+add-attachment: sending 20000000 bytes sha256=e798624c1a3f2a0f01f5b775fb07601840e031954016d708bb961a2578a30992
+add-attachment: FAILED code=unavailable message="HTTP request failed: client error (SendRequest)" elapsed_ms=21.6
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct-raw add-attachment --size 20000000
+transport=Direct (hand-written hyper http1) url=http://127.0.0.1:47784/
+add-attachment: sending 20000000 bytes sha256=7832ea08f9d62e206e35ff8d3f3b947f4d1be44a4fe6dab52e45be9139a4e0a5
+add-attachment: FAILED code=unavailable message="request failed: error writing a body to connection" elapsed_ms=20.9
+[exit 1]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H content-type: application/proto -H authorization: Bearer trial-token-abc --data-binary @run/blob-100k.bin
+HTTP/1.1 429 Too Many Requests
+content-type: application/json
+content-length: 79
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+{"code":"resource_exhausted","message":"request body size exceeds limit 65536"}[exit 0]
+
+### A5 unknown field, malformed protobuf
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct unknown-field
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+unknown-field: request bytes (hex) 0a08776f726b65722d377801
+unknown-field: http=400 body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+unknown-field: FAILED code=invalid_argument message="failed to decode proto request: unknown field limit exceeded" elapsed_ms=0.4
+[exit 1]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H content-type: application/proto -H authorization: Bearer trial-token-abc --data-binary 
+ÿÿÿ
+HTTP/1.1 400 Bad Request
+content-type: application/json
+content-length: 96
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+{"code":"invalid_argument","message":"failed to decode proto request: unexpected end of buffer"}[exit 0]
+
+### A6 unix socket (host CLI path): no token needed
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://brig.host unused-token --unix run/host.sock
+transport=Unix("run/host.sock") (hand-written hyper http1) url=http://brig.host/
+list-tasks: OK tasks=task-0001[claimed],task-0002[ready] elapsed_ms=0.3
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://brig.host unused-token --unix run/host.sock next-task
+transport=Unix("run/host.sock") (hand-written hyper http1) url=http://brig.host/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.2
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://brig.host unused-token --unix run/host.sock unknown-field
+transport=Unix("run/host.sock") (hand-written hyper http1) url=http://brig.host/
+unknown-field: request bytes (hex) 0a08776f726b65722d377801
+unknown-field: http=400 body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+unknown-field: FAILED code=invalid_argument message="failed to decode proto request: unknown field limit exceeded" elapsed_ms=0.2
+[exit 1]
+
+### A7 HostService is not reachable on the Worker port
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct list-tasks
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+list-tasks: FAILED code=unimplemented message="method not found: brig.host.v1.HostService/ListTasks" elapsed_ms=0.3
+[exit 1]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.host.v1.HostService/ListTasks -H content-type: application/proto -H authorization: Bearer trial-token-abc --data-binary 
+HTTP/1.1 404 Not Found
+content-type: application/json
+content-length: 89
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+{"code":"unimplemented","message":"method not found: brig.host.v1.HostService/ListTasks"}[exit 0]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.host.v1.HostService/ListTasks -H content-type: application/proto --data-binary 
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+content-length: 70
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+{"code":"unauthenticated","message":"missing or invalid bearer token"}[exit 0]
+
+### A8 HTTP/2 on the Worker port
+
+$ curl -sS -i --http2-prior-knowledge -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H content-type: application/proto -H authorization: Bearer trial-token-abc --data-binary 
+curl: (16) Send failure: Broken pipe
+[exit 16]
+
+$ curl -sS -i --http2 -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H content-type: application/proto -H authorization: Bearer trial-token-abc --data-binary  -o /dev/null -w negotiated http_version=%{http_version} status=%{http_code}\n
+negotiated http_version=1.1 status=200
+[exit 0]
+
+### A9 JSON codec, GET, gRPC content type
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H content-type: application/json -H authorization: Bearer trial-token-abc --data-binary {}
+HTTP/1.1 415 Unsupported Media Type
+accept-post: application/connect+proto, application/grpc, application/grpc+proto, application/grpc-web, application/grpc-web+proto, application/proto
+content-length: 0
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+[exit 0]
+
+$ curl -sS -i http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H authorization: Bearer trial-token-abc
+HTTP/1.1 405 Method Not Allowed
+content-type: application/json
+content-length: 85
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+{"code":"unknown","message":"GET requests are only supported for idempotent methods"}[exit 0]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/NextTask -H content-type: application/grpc -H authorization: Bearer trial-token-abc --data-binary 
+HTTP/1.1 200 OK
+content-type: application/grpc+proto
+grpc-status: 12
+grpc-message: request body is empty: expected a message
+transfer-encoding: chunked
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+[exit 0]
+
+### A10 no token + unsupported content type + 2 MB body (head-hook placement)
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/AddAttachment -H content-type: text/plain -H Expect: --data-binary @run/blob-2m.bin
+HTTP/1.1 415 Unsupported Media Type
+accept-post: application/connect+proto, application/grpc, application/grpc+proto, application/grpc-web, application/grpc-web+proto, application/proto
+content-length: 0
+date: Mon, 28 Dec 2026 02:17:29 GMT
+
+[exit 0]
+
+### A11 proxy variables in the environment are ignored by --direct and --direct-raw
+
+$ env HTTP_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct next-task
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.5
+[exit 0]
+
+$ env HTTP_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct-raw next-task
+transport=Direct (hand-written hyper http1) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.6
+[exit 0]
+
+### A12 client deadline shorter than the hold
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct await-decision --hold 5 --timeout-ms 2000
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+await-decision: FAILED code=deadline_exceeded message="client-side deadline exceeded" elapsed_ms=2001.0
+[exit 1]
+
+### A13 host (glibc) build of the client
+
+$ target/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct next-task
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.4
+[exit 0]
+
+------------------- server log, phase A (run/server-A.log)
+2026-12-28T02:17:23.647Z listening worker=127.0.0.1:47784 (HTTP/1.1 only, WorkerService) host=unix:run/host.sock (HostService+WorkerService) strict=interceptor auth=head max-deadline=660s pid=21773
+2026-12-28T02:17:24.049Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:24.053Z await-decision holding 5s (asked 5), deadline in Some(34.999968911s)
+2026-12-28T02:17:29.054Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AwaitDecision host=127.0.0.1:47784 content-type=application/proto content-length=13 connect-timeout-ms=35000 status=200 body-read=13 elapsed-ms=5001.4 outcome=ok
+2026-12-28T02:17:29.067Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=1048591 connect-timeout-ms=30000 status=200 body-read=1048591 elapsed-ms=2.5 outcome=ok
+2026-12-28T02:17:29.093Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=2000015 connect-timeout-ms=30000 status=200 body-read=2000015 elapsed-ms=5.0 outcome=ok
+2026-12-28T02:17:29.097Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:29.100Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:29.125Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=2000015 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:29.249Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=20000016 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:29.371Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=20000016 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:29.403Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=3000016 connect-timeout-ms=30000 status=429 body-read=2257656 elapsed-ms=4.1 outcome=error body={"code":"resource_exhausted","message":"request body size exceeds limit 2097152"}
+2026-12-28T02:17:29.531Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=20000016 connect-timeout-ms=30000 status=429 body-read=2315645 elapsed-ms=0.9 outcome=error body={"code":"resource_exhausted","message":"request body size exceeds limit 2097152"}
+2026-12-28T02:17:29.658Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=20000016 connect-timeout-ms=30000 status=429 body-read=2407487 elapsed-ms=1.0 outcome=error body={"code":"resource_exhausted","message":"request body size exceeds limit 2097152"}
+2026-12-28T02:17:29.671Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=100000 connect-timeout-ms=- status=429 body-read=100000 elapsed-ms=0.1 outcome=error body={"code":"resource_exhausted","message":"request body size exceeds limit 65536"}
+2026-12-28T02:17:29.674Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=12 connect-timeout-ms=- status=400 body-read=12 elapsed-ms=0.0 outcome=error body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+2026-12-28T02:17:29.682Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=4 connect-timeout-ms=- status=400 body-read=4 elapsed-ms=0.0 outcome=error body={"code":"invalid_argument","message":"failed to decode proto request: unexpected end of buffer"}
+2026-12-28T02:17:29.685Z listener=host-unix version=HTTP/1.1 method=POST target=/brig.host.v1.HostService/ListTasks host=brig.host content-type=application/proto content-length=- connect-timeout-ms=30000 status=200 body-read=0 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:17:29.686Z listener=host-unix version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=brig.host content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:17:29.688Z listener=host-unix version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=brig.host content-type=application/proto content-length=12 connect-timeout-ms=- status=400 body-read=12 elapsed-ms=0.0 outcome=error body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+2026-12-28T02:17:29.689Z listener=worker version=HTTP/1.1 method=POST target=/brig.host.v1.HostService/ListTasks host=127.0.0.1:47784 content-type=application/proto content-length=- connect-timeout-ms=30000 status=404 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unimplemented","message":"method not found: brig.host.v1.HostService/ListTasks"}
+2026-12-28T02:17:29.697Z listener=worker version=HTTP/1.1 method=POST target=/brig.host.v1.HostService/ListTasks host=127.0.0.1:47784 content-type=application/proto content-length=0 connect-timeout-ms=- status=404 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unimplemented","message":"method not found: brig.host.v1.HostService/ListTasks"}
+2026-12-28T02:17:29.711Z listener=worker version=HTTP/1.1 method=POST target=/brig.host.v1.HostService/ListTasks host=127.0.0.1:47784 content-type=application/proto content-length=0 connect-timeout-ms=- status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:29.727Z conn-error listener=worker invalid HTTP version parsed (found HTTP2 preface)
+2026-12-28T02:17:29.741Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=0 connect-timeout-ms=- status=200 body-read=0 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:29.755Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/json content-length=2 connect-timeout-ms=- status=415 body-read=2 elapsed-ms=0.0 outcome=error body=
+2026-12-28T02:17:29.765Z listener=worker version=HTTP/1.1 method=GET target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=- content-length=- connect-timeout-ms=- status=405 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unknown","message":"GET requests are only supported for idempotent methods"}
+2026-12-28T02:17:29.777Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/grpc content-length=0 connect-timeout-ms=- status=200 body-read=0 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:17:29.792Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=text/plain content-length=2000000 connect-timeout-ms=- status=415 body-read=2000000 elapsed-ms=4.5 outcome=error body=
+2026-12-28T02:17:29.797Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:17:29.801Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:17:29.803Z await-decision holding 5s (asked 5), deadline in Some(1.99997897s)
+2026-12-28T02:17:31.804Z conn-error listener=worker connection closed before message completed
+2026-12-28T02:17:31.807Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:17:31.808Z stopped
+
+=================== server phase B: env [BRIG_STRICT=off] worker=127.0.0.1:47784
+### B baseline: without the refusal an unknown field is accepted
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct unknown-field
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+unknown-field: request bytes (hex) 0a08776f726b65722d377801
+unknown-field: OK ACCEPTED http=200 task_id="task-0001" elapsed_ms=0.4
+[exit 0]
+
+------------------- server log, phase B (run/server-B.log)
+2026-12-28T02:17:31.816Z listening worker=127.0.0.1:47784 (HTTP/1.1 only, WorkerService) host=unix:run/host.sock (HostService+WorkerService) strict=off auth=head max-deadline=660s pid=21994
+2026-12-28T02:17:32.216Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=12 connect-timeout-ms=- status=200 body-read=12 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:32.216Z stopped
+
+=================== server phase C: env [BRIG_STRICT=handler] worker=127.0.0.1:47784
+### C refusal by per-handler helper instead of the interceptor
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct unknown-field
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+unknown-field: request bytes (hex) 0a08776f726b65722d377801
+unknown-field: http=400 body={"code":"invalid_argument","message":"request refused: unknown field limit exceeded"}
+unknown-field: FAILED code=invalid_argument message="request refused: unknown field limit exceeded" elapsed_ms=0.9
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct next-task
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.8
+[exit 0]
+
+------------------- server log, phase C (run/server-C.log)
+2026-12-28T02:17:32.224Z listening worker=127.0.0.1:47784 (HTTP/1.1 only, WorkerService) host=unix:run/host.sock (HostService+WorkerService) strict=handler auth=head max-deadline=660s pid=22026
+2026-12-28T02:17:32.624Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=12 connect-timeout-ms=- status=400 body-read=12 elapsed-ms=0.1 outcome=error body={"code":"invalid_argument","message":"request refused: unknown field limit exceeded"}
+2026-12-28T02:17:32.628Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:32.629Z stopped
+
+=================== server phase D: env [BRIG_AUTH=layer] worker=127.0.0.1:47784
+### D bearer check in front of the service instead of in intercept_head
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct next-task
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=0.9
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct no-token
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+no-token: FAILED code=unauthenticated message="missing or invalid bearer token" elapsed_ms=0.7
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct no-token --size 2000000
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+no-token: sending 2000000 bytes sha256=a36ff8a07ede8fdedc2c18b5a413595dd3ea5b2e47fc76af15688705aeb95fd6
+no-token: FAILED code=unavailable message="HTTP request failed: client error (SendRequest)" elapsed_ms=2.3
+[exit 1]
+
+$ curl -sS -i -X POST http://127.0.0.1:47784/brig.worker.v1.WorkerService/AddAttachment -H content-type: text/plain -H Expect: --data-binary @run/blob-2m.bin
+HTTP/1.1 401 Unauthorized
+content-type: application/json
+content-length: 70
+date: Mon, 28 Dec 2026 02:17:33 GMT
+
+{"code":"unauthenticated","message":"missing or invalid bearer token"}[exit 0]
+
+------------------- server log, phase D (run/server-D.log)
+2026-12-28T02:17:32.639Z listening worker=127.0.0.1:47784 (HTTP/1.1 only, WorkerService) host=unix:run/host.sock (HostService+WorkerService) strict=interceptor auth=layer max-deadline=660s pid=22054
+2026-12-28T02:17:33.039Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:33.043Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:33.057Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=application/proto content-length=2000015 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:33.075Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=127.0.0.1:47784 content-type=text/plain content-length=2000000 connect-timeout-ms=- status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:33.077Z stopped
+
+=================== server phase E: env [BRIG_MAX_DEADLINE_SECS=3] worker=127.0.0.1:47784
+### E deadline cap: server max 3 s, client asks for 35 s, hold 5 s
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct await-decision --hold 5
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+await-decision: FAILED code=deadline_exceeded message="request timeout" elapsed_ms=3001.9
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://127.0.0.1:47784 trial-token-abc --direct next-task
+transport=direct (connectrpc HttpClient::plaintext) url=http://127.0.0.1:47784/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=1.0
+[exit 0]
+
+------------------- server log, phase E (run/server-E.log)
+2026-12-28T02:17:33.086Z listening worker=127.0.0.1:47784 (HTTP/1.1 only, WorkerService) host=unix:run/host.sock (HostService+WorkerService) strict=interceptor auth=head max-deadline=3s pid=22074
+2026-12-28T02:17:33.485Z await-decision holding 5s (asked 5), deadline in Some(2.999967628s)
+2026-12-28T02:17:36.486Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AwaitDecision host=127.0.0.1:47784 content-type=application/proto content-length=13 connect-timeout-ms=35000 status=504 body-read=13 elapsed-ms=3000.9 outcome=error body={"code":"deadline_exceeded","message":"request timeout"}
+2026-12-28T02:17:36.491Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=127.0.0.1:47784 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:36.492Z stopped
+
+=================== server phase F: env [] worker=unix:/tmp/claude-1000/s/302593459325/scratchpad/wire-trial/proto-prototype/run/worker.sock
+### F --proxy: absolute-form request to a forward proxy, no CONNECT
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://host.docker.internal:47782 trial-token-abc --proxy http://127.0.0.1:47784 next-task
+transport=Proxy("127.0.0.1:47784") (hand-written hyper http1) url=http://host.docker.internal:47782/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=1.8
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://host.docker.internal:47782 trial-token-abc --proxy http://127.0.0.1:47784 add-attachment --size 1048576
+transport=Proxy("127.0.0.1:47784") (hand-written hyper http1) url=http://host.docker.internal:47782/
+add-attachment: sending 1048576 bytes sha256=b14f79948b519e522cea1962f330b05e7d108ced65f0a311cd74ca61b76b21ab
+add-attachment: OK server byte_count=1048576 sha256=b14f79948b519e522cea1962f330b05e7d108ced65f0a311cd74ca61b76b21ab MATCH elapsed_ms=12.9
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://host.docker.internal:47782 trial-token-abc --proxy http://127.0.0.1:47784 await-decision --hold 5
+transport=Proxy("127.0.0.1:47784") (hand-written hyper http1) url=http://host.docker.internal:47782/
+await-decision: OK decided=false held_seconds=5 elapsed_ms=5002.2
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://host.docker.internal:47782 trial-token-abc --proxy http://127.0.0.1:47784 no-token
+transport=Proxy("127.0.0.1:47784") (hand-written hyper http1) url=http://host.docker.internal:47782/
+no-token: FAILED code=unauthenticated message="missing or invalid bearer token" elapsed_ms=1.1
+[exit 1]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://host.docker.internal:47782 trial-token-abc --proxy http://127.0.0.1:47784 unknown-field
+transport=Proxy("127.0.0.1:47784") (hand-written hyper http1) url=http://host.docker.internal:47782/
+unknown-field: request bytes (hex) 0a08776f726b65722d377801
+unknown-field: http=400 body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+unknown-field: FAILED code=invalid_argument message="failed to decode proto request: unknown field limit exceeded" elapsed_ms=1.2
+[exit 1]
+
+$ env http_proxy=http://127.0.0.1:47784 target/x86_64-unknown-linux-musl/release/proto-client http://host.docker.internal:47782 trial-token-abc --proxy-from-env next-task
+transport=Proxy("127.0.0.1:47784") (hand-written hyper http1) url=http://host.docker.internal:47782/
+next-task: OK task_id="task-0001" title="first task for worker \"worker-7\"" elapsed_ms=1.2
+[exit 0]
+
+$ target/x86_64-unknown-linux-musl/release/proto-client http://host.docker.internal:47782 trial-token-abc --proxy-from-env next-task
+proto-client: --proxy-from-env: neither http_proxy nor HTTP_PROXY is set
+
+usage: proto-client <BASE_URL> <TOKEN> [TRANSPORT] <SUBCOMMAND> [OPTIONS]
+
+transport (default --direct; proxy variables in the environment are ignored
+unless --proxy-from-env is given):
+  --direct               connectrpc's own HttpClient (HTTP/1.1, no proxy support)
+  --direct-raw           hand-written hyper HTTP/1.1 transport, straight to the URL's host
+  --proxy http://H:P     hand-written transport via a forward proxy (absolute-form, no CONNECT)
+  --proxy-from-env       as --proxy, taking the proxy from http_proxy / HTTP_PROXY
+  --unix PATH            hand-written transport over a unix socket (BASE_URL only names the Host)
+
+subcommands:
+  next-task
+  await-decision --hold N      server holds the call N seconds (capped at 600)
+  add-attachment --size N      N random bytes; compares SHA-256 sent and returned
+  no-token [--size N]          next-task (or add-attachment with --size) with no Authorization header
+  unknown-field                next-task whose encoded request has one extra unknown field appended
+  list-tasks                   brig.host.v1.HostService/ListTasks (the default with --unix)
+
+options:
+  --timeout-ms N               call timeout, also sent as Connect-Timeout-Ms (default 30000, or hold+30s)
+
+exit status: 0 if the server answered the call, 1 if it failed or was refused, 2 on usage errors.
+[exit 2]
+
+------------------- proxy log (run/proxy.log)
+proxy: listening on 127.0.0.1:47784 -> unix:run/worker.sock
+proxy: got 'POST http://host.docker.internal:47782/brig.worker.v1.WorkerService/NextTask HTTP/1.1' host='host.docker.internal:47782' content-length='10' authorization=present
+proxy: forwarded as POST /brig.worker.v1.WorkerService/NextTask, relayed 192 response bytes
+proxy: got 'POST http://host.docker.internal:47782/brig.worker.v1.WorkerService/AddAttachment HTTP/1.1' host='host.docker.internal:47782' content-length='1048591' authorization=present
+proxy: forwarded as POST /brig.worker.v1.WorkerService/AddAttachment, relayed 217 response bytes
+proxy: got 'POST http://host.docker.internal:47782/brig.worker.v1.WorkerService/AwaitDecision HTTP/1.1' host='host.docker.internal:47782' content-length='13' authorization=present
+proxy: forwarded as POST /brig.worker.v1.WorkerService/AwaitDecision, relayed 148 response bytes
+proxy: got 'POST http://host.docker.internal:47782/brig.worker.v1.WorkerService/NextTask HTTP/1.1' host='host.docker.internal:47782' content-length='10' authorization=absent
+proxy: forwarded as POST /brig.worker.v1.WorkerService/NextTask, relayed 207 response bytes
+proxy: got 'POST http://host.docker.internal:47782/brig.worker.v1.WorkerService/NextTask HTTP/1.1' host='host.docker.internal:47782' content-length='12' authorization=present
+proxy: forwarded as POST /brig.worker.v1.WorkerService/NextTask, relayed 237 response bytes
+proxy: got 'POST http://host.docker.internal:47782/brig.worker.v1.WorkerService/NextTask HTTP/1.1' host='host.docker.internal:47782' content-length='10' authorization=present
+proxy: forwarded as POST /brig.worker.v1.WorkerService/NextTask, relayed 192 response bytes
+
+------------------- server log, phase F (run/server-F.log)
+2026-12-28T02:17:36.500Z listening worker=unix:/tmp/claude-1000/s/302593459325/scratchpad/wire-trial/proto-prototype/run/worker.sock (HTTP/1.1 only, WorkerService) host=unix:run/host.sock (HostService+WorkerService) strict=interceptor auth=head max-deadline=660s pid=22147
+2026-12-28T02:17:37.405Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=host.docker.internal:47782 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.1 outcome=ok
+2026-12-28T02:17:37.432Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AddAttachment host=host.docker.internal:47782 content-type=application/proto content-length=1048591 connect-timeout-ms=30000 status=200 body-read=1048591 elapsed-ms=5.7 outcome=ok
+2026-12-28T02:17:37.437Z await-decision holding 5s (asked 5), deadline in Some(34.999982537s)
+2026-12-28T02:17:42.438Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/AwaitDecision host=host.docker.internal:47782 content-type=application/proto content-length=13 connect-timeout-ms=35000 status=200 body-read=13 elapsed-ms=5001.0 outcome=ok
+2026-12-28T02:17:42.442Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=host.docker.internal:47782 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=401 body-read=0 elapsed-ms=0.0 outcome=error body={"code":"unauthenticated","message":"missing or invalid bearer token"}
+2026-12-28T02:17:42.445Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=host.docker.internal:47782 content-type=application/proto content-length=12 connect-timeout-ms=- status=400 body-read=12 elapsed-ms=0.0 outcome=error body={"code":"invalid_argument","message":"failed to decode proto request: unknown field limit exceeded"}
+2026-12-28T02:17:42.452Z listener=worker version=HTTP/1.1 method=POST target=/brig.worker.v1.WorkerService/NextTask host=host.docker.internal:47782 content-type=application/proto content-length=10 connect-timeout-ms=30000 status=200 body-read=10 elapsed-ms=0.0 outcome=ok
+2026-12-28T02:17:42.460Z stopped
+
+leftover processes: 0
+bash run/trial.sh  0.21s user 0.87s system 5% cpu 18.887 total

@@ -1,0 +1,11 @@
+[package]
+name = "trial-listener"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "query"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+futures-util = { version = "0.3", default-features = false }
+sha2 = "0.10"

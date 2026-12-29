@@ -1,0 +1,1333 @@
+
+=================== server phase A: env [] worker=127.0.0.1:47901
+### A1 (check 2) typed unary call with a bearer token, TCP, cleartext HTTP/2 prior knowledge
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=1.0
+[exit 0]
+
+### A2 (check 2) proxy variables pointing at a dead port
+
+$ env HTTP_PROXY=http://127.0.0.1:47999 http_proxy=http://127.0.0.1:47999 HTTPS_PROXY=http://127.0.0.1:47999 https_proxy=http://127.0.0.1:47999 ALL_PROXY=http://127.0.0.1:47999 all_proxy=http://127.0.0.1:47999 grpc_proxy=http://127.0.0.1:47999 bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=0.7
+[exit 0]
+
+### A3 (check 2) host service over the unix socket, no token
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
+list-tasks: OK tasks=task-0001[claimed],task-0002[ready] elapsed_ms=0.7
+[exit 0]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=0.5
+[exit 0]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token echo-canon
+echo-canon: OK echoed equal=true elapsed_ms=0.3
+[exit 0]
+
+### A4 (check 3) 1 MiB attachment
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 1048576
+add-attachment: sending 1048576 bytes sha256=dd455f66be44c29f14f458c4e561030c115b20672a142195cda9312c8fb8d384
+add-attachment --size 1048576: OK server byte_count=1048576 sha256=dd455f66be44c29f14f458c4e561030c115b20672a142195cda9312c8fb8d384 MATCH elapsed_ms=6.9
+[exit 0]
+
+### A5 (check 4) held 5 s
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc await-decision --hold 5
+await-decision --hold 5: OK decided=false held_seconds=5 elapsed_ms=5002.0
+[exit 0]
+
+### A6 (check 5) token check in a tower layer: no token, wrong token; small and 20 MB
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token next-task
+next-task: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=0.8
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=c693df935b2460ef8e2c92c7660f6ee310644373579b05fdd67145522acb48d4
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=53.8
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --wrong-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=e73c73ce9400a6b02367dbca77ff8473e9aca0d8386702da64f6eb8a7e49cb73
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=53.9
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --wrong-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+
+### A7 (check 6) over the decode cap (1150976 bytes on the service): 1.2 MB, 3 MB, 20 MB
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 1200000
+add-attachment: sending 1200000 bytes sha256=7081d8a53789316eef7f7a8ddb85487f70ad6546afc1201aed760407f7cb62bc
+add-attachment --size 1200000: FAILED code=OutOfRange message="Error, decoded message length too large: found 1200011 bytes, the limit is: 1150976 bytes" elapsed_ms=8.0
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 3000000
+add-attachment: sending 3000000 bytes sha256=5ced690cf8004e11bd490370f7f0b15fbde2d77dc5a44eb52e42d3e0d7a86334
+add-attachment --size 3000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 3000012 bytes, the limit is: 1150976 bytes" elapsed_ms=17.0
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=b5819c4cc344ed965683be9cf3cae6afab1d6532fca979abafe74954db441687
+add-attachment --size 20000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 20000012 bytes, the limit is: 1150976 bytes" elapsed_ms=55.7
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --repeat 20 add-attachment --size 3000000
+add-attachment --size 3000000: 20 runs, a new connection each
+   20 x OutOfRange "Error, decoded message length too large: found 3000012 bytes, the limit is: 1150976 bytes"
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x OutOfRange "Error, decoded message length too large: found 20000012 bytes, the limit is: 1150976 bytes"
+[exit 1]
+
+### A8 (check 7) hand-encoded messages through tonic's framing: canonical, unknown field at top level,
+###    unknown field in a nested message (probe.v1 Echo, unix socket), malformed protobuf
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d37
+raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d37: OK response bytes (hex) 0a097461736b2d3030303112206669727374207461736b20666f7220776f726b65722022776f726b65722d3722 elapsed_ms=0.7
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801
+raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=0.6
+[exit 1]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22030a0178
+raw /probe.v1.ProbeService/Echo 22030a0178: OK response bytes (hex) 22030a0178 elapsed_ms=0.6
+[exit 0]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
+raw /probe.v1.ProbeService/Echo 22050a01787801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=0.8
+[exit 1]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
+raw /probe.v1.ProbeService/Echo 400152016c: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=0.3
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0affffff
+raw /brig.worker.v1.WorkerService/NextTask 0affffff: FAILED code=InvalidArgument message="failed to decode Protobuf message: NextTaskRequest.worker_id: invalid varint" elapsed_ms=0.5
+[exit 1]
+
+### A9 (check 8) a host-only method on the Worker port, with and without the token
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc list-tasks
+list-tasks: FAILED code=Unimplemented message="" elapsed_ms=0.6
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=0.4
+[exit 1]
+
+### A10 (check 9) plain HTTP/1.1 POST to the Worker port
+
+$ curl -sS -i -m 5 --http1.1 -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H content-type: application/grpc -H authorization: Bearer trial-token-abc --data-binary 
+curl: (1) Received HTTP/0.9 when not allowed
+[exit 1]
+
+$ curl -sS -i -m 5 --http1.1 --http0.9 -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H content-type: application/grpc -H authorization: Bearer trial-token-abc --data-binary  -o run/curl-body.bin
+curl: (56) Recv failure: Connection reset by peer
+[exit 56]
+what came back, as hex:  00 00 12 04 00 00 00 00 00 00 04 00 10 00 00 00 05 00 00 40 00 00 06 00 00 40 00
+
+$ curl -sS -i -m 5 --http2 -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H content-type: application/grpc -H authorization: Bearer trial-token-abc --data-binary  -o /dev/null -w upgrade attempt: http_version=%{http_version} status=%{http_code}\n
+curl: (1) Received HTTP/0.9 when not allowed
+upgrade attempt: http_version=0 status=000
+[exit 1]
+
+### A11 (malformed input) gRPC framing by hand over HTTP/2: good frame, other content types, GET,
+###     compressed flag, bad flag, length past the cap, length longer than the body, two messages
+
+$ printf '\000\000\000\000\012\012\010worker-7' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+< grpc-status: 0
+[response body: 50 bytes]
+
+$ printf '\012\010worker-7' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/proto' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 13
+< grpc-message: protocol%20error:%20received%20message%20with%20invalid%20compression%20flag:%2010%20(valid%20flags%20are%200%20and%201),%20while%20sending%20request
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+$ printf '\000\000\000\000\012\012\010worker-7' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/proto' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+< grpc-status: 0
+[response body: 50 bytes]
+
+$ printf '\000\000\000\000\012\012\010worker-7' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc-web' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+< grpc-status: 0
+[response body: 50 bytes]
+
+$ printf '{}' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/json' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 13
+< grpc-message: Unexpected%20EOF%20decoding%20stream.
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+$ printf '\000\000\000\000\012\012\010worker-7' | curl --http2-prior-knowledge -X GET http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+< grpc-status: 0
+[response body: 50 bytes]
+
+$ printf '\001\000\000\000\012\012\010worker-7' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 13
+< grpc-message: protocol%20error:%20received%20message%20with%20compressed-flag%20but%20no%20grpc-encoding%20was%20specified
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+$ printf '\002\000\000\000\012\012\010worker-7' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 13
+< grpc-message: protocol%20error:%20received%20message%20with%20invalid%20compression%20flag:%202%20(valid%20flags%20are%200%20and%201),%20while%20sending%20request
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+$ printf '\000\000\040\000\000' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 11
+< grpc-message: Error,%20decoded%20message%20length%20too%20large:%20found%202097152%20bytes,%20the%20limit%20is:%201150976%20bytes
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+$ printf '\000\000\000\000\020abc' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 13
+< grpc-message: Unexpected%20EOF%20decoding%20stream.
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+$ printf '\000\000\000\000\012\012\010worker-7\000\000\000\000\012\012\010worker-8' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 13
+< grpc-message: More%20than%20one%20request%20message.
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+$ printf '' | curl --http2-prior-knowledge -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H 'content-type: application/grpc' -H 'te: trailers' -H 'authorization: Bearer trial-token-abc' --data-binary @-
+< HTTP/2 200 
+< content-type: application/grpc
+< grpc-status: 13
+< grpc-message: Missing%20request%20message.
+< date: Mon, 28 Dec 2026 04:52:32 GMT
+[response body: 0 bytes]
+
+### A12 (check 10) SETTINGS the server announces by default (nghttp, first frames only)
+
+$ nghttp -nv http://127.0.0.1:47901/
+[  0.001] recv SETTINGS frame <length=18, flags=0x00, stream_id=0>
+          (niv=3)
+          [SETTINGS_INITIAL_WINDOW_SIZE(0x04):1048576]
+          [SETTINGS_MAX_FRAME_SIZE(0x05):16384]
+          [SETTINGS_MAX_HEADER_LIST_SIZE(0x06):16384]
+[  0.001] send SETTINGS frame <length=18, flags=0x00, stream_id=0>
+[  0.001] recv SETTINGS frame <length=0, flags=0x01, stream_id=0>
+          ; ACK
+          (niv=0)
+[  0.001] recv WINDOW_UPDATE frame <length=4, flags=0x00, stream_id=0>
+          (window_size_increment=983041)
+[  0.001] recv (stream_id=1) :status: 200
+[  0.001] recv (stream_id=1) content-type: application/grpc
+[  0.001] recv (stream_id=1) grpc-status: 16
+[  0.001] recv (stream_id=1) grpc-message: missing%20or%20invalid%20bearer%20token
+[  0.001] recv (stream_id=1) date: Mon, 28 Dec 2026 04:52:32 GMT
+[  0.001] recv HEADERS frame <length=90, flags=0x05, stream_id=1>
+          ; END_STREAM | END_HEADERS
+          (padlen=0)
+          ; First response header
+[  0.001] send GOAWAY frame <length=8, flags=0x00, stream_id=0>
+[  0.002] recv WINDOW_UPDATE frame <length=4, flags=0x00, stream_id=0>
+          (window_size_increment=983041)
+
+### A13 (check 12) graceful shutdown with one call in flight on TCP and one on the unix socket
+$ kill -TERM 29335   (1 s into two 5 s holds)
+new calls while draining:
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: FAILED code=Unavailable message="connect failed: tonic::transport::Error(Transport, ConnectError(ConnectError(\"tcp connect error\", 127.0.0.1:47901, Os { code: 111, kind: ConnectionRefused, message: \"Connection refused\" })))" elapsed_ms=0.3
+[exit 1]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unavailable message="connect failed: tonic::transport::Error(Transport, ConnectError(ConnectError(Os { code: 111, kind: ConnectionRefused, message: \"Connection refused\" })))" elapsed_ms=0.1
+[exit 1]
+in-flight TCP call:  await-decision --hold 5: OK decided=false held_seconds=5 elapsed_ms=5002.0 [exit 0]
+in-flight unix call: await-decision --hold 5: OK decided=false held_seconds=5 elapsed_ms=5001.8 [exit 0]
+server exit status: 0
+
+------------------- byte counts, phase A (from run/server-A.log; includes the one 1 MiB upload that was accepted)
+  token refused (A6): body_polled=0 in 42 refusals
+  over the cap (A7): body_polled=16384 in 43 refusals
+  socket_read at close, connections that uploaded: n=86 min=933153 median=1049367 max=1049386
+
+------------------- server log, phase A (run/server-A.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29335
+    0.402 [worker c1] connection accepted
+    0.402 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    0.403 [worker c1] connection closed, socket_read=221
+    0.407 [worker c2] connection accepted
+    0.407 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    0.407 [worker c2] connection closed, socket_read=221
+    0.409 [host-unix c3] connection accepted
+    0.410 [host-unix c3] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=5 socket_read_so_far=181 0.1ms
+    0.410 [host-unix c3] connection closed, socket_read=181
+    0.412 [host-unix c4] connection accepted
+    0.412 [host-unix c4] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=186 0.0ms
+    0.413 [host-unix c4] connection closed, socket_read=195
+    0.414 [host-unix c5] connection accepted
+    0.414 [host-unix c5] HTTP/2.0 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=115 socket_read_so_far=286 0.0ms
+    0.414 [host-unix c5] connection closed, socket_read=286
+    0.415 [worker c6] connection accepted
+    0.422 [worker c6] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049386 4.1ms
+    0.422 [worker c6] connection closed, socket_read=1049386
+    0.424 [worker c7] connection accepted
+    0.425 await-decision holding 5s, grpc-timeout header None
+    5.426 await-decision answering after 5s
+    5.426 [worker c7] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=226 5001.3ms
+    5.427 [worker c7] connection closed, socket_read=226
+    5.429 [worker c8] connection accepted
+    5.429 [worker c8] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=160 0.0ms
+    5.430 [worker c8] connection closed, socket_read=202
+    5.432 [worker c9] connection accepted
+    5.482 [worker c9] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=300266 0.0ms
+    5.485 [worker c9] connection closed, socket_read=1049333
+    5.487 [worker c10] connection accepted
+    5.539 [worker c10] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    5.541 [worker c10] connection closed, socket_read=1049350
+    5.542 [worker c11] connection accepted
+    5.589 [worker c11] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    5.592 [worker c12] connection accepted
+    5.592 [worker c11] connection closed, socket_read=1049350
+    5.633 [worker c12] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114923 0.0ms
+    5.637 [worker c13] connection accepted
+    5.638 [worker c12] connection closed, socket_read=1049341
+    5.679 [worker c13] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    5.682 [worker c14] connection accepted
+    5.682 [worker c13] connection closed, socket_read=1049350
+    5.725 [worker c14] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114923 0.0ms
+    5.727 [worker c15] connection accepted
+    5.728 [worker c14] connection closed, socket_read=1049341
+    5.769 [worker c15] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    5.772 [worker c16] connection accepted
+    5.772 [worker c15] connection closed, socket_read=1049350
+    5.815 [worker c16] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=1049323 0.1ms
+    5.818 [worker c17] connection accepted
+    5.818 [worker c16] connection closed, socket_read=1049350
+    5.859 [worker c17] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    5.861 [worker c18] connection accepted
+    5.862 [worker c17] connection closed, socket_read=1049350
+    5.903 [worker c18] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    5.906 [worker c19] connection accepted
+    5.906 [worker c18] connection closed, socket_read=1049350
+    5.948 [worker c19] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    5.951 [worker c20] connection accepted
+    5.951 [worker c19] connection closed, socket_read=1049350
+    5.992 [worker c20] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    5.995 [worker c21] connection accepted
+    5.995 [worker c20] connection closed, socket_read=1049350
+    6.036 [worker c21] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    6.039 [worker c22] connection accepted
+    6.039 [worker c21] connection closed, socket_read=1049350
+    6.083 [worker c22] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    6.086 [worker c23] connection accepted
+    6.086 [worker c22] connection closed, socket_read=1049350
+    6.127 [worker c23] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221418 0.0ms
+    6.130 [worker c24] connection accepted
+    6.130 [worker c23] connection closed, socket_read=1049350
+    6.171 [worker c24] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    6.174 [worker c25] connection accepted
+    6.174 [worker c24] connection closed, socket_read=1049350
+    6.215 [worker c25] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    6.217 [worker c26] connection accepted
+    6.218 [worker c25] connection closed, socket_read=1049350
+    6.259 [worker c26] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    6.262 [worker c27] connection accepted
+    6.262 [worker c26] connection closed, socket_read=1049350
+    6.305 [worker c27] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114923 0.0ms
+    6.308 [worker c28] connection accepted
+    6.308 [worker c27] connection closed, socket_read=1049341
+    6.351 [worker c28] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221419 0.0ms
+    6.355 [worker c29] connection accepted
+    6.355 [worker c28] connection closed, socket_read=1049341
+    6.396 [worker c29] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    6.399 [worker c30] connection accepted
+    6.399 [worker c29] connection closed, socket_read=1049350
+    6.443 [worker c30] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=1049323 0.1ms
+    6.446 [worker c30] connection closed, socket_read=1049333
+    6.448 [worker c31] connection accepted
+    6.499 [worker c31] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.502 [worker c32] connection accepted
+    6.503 [worker c31] connection closed, socket_read=1049367
+    6.544 [worker c32] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.547 [worker c33] connection accepted
+    6.547 [worker c32] connection closed, socket_read=1049367
+    6.589 [worker c33] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.593 [worker c34] connection accepted
+    6.593 [worker c33] connection closed, socket_read=1049367
+    6.636 [worker c34] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.639 [worker c35] connection accepted
+    6.639 [worker c34] connection closed, socket_read=1049367
+    6.682 [worker c35] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=300283 0.0ms
+    6.685 [worker c36] connection accepted
+    6.685 [worker c35] connection closed, socket_read=1049367
+    6.728 [worker c36] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.732 [worker c37] connection accepted
+    6.732 [worker c36] connection closed, socket_read=1049367
+    6.773 [worker c37] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.776 [worker c38] connection accepted
+    6.776 [worker c37] connection closed, socket_read=1049367
+    6.818 [worker c38] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.821 [worker c39] connection accepted
+    6.821 [worker c38] connection closed, socket_read=1049367
+    6.864 [worker c39] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=432379 0.0ms
+    6.867 [worker c40] connection accepted
+    6.867 [worker c39] connection closed, socket_read=1049367
+    6.909 [worker c40] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.912 [worker c41] connection accepted
+    6.912 [worker c40] connection closed, socket_read=1049367
+    6.954 [worker c41] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    6.957 [worker c42] connection accepted
+    6.957 [worker c41] connection closed, socket_read=1049367
+    7.000 [worker c42] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    7.004 [worker c43] connection accepted
+    7.004 [worker c42] connection closed, socket_read=1049367
+    7.045 [worker c43] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    7.048 [worker c44] connection accepted
+    7.048 [worker c43] connection closed, socket_read=1049367
+    7.089 [worker c44] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    7.091 [worker c45] connection accepted
+    7.092 [worker c44] connection closed, socket_read=1049367
+    7.132 [worker c45] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    7.135 [worker c46] connection accepted
+    7.136 [worker c45] connection closed, socket_read=1049367
+    7.178 [worker c46] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=432379 0.0ms
+    7.181 [worker c47] connection accepted
+    7.181 [worker c46] connection closed, socket_read=1049367
+    7.223 [worker c47] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    7.226 [worker c48] connection accepted
+    7.227 [worker c47] connection closed, socket_read=1049367
+    7.269 [worker c48] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    7.272 [worker c49] connection accepted
+    7.273 [worker c48] connection closed, socket_read=1049367
+    7.314 [worker c49] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    7.317 [worker c50] connection accepted
+    7.317 [worker c49] connection closed, socket_read=1049367
+    7.360 [worker c50] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=432379 0.0ms
+    7.363 [worker c50] connection closed, socket_read=1049350
+    7.365 [worker c51] connection accepted
+    7.371 [worker c51] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.2ms
+    7.373 [worker c51] connection closed, socket_read=1049352
+    7.375 [worker c52] connection accepted
+    7.391 [worker c52] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=65753 0.1ms
+    7.392 [worker c52] connection closed, socket_read=933153
+    7.394 [worker c53] connection accepted
+    7.447 [worker c53] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.1ms
+    7.450 [worker c53] connection closed, socket_read=1049352
+    7.452 [worker c54] connection accepted
+    7.466 [worker c54] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=32968 0.0ms
+    7.469 [worker c55] connection accepted
+    7.469 [worker c54] connection closed, socket_read=1049369
+    7.477 [worker c55] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114942 0.0ms
+    7.478 [worker c55] connection closed, socket_read=1049360
+    7.478 [worker c56] connection accepted
+    7.484 [worker c56] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=221437 0.0ms
+    7.485 [worker c57] connection accepted
+    7.485 [worker c56] connection closed, socket_read=1049369
+    7.491 [worker c57] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=65753 0.0ms
+    7.492 [worker c58] connection accepted
+    7.492 [worker c57] connection closed, socket_read=1049369
+    7.499 [worker c58] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=213300 0.1ms
+    7.500 [worker c59] connection accepted
+    7.500 [worker c58] connection closed, socket_read=1049360
+    7.507 [worker c59] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114942 0.0ms
+    7.508 [worker c59] connection closed, socket_read=1049360
+    7.508 [worker c60] connection accepted
+    7.515 [worker c60] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=1049342 0.9ms
+    7.516 [worker c61] connection accepted
+    7.516 [worker c60] connection closed, socket_read=1049369
+    7.523 [worker c61] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=221437 0.0ms
+    7.523 [worker c62] connection accepted
+    7.524 [worker c61] connection closed, socket_read=966909
+    7.530 [worker c62] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.531 [worker c63] connection accepted
+    7.531 [worker c62] connection closed, socket_read=1049369
+    7.537 [worker c63] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.538 [worker c64] connection accepted
+    7.539 [worker c63] connection closed, socket_read=966909
+    7.545 [worker c64] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=221437 0.0ms
+    7.545 [worker c65] connection accepted
+    7.545 [worker c64] connection closed, socket_read=966909
+    7.552 [worker c65] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.553 [worker c65] connection closed, socket_read=1049369
+    7.553 [worker c66] connection accepted
+    7.561 [worker c66] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=1049342 2.1ms
+    7.562 [worker c67] connection accepted
+    7.562 [worker c66] connection closed, socket_read=1049369
+    7.569 [worker c67] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=221437 0.0ms
+    7.570 [worker c68] connection accepted
+    7.570 [worker c67] connection closed, socket_read=966909
+    7.576 [worker c68] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=221437 0.0ms
+    7.577 [worker c69] connection accepted
+    7.577 [worker c68] connection closed, socket_read=966909
+    7.584 [worker c69] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=1049342 0.9ms
+    7.585 [worker c70] connection accepted
+    7.585 [worker c69] connection closed, socket_read=1049369
+    7.592 [worker c70] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=210164 0.2ms
+    7.593 [worker c71] connection accepted
+    7.593 [worker c70] connection closed, socket_read=1049369
+    7.600 [worker c71] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=292084 0.3ms
+    7.600 [worker c72] connection accepted
+    7.600 [worker c71] connection closed, socket_read=1049369
+    7.607 [worker c72] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.608 [worker c72] connection closed, socket_read=1049369
+    7.608 [worker c73] connection accepted
+    7.615 [worker c73] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.616 [worker c73] connection closed, socket_read=1049352
+    7.618 [worker c74] connection accepted
+    7.665 [worker c74] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.669 [worker c75] connection accepted
+    7.669 [worker c74] connection closed, socket_read=1049369
+    7.712 [worker c75] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=432381 0.1ms
+    7.715 [worker c76] connection accepted
+    7.715 [worker c75] connection closed, socket_read=1049369
+    7.758 [worker c76] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.761 [worker c77] connection accepted
+    7.761 [worker c76] connection closed, socket_read=1049369
+    7.804 [worker c77] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.807 [worker c78] connection accepted
+    7.807 [worker c77] connection closed, socket_read=1049369
+    7.850 [worker c78] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.854 [worker c79] connection accepted
+    7.854 [worker c78] connection closed, socket_read=1049369
+    7.896 [worker c79] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=432381 0.1ms
+    7.899 [worker c80] connection accepted
+    7.899 [worker c79] connection closed, socket_read=1049369
+    7.942 [worker c80] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.945 [worker c81] connection accepted
+    7.946 [worker c80] connection closed, socket_read=1049369
+    7.988 [worker c81] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    7.991 [worker c82] connection accepted
+    7.991 [worker c81] connection closed, socket_read=1049369
+    8.034 [worker c82] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.037 [worker c83] connection accepted
+    8.037 [worker c82] connection closed, socket_read=1049369
+    8.080 [worker c83] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.083 [worker c84] connection accepted
+    8.083 [worker c83] connection closed, socket_read=1049369
+    8.126 [worker c84] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.130 [worker c85] connection accepted
+    8.130 [worker c84] connection closed, socket_read=1049369
+    8.174 [worker c85] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=1049342 0.1ms
+    8.177 [worker c86] connection accepted
+    8.177 [worker c85] connection closed, socket_read=1049369
+    8.220 [worker c86] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.223 [worker c87] connection accepted
+    8.223 [worker c86] connection closed, socket_read=1049369
+    8.266 [worker c87] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.269 [worker c88] connection accepted
+    8.269 [worker c87] connection closed, socket_read=1049369
+    8.312 [worker c88] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=1049342 0.1ms
+    8.315 [worker c89] connection accepted
+    8.315 [worker c88] connection closed, socket_read=1049369
+    8.358 [worker c89] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.361 [worker c90] connection accepted
+    8.361 [worker c89] connection closed, socket_read=1049369
+    8.403 [worker c90] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.1ms
+    8.406 [worker c91] connection accepted
+    8.406 [worker c90] connection closed, socket_read=1049369
+    8.449 [worker c91] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=432381 0.0ms
+    8.452 [worker c92] connection accepted
+    8.452 [worker c91] connection closed, socket_read=1049369
+    8.494 [worker c92] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.497 [worker c93] connection accepted
+    8.498 [worker c92] connection closed, socket_read=1049369
+    8.541 [worker c93] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=114941 0.0ms
+    8.544 [worker c93] connection closed, socket_read=1049352
+    8.546 [worker c94] connection accepted
+    8.546 [worker c94] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    8.547 [worker c94] connection closed, socket_read=221
+    8.549 [worker c95] connection accepted
+    8.549 [worker c95] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=17 socket_read_so_far=214 0.0ms
+    8.549 [worker c95] connection closed, socket_read=223
+    8.551 [host-unix c96] connection accepted
+    8.551 [host-unix c96] HTTP/2.0 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=10 socket_read_so_far=191 0.0ms
+    8.552 [host-unix c96] connection closed, socket_read=200
+    8.554 [host-unix c97] connection accepted
+    8.554 [host-unix c97] HTTP/2.0 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=12 socket_read_so_far=193 0.0ms
+    8.555 [host-unix c97] connection closed, socket_read=202
+    8.556 [host-unix c98] connection accepted
+    8.556 [host-unix c98] HTTP/2.0 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=10 socket_read_so_far=191 0.0ms
+    8.556 [host-unix c98] connection closed, socket_read=200
+    8.557 [worker c99] connection accepted
+    8.558 [worker c99] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=9 socket_read_so_far=215 0.1ms
+    8.558 [worker c99] connection closed, socket_read=215
+    8.560 [worker c100] connection accepted
+    8.560 [worker c100] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=present -> http=200 grpc-status=12 body_polled=0 socket_read_so_far=175 0.0ms
+    8.561 [worker c100] connection closed, socket_read=207
+    8.562 [worker c101] connection accepted
+    8.562 [worker c101] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=156 0.0ms
+    8.562 [worker c101] connection closed, socket_read=188
+    8.574 [worker c102] connection accepted
+    8.574 [worker c102] connection closed, socket_read=24
+    8.588 [worker c103] connection accepted
+    8.588 [worker c103] connection closed, socket_read=24
+    8.599 [worker c104] connection accepted
+    8.600 [worker c104] connection closed, socket_read=24
+    8.614 [worker c105] connection accepted
+    8.614 [worker c105] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=206 0.0ms
+    8.615 [worker c105] connection closed, socket_read=254
+    8.630 [worker c106] connection accepted
+    8.631 [worker c106] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/proto" authorization=present -> http=200 grpc-status=13 body_polled=10 socket_read_so_far=202 0.0ms
+    8.631 [worker c106] connection closed, socket_read=250
+    8.641 [worker c107] connection accepted
+    8.641 [worker c107] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/proto" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=207 0.0ms
+    8.641 [worker c107] connection closed, socket_read=255
+    8.659 [worker c108] connection accepted
+    8.659 [worker c108] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc-web" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=209 0.1ms
+    8.660 [worker c108] connection closed, socket_read=257
+    8.672 [worker c109] connection accepted
+    8.673 [worker c109] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/json" authorization=present -> http=200 grpc-status=13 body_polled=2 socket_read_so_far=192 0.0ms
+    8.673 [worker c109] connection closed, socket_read=240
+    8.685 [worker c110] connection accepted
+    8.685 [worker c110] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=206 0.0ms
+    8.686 [worker c110] connection closed, socket_read=254
+    8.697 [worker c111] connection accepted
+    8.698 [worker c111] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=15 socket_read_so_far=206 0.0ms
+    8.698 [worker c111] connection closed, socket_read=254
+    8.712 [worker c112] connection accepted
+    8.713 [worker c112] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=15 socket_read_so_far=206 0.0ms
+    8.713 [worker c112] connection closed, socket_read=254
+    8.724 [worker c113] connection accepted
+    8.725 [worker c113] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=5 socket_read_so_far=195 0.0ms
+    8.725 [worker c113] connection closed, socket_read=243
+    8.736 [worker c114] connection accepted
+    8.736 [worker c114] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=8 socket_read_so_far=198 0.0ms
+    8.736 [worker c114] connection closed, socket_read=246
+    8.746 [worker c115] connection accepted
+    8.746 [worker c115] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=30 socket_read_so_far=221 0.0ms
+    8.746 [worker c115] connection closed, socket_read=269
+    8.754 [worker c116] connection accepted
+    8.754 [worker c116] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=0 socket_read_so_far=190 0.0ms
+    8.755 [worker c116] connection closed, socket_read=238
+    8.761 [worker c117] connection accepted
+    8.763 [worker c117] HTTP/2.0 / content-type="-" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=115 0.0ms
+    8.763 [worker c117] connection closed, socket_read=132
+    8.768 [worker c118] connection accepted
+    8.771 [worker c118] HTTP/2.0 / content-type="-" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=115 0.0ms
+    8.771 [worker c118] connection closed, socket_read=132
+    8.773 [worker c119] connection accepted
+    8.773 [host-unix c120] connection accepted
+    8.774 await-decision holding 5s, grpc-timeout header None
+    8.774 await-decision holding 5s, grpc-timeout header None
+    9.774 signal received, shutting down gracefully
+    9.774 [host-unix] listener closed
+    9.774 [worker] listener closed
+   13.775 await-decision answering after 5s
+   13.775 await-decision answering after 5s
+   13.775 [worker c119] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=243 5001.1ms
+   13.775 [host-unix c120] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=217 5001.1ms
+   13.775 [host-unix c120] connection closed, socket_read=217
+   13.775 [worker c119] connection closed, socket_read=243
+   13.775 [host-unix] drained: Ok(())
+   13.775 [worker] drained: Ok(())
+   13.775 stopped; socket file still exists: true
+
+=================== server phase B: env [BRIG_AUTH=interceptor] worker=127.0.0.1:47901
+### B (check 5) token check as a tonic interceptor attached to the generated service
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=1.0
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token next-task
+next-task: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=0.9
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=68262dd363d044db13b1dc87304b69f024dcecf591aeb6f9c48085739884be64
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=55.0
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --wrong-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+a path no service claims, without a token:
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=0.9
+[exit 1]
+
+------------------- server log, phase B (run/server-B.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=interceptor strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29658
+    0.398 [worker c1] connection accepted
+    0.399 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    0.399 [worker c1] connection closed, socket_read=221
+    0.401 [worker c2] connection accepted
+    0.402 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=160 0.0ms
+    0.402 [worker c2] connection closed, socket_read=202
+    0.404 [worker c3] connection accepted
+    0.456 [worker c3] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221418 0.0ms
+    0.459 [worker c3] connection closed, socket_read=1049333
+    0.461 [worker c4] connection accepted
+    0.511 [worker c4] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    0.513 [worker c5] connection accepted
+    0.514 [worker c4] connection closed, socket_read=1049367
+    0.554 [worker c5] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    0.557 [worker c6] connection accepted
+    0.557 [worker c5] connection closed, socket_read=1049367
+    0.599 [worker c6] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    0.601 [worker c7] connection accepted
+    0.601 [worker c6] connection closed, socket_read=1049367
+    0.643 [worker c7] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.646 [worker c8] connection accepted
+    0.646 [worker c7] connection closed, socket_read=1049358
+    0.688 [worker c8] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.692 [worker c9] connection accepted
+    0.692 [worker c8] connection closed, socket_read=1049358
+    0.733 [worker c9] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=589241 0.0ms
+    0.736 [worker c10] connection accepted
+    0.736 [worker c9] connection closed, socket_read=1049358
+    0.779 [worker c10] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.782 [worker c11] connection accepted
+    0.783 [worker c10] connection closed, socket_read=1049358
+    0.824 [worker c11] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    0.827 [worker c12] connection accepted
+    0.827 [worker c11] connection closed, socket_read=1049367
+    0.869 [worker c12] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.872 [worker c13] connection accepted
+    0.872 [worker c12] connection closed, socket_read=1049358
+    0.914 [worker c13] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.917 [worker c14] connection accepted
+    0.917 [worker c13] connection closed, socket_read=1049358
+    0.958 [worker c14] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.962 [worker c15] connection accepted
+    0.962 [worker c14] connection closed, socket_read=1049358
+    1.005 [worker c15] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.009 [worker c16] connection accepted
+    1.009 [worker c15] connection closed, socket_read=1049358
+    1.051 [worker c16] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    1.054 [worker c17] connection accepted
+    1.054 [worker c16] connection closed, socket_read=1049367
+    1.096 [worker c17] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    1.099 [worker c18] connection accepted
+    1.099 [worker c17] connection closed, socket_read=1049367
+    1.142 [worker c18] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.1ms
+    1.145 [worker c19] connection accepted
+    1.145 [worker c18] connection closed, socket_read=1049358
+    1.186 [worker c19] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    1.189 [worker c20] connection accepted
+    1.189 [worker c19] connection closed, socket_read=1049367
+    1.231 [worker c20] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    1.234 [worker c21] connection accepted
+    1.234 [worker c20] connection closed, socket_read=1049367
+    1.277 [worker c21] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    1.280 [worker c22] connection accepted
+    1.280 [worker c21] connection closed, socket_read=1049367
+    1.322 [worker c22] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    1.325 [worker c23] connection accepted
+    1.325 [worker c22] connection closed, socket_read=1049367
+    1.366 [worker c23] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    1.369 [worker c23] connection closed, socket_read=1049350
+    1.372 [worker c24] connection accepted
+    1.372 [worker c24] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=156 0.0ms
+    1.373 [worker c24] connection closed, socket_read=188
+    1.373 signal received, shutting down gracefully
+    1.373 [worker] drained: Ok(())
+    1.373 [worker] listener closed
+    1.373 [host-unix] drained: Ok(())
+    1.373 [host-unix] listener closed
+    1.373 stopped; socket file still exists: true
+  token refused by the interceptor: body_polled=0 in 21 refusals
+  socket_read at close, connections that uploaded: n=21 min=1049333 median=1049358 max=1049367
+
+=================== server phase B2: env [BRIG_AUTH=interceptor-layer] worker=127.0.0.1:47901
+### B2 (check 5) the same interceptor placed server-wide with tonic::service::InterceptorLayer
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=0.9
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=e2140cd83571579924bda0c4cb7f5bb6d38ee4d5d60c2904ab084e7b5ce37da9
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=47.6
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --wrong-token --repeat 20 add-attachment --size 20000000
+add-attachment --size 20000000: 20 runs, a new connection each
+   20 x Unauthenticated "missing or invalid bearer token"
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=1.2
+[exit 1]
+
+------------------- server log, phase B2 (run/server-B2.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=interceptor-layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29709
+    0.401 [worker c1] connection accepted
+    0.401 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    0.402 [worker c1] connection closed, socket_read=221
+    0.403 [worker c2] connection accepted
+    0.447 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114922 0.0ms
+    0.450 [worker c2] connection closed, socket_read=1049333
+    0.453 [worker c3] connection accepted
+    0.503 [worker c3] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    0.506 [worker c4] connection accepted
+    0.506 [worker c3] connection closed, socket_read=1049367
+    0.547 [worker c4] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    0.550 [worker c5] connection accepted
+    0.550 [worker c4] connection closed, socket_read=1049367
+    0.591 [worker c5] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    0.594 [worker c6] connection accepted
+    0.594 [worker c5] connection closed, socket_read=1049367
+    0.638 [worker c6] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=65751 0.0ms
+    0.642 [worker c7] connection accepted
+    0.643 [worker c6] connection closed, socket_read=1049367
+    0.686 [worker c7] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.689 [worker c8] connection accepted
+    0.689 [worker c7] connection closed, socket_read=1049358
+    0.733 [worker c8] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    0.736 [worker c9] connection accepted
+    0.736 [worker c8] connection closed, socket_read=1049358
+    0.780 [worker c9] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    0.783 [worker c10] connection accepted
+    0.783 [worker c9] connection closed, socket_read=1049367
+    0.825 [worker c10] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114939 0.0ms
+    0.828 [worker c11] connection accepted
+    0.828 [worker c10] connection closed, socket_read=1049367
+    0.872 [worker c11] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    0.875 [worker c12] connection accepted
+    0.875 [worker c11] connection closed, socket_read=1049367
+    0.918 [worker c12] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=432379 0.0ms
+    0.921 [worker c13] connection accepted
+    0.921 [worker c12] connection closed, socket_read=1049367
+    0.964 [worker c13] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=432379 0.0ms
+    0.967 [worker c14] connection accepted
+    0.967 [worker c13] connection closed, socket_read=1049367
+    1.010 [worker c14] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=221435 0.0ms
+    1.013 [worker c15] connection accepted
+    1.013 [worker c14] connection closed, socket_read=1049367
+    1.056 [worker c15] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=432379 0.0ms
+    1.060 [worker c16] connection accepted
+    1.061 [worker c15] connection closed, socket_read=1049367
+    1.104 [worker c16] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.107 [worker c17] connection accepted
+    1.107 [worker c16] connection closed, socket_read=1049358
+    1.151 [worker c17] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.154 [worker c18] connection accepted
+    1.154 [worker c17] connection closed, socket_read=1049358
+    1.197 [worker c18] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.201 [worker c19] connection accepted
+    1.201 [worker c18] connection closed, socket_read=1049358
+    1.243 [worker c19] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.246 [worker c20] connection accepted
+    1.246 [worker c19] connection closed, socket_read=1049358
+    1.289 [worker c20] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.293 [worker c21] connection accepted
+    1.293 [worker c20] connection closed, socket_read=1049358
+    1.336 [worker c21] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.340 [worker c22] connection accepted
+    1.340 [worker c21] connection closed, socket_read=1049358
+    1.383 [worker c22] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=114940 0.0ms
+    1.386 [worker c22] connection closed, socket_read=1049341
+    1.388 [worker c23] connection accepted
+    1.389 [worker c23] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=188 0.0ms
+    1.390 [worker c23] connection closed, socket_read=188
+    1.390 signal received, shutting down gracefully
+    1.390 [worker] drained: Ok(())
+    1.390 [worker] listener closed
+    1.390 [host-unix] drained: Ok(())
+    1.390 [host-unix] listener closed
+    1.390 stopped; socket file still exists: true
+  token refused by the interceptor layer: body_polled=0 in 21 refusals
+  socket_read at close, connections that uploaded: n=21 min=1049333 median=1049367 max=1049367
+
+=================== server phase C: env [BRIG_STRICT=off] worker=127.0.0.1:47901
+### C (check 7) baseline: stock prost decoding, no refusal
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801
+raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801: OK response bytes (hex) 0a097461736b2d3030303112206669727374207461736b20666f7220776f726b65722022776f726b65722d3722 elapsed_ms=1.0
+[exit 0]
+Echo returns what the server decoded: the request below has unknown field 15 inside the nested message
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
+raw /probe.v1.ProbeService/Echo 22050a01787801: OK response bytes (hex) 22030a0178 elapsed_ms=0.7
+[exit 0]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
+raw /probe.v1.ProbeService/Echo 400152016c: OK response bytes (hex) 52016c4001 elapsed_ms=0.8
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc raw /brig.worker.v1.WorkerService/NextTask 0affffff
+raw /brig.worker.v1.WorkerService/NextTask 0affffff: FAILED code=Internal message="failed to decode Protobuf message: NextTaskRequest.worker_id: invalid varint" elapsed_ms=0.7
+[exit 1]
+
+------------------- server log, phase C (run/server-C.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=false cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29762
+    0.401 [worker c1] connection accepted
+    0.402 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=17 socket_read_so_far=223 0.1ms
+    0.403 [worker c1] connection closed, socket_read=223
+    0.405 [host-unix c2] connection accepted
+    0.405 [host-unix c2] HTTP/2.0 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=12 socket_read_so_far=202 0.1ms
+    0.405 [host-unix c2] connection closed, socket_read=202
+    0.407 [host-unix c3] connection accepted
+    0.408 [host-unix c3] HTTP/2.0 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=10 socket_read_so_far=200 0.1ms
+    0.408 [host-unix c3] connection closed, socket_read=200
+    0.410 [worker c4] connection accepted
+    0.411 [worker c4] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=9 socket_read_so_far=215 0.1ms
+    0.411 [worker c4] connection closed, socket_read=215
+    0.411 signal received, shutting down gracefully
+    0.411 [worker] drained: Ok(())
+    0.411 [worker] listener closed
+    0.412 [host-unix] drained: Ok(())
+    0.412 [host-unix] listener closed
+    0.412 stopped; socket file still exists: true
+
+=================== server phase D: env [BRIG_CAP=split] worker=127.0.0.1:47901
+### D (check 6) per-method cap: 64 KiB for the service, 1150976 bytes for AddAttachment (two instances, split by path)
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=1.2
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task --pad 60000
+next-task --pad 60000: OK task_id="task-0001" title_len=60032 title="first task for worker \"worker-7xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"" elapsed_ms=3.7
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task --pad 100000
+next-task --pad 100000: FAILED code=OutOfRange message="Error, decoded message length too large: found 100012 bytes, the limit is: 65536 bytes" elapsed_ms=1.6
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 1048576
+add-attachment: sending 1048576 bytes sha256=e272a3706995037a4abba54b35393dd28e6656d8dbbe7ec40cd5da57deacbbab
+add-attachment --size 1048576: OK server byte_count=1048576 sha256=e272a3706995037a4abba54b35393dd28e6656d8dbbe7ec40cd5da57deacbbab MATCH elapsed_ms=11.9
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 3000000
+add-attachment: sending 3000000 bytes sha256=c68584f39d71d7594b0bcec7b3d602e275e27f406d9064d71fb1fe11534c2082
+add-attachment --size 3000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 3000012 bytes, the limit is: 1150976 bytes" elapsed_ms=7.4
+[exit 1]
+
+------------------- server log, phase D (run/server-D.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=split timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29781
+    0.401 [worker c1] connection accepted
+    0.402 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    0.402 [worker c1] connection closed, socket_read=221
+    0.404 [worker c2] connection accepted
+    0.406 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=60017 socket_read_so_far=60250 0.8ms
+    0.409 [worker c2] connection closed, socket_read=60250
+    0.411 [worker c3] connection accepted
+    0.412 [worker c3] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=65750 0.1ms
+    0.413 [worker c3] connection closed, socket_read=100277
+    0.415 [worker c4] connection accepted
+    0.426 [worker c4] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049386 5.6ms
+    0.427 [worker c4] connection closed, socket_read=1049386
+    0.428 [worker c5] connection accepted
+    0.435 [worker c5] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=292084 0.6ms
+    0.435 [worker c5] connection closed, socket_read=1049352
+    0.436 signal received, shutting down gracefully
+    0.436 [worker] drained: Ok(())
+    0.436 [worker] listener closed
+    0.436 [host-unix] drained: Ok(())
+    0.436 [host-unix] listener closed
+    0.436 stopped; socket file still exists: true
+
+=================== server phase E: env [BRIG_TIMEOUT_SECS=3] worker=127.0.0.1:47901
+### E (check 4) Server::timeout(3 s) against a 5 s hold
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc await-decision --hold 5
+await-decision --hold 5: FAILED code=Cancelled message="Timeout expired" elapsed_ms=3005.4
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc await-decision --hold 2
+await-decision --hold 2: OK decided=false held_seconds=2 elapsed_ms=2002.0
+[exit 0]
+
+------------------- server log, phase E (run/server-E.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=Some("3") keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29801
+    0.399 [worker c1] connection accepted
+    0.400 await-decision holding 5s, grpc-timeout header None
+    3.405 [worker c1] connection closed, socket_read=226
+    3.407 [worker c2] connection accepted
+    3.408 await-decision holding 2s, grpc-timeout header None
+    5.409 await-decision answering after 2s
+    5.409 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=226 2001.1ms
+    5.410 [worker c2] connection closed, socket_read=226
+    5.410 signal received, shutting down gracefully
+    5.410 [worker] drained: Ok(())
+    5.410 [worker] listener closed
+    5.410 [host-unix] drained: Ok(())
+    5.410 [host-unix] listener closed
+    5.410 stopped; socket file still exists: true
+
+=================== server phase E2: env [] worker=127.0.0.1:47901
+### E2 (check 4) client deadlines against a 5 s hold, server timeout not set
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --timeout-ms 2000 await-decision --hold 5
+await-decision --hold 5: FAILED code=Cancelled message="Timeout expired" elapsed_ms=2001.2
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --endpoint-timeout-ms 2000 await-decision --hold 5
+await-decision --hold 5: FAILED code=Cancelled message="Timeout expired" elapsed_ms=2001.7
+[exit 1]
+
+------------------- server log, phase E2 (run/server-E2.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29891
+    0.399 [worker c1] connection accepted
+    0.400 await-decision holding 5s, grpc-timeout header Some("2000000u")
+    2.401 [worker c1] connection closed, socket_read=244
+    2.403 [worker c2] connection accepted
+    2.403 await-decision holding 5s, grpc-timeout header None
+    4.405 [worker c2] connection closed, socket_read=226
+    4.405 signal received, shutting down gracefully
+    4.405 [worker] drained: Ok(())
+    4.405 [worker] listener closed
+    4.405 [host-unix] drained: Ok(())
+    4.405 [host-unix] listener closed
+    4.405 stopped; socket file still exists: true
+
+=================== server phase G: env [BRIG_MAX_CONNS=2 BRIG_MAX_STREAMS=8] worker=127.0.0.1:47901
+### G (check 10) connection cap of 2 in our accept loop; max_concurrent_streams=8
+two 4 s holds are open; a third connection:
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=3500.0
+[exit 0]
+await-decision --hold 4: OK decided=false held_seconds=4 elapsed_ms=4002.6
+await-decision --hold 4: OK decided=false held_seconds=4 elapsed_ms=4001.9
+
+$ nghttp -nv http://127.0.0.1:47901/
+[  0.004] recv SETTINGS frame <length=24, flags=0x00, stream_id=0>
+          (niv=4)
+          [SETTINGS_MAX_CONCURRENT_STREAMS(0x03):8]
+          [SETTINGS_INITIAL_WINDOW_SIZE(0x04):1048576]
+          [SETTINGS_MAX_FRAME_SIZE(0x05):16384]
+          [SETTINGS_MAX_HEADER_LIST_SIZE(0x06):16384]
+[  0.004] send SETTINGS frame <length=18, flags=0x00, stream_id=0>
+[  0.004] recv SETTINGS frame <length=0, flags=0x01, stream_id=0>
+          ; ACK
+          (niv=0)
+[  0.004] recv WINDOW_UPDATE frame <length=4, flags=0x00, stream_id=0>
+          (window_size_increment=983041)
+[  0.004] recv (stream_id=1) :status: 200
+[  0.004] recv (stream_id=1) content-type: application/grpc
+[  0.004] recv (stream_id=1) grpc-status: 16
+[  0.004] recv (stream_id=1) grpc-message: missing%20or%20invalid%20bearer%20token
+[  0.004] recv (stream_id=1) date: Mon, 28 Dec 2026 04:52:55 GMT
+[  0.004] recv HEADERS frame <length=90, flags=0x05, stream_id=1>
+          ; END_STREAM | END_HEADERS
+          (padlen=0)
+          ; First response header
+[  0.004] send GOAWAY frame <length=8, flags=0x00, stream_id=0>
+
+------------------- server log, phase G (run/server-G.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=Some("8") max-local-resets=None window=None max-conns=Some("2") accept-http1=false pid=29958
+    0.399 [worker c1] connection accepted
+    0.400 await-decision holding 4s, grpc-timeout header None
+    0.400 [worker c2] connection accepted
+    0.400 await-decision holding 4s, grpc-timeout header None
+    4.401 await-decision answering after 4s
+    4.401 await-decision answering after 4s
+    4.401 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=226 4000.8ms
+    4.401 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=226 4001.6ms
+    4.402 [worker c2] connection closed, socket_read=226
+    4.402 [worker c3] connection accepted
+    4.402 [worker c3] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    4.402 [worker c1] connection closed, socket_read=226
+    4.403 [worker c3] connection closed, socket_read=221
+    4.413 [worker c4] connection accepted
+    4.417 [worker c4] HTTP/2.0 / content-type="-" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=115 0.0ms
+    4.417 [worker c4] connection closed, socket_read=132
+    4.420 signal received, shutting down gracefully
+    4.420 [host-unix] drained: Ok(())
+    4.420 [host-unix] listener closed
+    4.420 [worker] drained: Ok(())
+    4.420 [worker] listener closed
+    4.420 stopped; socket file still exists: true
+
+=================== server phase H: env [BRIG_ACCEPT_HTTP1=1] worker=127.0.0.1:47901
+### H (check 9) the same HTTP/1.1 POST with accept_http1(true)
+
+$ curl -sS -i -m 5 --http1.1 -X POST http://127.0.0.1:47901/brig.worker.v1.WorkerService/NextTask -H content-type: application/grpc -H authorization: Bearer trial-token-abc --data-binary 
+HTTP/1.1 200 OK
+content-type: application/grpc
+grpc-status: 13
+grpc-message: Missing%20request%20message.
+content-length: 0
+date: Mon, 28 Dec 2026 04:52:55 GMT
+
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=1.1
+[exit 0]
+
+------------------- server log, phase H (run/server-H.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=true pid=30036
+    0.413 [worker c1] connection accepted
+    0.413 [worker c1] HTTP/1.1 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=0 socket_read_so_far=207 0.0ms
+    0.413 [worker c1] connection closed, socket_read=207
+    0.418 [worker c2] connection accepted
+    0.418 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    0.419 [worker c2] connection closed, socket_read=221
+    0.419 signal received, shutting down gracefully
+    0.419 [worker] drained: Ok(())
+    0.419 [worker] listener closed
+    0.419 [host-unix] drained: Ok(())
+    0.419 [host-unix] listener closed
+    0.419 stopped; socket file still exists: true
+
+=================== server phase I: env [] worker=127.0.0.1:47901
+### I (check 13) bin/server-router: built with tonic's router feature (axum); tonic Routes on both listeners
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
+list-tasks: OK tasks=task-0001[claimed],task-0002[ready] elapsed_ms=0.7
+[exit 0]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token echo-canon
+echo-canon: OK echoed equal=true elapsed_ms=0.9
+[exit 0]
+
+$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token raw /brig.nope.v1.Nope/Nothing 00
+raw /brig.nope.v1.Nope/Nothing 00: FAILED code=Unimplemented message="" elapsed_ms=0.8
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
+next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=0.6
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc list-tasks
+list-tasks: FAILED code=Unimplemented message="" elapsed_ms=0.9
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=0.7
+[exit 1]
+
+------------------- server log, phase I (run/server-I.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=tonic Routes/axum auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30076
+    0.401 [host-unix c1] connection accepted
+    0.401 [host-unix c1] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=5 socket_read_so_far=181 0.1ms
+    0.402 [host-unix c1] connection closed, socket_read=181
+    0.404 [host-unix c2] connection accepted
+    0.405 [host-unix c2] HTTP/2.0 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=115 socket_read_so_far=286 0.1ms
+    0.405 [host-unix c2] connection closed, socket_read=286
+    0.407 [host-unix c3] connection accepted
+    0.408 [host-unix c3] HTTP/2.0 /brig.nope.v1.Nope/Nothing content-type="application/grpc" authorization=none -> http=200 grpc-status=12 body_polled=0 socket_read_so_far=143 0.0ms
+    0.408 [host-unix c3] connection closed, socket_read=176
+    0.410 [worker c4] connection accepted
+    0.410 [worker c4] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
+    0.411 [worker c4] connection closed, socket_read=221
+    0.413 [worker c5] connection accepted
+    0.413 [worker c5] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=present -> http=200 grpc-status=12 body_polled=0 socket_read_so_far=175 0.0ms
+    0.414 [worker c5] connection closed, socket_read=207
+    0.416 [worker c6] connection accepted
+    0.416 [worker c6] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=156 0.0ms
+    0.416 [worker c6] connection closed, socket_read=188
+    0.417 signal received, shutting down gracefully
+    0.417 [host-unix] drained: Ok(())
+    0.417 [worker] drained: Ok(())
+    0.417 [host-unix] listener closed
+    0.417 [worker] listener closed
+    0.417 stopped; socket file still exists: true
+
+=================== server phase I2: env [BRIG_AUTH=interceptor] worker=127.0.0.1:47901
+### I2 (check 5) bin/server-router with the per-service interceptor: a path no service claims, without a token
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token next-task
+next-task: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=0.9
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token list-tasks
+list-tasks: FAILED code=Unimplemented message="" elapsed_ms=0.8
+[exit 1]
+
+------------------- server log, phase I2 (run/server-I2.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=tonic Routes/axum auth=interceptor strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30097
+    0.399 [worker c1] connection accepted
+    0.400 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=160 0.0ms
+    0.400 [worker c1] connection closed, socket_read=202
+    0.403 [worker c2] connection accepted
+    0.403 [worker c2] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=12 body_polled=0 socket_read_so_far=156 0.0ms
+    0.404 [worker c2] connection closed, socket_read=188
+    0.404 signal received, shutting down gracefully
+    0.404 [host-unix] drained: Ok(())
+    0.404 [host-unix] listener closed
+    0.404 [worker] drained: Ok(())
+    0.404 [worker] listener closed
+    0.404 stopped; socket file still exists: true
+
+=================== server phase W: env [BRIG_WINDOW=65535] worker=127.0.0.1:47901
+### W (checks 5, 6) HTTP/2 stream and connection windows lowered from 1 MiB to 65535 bytes
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 1048576
+add-attachment: sending 1048576 bytes sha256=4f6ee948244bbf41e3cab6f412277c68c3b7e1ff94c4bf22cef8407637c9f4fe
+add-attachment --size 1048576: OK server byte_count=1048576 sha256=4f6ee948244bbf41e3cab6f412277c68c3b7e1ff94c4bf22cef8407637c9f4fe MATCH elapsed_ms=16.5
+[exit 0]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc --no-token add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=2a71d2c99b615241b96a7326f4656758f7887dd2ca95b9682d772bff9675f80b
+add-attachment --size 20000000: FAILED code=Unauthenticated message="missing or invalid bearer token" elapsed_ms=47.7
+[exit 1]
+
+$ bin/client-musl http://127.0.0.1:47901 trial-token-abc add-attachment --size 20000000
+add-attachment: sending 20000000 bytes sha256=607dde8b62df005caf61da07ea0352bf46ede3cb5f20582a849eb224498fa212
+add-attachment --size 20000000: FAILED code=OutOfRange message="Error, decoded message length too large: found 20000012 bytes, the limit is: 1150976 bytes" elapsed_ms=46.3
+[exit 1]
+
+------------------- server log, phase W (run/server-W.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=Some("65535") max-conns=None accept-http1=false pid=30115
+    0.397 [worker c1] connection accepted
+    0.413 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049377 10.2ms
+    0.414 [worker c1] connection closed, socket_read=1049377
+    0.415 [worker c2] connection accepted
+    0.460 [worker c2] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=65743 0.0ms
+    0.463 [worker c2] connection closed, socket_read=65743
+    0.465 [worker c3] connection accepted
+    0.508 [worker c3] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=65762 0.0ms
+    0.511 [worker c3] connection closed, socket_read=65762
+    0.511 signal received, shutting down gracefully
+    0.511 [worker] drained: Ok(())
+    0.511 [worker] listener closed
+    0.511 [host-unix] drained: Ok(())
+    0.511 [host-unix] listener closed
+    0.511 stopped; socket file still exists: true
+
+=================== server phase J: env [] worker=127.0.0.1:47901
+### J (check 10) 3000 malformed requests on one connection, tonic's default settings
+
+$ python3 -I run/resetflood.py 47901 3000
+malformed requests sent: 3000; RST_STREAM frames received: 3000
+GOAWAY received: none
+read timed out with the connection still open
+[exit 0]
+
+------------------- server log, phase J (run/server-J.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30134
+    0.433 [worker c1] connection accepted
+    3.468 [worker c1] connection closed, socket_read=33033
+    3.471 signal received, shutting down gracefully
+    3.471 [worker] drained: Ok(())
+    3.471 [worker] listener closed
+    3.471 [host-unix] drained: Ok(())
+    3.471 [host-unix] listener closed
+    3.471 stopped; socket file still exists: true
+
+=================== server phase J2: env [BRIG_MAX_LOCAL_RESETS=1024] worker=127.0.0.1:47901
+### J2 (check 10) the same with http2_max_local_error_reset_streams(Some(1024)), hyper's own default
+
+$ python3 -I run/resetflood.py 47901 3000
+malformed requests sent: 3000; RST_STREAM frames received: 0
+GOAWAY received: error=ENHANCE_YOUR_CALM last_stream_id=2049 debug=b'too_many_internal_resets'
+server closed the connection
+[exit 0]
+
+------------------- server log, phase J2 (run/server-J2.log)
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=Some("1024") window=None max-conns=None accept-http1=false pid=30203
+    0.433 [worker c1] connection accepted
+    0.443 [worker c1] connection closed, socket_read=16398
+    0.447 signal received, shutting down gracefully
+    0.448 [worker] drained: Ok(())
+    0.448 [host-unix] drained: Ok(())
+    0.448 [worker] listener closed
+    0.448 [host-unix] listener closed
+    0.448 stopped; socket file still exists: true
+
+=================== server phase F: 120 s holds, and clients that stop answering
+### F1 (check 4) held 120 s: TCP with all defaults; unix socket with all defaults; TCP with keepalive pings both ways
+### F2 (check 4) a client frozen with SIGSTOP 1 s into a 120 s hold, on each server
+### F3 (check 10) connections that do nothing for 60 s: never speak; or finish the HTTP/2 handshake and go quiet
+frozen at 17:53:02
+45 s in, 44 s after the freeze. Connections each server has closed so far:
+  default server:   0
+  keepalive server: 2
+default, TCP:    await-decision --hold 120: OK decided=false held_seconds=120 elapsed_ms=120001.4 [exit 0]
+default, unix:   await-decision --hold 120: OK decided=false held_seconds=120 elapsed_ms=120001.1 [exit 0]
+keepalive, TCP:  await-decision --hold 120: OK decided=false held_seconds=120 elapsed_ms=120002.3 [exit 0]
+121 s in. Connections each server has closed so far (the frozen clients are still frozen):
+  default server:   4
+  keepalive server: 4
+idle connections (47902 = default server, 47903 = server keepalive every 5 s, timeout 20 s):
+port 47902 silent: still open after 60 s
+port 47902 handshake: still open after 60 s
+port 47903 silent: still open after 60 s
+port 47903 handshake: closed by the server after 25.0 s
+
+------------------- server log, phase F, default (run/server-F-default.log)
+    0.000 listening worker=127.0.0.1:47902 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host-f.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30220
+    0.400 [worker c1] connection accepted
+    0.401 await-decision holding 120s, grpc-timeout header None
+    0.401 [host-unix c2] connection accepted
+    0.401 await-decision holding 120s, grpc-timeout header None
+    0.403 [worker c3] connection accepted
+    0.403 await-decision holding 120s, grpc-timeout header None
+    0.435 [worker c4] connection accepted
+    0.446 [worker c5] connection accepted
+   60.717 [worker c4] connection closed, socket_read=0
+   60.730 [worker c5] connection closed, socket_read=33
+  120.401 await-decision answering after 120s
+  120.401 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=226 120000.7ms
+  120.402 await-decision answering after 120s
+  120.402 [host-unix c2] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=200 120000.7ms
+  120.402 [worker c1] connection closed, socket_read=226
+  120.403 [host-unix c2] connection closed, socket_read=200
+  120.405 await-decision answering after 120s
+  120.405 [worker c3] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=226 120001.6ms
+  120.420 [worker c3] connection closed, socket_read=226
+  120.724 signal received, shutting down gracefully
+  120.724 [host-unix] drained: Ok(())
+  120.724 [worker] drained: Ok(())
+  120.724 [host-unix] listener closed
+  120.724 [worker] listener closed
+  120.724 stopped; socket file still exists: true
+
+------------------- server log, phase F, keepalive (run/server-F-keepalive.log)
+    0.000 listening worker=127.0.0.1:47903 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host-f.sock.k (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=Some("5") max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30221
+    0.400 [worker c1] connection accepted
+    0.400 [worker c2] connection accepted
+    0.400 await-decision holding 120s, grpc-timeout header None
+    0.400 await-decision holding 120s, grpc-timeout header None
+    0.429 [worker c3] connection accepted
+    0.430 [worker c4] connection accepted
+   25.403 [worker c2] connection closed, socket_read=226
+   25.431 [worker c3] connection closed, socket_read=33
+   60.712 [worker c4] connection closed, socket_read=0
+  120.401 await-decision answering after 120s
+  120.401 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=804 120001.0ms
+  120.402 [worker c1] connection closed, socket_read=804
+  120.721 signal received, shutting down gracefully
+  120.721 [worker] drained: Ok(())
+  120.721 [host-unix] drained: Ok(())
+  120.721 [worker] listener closed
+  120.721 stopped; socket file still exists: true
+  120.721 [host-unix] listener closed
+
+processes started by this script that are still alive:
+  count: 0

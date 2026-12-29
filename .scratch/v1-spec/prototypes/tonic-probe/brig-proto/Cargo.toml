@@ -1,0 +1,20 @@
+[package]
+name = "brig-proto"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `codegen` only: the generated code needs tonic::codegen, tonic::client::Grpc
+# and tonic::server::Grpc, none of which need a transport.
+tonic = { workspace = true, features = ["codegen"] }
+tonic-prost.workspace = true
+prost.workspace = true
+bytes = "1"
+
+[build-dependencies]
+# default-features = false drops tonic-prost-build's `transport` feature, so
+# the generated clients have no `connect()` helper and brig-proto does not
+# need tonic's `channel` feature.
+tonic-prost-build = { version = "=0.14.11", default-features = false }
+protox = "=0.10.0"

@@ -1,0 +1,541 @@
+20:56:09.794     0.000 listening worker=127.0.0.1:47911 (WorkerService) host=unix:<scratch>/out/limits.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=split timeout=None keepalive=Some("30") max-streams=Some("8") max-local-resets=Some("32") window=Some("65535") max-conns=Some("8") accept-http1=false pid=24463
+20:56:10.386     0.608 [worker] next connection is from 127.0.0.1:46902
+20:56:10.386     0.608 [worker c1] connection accepted
+20:56:10.388     0.610 [worker c1] HTTP/2.0 authority=127.0.0.1:47911 / content-type="-" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=115 0.0ms
+20:56:10.388     0.611 [worker c1] connection closed, socket_read=132
+20:56:10.393     0.615 [worker] next connection is from 127.0.0.1:46906
+20:56:10.393     0.615 [worker c2] connection accepted
+20:56:10.395     0.618 [worker c2] HTTP/2.0 authority=127.0.0.1:47911 / content-type="-" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=115 0.0ms
+20:56:10.395     0.618 [worker c2] connection closed, socket_read=132
+20:56:10.836     1.058 [worker] next connection is from 127.0.0.1:46908
+20:56:10.836     1.058 [worker c3] connection accepted
+20:56:10.836     1.059 await-decision holding 600s, grpc-timeout header None
+20:56:10.843     1.066 [worker] next connection is from 127.0.0.1:46924
+20:56:10.844     1.066 [worker c4] connection accepted
+20:56:10.846     1.068 await-decision holding 600s, grpc-timeout header None
+20:56:12.760     2.983 [worker] next connection is from 127.0.0.1:46928
+20:56:12.760     2.983 [worker c5] connection accepted
+20:56:12.761     2.983 [worker c5] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=220 0.1ms
+20:56:12.763     2.985 [worker c5] connection closed, socket_read=229
+20:56:12.954     3.177 [worker] next connection is from 127.0.0.1:46938
+20:56:12.954     3.177 [worker c6] connection accepted
+20:56:12.955     3.177 [worker c6] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=214 0.1ms
+20:56:12.956     3.178 [worker c6] connection closed, socket_read=249
+20:56:13.799     4.021 [worker] next connection is from 127.0.0.1:46942
+20:56:13.799     4.021 [worker c7] connection accepted
+20:56:13.799     4.021 [worker c7] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=220 0.0ms
+20:56:13.800     4.022 [worker c7] connection closed, socket_read=229
+20:56:13.969     4.191 [worker] next connection is from 127.0.0.1:46948
+20:56:13.969     4.191 [worker c8] connection accepted
+20:56:13.985     4.208 [worker c8] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 13.3ms
+20:56:13.986     4.209 [worker c8] connection closed, socket_read=1049385
+20:56:14.764     4.987 [worker] next connection is from 127.0.0.1:46962
+20:56:14.764     4.987 [worker c9] connection accepted
+20:56:14.777     4.999 [worker c9] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 10.5ms
+20:56:14.778     5.001 [worker c9] connection closed, socket_read=1049402
+20:56:14.781     5.003 [worker] next connection is from 127.0.0.1:46978
+20:56:14.781     5.003 [worker c10] connection accepted
+20:56:14.792     5.014 [worker c10] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 9.4ms
+20:56:14.793     5.015 [worker c10] connection closed, socket_read=1049402
+20:56:14.795     5.018 [worker] next connection is from 127.0.0.1:46994
+20:56:14.796     5.018 [worker c11] connection accepted
+20:56:14.807     5.030 [worker c11] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 9.3ms
+20:56:14.808     5.031 [worker c11] connection closed, socket_read=1049402
+20:56:14.810     5.032 [worker] next connection is from 127.0.0.1:46998
+20:56:14.810     5.033 [worker c12] connection accepted
+20:56:14.832     5.054 [worker c12] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 19.3ms
+20:56:14.833     5.055 [worker c12] connection closed, socket_read=1049402
+20:56:14.835     5.057 [worker] next connection is from 127.0.0.1:47010
+20:56:14.835     5.057 [worker c13] connection accepted
+20:56:14.849     5.072 [worker c13] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 13.3ms
+20:56:14.850     5.073 [worker c13] connection closed, socket_read=1049402
+20:56:14.852     5.074 [worker] next connection is from 127.0.0.1:47020
+20:56:14.852     5.074 [worker c14] connection accepted
+20:56:14.866     5.088 [worker c14] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 12.4ms
+20:56:14.867     5.089 [worker c14] connection closed, socket_read=1049402
+20:56:14.869     5.091 [worker] next connection is from 127.0.0.1:47028
+20:56:14.869     5.091 [worker c15] connection accepted
+20:56:14.882     5.105 [worker c15] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 12.1ms
+20:56:14.883     5.106 [worker c15] connection closed, socket_read=1049402
+20:56:14.885     5.108 [worker] next connection is from 127.0.0.1:47030
+20:56:14.885     5.108 [worker c16] connection accepted
+20:56:14.899     5.121 [worker c16] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 11.5ms
+20:56:14.900     5.122 [worker c16] connection closed, socket_read=1049402
+20:56:14.903     5.125 [worker] next connection is from 127.0.0.1:47036
+20:56:14.903     5.125 [worker c17] connection accepted
+20:56:14.919     5.141 [worker c17] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 14.1ms
+20:56:14.920     5.143 [worker c17] connection closed, socket_read=1049402
+20:56:14.923     5.145 [worker] next connection is from 127.0.0.1:47040
+20:56:14.923     5.145 [worker c18] connection accepted
+20:56:14.938     5.160 [worker c18] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 12.6ms
+20:56:14.939     5.161 [worker c18] connection closed, socket_read=1049402
+20:56:14.941     5.163 [worker] next connection is from 127.0.0.1:47054
+20:56:14.941     5.163 [worker c19] connection accepted
+20:56:14.957     5.179 [worker c19] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 14.1ms
+20:56:14.958     5.180 [worker c19] connection closed, socket_read=1049402
+20:56:14.960     5.182 [worker] next connection is from 127.0.0.1:47064
+20:56:14.960     5.182 [worker c20] connection accepted
+20:56:14.975     5.197 [worker c20] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 13.6ms
+20:56:14.976     5.198 [worker c20] connection closed, socket_read=1049402
+20:56:14.977     5.200 [worker] next connection is from 127.0.0.1:47070
+20:56:14.977     5.200 [worker c21] connection accepted
+20:56:14.990     5.213 [worker c21] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 10.9ms
+20:56:14.991     5.213 [worker c21] connection closed, socket_read=1049402
+20:56:14.992     5.215 [worker] next connection is from 127.0.0.1:47086
+20:56:14.992     5.215 [worker c22] connection accepted
+20:56:15.005     5.228 [worker c22] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 11.4ms
+20:56:15.006     5.229 [worker c22] connection closed, socket_read=1049402
+20:56:15.008     5.230 [worker] next connection is from 127.0.0.1:47098
+20:56:15.008     5.230 [worker c23] connection accepted
+20:56:15.022     5.245 [worker c23] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 13.0ms
+20:56:15.023     5.246 [worker c23] connection closed, socket_read=1049402
+20:56:15.025     5.247 [worker] next connection is from 127.0.0.1:47102
+20:56:15.025     5.247 [worker c24] connection accepted
+20:56:15.037     5.259 [worker c24] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 10.7ms
+20:56:15.038     5.260 [worker c24] connection closed, socket_read=1049402
+20:56:15.039     5.262 [worker] next connection is from 127.0.0.1:47112
+20:56:15.039     5.262 [worker c25] connection accepted
+20:56:15.053     5.275 [worker c25] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 12.0ms
+20:56:15.054     5.276 [worker c25] connection closed, socket_read=1049402
+20:56:15.056     5.278 [worker] next connection is from 127.0.0.1:47124
+20:56:15.056     5.278 [worker c26] connection accepted
+20:56:15.070     5.292 [worker c26] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 12.6ms
+20:56:15.071     5.293 [worker c26] connection closed, socket_read=1049402
+20:56:15.073     5.295 [worker] next connection is from 127.0.0.1:44498
+20:56:15.073     5.295 [worker c27] connection accepted
+20:56:15.088     5.310 [worker c27] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 12.6ms
+20:56:15.089     5.311 [worker c27] connection closed, socket_read=1049402
+20:56:15.090     5.313 [worker] next connection is from 127.0.0.1:44514
+20:56:15.090     5.313 [worker c28] connection accepted
+20:56:15.106     5.328 [worker c28] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 13.8ms
+20:56:15.107     5.330 [worker c28] connection closed, socket_read=1049385
+20:56:15.411     5.634 [worker] next connection is from 127.0.0.1:44518
+20:56:15.411     5.634 [worker c29] connection accepted
+20:56:15.412     5.634 await-decision holding 5s, grpc-timeout header None
+20:56:20.413    10.635 await-decision answering after 5s
+20:56:20.413    10.636 [worker c29] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=234 5001.4ms
+20:56:20.416    10.637 [worker c29] connection closed, socket_read=234
+20:56:20.592    10.815 [worker] next connection is from 127.0.0.1:44530
+20:56:20.592    10.815 [worker c30] connection accepted
+20:56:20.592    10.815 [worker c30] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=201 0.0ms
+20:56:20.593    10.816 [worker c30] connection closed, socket_read=210
+20:56:20.765    10.987 [worker] next connection is from 127.0.0.1:44540
+20:56:20.765    10.987 [worker c31] connection accepted
+20:56:20.765    10.988 [worker c31] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=218 0.0ms
+20:56:20.766    10.989 [worker c31] connection closed, socket_read=227
+20:56:20.939    11.162 [worker] next connection is from 127.0.0.1:44542
+20:56:20.939    11.162 [worker c32] connection accepted
+20:56:21.023    11.245 [worker c32] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:21.025    11.247 [worker c32] connection closed, socket_read=65751
+20:56:21.195    11.418 [worker] next connection is from 127.0.0.1:44548
+20:56:21.195    11.418 [worker c33] connection accepted
+20:56:21.235    11.458 [worker c33] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:21.237    11.459 [worker c33] connection closed, socket_read=65768
+20:56:22.021    12.244 [worker] next connection is from 127.0.0.1:44558
+20:56:22.021    12.244 [worker c34] connection accepted
+20:56:22.066    12.289 [worker c34] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.068    12.290 [worker c34] connection closed, socket_read=65768
+20:56:22.070    12.292 [worker] next connection is from 127.0.0.1:44564
+20:56:22.070    12.293 [worker c35] connection accepted
+20:56:22.116    12.339 [worker c35] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.119    12.342 [worker c35] connection closed, socket_read=65768
+20:56:22.122    12.344 [worker] next connection is from 127.0.0.1:44566
+20:56:22.122    12.344 [worker c36] connection accepted
+20:56:22.155    12.378 [worker c36] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.157    12.379 [worker c36] connection closed, socket_read=65768
+20:56:22.158    12.381 [worker] next connection is from 127.0.0.1:44568
+20:56:22.159    12.381 [worker c37] connection accepted
+20:56:22.190    12.413 [worker c37] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.193    12.415 [worker c37] connection closed, socket_read=65768
+20:56:22.194    12.417 [worker] next connection is from 127.0.0.1:44584
+20:56:22.195    12.417 [worker c38] connection accepted
+20:56:22.226    12.448 [worker c38] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.227    12.450 [worker c38] connection closed, socket_read=65768
+20:56:22.229    12.451 [worker] next connection is from 127.0.0.1:44594
+20:56:22.229    12.451 [worker c39] connection accepted
+20:56:22.262    12.484 [worker c39] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.264    12.486 [worker c39] connection closed, socket_read=65768
+20:56:22.268    12.490 [worker] next connection is from 127.0.0.1:44600
+20:56:22.268    12.490 [worker c40] connection accepted
+20:56:22.298    12.521 [worker c40] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.301    12.524 [worker c40] connection closed, socket_read=65768
+20:56:22.303    12.526 [worker] next connection is from 127.0.0.1:44608
+20:56:22.303    12.526 [worker c41] connection accepted
+20:56:22.336    12.558 [worker c41] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.338    12.561 [worker c41] connection closed, socket_read=65768
+20:56:22.340    12.563 [worker] next connection is from 127.0.0.1:44624
+20:56:22.340    12.563 [worker c42] connection accepted
+20:56:22.371    12.594 [worker c42] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.373    12.595 [worker c42] connection closed, socket_read=65768
+20:56:22.375    12.597 [worker] next connection is from 127.0.0.1:44628
+20:56:22.375    12.597 [worker c43] connection accepted
+20:56:22.406    12.628 [worker c43] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.408    12.630 [worker c43] connection closed, socket_read=65768
+20:56:22.409    12.632 [worker] next connection is from 127.0.0.1:44644
+20:56:22.409    12.632 [worker c44] connection accepted
+20:56:22.443    12.665 [worker c44] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.445    12.667 [worker c44] connection closed, socket_read=65768
+20:56:22.447    12.669 [worker] next connection is from 127.0.0.1:44658
+20:56:22.447    12.669 [worker c45] connection accepted
+20:56:22.478    12.700 [worker c45] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.479    12.702 [worker c45] connection closed, socket_read=65768
+20:56:22.481    12.704 [worker] next connection is from 127.0.0.1:44666
+20:56:22.481    12.704 [worker c46] connection accepted
+20:56:22.513    12.735 [worker c46] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.515    12.738 [worker c46] connection closed, socket_read=65768
+20:56:22.517    12.740 [worker] next connection is from 127.0.0.1:44682
+20:56:22.518    12.740 [worker c47] connection accepted
+20:56:22.549    12.771 [worker c47] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.551    12.773 [worker c47] connection closed, socket_read=65768
+20:56:22.553    12.775 [worker] next connection is from 127.0.0.1:44696
+20:56:22.553    12.775 [worker c48] connection accepted
+20:56:22.584    12.806 [worker c48] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.586    12.808 [worker c48] connection closed, socket_read=65768
+20:56:22.589    12.812 [worker] next connection is from 127.0.0.1:44700
+20:56:22.589    12.812 [worker c49] connection accepted
+20:56:22.638    12.860 [worker c49] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.639    12.862 [worker c49] connection closed, socket_read=65768
+20:56:22.641    12.863 [worker] next connection is from 127.0.0.1:44716
+20:56:22.641    12.863 [worker c50] connection accepted
+20:56:22.675    12.897 [worker c50] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.676    12.898 [worker c50] connection closed, socket_read=65768
+20:56:22.678    12.901 [worker] next connection is from 127.0.0.1:44718
+20:56:22.678    12.901 [worker c51] connection accepted
+20:56:22.709    12.932 [worker c51] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.710    12.933 [worker c51] connection closed, socket_read=65768
+20:56:22.713    12.935 [worker] next connection is from 127.0.0.1:44722
+20:56:22.713    12.935 [worker c52] connection accepted
+20:56:22.746    12.968 [worker c52] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.747    12.970 [worker c52] connection closed, socket_read=65768
+20:56:22.749    12.972 [worker] next connection is from 127.0.0.1:44738
+20:56:22.750    12.972 [worker c53] connection accepted
+20:56:22.779    13.002 [worker c53] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16099 0.0ms
+20:56:22.782    13.004 [worker c53] connection closed, socket_read=65751
+20:56:22.954    13.176 [worker] next connection is from 127.0.0.1:44746
+20:56:22.954    13.176 [worker c54] connection accepted
+20:56:22.987    13.210 [worker c54] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:22.989    13.212 [worker c54] connection closed, socket_read=65785
+20:56:22.991    13.213 [worker] next connection is from 127.0.0.1:44748
+20:56:22.991    13.213 [worker c55] connection accepted
+20:56:23.024    13.246 [worker c55] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.025    13.247 [worker c55] connection closed, socket_read=65785
+20:56:23.026    13.249 [worker] next connection is from 127.0.0.1:44764
+20:56:23.026    13.249 [worker c56] connection accepted
+20:56:23.058    13.281 [worker c56] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.060    13.282 [worker c56] connection closed, socket_read=65785
+20:56:23.061    13.284 [worker] next connection is from 127.0.0.1:44766
+20:56:23.062    13.284 [worker c57] connection accepted
+20:56:23.093    13.316 [worker c57] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.095    13.317 [worker c57] connection closed, socket_read=65785
+20:56:23.097    13.319 [worker] next connection is from 127.0.0.1:44774
+20:56:23.097    13.319 [worker c58] connection accepted
+20:56:23.145    13.368 [worker c58] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.148    13.370 [worker c58] connection closed, socket_read=65785
+20:56:23.149    13.372 [worker] next connection is from 127.0.0.1:44788
+20:56:23.149    13.372 [worker c59] connection accepted
+20:56:23.183    13.406 [worker c59] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.185    13.408 [worker c59] connection closed, socket_read=65785
+20:56:23.188    13.411 [worker] next connection is from 127.0.0.1:44798
+20:56:23.188    13.411 [worker c60] connection accepted
+20:56:23.219    13.441 [worker c60] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.222    13.444 [worker c60] connection closed, socket_read=65785
+20:56:23.223    13.446 [worker] next connection is from 127.0.0.1:44810
+20:56:23.223    13.446 [worker c61] connection accepted
+20:56:23.256    13.479 [worker c61] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.258    13.480 [worker c61] connection closed, socket_read=65785
+20:56:23.259    13.482 [worker] next connection is from 127.0.0.1:44826
+20:56:23.259    13.482 [worker c62] connection accepted
+20:56:23.293    13.516 [worker c62] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.295    13.517 [worker c62] connection closed, socket_read=65785
+20:56:23.297    13.519 [worker] next connection is from 127.0.0.1:44834
+20:56:23.297    13.519 [worker c63] connection accepted
+20:56:23.330    13.552 [worker c63] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.332    13.555 [worker c63] connection closed, socket_read=65785
+20:56:23.335    13.558 [worker] next connection is from 127.0.0.1:44840
+20:56:23.335    13.558 [worker c64] connection accepted
+20:56:23.366    13.589 [worker c64] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.370    13.592 [worker c64] connection closed, socket_read=65785
+20:56:23.373    13.595 [worker] next connection is from 127.0.0.1:44852
+20:56:23.373    13.595 [worker c65] connection accepted
+20:56:23.408    13.631 [worker c65] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.410    13.633 [worker c65] connection closed, socket_read=65785
+20:56:23.412    13.635 [worker] next connection is from 127.0.0.1:44866
+20:56:23.412    13.635 [worker c66] connection accepted
+20:56:23.445    13.667 [worker c66] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.447    13.669 [worker c66] connection closed, socket_read=65785
+20:56:23.448    13.671 [worker] next connection is from 127.0.0.1:44872
+20:56:23.448    13.671 [worker c67] connection accepted
+20:56:23.482    13.704 [worker c67] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.483    13.706 [worker c67] connection closed, socket_read=65785
+20:56:23.486    13.708 [worker] next connection is from 127.0.0.1:44876
+20:56:23.486    13.708 [worker c68] connection accepted
+20:56:23.517    13.739 [worker c68] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.1ms
+20:56:23.519    13.741 [worker c68] connection closed, socket_read=65785
+20:56:23.521    13.743 [worker] next connection is from 127.0.0.1:44892
+20:56:23.521    13.743 [worker c69] connection accepted
+20:56:23.554    13.777 [worker c69] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.557    13.779 [worker c69] connection closed, socket_read=65785
+20:56:23.558    13.781 [worker] next connection is from 127.0.0.1:44900
+20:56:23.558    13.781 [worker c70] connection accepted
+20:56:23.590    13.812 [worker c70] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.591    13.814 [worker c70] connection closed, socket_read=65785
+20:56:23.593    13.816 [worker] next connection is from 127.0.0.1:44906
+20:56:23.593    13.816 [worker c71] connection accepted
+20:56:23.627    13.849 [worker c71] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.628    13.851 [worker c71] connection closed, socket_read=65785
+20:56:23.630    13.852 [worker] next connection is from 127.0.0.1:44914
+20:56:23.630    13.852 [worker c72] connection accepted
+20:56:23.667    13.889 [worker c72] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.669    13.892 [worker c72] connection closed, socket_read=65785
+20:56:23.673    13.895 [worker] next connection is from 127.0.0.1:44920
+20:56:23.673    13.895 [worker c73] connection accepted
+20:56:23.706    13.928 [worker c73] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=16116 0.0ms
+20:56:23.708    13.930 [worker c73] connection closed, socket_read=65768
+20:56:23.877    14.100 [worker] next connection is from 127.0.0.1:44926
+20:56:23.877    14.100 [worker c74] connection accepted
+20:56:23.880    14.102 [worker c74] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.1ms
+20:56:23.881    14.103 [worker c74] connection closed, socket_read=65770
+20:56:24.070    14.292 [worker] next connection is from 127.0.0.1:44938
+20:56:24.070    14.292 [worker c75] connection accepted
+20:56:24.077    14.299 [worker c75] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.2ms
+20:56:24.077    14.299 [worker c75] connection closed, socket_read=65770
+20:56:24.507    14.730 [worker] next connection is from 127.0.0.1:44954
+20:56:24.507    14.730 [worker c76] connection accepted
+20:56:24.557    14.780 [worker c76] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:24.559    14.781 [worker c76] connection closed, socket_read=65770
+20:56:24.738    14.960 [worker] next connection is from 127.0.0.1:44964
+20:56:24.738    14.960 [worker c77] connection accepted
+20:56:24.743    14.965 [worker c77] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.1ms
+20:56:24.743    14.966 [worker c77] connection closed, socket_read=65787
+20:56:24.745    14.967 [worker] next connection is from 127.0.0.1:44978
+20:56:24.745    14.967 [worker c78] connection accepted
+20:56:24.750    14.973 [worker c78] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:24.751    14.974 [worker c78] connection closed, socket_read=65787
+20:56:24.754    14.976 [worker] next connection is from 127.0.0.1:44994
+20:56:24.754    14.976 [worker c79] connection accepted
+20:56:24.759    14.981 [worker c79] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.1ms
+20:56:24.759    14.982 [worker c79] connection closed, socket_read=65787
+20:56:24.761    14.983 [worker] next connection is from 127.0.0.1:44996
+20:56:24.761    14.983 [worker c80] connection accepted
+20:56:24.766    14.988 [worker c80] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.4ms
+20:56:24.767    14.989 [worker c80] connection closed, socket_read=65787
+20:56:24.768    14.991 [worker] next connection is from 127.0.0.1:45004
+20:56:24.768    14.991 [worker c81] connection accepted
+20:56:24.774    14.997 [worker c81] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.2ms
+20:56:24.775    14.997 [worker c81] connection closed, socket_read=65787
+20:56:24.776    14.999 [worker] next connection is from 127.0.0.1:45020
+20:56:24.776    14.999 [worker c82] connection accepted
+20:56:24.781    15.004 [worker c82] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.1ms
+20:56:24.782    15.005 [worker c82] connection closed, socket_read=65787
+20:56:24.784    15.006 [worker] next connection is from 127.0.0.1:45022
+20:56:24.784    15.006 [worker c83] connection accepted
+20:56:24.789    15.012 [worker c83] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.2ms
+20:56:24.790    15.012 [worker c83] connection closed, socket_read=65787
+20:56:24.791    15.014 [worker] next connection is from 127.0.0.1:45024
+20:56:24.791    15.014 [worker c84] connection accepted
+20:56:24.796    15.018 [worker c84] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.2ms
+20:56:24.797    15.019 [worker c84] connection closed, socket_read=65787
+20:56:24.798    15.021 [worker] next connection is from 127.0.0.1:45036
+20:56:24.798    15.021 [worker c85] connection accepted
+20:56:24.804    15.026 [worker c85] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.1ms
+20:56:24.805    15.027 [worker c85] connection closed, socket_read=65787
+20:56:24.806    15.029 [worker] next connection is from 127.0.0.1:45044
+20:56:24.806    15.029 [worker c86] connection accepted
+20:56:24.811    15.033 [worker c86] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.1ms
+20:56:24.811    15.034 [worker c86] connection closed, socket_read=65787
+20:56:24.813    15.036 [worker] next connection is from 127.0.0.1:45052
+20:56:24.814    15.036 [worker c87] connection accepted
+20:56:24.818    15.041 [worker c87] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:24.820    15.042 [worker c87] connection closed, socket_read=65787
+20:56:24.821    15.044 [worker] next connection is from 127.0.0.1:45058
+20:56:24.821    15.044 [worker c88] connection accepted
+20:56:24.826    15.048 [worker c88] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.2ms
+20:56:24.827    15.049 [worker c88] connection closed, socket_read=65787
+20:56:24.828    15.051 [worker] next connection is from 127.0.0.1:45074
+20:56:24.828    15.051 [worker c89] connection accepted
+20:56:24.833    15.056 [worker c89] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=46526 0.1ms
+20:56:24.834    15.057 [worker c89] connection closed, socket_read=65787
+20:56:24.836    15.059 [worker] next connection is from 127.0.0.1:45084
+20:56:24.836    15.059 [worker c90] connection accepted
+20:56:24.841    15.063 [worker c90] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.1ms
+20:56:24.842    15.064 [worker c90] connection closed, socket_read=65787
+20:56:24.844    15.066 [worker] next connection is from 127.0.0.1:45094
+20:56:24.844    15.066 [worker c91] connection accepted
+20:56:24.848    15.071 [worker c91] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.4ms
+20:56:24.849    15.072 [worker c91] connection closed, socket_read=65787
+20:56:24.851    15.073 [worker] next connection is from 127.0.0.1:45096
+20:56:24.851    15.073 [worker c92] connection accepted
+20:56:24.856    15.079 [worker c92] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.1ms
+20:56:24.857    15.079 [worker c92] connection closed, socket_read=65787
+20:56:24.858    15.081 [worker] next connection is from 127.0.0.1:45108
+20:56:24.858    15.081 [worker c93] connection accepted
+20:56:24.863    15.085 [worker c93] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.0ms
+20:56:24.863    15.086 [worker c93] connection closed, socket_read=65787
+20:56:24.865    15.087 [worker] next connection is from 127.0.0.1:45116
+20:56:24.865    15.087 [worker c94] connection accepted
+20:56:24.870    15.092 [worker c94] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.1ms
+20:56:24.871    15.093 [worker c94] connection closed, socket_read=65787
+20:56:24.872    15.095 [worker] next connection is from 127.0.0.1:45130
+20:56:24.872    15.095 [worker c95] connection accepted
+20:56:24.877    15.099 [worker c95] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=19014 0.2ms
+20:56:24.878    15.100 [worker c95] connection closed, socket_read=65787
+20:56:24.879    15.101 [worker] next connection is from 127.0.0.1:45142
+20:56:24.879    15.102 [worker c96] connection accepted
+20:56:24.884    15.107 [worker c96] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:24.886    15.108 [worker c96] connection closed, socket_read=65770
+20:56:25.581    15.804 [worker] next connection is from 127.0.0.1:55956
+20:56:25.581    15.804 [worker c97] connection accepted
+20:56:25.649    15.872 [worker c97] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=32502 0.2ms
+20:56:25.652    15.874 [worker c97] connection closed, socket_read=65787
+20:56:25.653    15.876 [worker] next connection is from 127.0.0.1:55964
+20:56:25.654    15.876 [worker c98] connection accepted
+20:56:25.700    15.923 [worker c98] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:25.705    15.927 [worker c98] connection closed, socket_read=65787
+20:56:25.706    15.929 [worker] next connection is from 127.0.0.1:55972
+20:56:25.706    15.929 [worker c99] connection accepted
+20:56:25.738    15.961 [worker c99] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=32502 0.1ms
+20:56:25.740    15.963 [worker c99] connection closed, socket_read=65787
+20:56:25.741    15.964 [worker] next connection is from 127.0.0.1:55978
+20:56:25.741    15.964 [worker c100] connection accepted
+20:56:25.773    15.996 [worker c100] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=46526 0.3ms
+20:56:25.775    15.997 [worker c100] connection closed, socket_read=65787
+20:56:25.778    16.000 [worker] next connection is from 127.0.0.1:55982
+20:56:25.778    16.000 [worker c101] connection accepted
+20:56:25.810    16.032 [worker c101] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.2ms
+20:56:25.811    16.034 [worker c101] connection closed, socket_read=65787
+20:56:25.813    16.036 [worker] next connection is from 127.0.0.1:55996
+20:56:25.813    16.036 [worker c102] connection accepted
+20:56:25.845    16.067 [worker c102] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.4ms
+20:56:25.846    16.068 [worker c102] connection closed, socket_read=65787
+20:56:25.849    16.072 [worker] next connection is from 127.0.0.1:56004
+20:56:25.849    16.072 [worker c103] connection accepted
+20:56:25.879    16.101 [worker c103] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.7ms
+20:56:25.881    16.103 [worker c103] connection closed, socket_read=65787
+20:56:25.883    16.105 [worker] next connection is from 127.0.0.1:56018
+20:56:25.883    16.105 [worker c104] connection accepted
+20:56:25.915    16.138 [worker c104] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 1.0ms
+20:56:25.918    16.140 [worker c104] connection closed, socket_read=65787
+20:56:25.921    16.143 [worker] next connection is from 127.0.0.1:56022
+20:56:25.921    16.143 [worker c105] connection accepted
+20:56:25.951    16.173 [worker c105] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=29150 0.5ms
+20:56:25.953    16.175 [worker c105] connection closed, socket_read=65787
+20:56:25.955    16.178 [worker] next connection is from 127.0.0.1:56038
+20:56:25.955    16.178 [worker c106] connection accepted
+20:56:25.985    16.207 [worker c106] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:25.987    16.210 [worker c106] connection closed, socket_read=65787
+20:56:25.989    16.211 [worker] next connection is from 127.0.0.1:56042
+20:56:25.989    16.211 [worker c107] connection accepted
+20:56:26.022    16.245 [worker c107] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=65770 0.4ms
+20:56:26.025    16.247 [worker c107] connection closed, socket_read=65787
+20:56:26.027    16.249 [worker] next connection is from 127.0.0.1:56054
+20:56:26.027    16.249 [worker c108] connection accepted
+20:56:26.057    16.279 [worker c108] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:26.058    16.281 [worker c108] connection closed, socket_read=65787
+20:56:26.061    16.283 [worker] next connection is from 127.0.0.1:56058
+20:56:26.061    16.283 [worker c109] connection accepted
+20:56:26.091    16.314 [worker c109] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.1ms
+20:56:26.093    16.315 [worker c109] connection closed, socket_read=65787
+20:56:26.094    16.317 [worker] next connection is from 127.0.0.1:56068
+20:56:26.094    16.317 [worker c110] connection accepted
+20:56:26.126    16.348 [worker c110] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.2ms
+20:56:26.127    16.350 [worker c110] connection closed, socket_read=65787
+20:56:26.130    16.353 [worker] next connection is from 127.0.0.1:56072
+20:56:26.130    16.353 [worker c111] connection accepted
+20:56:26.160    16.382 [worker c111] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.2ms
+20:56:26.162    16.384 [worker c111] connection closed, socket_read=65787
+20:56:26.164    16.386 [worker] next connection is from 127.0.0.1:56086
+20:56:26.164    16.386 [worker c112] connection accepted
+20:56:26.207    16.430 [worker c112] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.3ms
+20:56:26.209    16.431 [worker c112] connection closed, socket_read=65787
+20:56:26.211    16.433 [worker] next connection is from 127.0.0.1:56092
+20:56:26.211    16.433 [worker c113] connection accepted
+20:56:26.243    16.466 [worker c113] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.2ms
+20:56:26.244    16.467 [worker c113] connection closed, socket_read=65787
+20:56:26.246    16.468 [worker] next connection is from 127.0.0.1:56102
+20:56:26.246    16.468 [worker c114] connection accepted
+20:56:26.277    16.499 [worker c114] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=33494 0.2ms
+20:56:26.278    16.501 [worker c114] connection closed, socket_read=65787
+20:56:26.281    16.503 [worker] next connection is from 127.0.0.1:56118
+20:56:26.281    16.503 [worker c115] connection accepted
+20:56:26.312    16.534 [worker c115] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.3ms
+20:56:26.314    16.537 [worker c115] connection closed, socket_read=65787
+20:56:26.315    16.538 [worker] next connection is from 127.0.0.1:56124
+20:56:26.315    16.538 [worker c116] connection accepted
+20:56:26.346    16.569 [worker c116] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50870 0.7ms
+20:56:26.349    16.572 [worker c116] connection closed, socket_read=65770
+20:56:26.527    16.750 [worker] next connection is from 127.0.0.1:56134
+20:56:26.527    16.750 [worker c117] connection accepted
+20:56:26.528    16.751 [worker c117] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=11 body_polled=16384 socket_read_so_far=50867 0.3ms
+20:56:26.529    16.751 [worker c117] connection closed, socket_read=65767
+20:56:26.705    16.927 [worker] next connection is from 127.0.0.1:56150
+20:56:26.705    16.927 [worker c118] connection accepted
+20:56:26.705    16.927 [worker c118] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=220 0.0ms
+20:56:26.706    16.928 [worker c118] connection closed, socket_read=229
+20:56:26.872    17.094 [worker] next connection is from 127.0.0.1:56158
+20:56:26.872    17.094 [worker c119] connection accepted
+20:56:26.872    17.094 [worker c119] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=17 socket_read_so_far=222 0.0ms
+20:56:26.873    17.095 [worker c119] connection closed, socket_read=231
+20:56:27.047    17.269 [worker] next connection is from 127.0.0.1:56170
+20:56:27.047    17.269 [worker c120] connection accepted
+20:56:27.047    17.269 [worker c120] HTTP/2.0 authority=host.docker.internal:47911 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=10 socket_read_so_far=206 0.0ms
+20:56:27.048    17.270 [worker c120] connection closed, socket_read=215
+20:56:27.888    18.111 [worker] next connection is from 127.0.0.1:56184
+20:56:27.888    18.111 [worker c121] connection accepted
+20:56:27.889    18.111 [worker c121] HTTP/2.0 authority=host.docker.internal:47911 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=12 socket_read_so_far=208 0.0ms
+20:56:27.890    18.112 [worker c121] connection closed, socket_read=217
+20:56:28.068    18.290 [worker] next connection is from 127.0.0.1:56196
+20:56:28.068    18.290 [worker c122] connection accepted
+20:56:28.069    18.291 [worker c122] HTTP/2.0 authority=host.docker.internal:47911 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=10 socket_read_so_far=206 0.0ms
+20:56:28.069    18.292 [worker c122] connection closed, socket_read=215
+20:56:28.915    19.137 [worker] next connection is from 127.0.0.1:56204
+20:56:28.915    19.137 [worker c123] connection accepted
+20:56:28.915    19.137 [worker c123] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=3 body_polled=9 socket_read_so_far=214 0.0ms
+20:56:28.916    19.138 [worker c123] connection closed, socket_read=223
+20:56:29.097    19.320 [worker] next connection is from 127.0.0.1:56220
+20:56:29.097    19.320 [worker c124] connection accepted
+20:56:29.098    19.320 [worker c124] HTTP/2.0 authority=host.docker.internal:47911 /probe.v1.ProbeService/Echo content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=115 socket_read_so_far=311 0.0ms
+20:56:29.099    19.321 [worker c124] connection closed, socket_read=320
+20:56:29.930    20.152 [worker] next connection is from 127.0.0.1:56236
+20:56:29.930    20.152 [worker c125] connection accepted
+20:56:29.930    20.153 [worker c125] HTTP/2.0 authority=host.docker.internal:47911 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=present -> http=200 grpc-status=12 body_polled=0 socket_read_so_far=206 0.0ms
+20:56:29.932    20.154 [worker c125] connection closed, socket_read=215
+20:56:30.109    20.332 [worker] next connection is from 127.0.0.1:56244
+20:56:30.109    20.332 [worker c126] connection accepted
+20:56:30.110    20.332 [worker c126] HTTP/2.0 authority=host.docker.internal:47911 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=187 0.0ms
+20:56:30.110    20.333 [worker c126] connection closed, socket_read=196
+20:56:47.575    37.798 [worker] next connection is from 127.0.0.1:54920
+20:56:47.575    37.798 [worker c127] connection accepted
+20:56:47.576    37.798 await-decision holding 120s, grpc-timeout header None
+20:57:37.578    87.801 [worker c127] connection closed, socket_read=234
+20:57:37.579    87.801 await-decision handler DROPPED after 50.0s without answering
+21:06:10.837   601.060 await-decision answering after 600s
+21:06:10.837   601.060 [worker c3] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=19 socket_read_so_far=558 600000.8ms
+21:06:10.838   601.061 [worker c3] connection closed, socket_read=558
+21:06:10.846   601.069 await-decision answering after 600s
+21:06:10.846   601.069 [worker c4] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=19 socket_read_so_far=881 600001.1ms
+21:06:10.847   601.070 [worker c4] connection closed, socket_read=881
+21:06:11.072   601.294 [worker] next connection is from 127.0.0.1:59080
+21:06:11.072   601.294 [worker c128] connection accepted
+21:06:11.072   601.295 await-decision holding 600s, grpc-timeout header None
+21:06:19.169   609.392 [worker c128] connection closed, socket_read=235
+21:06:19.169   609.392 await-decision handler DROPPED after 8.1s without answering
+21:06:22.608   612.831 [worker] next connection is from 127.0.0.1:50090
+21:06:22.608   612.831 [worker c129] connection accepted
+21:06:22.608   612.831 [worker c129] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=220 0.0ms
+21:06:22.610   612.832 [worker c129] connection closed, socket_read=229
+21:06:22.973   613.195 [worker] next connection is from 127.0.0.1:50106
+21:06:22.973   613.195 [worker c130] connection accepted
+21:06:22.990   613.212 [worker c130] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049385 13.3ms
+21:06:22.990   613.213 [worker c130] connection closed, socket_read=1049385
+21:06:23.178   613.401 [worker] next connection is from 127.0.0.1:50122
+21:06:23.178   613.401 [worker c131] connection accepted
+21:06:23.179   613.401 await-decision holding 5s, grpc-timeout header None
+21:06:28.179   618.402 await-decision answering after 5s
+21:06:28.179   618.402 [worker c131] HTTP/2.0 authority=host.docker.internal:47911 /brig.worker.v1.WorkerService/AwaitDecision content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=18 socket_read_so_far=234 5000.4ms
+21:06:28.180   618.403 [worker c131] connection closed, socket_read=234
+21:06:28.496   618.719 signal received, shutting down gracefully
+21:06:28.496   618.719 [worker] drained: Ok(())
+21:06:28.496   618.719 [host-unix] drained: Ok(())
+21:06:28.496   618.719 [worker] listener closed
+21:06:28.496   618.719 [host-unix] listener closed
+21:06:28.497   618.719 stopped; socket file still exists: true

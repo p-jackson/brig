@@ -1,0 +1,28 @@
+[package]
+name = "server"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[dependencies]
+board = { path = "../board" }
+topcoat.workspace = true
+tokio.workspace = true
+tower-http = { version = "0.6", features = ["set-header"] }
+http = "1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-graceful"] }
+http-body-util = "0.1"
+
+[[bin]]
+name = "server"
+path = "src/main.rs"
+
+[[bin]]
+name = "noref"
+path = "src/bin/noref.rs"
+
+[[bin]]
+name = "externref"
+path = "src/bin/externref.rs"

@@ -1,0 +1,27 @@
+## settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true}
+## /mcp
+⚠ 1 MCP server needs authentication · run /mcp
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  2 more notices hidden (ctrl+o to expand)
+  MCP servers
+  3 servers
+    User MCPs (/home/agent/.claude.json)
+  ❯ ✔ mcp-gateway             4 tools
+    claude.ai
+    ⚠ claude.ai Claude Docs   needs sign-in
+    Other MCPs
+    ✔ claude-artifacts        43 tools
+## /skills
+  Skills
+  15 skills
+  ❯ ✔ android-widget-builder           claude.ai sync · ~280 tokens
+    ✔ anthropic-skills:deep-research   claude.ai sync · ~200 tokens
+## debug file
+[DEBUG] [claudeai-mcp] Fetching from https://api.anthropic.com/v1/mcp_servers?limit=1000&include_additional_installs=true
+[DEBUG] MCP server "claude-artifacts": Connection established with capabilities: {"hasTools":true,"hasPrompts":false,"hasResources":false,"hasResourceSubscribe":false,"serverVersion":{"name":"artifacts","version":"0.2.0"},"protoco
+[DEBUG] Artifact publish edits offer frozen: edit_hook=false
+[DEBUG] [claudeai-mcp] Fetched 1 servers
+[DEBUG] MCP server "claude.ai Claude Docs": Using claude.ai proxy at https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_<id>
+## synced skills on disk
+15

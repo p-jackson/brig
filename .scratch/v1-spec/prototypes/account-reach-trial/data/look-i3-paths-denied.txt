@@ -1,0 +1,26 @@
+## settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true}
+## /mcp
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  2 more notices hidden (ctrl+o to expand)
+  MCP servers
+  3 servers
+    User MCPs (/home/agent/.claude.json)
+  ❯ ✔ mcp-gateway   4 tools
+    Plugin MCPs (/plugin to manage)
+    ✔ easel         1 tool
+    Other MCPs
+    ✘ claude-artifacts
+## /skills
+  Skills
+  No skills yet
+## debug file
+[DEBUG] [claudeai-mcp] Fetching from https://api.anthropic.com/v1/mcp_servers?limit=1000&include_additional_installs=true
+[DEBUG] [claudeai-mcp] Connector list request got HTTP 403, asking once more without include_additional_installs (a connector's additional accounts will not be listed)
+[DEBUG] Artifact publish edits offer frozen: edit_hook=false
+[DEBUG] [claudeai-mcp] Fetch failed (403) after 2 attempt(s)
+[DEBUG] [claudeai-mcp] Fetching from https://api.anthropic.com/v1/mcp_servers?limit=1000&include_additional_installs=true
+[DEBUG] [claudeai-mcp] Connector list request got HTTP 403, asking once more without include_additional_installs (a connector's additional accounts will not be listed)
+[DEBUG] [claudeai-mcp] Fetch failed (403) after 2 attempt(s)
+## synced skills on disk
+0

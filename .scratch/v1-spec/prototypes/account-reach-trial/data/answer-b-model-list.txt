@@ -1,0 +1,109 @@
+**(1) Tools**
+
+built-in:
+Agent
+Artifact
+AskUserQuestion
+Bash
+Edit
+ListAgents
+Read
+ReportFindings
+ScheduleWakeup
+Skill
+ToolSearch
+Workflow
+Write
+
+built-in (deferred):
+ArtifactComments
+ArtifactData
+CronCreate
+CronDelete
+CronList
+EndConversation
+EnterPlanMode
+EnterWorktree
+ExitPlanMode
+ExitWorktree
+ListMcpResourcesTool
+Monitor
+NotebookEdit
+PushNotification
+ReadMcpResourceDirTool
+ReadMcpResourceTool
+RemoteTrigger
+SavePlugin
+SendMessage
+SendToProject
+SendToProjectContext
+TaskStop
+WebFetch
+WebSearch
+
+claude_ai_Claude_Docs:
+mcp__claude_ai_Claude_Docs__batch
+mcp__claude_ai_Claude_Docs__guide
+mcp__claude_ai_Claude_Docs__update
+mcp__claude_ai_Claude_Docs__create (deferred)
+mcp__claude_ai_Claude_Docs__delete (deferred)
+mcp__claude_ai_Claude_Docs__export (deferred)
+mcp__claude_ai_Claude_Docs__query (deferred)
+mcp__claude_ai_Claude_Docs__read (deferred)
+
+mcp-gateway (deferred):
+mcp__mcp-gateway__code-mode-run
+mcp__mcp-gateway__mcp-add
+mcp__mcp-gateway__mcp-exec
+mcp__mcp-gateway__mcp-find
+
+claude-artifacts:
+failed to connect, no tool names shown
+
+**(2) Skills**
+
+dataviz
+artifact-design
+artifact-diagramming
+artifact-capabilities
+update-config
+keybindings-help
+code-review
+simplify
+fewer-permission-prompts
+loop
+schedule
+eval-builder
+claude-api
+workflow-authoring
+run
+plugin-authoring
+init
+security-review
+anthropic-skills:android-widget-builder
+anthropic-skills:built-in-browser
+anthropic-skills:chrome-browser
+anthropic-skills:computer-use
+anthropic-skills:deep-research
+anthropic-skills:docs
+anthropic-skills:docx
+anthropic-skills:google-workspace
+anthropic-skills:import-memory
+anthropic-skills:iphone-widget-builder
+anthropic-skills:morning
+anthropic-skills:pdf
+anthropic-skills:pptx
+anthropic-skills:skill-creator
+anthropic-skills:xlsx
+
+**(3) MCP server instructions blocks**
+
+claude.ai Claude Docs
+
+**(4) About the user**
+
+Name: none given
+Email: <operator email>
+Account: nothing beyond the email address
+Memory: a memory directory is configured at `/home/agent/.claude/projects/-home-agent-workspace/memory/`; no saved memories or index contents were shown
+Other: a private global `CLAUDE.md` with sandbox environment instructions

@@ -1,0 +1,12 @@
+15:38:50.049 session 1: sbx run starts (sandbox was running)
+15:38:59.133 session 1: ending, TERM to claude inside
+15:39:00.202 session 1: sbx run exited with 1
+15:39:01.368 wait: sandbox is running
+15:39:11.800 session 2: sbx run starts (sandbox was running)
+15:39:20.052 session 2: ending, TERM to claude inside
+15:39:21.132 session 2: sbx run exited with 1
+15:39:22.286 wait: sandbox is running
+15:39:52.189 wait: sandbox is stopped
+15:40:12.896 session 3: sbx run starts (sandbox was stopped)
+15:40:24.186 session 3: ending, TERM to claude inside
+15:40:25.258 session 3: sbx run exited with 1

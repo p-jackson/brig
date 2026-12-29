@@ -1,0 +1,4 @@
+#!/bin/sh
+# The clone's .git/hooks/pre-push during the trial: leaves a marker, refuses when a flag file exists.
+echo "pre-push ran on $(uname -n) as $(id -un) for $1 $2" | tee -a /home/agent/pre-push.log >&2
+if [ -f /home/agent/refuse-push ]; then echo "pre-push: refusing" >&2; exit 1; fi

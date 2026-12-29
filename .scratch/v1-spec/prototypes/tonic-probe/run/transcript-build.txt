@@ -1,0 +1,207 @@
+
+### toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasm32-unknown-unknown x86_64-unknown-linux-gnu x86_64-unknown-linux-musl 
+protoc: not installed   buf: not installed
+
+### pinned versions resolved
+"axum"	"0.8.9"
+"h2"	"0.4.21"
+"hyper"	"1.13.1"
+"hyper-util"	"0.1.22"
+"prost"	"0.14.6"
+"prost-build"	"0.14.6"
+"prost-derive"	"0.14.6"
+"prost-types"	"0.14.6"
+"protox"	"0.10.0"
+"tokio"	"1.55.1"
+"tonic"	"0.14.11"
+"tonic-build"	"0.14.11"
+"tonic-prost"	"0.14.11"
+"tonic-prost-build"	"0.14.11"
+"tower"	"0.5.3"
+
+### 13. packages in Cargo.lock (all members, all features, build-time included)
+120
+of which our own: 3
+
+### 13. clean release build of the whole workspace, host target, crates already downloaded
+     Removed 3848 files, 1.3GiB total
+    Finished `release` profile [optimized] target(s) in 25.02s
+crates compiled: 108
+
+### 14. the same binaries built one package at a time
+    Finished `release` profile [optimized] target(s) in 6.09s
+crates recompiled for -p probe-server: 7
+    Compiling hyper v1.13.1
+    Compiling tower v0.5.3
+    Compiling hyper-util v0.1.22
+    Compiling tonic v0.14.11
+    Compiling tonic-prost v0.14.11
+    Compiling brig-proto v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/brig-proto)
+    Compiling probe-server v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/probe-server)
+    Finished `release` profile [optimized] target(s) in 13.40s
+crates recompiled for -p probe-client: 13
+    Compiling tokio v1.55.1
+    Compiling http-body-util v0.1.5
+    Compiling tokio-util v0.7.20
+    Compiling tokio-stream v0.1.19
+    Compiling h2 v0.4.21
+    Compiling tower v0.5.3
+    Compiling hyper v1.13.1
+    Compiling hyper-util v0.1.22
+    Compiling hyper-timeout v0.5.2
+    Compiling tonic v0.14.11
+    Compiling tonic-prost v0.14.11
+    Compiling brig-proto v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/brig-proto)
+    Compiling probe-client v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/probe-client)
+   2656312 bytes  ff7b55f598077acc  bin/server-from-workspace
+   2620416 bytes  975bea1e6db873d6  bin/server-alone
+   2504248 bytes  f7bbc712aac1335a  bin/client-from-workspace
+   2282992 bytes  971252395d4f1ca9  bin/client-alone
+
+### 14. features that differ for the server's dependencies: alone (<) against whole workspace (>)
+29,30c29,31
+< hyper v1.13.1 [default,http1,http2,server]
+< hyper-util v0.1.22 [http1,http2,server,server-auto,service,tokio]
+---
+> hyper v1.13.1 [client,default,http1,http2,server]
+> hyper-timeout v0.5.2 []
+> hyper-util v0.1.22 [client,client-legacy,default,http1,http2,server,server-auto,service,tokio]
+58c59
+< tonic v0.14.11 [codegen,h2,server]
+---
+> tonic v0.14.11 [channel,codegen,h2,server]
+60c61
+< tower v0.5.3 [futures-core,futures-util,limit,load-shed,pin-project-lite,sync_wrapper,tokio,tokio-util,tracing,util]
+---
+> tower v0.5.3 [balance,buffer,discover,futures-core,futures-util,indexmap,limit,load,load-shed,make,pin-project-lite,ready-cache,slab,sync_wrapper,tokio,tokio-util,tracing,util]
+
+### 14. the same for the client
+25c25
+< http-body-util v0.1.5 []
+---
+> http-body-util v0.1.5 [default]
+27c27
+< hyper v1.13.1 [client,default,http1,http2]
+---
+> hyper v1.13.1 [client,default,http1,http2,server]
+29c29
+< hyper-util v0.1.22 [client,client-legacy,default,http1,tokio]
+---
+> hyper-util v0.1.22 [client,client-legacy,default,http1,http2,server,server-auto,service,tokio]
+51c51
+< tokio v1.55.1 [bytes,default,io-util,libc,macros,mio,net,rt,socket2,sync,time,tokio-macros]
+---
+> tokio v1.55.1 [bytes,default,io-util,libc,macros,mio,net,rt,rt-multi-thread,signal,signal-hook-registry,socket2,sync,time,tokio-macros]
+53c53
+< tokio-stream v0.1.19 []
+---
+> tokio-stream v0.1.19 [default,net,time]
+55c55
+< tonic v0.14.11 [channel,codegen,h2]
+---
+> tonic v0.14.11 [channel,codegen,h2,server]
+
+### 13. the dependency graph of the server (built without the router feature)
+packages linked into probe-server (normal deps): 67
+packages linked into probe-client (normal deps): 66
+
+$ cargo tree -p probe-server -e normal -i h2 --depth 2
+h2 v0.4.21
+├── hyper v1.13.1
+│   ├── hyper-util v0.1.22
+│   └── tonic v0.14.11
+└── tonic v0.14.11 (*)
+[exit 0]
+
+$ cargo tree -p probe-server -e normal -i axum
+error: package ID specification `axum` did not match any packages
+[exit 101]
+tonic features in the server: tonic v0.14.11 [codegen,h2,server]
+tonic features in the client: tonic v0.14.11 [channel,codegen,h2]
+prost features: prost v0.14.6 [default,derive,std]
+
+### 13. the server with the router feature of tonic (axum) for comparison
+    Finished `release` profile [optimized] target(s) in 9.79s
+crates compiled on top: 10
+   2799912 bytes  3d1d49930535fc1f  bin/server-router
+packages linked into probe-server with router: 73
+
+$ cargo tree -p probe-server --features router -e normal -i axum --depth 1
+axum v0.8.9
+└── tonic v0.14.11
+[exit 0]
+
+### 13. Cargo.lock size if probe-server had no optional router feature
+      Adding sha2 v0.10.9 (available: v0.11.3)
+114
+
+### 13. static musl client with the stock toolchain
+    Finished `release` profile [optimized] target(s) in 15.64s
+   2364112 bytes  b3a680ece6665671  bin/client-musl
+
+$ file bin/client-musl
+bin/client-musl: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), static-pie linked, BuildID[sha1]=e5e81d3129722ff199da1c4be4a90b02bd6b83ca, stripped
+[exit 0]
+
+$ ldd bin/client-musl
+	statically linked
+[exit 0]
+
+### 2. proxy variable names inside the client binary
+occurrences of HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY or grpc_proxy (any case) in the binary's strings: 0
+(the http crate's header-name table does contain proxy-authenticate, proxy-authorization and proxy-connection)
+
+### 7 and 11. unit tests: canonical-form table, fuzz harness shapes
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.69s
+running 2 tests
+test canon_tests::canonical_form_table ... accept                                               empty message
+accept  0a01611007                                   s then n, in field order
+REFUSE  0a01617801                                   unknown field 15 at top level
+REFUSE  22050a01787801                               unknown field 15 inside nested inner
+REFUSE  4a050a01787801                               unknown field 15 inside a repeated nested
+REFUSE  7a026869                                     unknown length-delimited field 15
+REFUSE  10070a0161                                   n then s (fields out of numeric order)
+REFUSE  1000                                         n = 0 written explicitly (default value)
+REFUSE  0a00                                         s = "" written explicitly (default value)
+accept  1a020102                                     nums packed [1,2]
+REFUSE  18011802                                     nums unpacked [1,2]
+REFUSE  1a01011a0102                                 nums as two packed runs [1],[2]
+REFUSE  108100                                       n = 1 as a two-byte varint (non-minimal)
+REFUSE  10011002                                     n written twice (last wins)
+REFUSE  22030a017822021005                           inner written as two pieces (merged)
+accept  2200                                         inner present but empty
+accept  3000                                         optional maybe = 0 written explicitly
+accept  2a060a016b120176                             one map entry
+REFUSE  2a061201760a016b                             map entry with value before key
+REFUSE  2a050a016b1200                               map entry with empty value written out
+accept  3a01654001                                   oneof early(7) then between(8)
+REFUSE  400152016c                                   between(8) then oneof late(10): numeric order
+accept  52016c4001                                   oneof late(10) then between(8): prost's order
+ok
+test canon_tests::prost_output_roundtrips ... prost output, no map:   0a016110071a040102ac0222030a0178300052016c40034a004a050a01791009 -> accept
+prost output, between + late: 52016c4001
+prost output, 8-entry map as HashMap:  refused 200 of 200
+prost output, 8-entry map as BTreeMap: refused 0 of 200
+ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 1 test
+test fuzz_shapes::tests::harness_shapes_run ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+### lines of our own code
+   20 brig-proto/build.rs
+  104 brig-proto/src/canon_tests.rs
+    9 brig-proto/src/lib.rs
+   73 brig-proto/src/strict.rs
+   32 brig-proto/proto/probe/v1/canon.proto
+  100 probe-server/src/auth.rs
+   67 probe-server/src/fuzz_shapes.rs
+  200 probe-server/src/log.rs
+  308 probe-server/src/main.rs
+   48 probe-server/src/split.rs
+  256 probe-client/src/main.rs
+   42 probe-client/src/raw.rs
+ 1259 total

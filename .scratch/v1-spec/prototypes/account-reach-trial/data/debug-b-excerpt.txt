@@ -1,0 +1,50 @@
+744 /tmp/debug-b.log
+2026-12-28T12:58:15.495Z [DEBUG] Policy limits: Fetched successfully
+2026-12-28T12:58:15.496Z [DEBUG] Policy limits: Saved to /home/agent/.claude/policy-limits.json
+2026-12-28T12:58:15.498Z [DEBUG] Policy limits: Applied new restrictions successfully
+2026-12-28T12:58:15.509Z [DEBUG] Remote settings: Saved to /home/agent/.claude/remote-settings.json
+2026-12-28T12:58:15.912Z [DEBUG] Artifact gates frozen: capabilities=true comments=true db=true files=true types=true type_create=true type_catalog=true verify=false delete=true open=true endpoints=false pin=true share=false versions=false flag_source=payload gb_fresh=true
+2026-12-28T12:58:15.950Z [DEBUG] Policy limits: the credential now belongs to a different principal than the loaded policy; reloading as an account change
+2026-12-28T12:58:16.152Z [DEBUG] MCP server "claude-artifacts": Initializing HTTP transport to https://api.anthropic.com/api/artifacts/mcp
+2026-12-28T12:58:16.152Z [DEBUG] MCP server "claude-artifacts": Node version: v26.12.1, Platform: linux
+2026-12-28T12:58:16.152Z [DEBUG] MCP server "claude-artifacts": Environment: {"NODE_OPTIONS":"not set","UV_THREADPOOL_SIZE":"default","HTTP_PROXY":"http://gateway.docker.internal:3128","HTTPS_PROXY":"http://gateway.docker.internal:3128","NO_PROXY":"localhost,127.0.0.1,::1,gateway.docker.internal"}
+2026-12-28T12:58:16.153Z [DEBUG] MCP server "claude-artifacts": HTTP transport options: {"url":"https://api.anthropic.com/api/artifacts/mcp","headers":{"User-Agent":"claude-code/2.1.358 (cli)","Accept-Encoding":"identity","anthropic-beta":"[REDACTED]"},"hasAuthProvider":false,"timeoutMs":60000}
+2026-12-28T12:58:16.154Z [DEBUG] MCP server "claude-artifacts": HTTP transport created successfully
+2026-12-28T12:58:16.158Z [DEBUG] MCP server "claude-artifacts": Starting connection with timeout of 30000ms
+2026-12-28T12:58:16.158Z [DEBUG] MCP server "claude-artifacts": Testing basic HTTP connectivity to https://api.anthropic.com/api/artifacts/mcp
+2026-12-28T12:58:16.158Z [DEBUG] MCP server "claude-artifacts": Parsed URL: host=api.anthropic.com, port=default, protocol=https:
+2026-12-28T12:58:16.176Z [DEBUG] [claudeai-mcp] Fetching from https://api.anthropic.com/v1/mcp_servers?limit=1000&include_additional_installs=true
+2026-12-28T12:58:16.197Z [DEBUG] MCP server "claude-artifacts": version negotiation probe failed on the http transport; reconnecting pinned legacy
+2026-12-28T12:58:16.209Z [DEBUG] MCP server "claude-artifacts": HTTP Connection failed after 58ms: Artifacts request not sent: this session can no longer use Artifacts with its login. In a terminal, check /login, /permissions and /config. (code: none, errno: none)
+2026-12-28T12:58:16.210Z [ERROR] MCP server "claude-artifacts" TelemetrySafeError: Artifacts request not sent: this session can no longer use Artifacts with its login. In a terminal, check /login, /permissions and /config.
+2026-12-28T12:58:16.213Z [DEBUG] MCP server "claude-artifacts": Connection failed after 62ms, 62ms of it awake: [redacted] request not sent: this session can no longer use [redacted] with its login. In a terminal, check /login, /permissions and /config.
+2026-12-28T12:58:16.213Z [ERROR] MCP server "claude-artifacts" Connection failed: [redacted] request not sent: this session can no longer use [redacted] with its login. In a terminal, check /login, /permissions and /config.
+2026-12-28T12:58:16.363Z [DEBUG] Policy limits: Fetched successfully
+2026-12-28T12:58:16.396Z [DEBUG] Policy limits: Saved to /home/agent/.claude/policy-limits.json
+2026-12-28T12:58:16.408Z [DEBUG] Policy limits: Applied new restrictions successfully
+2026-12-28T12:58:16.409Z [DEBUG] Policy limits: Refreshed after auth change
+2026-12-28T12:58:16.446Z [DEBUG] [skills] skipping reserved dir name 'synced' under /home/agent/.claude/skills: 'synced' is the sync-owned root
+2026-12-28T12:58:16.675Z [DEBUG] [claudeai-mcp] Fetched 1 servers
+2026-12-28T12:58:16.679Z [DEBUG] MCP server "claude.ai Claude Docs": Using claude.ai proxy at https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_<id>
+2026-12-28T12:58:16.892Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/built-in-browser: 2 entries
+2026-12-28T12:58:16.893Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/import-memory: 1 entries
+2026-12-28T12:58:16.900Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/morning: 3 entries
+2026-12-28T12:58:16.928Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/chrome-browser: 2 entries
+2026-12-28T12:58:16.929Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/deep-research: 3 entries
+2026-12-28T12:58:16.974Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/docs: 1 entries
+2026-12-28T12:58:17.037Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/computer-use: 2 entries
+2026-12-28T12:58:17.091Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/skill-creator: 18 entries
+2026-12-28T12:58:17.165Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/pdf: 12 entries
+2026-12-28T12:58:17.206Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/xlsx: 55 entries
+2026-12-28T12:58:17.207Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/google-workspace: 9 entries
+2026-12-28T12:58:17.209Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/docx: 62 entries
+2026-12-28T12:58:17.287Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/pptx: 59 entries
+2026-12-28T12:58:17.807Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/android-widget-builder: 140 entries
+2026-12-28T12:58:17.811Z [DEBUG] Extracted ZIP to /home/agent/.claude/skills/synced/<uuid>_<uuid>/.staging/517/iphone-widget-builder: 151 entries
+2026-12-28T12:58:17.815Z [DEBUG] [skills] skipping reserved dir name 'synced' under /home/agent/.claude/skills: 'synced' is the sync-owned root
+2026-12-28T12:58:44.080Z [DEBUG] [skills] now watching skill/command directories: /home/agent/.claude/skills, /home/agent/.claude/skills/synced
+2026-12-28T12:58:44.083Z [DEBUG] Detected skill change: /home/agent/.claude/skills/synced
+2026-12-28T12:58:44.384Z [DEBUG] [skills] skipping reserved dir name 'synced' under /home/agent/.claude/skills: 'synced' is the sync-owned root
+2026-12-28T12:58:44.389Z [DEBUG] [skills] skipping reserved dir name 'synced' under /home/agent/.claude/skills: 'synced' is the sync-owned root
+2026-12-28T12:59:13.329Z [DEBUG] Artifact publish edits offer frozen: edit_hook=false
+2026-12-28T12:59:13.363Z [DEBUG] Artifact input schema built: assets=true copy_from=true publish_edits=true assets_source=session

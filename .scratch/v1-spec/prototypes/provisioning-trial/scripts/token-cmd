@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stand-in for a Repository's "command that prints its GitHub token". Logs every run.
+T="$HOME/.cache/brig-prov-trial"
+mode=$(cat "$T/bin/mode" 2>/dev/null || echo dummy)
+printf '%s mode=%s pid=%s ppid=%s parent=%s cwd=%s HOME=%s tty=%s\n' "$(date +%FT%T)" "$mode" "$$" "$PPID" \
+  "$(tr '\0' ' ' < /proc/$PPID/cmdline 2>/dev/null | cut -c1-80)" "$PWD" "${HOME:-unset}" "$(tty 2>/dev/null || echo none)" >> "$T/logs/token-cmd.log"
+if [ "$mode" = real ]; then exec gh auth token; fi
+printf 'ghp_dummytrialvalue0000000000000000000000\n'

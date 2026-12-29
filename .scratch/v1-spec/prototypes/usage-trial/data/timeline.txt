@@ -1,0 +1,22 @@
+prompt1 sent 1798445489069
+prompt1 idle 1798445496616
+clear sent 1798445616835
+prompt2 sent 1798445622379
+prompt3 sent 1798445699456
+exit sent 1798445704993 21:15:04
+S2 full start 1798445721430 21:15:21
+S2 full idle 1798445742556 21:15:42
+S2 full done 1798445761245 21:16:01
+S2 plain prompt sent 1798445766117
+G1 prompt sent 1798445906452 21:18:26 (S2 session f09e47d7, pkill after answer)
+G1 pkill 1798445917996 21:18:37
+S3 short details=1 start 1798445933975 21:18:53
+G2 prompt sent 1798445998471 21:19:58 (sbx stop after answer)
+G2 sbx stop 1798446010015 21:20:10
+S4 short details=0 start 1798446049363 21:20:49
+G3 long prompt sent 1798446114937 21:21:54 (pkill mid-answer)
+G3 pkill 1798446122466 21:22:02
+S5 grpc override start 1798446140583 21:22:20
+S6 proxy attempt start 1798446194297 21:23:14
+S7 control (no variables) start 1798446225538 21:23:45
+S8 settings env start 1798446256915 21:24:16

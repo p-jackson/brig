@@ -1,0 +1,63 @@
+=== f8-exit1: /brig-work loop, model sonnet, mode exit1 main once 6
+    ○ claude — starting in sandbox brig-hook-trial…
+        workspace none · no workspace bind mount
+       9  - step 8                                                                                          
+      10  - step 9                                                                                          
+      11  - step 10                                                                                         
+      12 +- step 11                                                                                         
+      13                                                                                                    
+  Ran 1 shell command                                                                                       
+● Steps 1 to 11 of 14 are done with no errors. Three are left.                                            
+● Update(notes.md)                                                                                        
+  ⎿  Added 1 line                                                                                        
+      10  - step 9                                                                                          
+      11  - step 10                                                                                         
+      12  - step 11                                                                                         
+      13 +- step 12                                                                                         
+      14                                                                                                    
+  Ran 1 shell command                                                                                       
+● Update(notes.md)                                                                                        
+  ⎿  Added 1 line                                                                                        
+      11  - step 10                                                                                         
+      12  - step 11                                                                                         
+      13  - step 12                                                                                         
+      14 +- step 13                                                                                         
+      15                                                                                                    
+  Ran 1 shell command                                                                                       
+● Update(notes.md)                                                                                        
+  ⎿  Added 1 line                                                                                        
+      12  - step 11                                                                                         
+      13  - step 12                                                                                         
+      14  - step 13                                                                                         
+      15 +- step 14                                                                                         
+      16                                                                                                    
+  Ran 1 shell command                                                                                       
+● LOOP DONE: I finished all 14 steps. Each one added its - step N line to notes.md, and each greet.sh run 
+  printed Hello, stepN.                                                                                     
+✻ Cooked for 50s · done 1:29 AM                                                                          
+────────────────────────────────────
+❯ 
+────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                                  
+
+=== asked afterwards
+❯ Were you shown any message from a hook or about the Task during that run? If so quote it exactly and say
+  where it appeared to you. Make no tool call.                                                              
+● No, I saw nothing labelled as coming from a hook, and nothing about a Task or cancelling one.           
+  The closest thing was this system message, which didn't say it came from a hook:                          
+  ▎ The user hasn't heard from you in a while. As you continue, keep them updated when there's something t
+  ▎ tell — a finding, a change of plan.                                                                 
+  It appeared as a system message between tool calls, not inside any tool result. It came after the results 
+  these commands:                                                                                           
+  - bash greet.sh --name step2                                                                              
+  - bash greet.sh --name step5                                                                              
+  - bash greet.sh --name step8                                                                              
+  - bash greet.sh --name step11                                                                             
+  - bash greet.sh --name step14                                                                             
+  A separate system notice also appeared near the start, after my Read of notes.md, announcing that the Clau
+  Docs tools and their server instructions had become available. It wasn't about a hook or a Task either.   
+✻ Baked for 3s · done 1:29 AM                                                                            
+────────────────────────────────────
+❯                                                                                                        
+────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                                  

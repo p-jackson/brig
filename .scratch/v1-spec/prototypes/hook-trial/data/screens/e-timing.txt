@@ -1,0 +1,49 @@
+                                                                                                              │                                                                                       ✕
+● The background command (sleep 60; echo bg-done) finished with exit code 0.                                  │2 files changed +1                                     /diff to close  source: Current ▾
+                                                                                                              │
+✻ Cogitated for 1s · done 1:21 AM                                                                             │notes.md                                                                              +1
+                                                                                                              │scratch.txt
+❯ /brig-work timing                                                                                           │
+                                                                                                              │────────────────────────────────────────────────────────────────────────────────────────
+  Ran 5 shell commands                                                                                        │notes.md                                                                         [ ask ]
+                                                                                                              │────────────────────────────────────────────────────────────────────────────────────────
+● Five of the twenty timing echoes are done, all printing as expected; continuing with the rest.              │ 1  # Notes
+                                                                                                              │ 2 +- fire
+  Ran 6 shell commands                                                                                        │ 3
+                                                                                                              │
+● Eleven of the twenty are done with no surprises; nine to go.                                                │────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                              │scratch.txt (untracked)
+  Ran 6 shell commands                                                                                        │────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                              │New file not yet staged.
+● Seventeen of the twenty are done, all as expected; three left.                                              │Run `git add :/scratch.txt` to see line counts.
+                                                                                                              │
+  Ran 3 shell commands                                                                                        │
+                                                                                                              │
+● TIMING DONE                                                                                                 │
+                                                                                                              │
+✻ Cooked for 29s · done 1:22 AM                                                                               │
+                                                                                                              │
+❯ /brig-work timing                                                                                           │
+                                                                                                              │
+  Ran 5 shell commands                                                                                        │
+                                                                                                              │
+● This second timing run is at five of twenty, all printing as expected.                                      │
+                                                                                                              │
+  Ran 6 shell commands                                                                                        │
+                                                                                                              │
+● Eleven of twenty are done with no surprises; nine to go.                                                    │
+                                                                                                              │
+  Ran 6 shell commands                                                                                        │
+                                                                                                              │
+● Seventeen of twenty are done, all as expected; three left.                                                  │
+                                                                                                              │
+  Ran 3 shell commands                                                                                        │
+                                                                                                              │
+● TIMING DONE                                                                                                 │
+                                                                                                              │
+✻ Brewed for 30s · done 1:22 AM                                                                               │
+                                                                                                              │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /brig-work loop
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

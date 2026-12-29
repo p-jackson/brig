@@ -1,0 +1,7 @@
+[workspace]
+resolver = "3"
+members = ["listener", "client"]
+
+[profile.release]
+opt-level = 1
+strip = true

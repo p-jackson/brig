@@ -1,0 +1,44 @@
+❯ /skills
+  ⎿  No changes
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Plugins  Discover   Installed   Built-in   Marketplaces   Errors   Stats
+  ⌕ Search plugins…
+   All 7803 · Anthropic Directory 7723 · claude-plugins-official 314  (ctrl+s to filter by marketplace)
+  ❯ [ ] frontend-design                                      Anthropic Directory · 1.3M installs
+        Frontend design skill for UI/UX implementation
+    [ ] Superpowers                                          Anthropic Directory · 1.2M installs
+        Core skills library for Claude Code: TDD, debugging, collaboration patterns, and proven techniques
+    [ ] code-review                                          Anthropic Directory · 483.5K installs
+        Automated code review for pull requests using multiple specialized agents with confidence-based scoring
+    [ ] context7                                             Anthropic Directory · 446.1K installs
+        Upstash Context7 MCP server for up-to-date documentation lookup. Connects to Context7's hosted remote MCP server (https://mcp.context7.com/mcp) — no local Node.js or npx required — to pu…
+    [ ] skill-creator                                        Anthropic Directory · 434.1K installs
+        Create new skills, improve existing skills, and measure skill performance. Use when users want to create a skill from scratch, update or optimize an existing skill, run evals to test a s…
+    [ ] code-simplifier                                      Anthropic Directory · 374.3K installs
+        Agent that simplifies and refines code for clarity, consistency, and maintainability while preserving functionality
+    [ ] playwright                                           Anthropic Directory · 369.6K installs
+        Browser automation and end-to-end testing MCP server by Microsoft. Enables Claude to interact with web pages, take screenshots, fill forms, click elements, and perform automated browser …
+    [ ] github                                               Anthropic Directory · 347.8K installs
+        Official GitHub MCP server for repository management. Create issues, manage pull requests, review code, search repositories, and interact with GitHub's full API directly from Claude Code.
+    [ ] Vercel                                               Anthropic Directory · 342.9K installs
+        Build and deploy web apps and agents
+    [ ] claude-md-management                                 Anthropic Directory · 317.1K installs
+        Tools to maintain and improve CLAUDE.md files - audit quality, capture session learnings, and keep project memory current.
+    [ ] Security Guidance                                    Anthropic Directory · 277K installs
+        Security review for Claude-generated code. Pattern-based warnings on edits, LLM-powered diff review on Stop, and an agentic commit reviewer that catches injection, XSS, SSRF, hardcoded s…
+    [ ] feature-dev                                          Anthropic Directory · 271.7K installs
+        Comprehensive feature development workflow with specialized agents for codebase exploration, architecture design, and quality review
+    [ ] typescript-lsp                                       claude-plugins-official · 240K installs
+        TypeScript/JavaScript language server for enhanced code intelligence
+    [ ] claude-code-setup                                    Anthropic Directory · 232.1K installs
+        Analyze codebases and recommend tailored Claude Code automations such as hooks, skills, MCP servers, and subagents.
+    [ ] ralph-loop                                           Anthropic Directory · 199.9K installs
+        Continuous self-referential AI loops for interactive iterative development, implementing the Ralph Wiggum technique. Run Claude in a while-true loop with the same prompt until task compl…
+    [ ] figma                                                claude-plugins-official · 196.6K installs
+        Figma design platform integration. Access design files, extract component information, read design tokens, and translate designs into code. Bridge the gap between design and development …
+    [ ] commit-commands                                      Anthropic Directory · 180.1K installs
+        Streamline your git workflow with simple commands for committing, pushing, and creating pull requests
+    [ ] chrome-devtools-mcp                                  claude-plugins-official · 136.5K installs
+        Control and inspect a live Chrome browser from your coding agent. Record performance traces, analyze network requests, check console messages with source-mapped stack traces, and automat…
+    ↓ 7785 more
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · / to search · enter to select · esc to close

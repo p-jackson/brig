@@ -1,0 +1,20 @@
+## settings
+{"themeId":1,"alwaysThinkingEnabled":true,"permissions":{"defaultMode":"bypassPermissions"},"bypassPermissionsModeAccepted":true,"skipDangerousModePermissionPrompt":true,"disableClaudeAiConnectors":true,"enableArtifact":false,"syncClaudeAiSkills":false,"syncClaudeAiPlugins":false}
+## /mcp
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+  2 more notices hidden (ctrl+o to expand)
+  MCP servers
+  2 servers
+    User MCPs (/home/agent/.claude.json)
+  ❯ ✔ mcp-gateway   4 tools
+    Plugin MCPs (/plugin to manage)
+    ✔ easel         1 tool
+## /skills
+  Skills
+  No skills yet
+## debug file
+[DEBUG] Artifacts MCP server not added: artifact_tool_off (switched_off)
+[DEBUG] [claudeai-mcp] Disabled via disableClaudeAiConnectors setting
+[DEBUG] [claudeai-mcp] Disabled via disableClaudeAiConnectors setting
+## synced skills on disk
+0

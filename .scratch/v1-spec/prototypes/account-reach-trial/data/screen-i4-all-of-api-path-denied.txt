@@ -1,0 +1,3 @@
+start. Ask IT to allow HTTPS to api.anthropic.com/api/claude_code/policy_limits and api.anthropic.com/api/claude_code/settings, then retry.
+  error: agent exited with code 1
+Pane is dead (status 1, Tue Dec 29 02:21:37 2026)

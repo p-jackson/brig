@@ -1,0 +1,821 @@
+2026-12-28T12:14:05.923Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_664
+2026-12-28T12:14:05.923Z [DEBUG] Hooks: Registering async hook async_hook_664 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:14:05.924Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (7ms)
+2026-12-28T12:14:05.936Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:14:06.022Z [DEBUG] Hooks: async_hook_664 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:14:07.537Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:14:07.547Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:14:09.164Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_787
+2026-12-28T12:14:09.164Z [DEBUG] Hooks: Registering async hook async_hook_787 (Stop) with timeout 10000ms
+2026-12-28T12:14:09.164Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (12ms)
+2026-12-28T12:14:09.284Z [DEBUG] Hooks: async_hook_787 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:14:33.355Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_965
+2026-12-28T12:14:33.355Z [DEBUG] Hooks: Registering async hook async_hook_965 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:14:33.355Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:14:33.376Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:14:33.500Z [DEBUG] Hooks: async_hook_965 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:14:35.146Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (33ms)
+2026-12-28T12:14:35.152Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:14:36.260Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_1151
+2026-12-28T12:14:36.260Z [DEBUG] Hooks: Registering async hook async_hook_1151 (Stop) with timeout 10000ms
+2026-12-28T12:14:36.260Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (10ms)
+2026-12-28T12:14:36.343Z [DEBUG] Hooks: async_hook_1151 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:14:53.883Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_1425
+2026-12-28T12:14:53.883Z [DEBUG] Hooks: Registering async hook async_hook_1425 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:14:53.883Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:14:53.912Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:14:54.006Z [DEBUG] Hooks: async_hook_1425 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:14:55.531Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:14:55.538Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:14:57.058Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (33ms)
+2026-12-28T12:14:57.065Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:14:59.119Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (26ms)
+2026-12-28T12:14:59.126Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:01.211Z [DEBUG] Hooks: PostToolUse:Write [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:15:01.216Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:04.054Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:05.695Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (94ms)
+2026-12-28T12:15:05.706Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (51ms)
+2026-12-28T12:15:05.844Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (33ms)
+2026-12-28T12:15:05.851Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:07.934Z [DEBUG] Hooks: PostToolUse:Agent [/home/agent/hook-trial/brig-check-in] finished with status 0 (60ms)
+2026-12-28T12:15:07.938Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:09.107Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (22ms)
+2026-12-28T12:15:10.115Z [DEBUG] Hooks: PostToolUse:Agent [/home/agent/hook-trial/brig-check-in] finished with status 0 (39ms)
+2026-12-28T12:15:10.119Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:10.397Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:15:11.430Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (37ms)
+2026-12-28T12:15:11.529Z [DEBUG] Hooks: PostToolUse:Skill [/home/agent/hook-trial/brig-check-in] finished with status 0 (65ms)
+2026-12-28T12:15:11.536Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:11.733Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:15:12.993Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_2419
+2026-12-28T12:15:12.993Z [DEBUG] Hooks: Registering async hook async_hook_2419 (Stop) with timeout 10000ms
+2026-12-28T12:15:12.993Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (17ms)
+2026-12-28T12:15:13.087Z [DEBUG] Hooks: async_hook_2419 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:15:13.270Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:15:13.342Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:15:13.393Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (52ms)
+2026-12-28T12:15:13.481Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_2578
+2026-12-28T12:15:13.481Z [DEBUG] Hooks: Registering async hook async_hook_2578 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:15:13.481Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:15:13.574Z [DEBUG] Hooks: async_hook_2578 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:15:14.921Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_2613
+2026-12-28T12:15:14.921Z [DEBUG] Hooks: Registering async hook async_hook_2613 (Stop) with timeout 10000ms
+2026-12-28T12:15:14.921Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (15ms)
+2026-12-28T12:15:14.952Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_2624
+2026-12-28T12:15:14.952Z [DEBUG] Hooks: Registering async hook async_hook_2624 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:15:14.952Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:15:15.025Z [DEBUG] Hooks: async_hook_2613 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:15:15.043Z [DEBUG] Hooks: async_hook_2624 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:15:16.317Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_2742
+2026-12-28T12:15:16.317Z [DEBUG] Hooks: Registering async hook async_hook_2742 (Stop) with timeout 10000ms
+2026-12-28T12:15:16.317Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (20ms)
+2026-12-28T12:15:16.352Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_2753
+2026-12-28T12:15:16.352Z [DEBUG] Hooks: Registering async hook async_hook_2753 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:15:16.352Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:15:16.436Z [DEBUG] Hooks: async_hook_2742 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:15:16.449Z [DEBUG] Hooks: async_hook_2753 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:15:17.737Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:17.778Z [DEBUG] Hooks: PostToolUse:Skill [/home/agent/hook-trial/brig-check-in] finished with status 0 (38ms)
+2026-12-28T12:15:17.783Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:19.527Z [DEBUG] Hooks: PostToolUse:Agent [/home/agent/hook-trial/brig-check-in] finished with status 0 (78ms)
+2026-12-28T12:15:19.530Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:20.905Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (35ms)
+2026-12-28T12:15:20.974Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3059
+2026-12-28T12:15:20.974Z [DEBUG] Hooks: Registering async hook async_hook_3059 (Stop) with timeout 10000ms
+2026-12-28T12:15:20.974Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (8ms)
+2026-12-28T12:15:21.047Z [DEBUG] Hooks: async_hook_3059 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:15:22.907Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3156
+2026-12-28T12:15:22.907Z [DEBUG] Hooks: Registering async hook async_hook_3156 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:15:22.907Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:15:23.006Z [DEBUG] Hooks: async_hook_3156 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:15:27.118Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3254
+2026-12-28T12:15:27.118Z [DEBUG] Hooks: Registering async hook async_hook_3254 (Stop) with timeout 10000ms
+2026-12-28T12:15:27.118Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (18ms)
+2026-12-28T12:15:27.211Z [DEBUG] Hooks: async_hook_3254 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:15:49.698Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:49.739Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3366
+2026-12-28T12:15:49.739Z [DEBUG] Hooks: Registering async hook async_hook_3366 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:15:49.739Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:15:49.842Z [DEBUG] Hooks: async_hook_3366 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:15:51.159Z [DEBUG] Hooks: PostToolUseFailure:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:15:51.164Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:52.481Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:15:52.486Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:15:53.743Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3569
+2026-12-28T12:15:53.743Z [DEBUG] Hooks: Registering async hook async_hook_3569 (Stop) with timeout 10000ms
+2026-12-28T12:15:53.743Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (15ms)
+2026-12-28T12:15:53.834Z [DEBUG] Hooks: async_hook_3569 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:16:04.490Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3678
+2026-12-28T12:16:04.491Z [DEBUG] Hooks: Registering async hook async_hook_3678 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:16:04.491Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (28ms)
+2026-12-28T12:16:04.524Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:16:04.600Z [DEBUG] Hooks: async_hook_3678 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:16:06.174Z [DEBUG] Hooks: PostToolUse:Skill [/home/agent/hook-trial/brig-check-in] finished with status 0 (56ms)
+2026-12-28T12:16:06.178Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:16:07.560Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3817
+2026-12-28T12:16:07.560Z [DEBUG] Hooks: Registering async hook async_hook_3817 (Stop) with timeout 10000ms
+2026-12-28T12:16:07.560Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (17ms)
+2026-12-28T12:16:07.650Z [DEBUG] Hooks: async_hook_3817 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:16:07.939Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:16:11.648Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_3936
+2026-12-28T12:16:11.648Z [DEBUG] Hooks: Registering async hook async_hook_3936 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:16:11.648Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:16:11.731Z [DEBUG] Hooks: async_hook_3936 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:16:13.165Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:16:13.191Z [DEBUG] Hooks: PostToolUse:Skill [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:16:13.196Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:16:19.374Z [DEBUG] Hooks: PostToolUse:Agent [/home/agent/hook-trial/brig-check-in] finished with status 0 (81ms)
+2026-12-28T12:16:19.378Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:16:20.960Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_4215
+2026-12-28T12:16:20.960Z [DEBUG] Hooks: Registering async hook async_hook_4215 (Stop) with timeout 10000ms
+2026-12-28T12:16:20.960Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (9ms)
+2026-12-28T12:16:21.051Z [DEBUG] Hooks: async_hook_4215 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:16:21.423Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (31ms)
+2026-12-28T12:16:28.392Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_4337
+2026-12-28T12:16:28.392Z [DEBUG] Hooks: Registering async hook async_hook_4337 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:16:28.392Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (6ms)
+2026-12-28T12:16:28.484Z [DEBUG] Hooks: async_hook_4337 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:16:31.978Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_4434
+2026-12-28T12:16:31.978Z [DEBUG] Hooks: Registering async hook async_hook_4434 (Stop) with timeout 10000ms
+2026-12-28T12:16:31.978Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (17ms)
+2026-12-28T12:16:32.067Z [DEBUG] Hooks: async_hook_4434 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:16:44.872Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_4537
+2026-12-28T12:16:44.872Z [DEBUG] Hooks: Registering async hook async_hook_4537 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:16:44.872Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (27ms)
+2026-12-28T12:16:44.888Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:16:44.946Z [DEBUG] Hooks: async_hook_4537 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:18:26.492Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (45ms)
+2026-12-28T12:18:26.497Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:20:07.964Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (43ms)
+2026-12-28T12:20:07.970Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:20:09.377Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (38ms)
+2026-12-28T12:20:09.381Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:20:10.436Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_4968
+2026-12-28T12:20:10.436Z [DEBUG] Hooks: Registering async hook async_hook_4968 (Stop) with timeout 10000ms
+2026-12-28T12:20:10.436Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (12ms)
+2026-12-28T12:20:10.529Z [DEBUG] Hooks: async_hook_4968 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:21:09.411Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_5072
+2026-12-28T12:21:09.411Z [DEBUG] Hooks: Registering async hook async_hook_5072 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:21:09.411Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (6ms)
+2026-12-28T12:21:09.531Z [DEBUG] Hooks: async_hook_5072 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:21:10.769Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_5104
+2026-12-28T12:21:10.769Z [DEBUG] Hooks: Registering async hook async_hook_5104 (Stop) with timeout 10000ms
+2026-12-28T12:21:10.769Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (10ms)
+2026-12-28T12:21:10.851Z [DEBUG] Hooks: async_hook_5104 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:21:50.533Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_5214
+2026-12-28T12:21:50.533Z [DEBUG] Hooks: Registering async hook async_hook_5214 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:21:50.533Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (29ms)
+2026-12-28T12:21:50.550Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:21:50.626Z [DEBUG] Hooks: async_hook_5214 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:21:51.812Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (6ms)
+2026-12-28T12:21:51.816Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:21:53.138Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (7ms)
+2026-12-28T12:21:53.150Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:21:54.603Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (3ms)
+2026-12-28T12:21:54.607Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:21:55.787Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (5ms)
+2026-12-28T12:21:55.794Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:21:57.119Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (6ms)
+2026-12-28T12:21:57.124Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:21:58.775Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (6ms)
+2026-12-28T12:21:58.779Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:00.174Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (3ms)
+2026-12-28T12:22:00.178Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:01.527Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (9ms)
+2026-12-28T12:22:01.531Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:02.930Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (8ms)
+2026-12-28T12:22:02.937Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:04.326Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (8ms)
+2026-12-28T12:22:04.331Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:06.167Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (4ms)
+2026-12-28T12:22:06.171Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:07.651Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (7ms)
+2026-12-28T12:22:07.656Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:09.060Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (8ms)
+2026-12-28T12:22:09.068Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:10.433Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (5ms)
+2026-12-28T12:22:10.437Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:12.058Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (9ms)
+2026-12-28T12:22:12.062Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:13.352Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (5ms)
+2026-12-28T12:22:13.356Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:14.738Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (4ms)
+2026-12-28T12:22:14.742Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:16.221Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (10ms)
+2026-12-28T12:22:16.229Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:17.693Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (11ms)
+2026-12-28T12:22:17.696Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:19.119Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (6ms)
+2026-12-28T12:22:19.148Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:20.333Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_6627
+2026-12-28T12:22:20.333Z [DEBUG] Hooks: Registering async hook async_hook_6627 (Stop) with timeout 10000ms
+2026-12-28T12:22:20.333Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (14ms)
+2026-12-28T12:22:20.417Z [DEBUG] Hooks: async_hook_6627 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:22:25.184Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_6730
+2026-12-28T12:22:25.184Z [DEBUG] Hooks: Registering async hook async_hook_6730 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:22:25.184Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (35ms)
+2026-12-28T12:22:25.201Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:22:25.272Z [DEBUG] Hooks: async_hook_6730 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:22:26.615Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:22:26.620Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:27.938Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:22:27.942Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:29.224Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (29ms)
+2026-12-28T12:22:29.228Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:31.080Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:22:31.085Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:32.524Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (40ms)
+2026-12-28T12:22:32.529Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:33.979Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (33ms)
+2026-12-28T12:22:33.984Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:35.416Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (26ms)
+2026-12-28T12:22:35.421Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:36.853Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (23ms)
+2026-12-28T12:22:36.857Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:38.313Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (26ms)
+2026-12-28T12:22:38.320Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:39.849Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (37ms)
+2026-12-28T12:22:39.855Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:41.183Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:22:41.189Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:42.688Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:22:42.692Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:44.165Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (22ms)
+2026-12-28T12:22:44.172Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:45.720Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (22ms)
+2026-12-28T12:22:45.726Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:47.055Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:22:47.061Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:48.413Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (22ms)
+2026-12-28T12:22:48.419Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:49.885Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:22:49.889Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:51.532Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:22:51.537Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:53.421Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:22:53.424Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:54.895Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:22:54.901Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:22:56.079Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_8462
+2026-12-28T12:22:56.079Z [DEBUG] Hooks: Registering async hook async_hook_8462 (Stop) with timeout 10000ms
+2026-12-28T12:22:56.079Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (14ms)
+2026-12-28T12:22:56.175Z [DEBUG] Hooks: async_hook_8462 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:23:27.271Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_9087
+2026-12-28T12:23:27.271Z [DEBUG] Hooks: Registering async hook async_hook_9087 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:23:27.271Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:23:27.294Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:23:27.410Z [DEBUG] Hooks: async_hook_9087 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:23:29.144Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:31.966Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (44ms)
+2026-12-28T12:23:31.978Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:33.607Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:23:33.612Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:35.034Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:23:35.040Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:36.604Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (36ms)
+2026-12-28T12:23:36.611Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:38.450Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:23:38.456Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:40.296Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 2 (24ms)
+2026-12-28T12:23:40.296Z [ERROR] "Hook PostToolUse:Edit (PostToolUse) error: status code 2\nstderr:\nbrig: Task 41 was cancelled by the Operator. Stop work on it now."
+2026-12-28T12:23:40.302Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:42.572Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_9741
+2026-12-28T12:23:42.573Z [DEBUG] Hooks: Registering async hook async_hook_9741 (Stop) with timeout 10000ms
+2026-12-28T12:23:42.573Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (16ms)
+2026-12-28T12:23:42.671Z [DEBUG] Hooks: async_hook_9741 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:23:47.121Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:23:47.131Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_9839
+2026-12-28T12:23:47.131Z [DEBUG] Hooks: Registering async hook async_hook_9839 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:23:47.131Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:23:47.251Z [DEBUG] Hooks: async_hook_9839 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:23:49.673Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_9936
+2026-12-28T12:23:49.673Z [DEBUG] Hooks: Registering async hook async_hook_9936 (Stop) with timeout 10000ms
+2026-12-28T12:23:49.673Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (12ms)
+2026-12-28T12:23:49.765Z [DEBUG] Hooks: async_hook_9936 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:24:30.376Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_10241
+2026-12-28T12:24:30.376Z [DEBUG] Hooks: Registering async hook async_hook_10241 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:24:30.376Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:24:30.395Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:24:30.487Z [DEBUG] Hooks: async_hook_10241 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:24:32.089Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:34.664Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:24:34.671Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:36.315Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:24:36.322Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:37.738Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (36ms)
+2026-12-28T12:24:37.743Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:39.443Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (42ms)
+2026-12-28T12:24:39.449Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:41.717Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:24:41.723Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:43.367Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 2 (38ms)
+2026-12-28T12:24:43.367Z [ERROR] "Hook PostToolUse:Edit (PostToolUse) error: status code 2\nstderr:\nbrig: Task 41 was cancelled by the Operator. Stop work on it now."
+2026-12-28T12:24:43.375Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:46.364Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_10893
+2026-12-28T12:24:46.364Z [DEBUG] Hooks: Registering async hook async_hook_10893 (Stop) with timeout 10000ms
+2026-12-28T12:24:46.364Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (10ms)
+2026-12-28T12:24:46.452Z [DEBUG] Hooks: async_hook_10893 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:24:50.364Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:24:50.369Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_10991
+2026-12-28T12:24:50.369Z [DEBUG] Hooks: Registering async hook async_hook_10991 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:24:50.369Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:24:50.461Z [DEBUG] Hooks: async_hook_10991 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:24:52.966Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_11088
+2026-12-28T12:24:52.966Z [DEBUG] Hooks: Registering async hook async_hook_11088 (Stop) with timeout 10000ms
+2026-12-28T12:24:52.966Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (14ms)
+2026-12-28T12:24:53.065Z [DEBUG] Hooks: async_hook_11088 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:30:16.604Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_22659
+2026-12-28T12:30:16.604Z [DEBUG] Hooks: Registering async hook async_hook_22659 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:30:16.604Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:30:16.623Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:30:16.745Z [DEBUG] Hooks: async_hook_22659 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:30:18.832Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (29ms)
+2026-12-28T12:30:18.839Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:20.867Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (36ms)
+2026-12-28T12:30:21.438Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:30:21.445Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:24.324Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (26ms)
+2026-12-28T12:30:24.330Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:25.978Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:30:25.983Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:27.490Z [DEBUG] Hooks: Checking first line for async: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:30:27.491Z [DEBUG] Hooks: Parsed initial response: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:30:27.491Z [DEBUG] Hooks: Initial response is not async, continuing normal processing
+2026-12-28T12:30:27.492Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (31ms)
+2026-12-28T12:30:27.493Z [DEBUG] "Hook PostToolUse:Edit (PostToolUse) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"brig: Task 41 was cancelled by the Operator. Stop work on it now.\"}}"
+2026-12-28T12:30:27.493Z [DEBUG] Hook PostToolUse (/home/agent/hook-trial/brig-check-in) provided additionalContext (65 chars)
+2026-12-28T12:30:27.500Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:34.728Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_23443
+2026-12-28T12:30:34.728Z [DEBUG] Hooks: Registering async hook async_hook_23443 (Stop) with timeout 10000ms
+2026-12-28T12:30:34.728Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (22ms)
+2026-12-28T12:30:34.827Z [DEBUG] Hooks: async_hook_23443 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:30:38.786Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:38.827Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_23540
+2026-12-28T12:30:38.827Z [DEBUG] Hooks: Registering async hook async_hook_23540 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:30:38.828Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (35ms)
+2026-12-28T12:30:38.946Z [DEBUG] Hooks: async_hook_23540 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:30:42.194Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_23637
+2026-12-28T12:30:42.194Z [DEBUG] Hooks: Registering async hook async_hook_23637 (Stop) with timeout 10000ms
+2026-12-28T12:30:42.194Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (11ms)
+2026-12-28T12:30:42.293Z [DEBUG] Hooks: async_hook_23637 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:25:02.071Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_11313
+2026-12-28T12:25:02.071Z [DEBUG] Hooks: Registering async hook async_hook_11313 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:25:02.071Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:25:02.086Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:25:02.199Z [DEBUG] Hooks: async_hook_11313 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:25:03.903Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:06.274Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (33ms)
+2026-12-28T12:25:06.282Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:07.942Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (39ms)
+2026-12-28T12:25:07.947Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:09.236Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:25:09.242Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:10.906Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:25:10.913Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:12.880Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:25:12.887Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:15.033Z [DEBUG] Hooks: Checking first line for async: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:25:15.033Z [DEBUG] Hooks: Parsed initial response: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:25:15.033Z [DEBUG] Hooks: Initial response is not async, continuing normal processing
+2026-12-28T12:25:15.034Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:25:15.035Z [DEBUG] "Hook PostToolUse:Edit (PostToolUse) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"brig: Task 41 was cancelled by the Operator. Stop work on it now.\"}}"
+2026-12-28T12:25:15.035Z [DEBUG] Hook PostToolUse (/home/agent/hook-trial/brig-check-in) provided additionalContext (65 chars)
+2026-12-28T12:25:15.040Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:17.953Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_12033
+2026-12-28T12:25:17.954Z [DEBUG] Hooks: Registering async hook async_hook_12033 (Stop) with timeout 10000ms
+2026-12-28T12:25:17.954Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (21ms)
+2026-12-28T12:25:18.050Z [DEBUG] Hooks: async_hook_12033 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:25:22.214Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:22.222Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_12130
+2026-12-28T12:25:22.222Z [DEBUG] Hooks: Registering async hook async_hook_12130 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:25:22.222Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:25:22.306Z [DEBUG] Hooks: async_hook_12130 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:25:24.542Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_12227
+2026-12-28T12:25:24.542Z [DEBUG] Hooks: Registering async hook async_hook_12227 (Stop) with timeout 10000ms
+2026-12-28T12:25:24.542Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (16ms)
+2026-12-28T12:25:24.628Z [DEBUG] Hooks: async_hook_12227 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:25:33.889Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_12452
+2026-12-28T12:25:33.890Z [DEBUG] Hooks: Registering async hook async_hook_12452 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:25:33.890Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:25:33.923Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:25:34.002Z [DEBUG] Hooks: async_hook_12452 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:25:36.172Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (29ms)
+2026-12-28T12:25:36.187Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:38.074Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (36ms)
+2026-12-28T12:25:38.080Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:39.445Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:25:39.450Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:41.273Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:25:41.278Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:42.761Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (38ms)
+2026-12-28T12:25:42.767Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:44.961Z [DEBUG] Hooks: Checking first line for async: {"decision":"block","reason":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}
+2026-12-28T12:25:44.961Z [DEBUG] Hooks: Parsed initial response: {"decision":"block","reason":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}
+2026-12-28T12:25:44.961Z [DEBUG] Hooks: Initial response is not async, continuing normal processing
+2026-12-28T12:25:44.962Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (31ms)
+2026-12-28T12:25:44.962Z [DEBUG] "Hook PostToolUse:Edit (PostToolUse) success:\n{\"decision\":\"block\",\"reason\":\"brig: Task 41 was cancelled by the Operator. Stop work on it now.\"}"
+2026-12-28T12:25:44.963Z [DEBUG] Hook PostToolUse (/home/agent/hook-trial/brig-check-in) returned permissionDecision: deny (reason: brig: Task 41 was cancelled by the Operator. Stop work on it now.)
+2026-12-28T12:25:44.969Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:47.429Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_13170
+2026-12-28T12:25:47.429Z [DEBUG] Hooks: Registering async hook async_hook_13170 (Stop) with timeout 10000ms
+2026-12-28T12:25:47.429Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (11ms)
+2026-12-28T12:25:47.540Z [DEBUG] Hooks: async_hook_13170 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:25:50.081Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:25:50.103Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_13268
+2026-12-28T12:25:50.103Z [DEBUG] Hooks: Registering async hook async_hook_13268 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:25:50.103Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (18ms)
+2026-12-28T12:25:50.204Z [DEBUG] Hooks: async_hook_13268 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:25:53.762Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_13365
+2026-12-28T12:25:53.762Z [DEBUG] Hooks: Registering async hook async_hook_13365 (Stop) with timeout 10000ms
+2026-12-28T12:25:53.762Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (11ms)
+2026-12-28T12:25:53.854Z [DEBUG] Hooks: async_hook_13365 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:26:03.710Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_13590
+2026-12-28T12:26:03.710Z [DEBUG] Hooks: Registering async hook async_hook_13590 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:26:03.711Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:26:03.731Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:26:03.832Z [DEBUG] Hooks: async_hook_13590 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:26:05.606Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:07.693Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (26ms)
+2026-12-28T12:26:07.700Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:09.541Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (46ms)
+2026-12-28T12:26:09.548Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:10.973Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:26:10.978Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:12.592Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:26:12.599Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:14.215Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (40ms)
+2026-12-28T12:26:14.221Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:15.831Z [DEBUG] Hooks: Checking first line for async: {"continue":false,"stopReason":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}
+2026-12-28T12:26:15.831Z [DEBUG] Hooks: Parsed initial response: {"continue":false,"stopReason":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}
+2026-12-28T12:26:15.831Z [DEBUG] Hooks: Initial response is not async, continuing normal processing
+2026-12-28T12:26:15.831Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (38ms)
+2026-12-28T12:26:15.832Z [DEBUG] "Hook PostToolUse:Edit (PostToolUse) success:\n{\"continue\":false,\"stopReason\":\"brig: Task 41 was cancelled by the Operator. Stop work on it now.\"}"
+2026-12-28T12:26:15.832Z [DEBUG] Hook PostToolUse (/home/agent/hook-trial/brig-check-in) requested preventContinuation
+2026-12-28T12:26:19.963Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:19.973Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_14310
+2026-12-28T12:26:19.973Z [DEBUG] Hooks: Registering async hook async_hook_14310 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:26:19.973Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:26:20.079Z [DEBUG] Hooks: async_hook_14310 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:26:25.092Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_14343
+2026-12-28T12:26:25.092Z [DEBUG] Hooks: Registering async hook async_hook_14343 (Stop) with timeout 10000ms
+2026-12-28T12:26:25.092Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (11ms)
+2026-12-28T12:26:25.197Z [DEBUG] Hooks: async_hook_14343 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:26:52.477Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_14568
+2026-12-28T12:26:52.478Z [DEBUG] Hooks: Registering async hook async_hook_14568 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:26:52.478Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (9ms)
+2026-12-28T12:26:52.513Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:26:52.644Z [DEBUG] Hooks: async_hook_14568 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:26:54.434Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:26:54.442Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:56.399Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (40ms)
+2026-12-28T12:26:56.408Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:26:58.445Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:26:58.450Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:00.556Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (33ms)
+2026-12-28T12:27:00.561Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:02.707Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:27:02.713Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:04.969Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 2 (45ms)
+2026-12-28T12:27:04.969Z [ERROR] "Hook PostToolUse:Edit (PostToolUse) error: status code 2\nstderr:\nbrig: Task 41 was cancelled by the Operator. Stop work on it now."
+2026-12-28T12:27:04.978Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:06.932Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_15350
+2026-12-28T12:27:06.932Z [DEBUG] Hooks: Registering async hook async_hook_15350 (Stop) with timeout 10000ms
+2026-12-28T12:27:06.932Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:27:07.025Z [DEBUG] Hooks: async_hook_15350 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:27:10.652Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:10.659Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_15447
+2026-12-28T12:27:10.659Z [DEBUG] Hooks: Registering async hook async_hook_15447 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:27:10.659Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:27:10.762Z [DEBUG] Hooks: async_hook_15447 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:27:13.835Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_15545
+2026-12-28T12:27:13.835Z [DEBUG] Hooks: Registering async hook async_hook_15545 (Stop) with timeout 10000ms
+2026-12-28T12:27:13.835Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (13ms)
+2026-12-28T12:27:13.925Z [DEBUG] Hooks: async_hook_15545 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:27:24.361Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_15770
+2026-12-28T12:27:24.361Z [DEBUG] Hooks: Registering async hook async_hook_15770 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:27:24.361Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:27:24.384Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:27:24.524Z [DEBUG] Hooks: async_hook_15770 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:27:26.108Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:27:26.116Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:28.089Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:27:28.095Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:30.361Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:27:30.366Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:32.312Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (36ms)
+2026-12-28T12:27:32.317Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:34.090Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:27:34.119Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:36.441Z [DEBUG] Hooks: Checking first line for async: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:27:36.441Z [DEBUG] Hooks: Parsed initial response: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:27:36.441Z [DEBUG] Hooks: Initial response is not async, continuing normal processing
+2026-12-28T12:27:36.442Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (36ms)
+2026-12-28T12:27:36.442Z [DEBUG] "Hook PostToolUse:Edit (PostToolUse) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"brig: Task 41 was cancelled by the Operator. Stop work on it now.\"}}"
+2026-12-28T12:27:36.442Z [DEBUG] Hook PostToolUse (/home/agent/hook-trial/brig-check-in) provided additionalContext (65 chars)
+2026-12-28T12:27:36.449Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:38.184Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_16553
+2026-12-28T12:27:38.184Z [DEBUG] Hooks: Registering async hook async_hook_16553 (Stop) with timeout 10000ms
+2026-12-28T12:27:38.184Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:27:38.292Z [DEBUG] Hooks: async_hook_16553 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:27:42.520Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:42.530Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_16650
+2026-12-28T12:27:42.530Z [DEBUG] Hooks: Registering async hook async_hook_16650 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:27:42.531Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:27:42.648Z [DEBUG] Hooks: async_hook_16650 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:27:45.408Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_16748
+2026-12-28T12:27:45.408Z [DEBUG] Hooks: Registering async hook async_hook_16748 (Stop) with timeout 10000ms
+2026-12-28T12:27:45.408Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (18ms)
+2026-12-28T12:27:45.489Z [DEBUG] Hooks: async_hook_16748 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:27:54.176Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_16973
+2026-12-28T12:27:54.176Z [DEBUG] Hooks: Registering async hook async_hook_16973 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:27:54.176Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:27:54.201Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:27:54.322Z [DEBUG] Hooks: async_hook_16973 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:27:56.125Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:57.420Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:27:57.426Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:27:59.692Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (41ms)
+2026-12-28T12:27:59.696Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:01.247Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:28:01.251Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:03.381Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (37ms)
+2026-12-28T12:28:03.386Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:04.617Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:28:04.623Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:06.222Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 2 (30ms)
+2026-12-28T12:28:06.222Z [ERROR] "Hook PostToolUse:Edit (PostToolUse) error: status code 2\nstderr:\nbrig: Task 41 was cancelled by the Operator. Stop work on it now."
+2026-12-28T12:28:06.228Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:08.923Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_17687
+2026-12-28T12:28:08.923Z [DEBUG] Hooks: Registering async hook async_hook_17687 (Stop) with timeout 10000ms
+2026-12-28T12:28:08.923Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (12ms)
+2026-12-28T12:28:09.004Z [DEBUG] Hooks: async_hook_17687 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:28:12.408Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:12.432Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_17785
+2026-12-28T12:28:12.432Z [DEBUG] Hooks: Registering async hook async_hook_17785 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:28:12.432Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (20ms)
+2026-12-28T12:28:12.534Z [DEBUG] Hooks: async_hook_17785 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:28:14.974Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_17882
+2026-12-28T12:28:14.974Z [DEBUG] Hooks: Registering async hook async_hook_17882 (Stop) with timeout 10000ms
+2026-12-28T12:28:14.974Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (12ms)
+2026-12-28T12:28:15.072Z [DEBUG] Hooks: async_hook_17882 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:28:24.259Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_18171
+2026-12-28T12:28:24.259Z [DEBUG] Hooks: Registering async hook async_hook_18171 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:28:24.259Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:28:24.289Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:28:24.372Z [DEBUG] Hooks: async_hook_18171 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:28:26.488Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (45ms)
+2026-12-28T12:28:26.496Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:28.375Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (26ms)
+2026-12-28T12:28:28.379Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:30.181Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:28:30.189Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:31.850Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (39ms)
+2026-12-28T12:28:31.856Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:33.224Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:28:33.244Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:35.330Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 1 (35ms)
+2026-12-28T12:28:35.330Z [ERROR] "Hook PostToolUse:Edit (PostToolUse) error: status code 1\nstderr:\nbrig-worker: stand-in failure, the Coordinator did not answer"
+2026-12-28T12:28:35.335Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:36.680Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:28:36.684Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:38.380Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (27ms)
+2026-12-28T12:28:38.386Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:39.812Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:28:39.818Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:41.644Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:28:41.649Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:42.980Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:28:42.985Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:44.963Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:28:44.970Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:46.945Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:28:46.950Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:48.575Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:28:48.581Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:50.114Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (42ms)
+2026-12-28T12:28:50.120Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:51.961Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (50ms)
+2026-12-28T12:28:51.969Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:53.405Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (26ms)
+2026-12-28T12:28:53.410Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:55.179Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (31ms)
+2026-12-28T12:28:55.188Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:56.660Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:28:56.665Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:58.392Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (34ms)
+2026-12-28T12:28:58.398Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:28:59.822Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (29ms)
+2026-12-28T12:28:59.827Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:01.510Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:29:01.515Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:02.912Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:29:02.916Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:04.817Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (43ms)
+2026-12-28T12:29:04.825Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:06.203Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (48ms)
+2026-12-28T12:29:06.208Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:08.335Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (25ms)
+2026-12-28T12:29:08.341Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:09.719Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (37ms)
+2026-12-28T12:29:09.724Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:11.932Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:29:11.937Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:13.313Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (33ms)
+2026-12-28T12:29:13.318Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:14.671Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_21149
+2026-12-28T12:29:14.672Z [DEBUG] Hooks: Registering async hook async_hook_21149 (Stop) with timeout 10000ms
+2026-12-28T12:29:14.672Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (13ms)
+2026-12-28T12:29:14.766Z [DEBUG] Hooks: async_hook_21149 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:29:18.523Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:18.565Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_21246
+2026-12-28T12:29:18.565Z [DEBUG] Hooks: Registering async hook async_hook_21246 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:29:18.565Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (35ms)
+2026-12-28T12:29:18.676Z [DEBUG] Hooks: async_hook_21246 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:29:22.348Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_21344
+2026-12-28T12:29:22.348Z [DEBUG] Hooks: Registering async hook async_hook_21344 (Stop) with timeout 10000ms
+2026-12-28T12:29:22.348Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (14ms)
+2026-12-28T12:29:22.446Z [DEBUG] Hooks: async_hook_21344 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:29:44.461Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_21594
+2026-12-28T12:29:44.462Z [DEBUG] Hooks: Registering async hook async_hook_21594 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:29:44.462Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (7ms)
+2026-12-28T12:29:44.483Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:29:44.620Z [DEBUG] Hooks: async_hook_21594 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:29:46.762Z [DEBUG] Hooks: PostToolUse:Read [/home/agent/hook-trial/brig-check-in] finished with status 0 (35ms)
+2026-12-28T12:29:46.769Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:51.794Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (31ms)
+2026-12-28T12:29:52.334Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (48ms)
+2026-12-28T12:29:52.345Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:53.763Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 0 (39ms)
+2026-12-28T12:29:53.768Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:55.085Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (29ms)
+2026-12-28T12:29:55.090Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:29:56.611Z [DEBUG] Hooks: PostToolUse:Edit [/home/agent/hook-trial/brig-check-in] finished with status 2 (34ms)
+2026-12-28T12:29:56.611Z [ERROR] "Hook PostToolUse:Edit (PostToolUse) error: status code 2\nstderr:\nbrig: Task 41 was cancelled by the Operator. Stop work on it now."
+2026-12-28T12:29:56.616Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:00.119Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_22299
+2026-12-28T12:30:00.119Z [DEBUG] Hooks: Registering async hook async_hook_22299 (Stop) with timeout 10000ms
+2026-12-28T12:30:00.119Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:30:00.214Z [DEBUG] Hooks: async_hook_22299 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:30:04.664Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:30:04.699Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_22397
+2026-12-28T12:30:04.699Z [DEBUG] Hooks: Registering async hook async_hook_22397 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:30:04.699Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (30ms)
+2026-12-28T12:30:04.807Z [DEBUG] Hooks: async_hook_22397 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:30:07.520Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_22429
+2026-12-28T12:30:07.520Z [DEBUG] Hooks: Registering async hook async_hook_22429 (Stop) with timeout 10000ms
+2026-12-28T12:30:07.520Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (9ms)
+2026-12-28T12:30:07.630Z [DEBUG] Hooks: async_hook_22429 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:30:58.656Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_23868
+2026-12-28T12:30:58.656Z [DEBUG] Hooks: Registering async hook async_hook_23868 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:30:58.656Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (4ms)
+2026-12-28T12:30:58.671Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:30:58.758Z [DEBUG] Hooks: async_hook_23868 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:31:02.383Z [DEBUG] Hooks: PostToolUse:Agent [/home/agent/hook-trial/brig-check-in] finished with status 0 (71ms)
+2026-12-28T12:31:02.390Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:31:03.847Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (38ms)
+2026-12-28T12:31:04.048Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_24147
+2026-12-28T12:31:04.048Z [DEBUG] Hooks: Registering async hook async_hook_24147 (Stop) with timeout 10000ms
+2026-12-28T12:31:04.048Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (14ms)
+2026-12-28T12:31:04.132Z [DEBUG] Hooks: async_hook_24147 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:31:05.285Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (32ms)
+2026-12-28T12:31:06.786Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (37ms)
+2026-12-28T12:31:08.227Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 2 (22ms)
+2026-12-28T12:31:08.227Z [ERROR] "Hook PostToolUse:Bash (PostToolUse) error: status code 2\nstderr:\nbrig: Task 41 was cancelled by the Operator. Stop work on it now."
+2026-12-28T12:31:11.334Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_24316
+2026-12-28T12:31:11.334Z [DEBUG] Hooks: Registering async hook async_hook_24316 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:31:11.334Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:31:11.434Z [DEBUG] Hooks: async_hook_24316 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:31:14.732Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_24413
+2026-12-28T12:31:14.732Z [DEBUG] Hooks: Registering async hook async_hook_24413 (Stop) with timeout 10000ms
+2026-12-28T12:31:14.732Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (9ms)
+2026-12-28T12:31:14.839Z [DEBUG] Hooks: async_hook_24413 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:31:18.853Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:31:18.859Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_24510
+2026-12-28T12:31:18.859Z [DEBUG] Hooks: Registering async hook async_hook_24510 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:31:18.860Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:31:18.945Z [DEBUG] Hooks: async_hook_24510 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:31:21.555Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_24608
+2026-12-28T12:31:21.555Z [DEBUG] Hooks: Registering async hook async_hook_24608 (Stop) with timeout 10000ms
+2026-12-28T12:31:21.555Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (10ms)
+2026-12-28T12:31:21.641Z [DEBUG] Hooks: async_hook_24608 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:31:30.401Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_24835
+2026-12-28T12:31:30.401Z [DEBUG] Hooks: Registering async hook async_hook_24835 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:31:30.401Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:31:30.412Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:31:30.509Z [DEBUG] Hooks: async_hook_24835 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:31:32.823Z [DEBUG] Hooks: PostToolUse:Agent [/home/agent/hook-trial/brig-check-in] finished with status 0 (73ms)
+2026-12-28T12:31:32.829Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:31:34.252Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (29ms)
+2026-12-28T12:31:34.425Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_25114
+2026-12-28T12:31:34.425Z [DEBUG] Hooks: Registering async hook async_hook_25114 (Stop) with timeout 10000ms
+2026-12-28T12:31:34.425Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (9ms)
+2026-12-28T12:31:34.514Z [DEBUG] Hooks: async_hook_25114 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:31:35.719Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:31:37.223Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (48ms)
+2026-12-28T12:31:38.611Z [DEBUG] Hooks: Checking first line for async: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:31:38.611Z [DEBUG] Hooks: Parsed initial response: {"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}}
+2026-12-28T12:31:38.611Z [DEBUG] Hooks: Initial response is not async, continuing normal processing
+2026-12-28T12:31:38.612Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (30ms)
+2026-12-28T12:31:38.612Z [DEBUG] "Hook PostToolUse:Bash (PostToolUse) success:\n{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"brig: Task 41 was cancelled by the Operator. Stop work on it now.\"}}"
+2026-12-28T12:31:38.612Z [DEBUG] Hook PostToolUse (/home/agent/hook-trial/brig-check-in) provided additionalContext (65 chars)
+2026-12-28T12:31:43.290Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_25285
+2026-12-28T12:31:43.291Z [DEBUG] Hooks: Registering async hook async_hook_25285 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:31:43.291Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:31:43.391Z [DEBUG] Hooks: async_hook_25285 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:31:46.268Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_25382
+2026-12-28T12:31:46.268Z [DEBUG] Hooks: Registering async hook async_hook_25382 (Stop) with timeout 10000ms
+2026-12-28T12:31:46.268Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (12ms)
+2026-12-28T12:31:46.349Z [DEBUG] Hooks: async_hook_25382 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:31:50.578Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:31:50.583Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_25479
+2026-12-28T12:31:50.583Z [DEBUG] Hooks: Registering async hook async_hook_25479 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:31:50.584Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (1ms)
+2026-12-28T12:31:50.687Z [DEBUG] Hooks: async_hook_25479 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:31:53.997Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_25576
+2026-12-28T12:31:53.997Z [DEBUG] Hooks: Registering async hook async_hook_25576 (Stop) with timeout 10000ms
+2026-12-28T12:31:53.997Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (15ms)
+2026-12-28T12:31:54.095Z [DEBUG] Hooks: async_hook_25576 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:32:04.022Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_25804
+2026-12-28T12:32:04.022Z [DEBUG] Hooks: Registering async hook async_hook_25804 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:32:04.022Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:32:04.048Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:32:04.127Z [DEBUG] Hooks: async_hook_25804 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:32:06.165Z [DEBUG] Hooks: PostToolUse:Agent [/home/agent/hook-trial/brig-check-in] finished with status 0 (74ms)
+2026-12-28T12:32:06.174Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:32:07.764Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (24ms)
+2026-12-28T12:32:07.830Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_26018
+2026-12-28T12:32:07.830Z [DEBUG] Hooks: Registering async hook async_hook_26018 (Stop) with timeout 10000ms
+2026-12-28T12:32:07.830Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (9ms)
+2026-12-28T12:32:07.928Z [DEBUG] Hooks: async_hook_26018 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:32:09.239Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (28ms)
+2026-12-28T12:32:10.658Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (29ms)
+2026-12-28T12:32:11.988Z [DEBUG] Hooks: Checking first line for async: {"continue":false,"stopReason":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}
+2026-12-28T12:32:11.988Z [DEBUG] Hooks: Parsed initial response: {"continue":false,"stopReason":"brig: Task 41 was cancelled by the Operator. Stop work on it now."}
+2026-12-28T12:32:11.988Z [DEBUG] Hooks: Initial response is not async, continuing normal processing
+2026-12-28T12:32:11.990Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (41ms)
+2026-12-28T12:32:11.990Z [DEBUG] "Hook PostToolUse:Bash (PostToolUse) success:\n{\"continue\":false,\"stopReason\":\"brig: Task 41 was cancelled by the Operator. Stop work on it now.\"}"
+2026-12-28T12:32:11.990Z [DEBUG] Hook PostToolUse (/home/agent/hook-trial/brig-check-in) requested preventContinuation
+2026-12-28T12:32:12.027Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_26188
+2026-12-28T12:32:12.028Z [DEBUG] Hooks: Registering async hook async_hook_26188 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:32:12.028Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (5ms)
+2026-12-28T12:32:12.121Z [DEBUG] Hooks: async_hook_26188 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:32:16.115Z [DEBUG] Hooks: PostToolUse:ToolSearch [/home/agent/hook-trial/brig-check-in] finished with status 0 (43ms)
+2026-12-28T12:32:16.120Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:32:17.979Z [DEBUG] Hooks: PostToolUse:SendMessage [/home/agent/hook-trial/brig-check-in] finished with status 0 (46ms)
+2026-12-28T12:32:17.983Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:32:19.186Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_26387
+2026-12-28T12:32:19.186Z [DEBUG] Hooks: Registering async hook async_hook_26387 (Stop) with timeout 10000ms
+2026-12-28T12:32:19.186Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (13ms)
+2026-12-28T12:32:19.271Z [DEBUG] Hooks: async_hook_26387 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:32:21.710Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_26484
+2026-12-28T12:32:21.710Z [DEBUG] Hooks: Registering async hook async_hook_26484 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:32:21.710Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:32:21.797Z [DEBUG] Hooks: async_hook_26484 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:32:22.228Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_26516
+2026-12-28T12:32:22.228Z [DEBUG] Hooks: Registering async hook async_hook_26516 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:32:22.229Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (2ms)
+2026-12-28T12:32:22.306Z [DEBUG] Hooks: async_hook_26516 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:32:24.738Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_26613
+2026-12-28T12:32:24.738Z [DEBUG] Hooks: Registering async hook async_hook_26613 (Stop) with timeout 10000ms
+2026-12-28T12:32:24.738Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (17ms)
+2026-12-28T12:32:24.770Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:32:24.840Z [DEBUG] Hooks: async_hook_26613 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:32:28.065Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_26775
+2026-12-28T12:32:28.065Z [DEBUG] Hooks: Registering async hook async_hook_26775 (Stop) with timeout 10000ms
+2026-12-28T12:32:28.065Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (12ms)
+2026-12-28T12:32:28.148Z [DEBUG] Hooks: async_hook_26775 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:33:03.396Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_27027
+2026-12-28T12:33:03.396Z [DEBUG] Hooks: Registering async hook async_hook_27027 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:33:03.396Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (3ms)
+2026-12-28T12:33:03.415Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:33:03.531Z [DEBUG] Hooks: async_hook_27027 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:33:06.133Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 1 (43ms)
+2026-12-28T12:33:06.133Z [ERROR] "Hook PostToolUse:Bash (PostToolUse) error: status code 1\nstderr:\nbrig-worker: stand-in failure, the Coordinator did not answer"
+2026-12-28T12:33:06.141Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:33:07.457Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_27254
+2026-12-28T12:33:07.457Z [DEBUG] Hooks: Registering async hook async_hook_27254 (Stop) with timeout 10000ms
+2026-12-28T12:33:07.457Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (11ms)
+2026-12-28T12:33:07.550Z [DEBUG] Hooks: async_hook_27254 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:33:25.629Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:33:27.253Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:33:38.291Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_27443
+2026-12-28T12:33:38.291Z [DEBUG] Hooks: Registering async hook async_hook_27443 (UserPromptSubmit) with timeout 10000ms
+2026-12-28T12:33:38.291Z [DEBUG] Hooks: UserPromptSubmit [/usr/local/bin/sbx-claude-hook claude] moved to the background (22ms)
+2026-12-28T12:33:38.307Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 1 hooks still pending
+2026-12-28T12:33:38.371Z [DEBUG] Hooks: async_hook_27443 (UserPromptSubmit) produced no response payload — skipping attachment
+2026-12-28T12:33:40.064Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] finished with status 0 (44ms)
+2026-12-28T12:33:40.074Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:33:41.392Z [DEBUG] Hooks: Config-based async hook, backgrounding process async_hook_27565
+2026-12-28T12:33:41.393Z [DEBUG] Hooks: Registering async hook async_hook_27565 (Stop) with timeout 10000ms
+2026-12-28T12:33:41.393Z [DEBUG] Hooks: Stop [/usr/local/bin/sbx-claude-hook claude] moved to the background (19ms)
+2026-12-28T12:33:41.492Z [DEBUG] Hooks: async_hook_27565 (Stop) produced no response payload — skipping attachment
+2026-12-28T12:34:01.031Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:34:02.928Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:34:17.194Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:34:18.570Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:34:19.805Z [DEBUG] Hooks: checkForNewResponses returning 0 responses, 0 hooks still pending
+2026-12-28T12:35:08.172Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] timed out after 3000ms (3008ms)
+2026-12-28T12:35:08.172Z [DEBUG] Hook PostToolUse:Bash (PostToolUse) cancelled:
+2026-12-28T12:35:08.172Z [DEBUG] Hooks: PostToolUse:Bash [/home/agent/hook-trial/brig-check-in] timed out after 3000ms (3008ms)
+2026-12-28T12:35:08.172Z [DEBUG] Hook PostToolUse:Bash (PostToolUse) cancelled:
