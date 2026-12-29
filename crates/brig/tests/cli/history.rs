@@ -8,10 +8,8 @@ use brig_proto::host::{
     GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated, host_side_change,
 };
 use brig_testkit::BrigHome;
-use jiff::Timestamp;
 use snapbox::str;
 use tokio::runtime::Runtime;
-use tokio::sync::watch;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
@@ -39,11 +37,11 @@ impl HostService for WithALongRecord {
 
 fn home_with_changes() -> Result<BrigHome> {
     let home = new_home()?;
-    let (time, clock) = watch::channel("2026-12-28T10:59:59Z".parse::<Timestamp>()?);
+    let (time, clock) = Clock::set_at("2026-12-28T10:59:59Z".parse()?);
     let act = async |coordinator: &Coordinator| {
         let web = "web".parse()?;
         coordinator.create_project(&web, Door::Socket).await?;
-        time.send("2026-12-28T11:00:00Z".parse()?)?;
+        time.set("2026-12-28T11:00:00Z".parse()?);
         let rename = ProjectRename {
             old_name: web,
             new_name: "site".parse()?,
@@ -51,11 +49,9 @@ fn home_with_changes() -> Result<BrigHome> {
         coordinator.rename_project(&rename, Door::Board).await?;
         anyhow::Ok(())
     };
-    Runtime::new()?.block_on(with_coordinator(
-        home.paths(),
-        Clock::set_by(clock),
-        async |coordinator| act(coordinator).await,
-    ))??;
+    Runtime::new()?.block_on(with_coordinator(home.paths(), clock, async |coordinator| {
+        act(coordinator).await
+    }))??;
     Ok(home)
 }
 

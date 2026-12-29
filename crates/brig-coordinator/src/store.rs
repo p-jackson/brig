@@ -168,6 +168,19 @@ impl Store {
         Ok(())
     }
 
+    pub async fn record_wake(&self, run: i64, at: Timestamp) -> Result<(), StoreError> {
+        let at = at.as_millisecond();
+        query!(
+            "INSERT INTO coordinator_wakes (run_id, woke_at_ms) VALUES (?1, ?2)
+             ON CONFLICT DO NOTHING",
+            run,
+            at
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn add_pending_worker(
         &self,
         worker: &NewWorker,
@@ -282,15 +295,27 @@ pub mod tests {
     use super::*;
 
     pub async fn runs(paths: &Paths) -> Vec<(i64, i64)> {
+        pairs(
+            paths,
+            "SELECT started_at_ms, last_alive_at_ms FROM coordinator_runs ORDER BY id",
+        )
+        .await
+    }
+
+    pub async fn wakes(paths: &Paths) -> Vec<(i64, i64)> {
+        pairs(
+            paths,
+            "SELECT run_id, woke_at_ms FROM coordinator_wakes ORDER BY id",
+        )
+        .await
+    }
+
+    async fn pairs(paths: &Paths, sql: &'static str) -> Vec<(i64, i64)> {
         let options = SqliteConnectOptions::new().filename(paths.database());
         let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
-        let runs =
-            query_as("SELECT started_at_ms, last_alive_at_ms FROM coordinator_runs ORDER BY id")
-                .fetch_all(&mut connection)
-                .await
-                .unwrap();
+        let pairs = query_as(sql).fetch_all(&mut connection).await.unwrap();
         connection.close().await.unwrap();
-        runs
+        pairs
     }
 
     fn home() -> (TempDir, Paths) {
