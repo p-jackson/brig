@@ -17,7 +17,7 @@ use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
 use tonic::body::Body;
 use tonic::codegen::http;
-use tonic::{Request, Response, Status};
+use tonic::{Code, Request, Response, Status};
 
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
@@ -140,12 +140,18 @@ fn checked<Q, T: TryFrom<Q, Error = Malformed>>(request: Request<Q>) -> Result<T
 
 fn refused(error: ChangeError) -> Status {
     match error {
-        ChangeError::Unknown(unknown) => not_found(&unknown),
-        ChangeError::ProjectNameTaken(_) => Status::already_exists(error.to_string()),
-        ChangeError::DependencyInAnotherProject { .. } => {
-            Status::invalid_argument(error.to_string())
-        }
         ChangeError::Store(error) => failed(error),
+        error => Status::new(code_of(&error), error.to_string()),
+    }
+}
+
+fn code_of(error: &ChangeError) -> Code {
+    match error {
+        ChangeError::Unknown(_) => Code::NotFound,
+        ChangeError::ProjectNameTaken(_) => Code::AlreadyExists,
+        ChangeError::DependencyInAnotherProject { .. } => Code::InvalidArgument,
+        ChangeError::InTask { reason, .. } => code_of(reason),
+        ChangeError::Store(_) => Code::Internal,
     }
 }
 
@@ -284,7 +290,6 @@ mod tests {
     use jiff::Timestamp;
     use prost::Message;
     use tokio::sync::watch;
-    use tonic::Code;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
     use tonic::transport::Channel;
@@ -431,6 +436,13 @@ mod tests {
         }
     }
 
+    fn keyed(key: &str, task: host::NewTask) -> host::NewTask {
+        host::NewTask {
+            key: Some(key.into()),
+            ..task
+        }
+    }
+
     #[tokio::test]
     async fn tasks_are_added_all_or_none_and_each_is_recorded() {
         let served = Served::new(Clock::set_by(watch::channel(Timestamp::constant(1, 0)).1)).await;
@@ -441,7 +453,10 @@ mod tests {
             let request = CreateProjectRequest { name };
             client.create_project(request).await.unwrap();
         }
-        let tasks = vec![new_task("api", "One", &[]), new_task("web", "Two", &[])];
+        let tasks = vec![
+            keyed("one", new_task("api", "One", &[])),
+            keyed("two", new_task("web", "Two", &[])),
+        ];
         let added = client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
         assert_eq!(added.into_inner().ids, [1, 2]);
 
@@ -492,10 +507,17 @@ mod tests {
                 "`title` is not a title: a title is one line of 1 to 200 bytes",
             ),
         ] {
-            let tasks = vec![new_task("web", "Good", &[2]), refused];
+            let tasks = vec![refused.clone()];
             let refusal = client.add_tasks(AddTasksRequest { tasks }).await;
             let refusal = refusal.unwrap_err();
             assert_eq!((refusal.code(), refusal.message()), (code, reason));
+
+            let good = keyed("good", new_task("web", "Good", &[2]));
+            let tasks = vec![good, keyed("bad", refused)];
+            let refusal = client.add_tasks(AddTasksRequest { tasks }).await;
+            let refusal = refusal.unwrap_err();
+            let reason = format!("Task `bad`: {reason}");
+            assert_eq!((refusal.code(), refusal.message()), (code, &*reason));
         }
 
         let listed = client.list_tasks(ListTasksRequest::default()).await;
@@ -524,6 +546,55 @@ mod tests {
             let history = client.get_history(request).await.unwrap();
             assert_eq!(history.into_inner().changes, expected);
         }
+    }
+
+    #[tokio::test]
+    async fn tasks_of_one_call_depend_on_each_other_by_key() {
+        let served = Served::new(Clock::system()).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let name = "web".into();
+        let request = CreateProjectRequest { name };
+        client.create_project(request).await.unwrap();
+        let tasks = vec![new_task("web", "There already", &[])];
+        client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+
+        let depending = |key: &str, depends_on: &[i64], keys: &[&str]| host::NewTask {
+            depends_on_keys: keys.iter().map(|&key| key.into()).collect(),
+            ..keyed(key, new_task("web", key, depends_on))
+        };
+        let tasks = vec![
+            depending("last", &[1], &["middle", "first"]),
+            depending("middle", &[], &["first"]),
+            depending("first", &[], &[]),
+        ];
+        let added = client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+        assert_eq!(added.into_inner().ids, [2, 3, 4]);
+        let listed = client.list_tasks(ListTasksRequest::default()).await;
+        let listed = listed.unwrap().into_inner().tasks;
+        let dependencies: Vec<_> = listed.into_iter().map(|task| task.depends_on).collect();
+        assert_eq!(dependencies, [vec![], vec![1, 3, 4], vec![4], vec![]]);
+    }
+
+    #[tokio::test]
+    async fn the_longest_cycle_there_can_be_is_told_in_full() {
+        let served = Served::new(Clock::system()).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let key = |number: usize| format!("k{number:047}");
+        let tasks = (0..200).map(|number| host::NewTask {
+            depends_on_keys: vec![key((number + 1) % 200)],
+            ..keyed(&key(number), new_task("web", "Look", &[]))
+        });
+        let tasks = tasks.collect();
+        let refusal = client.add_tasks(AddTasksRequest { tasks }).await;
+        let refusal = refusal.unwrap_err();
+        assert_eq!(refusal.code(), Code::InvalidArgument);
+        assert!(refusal.message().ends_with(&key(0)));
+        assert_eq!(
+            Refusal::from_status(&refusal),
+            Some(Refusal::of_field("depends_on_keys"))
+        );
     }
 
     #[tokio::test]
