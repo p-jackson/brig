@@ -61,7 +61,7 @@ Then run `brig coordinator run` in a terminal on your desktop and leave it runni
 - [`GLOSSARY.md`](GLOSSARY.md) explains the words the project uses, such as Worker, Task and Verdict.
 - [`docs/adr/`](docs/adr) records the decisions that would be hard to reverse, and why they were made.
 - [`.scratch/v1-spec/spec.md`](.scratch/v1-spec/spec.md) is the full design for the first version. It's long and detailed.
-- [`.scratch/v1-build/issues/`](.scratch/v1-build/issues) is the to-do list for building it.
+- [`.scratch/v1-build/issues/`](.scratch/v1-build/issues) holds the first sixteen tickets for building it. The rest of the to-do list is the repository's [issues](https://github.com/p-jackson/brig/issues).
 
 ## Licence
 
