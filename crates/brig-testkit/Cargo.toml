@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 brig-coordinator.workspace = true
+rustix.workspace = true
 serde_json.workspace = true
+snapbox.workspace = true
 tempfile.workspace = true
 
 [lints]

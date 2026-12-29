@@ -1,5 +1,6 @@
+mod home;
 mod sbx;
 
-use brig_coordinator as _;
-
+pub use home::{BrigHome, RunningCoordinator};
+pub use rustix::process::Signal;
 pub use sbx::{Answer, Call, SbxStandIn, answer_sbx_call};

@@ -5,7 +5,7 @@ Brig lets you hand software tasks to coding agents that you don't have to trust,
 Each agent is a [Claude Code](https://claude.com/product/claude-code) session locked in its own [Docker sandbox](https://docs.docker.com/ai/sandboxes/). Brig runs on your machine, holds the list of tasks, gives them out one at a time, and tells you when something needs your attention. It's built for one person on one computer: there's no hosted service and there are no accounts to create.
 
 > [!NOTE]
-> **Brig doesn't do anything yet.** The design is finished and the building has just started. What's here today is the project skeleton and its checks. If you'd like to see where it's going, read on; if you're looking for something to install, come back later.
+> **Brig doesn't do anything useful yet.** The design is finished and the building has just started. What's here today is the project skeleton, its checks, and a Coordinator (the part that will hold the tasks) that you can start with `brig coordinator run` and ask after with `brig status`. If you'd like to see where it's going, read on; if you're looking for something to install, come back later.
 
 ## Why
 
