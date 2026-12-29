@@ -16,12 +16,13 @@ mod server;
 mod socket;
 mod status;
 mod store;
+mod task;
 mod worker_port;
 mod worker_service;
 mod workers;
 
 pub use board_listener::BoardListener;
-pub use changes::{Change, ChangeError, Door, HostSideChange};
+pub use changes::{Change, ChangeError, Door, HostSideChange, ReadError, Unknown};
 pub use clock::Clock;
 pub use config::{BoardPort, Config, ConfigError, WorkerPorts};
 pub use coordinator::Coordinator;
@@ -33,6 +34,7 @@ pub use server::Stop;
 pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
+pub use task::{Task, TaskSummary};
 pub use workers::{
     ConfirmWorkerError, NewWorker, RegisterWorkerError, Registration, Worker, WorkerStanding,
 };

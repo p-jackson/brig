@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::time::Duration;
 
-use brig_domain::{HistoryFilter, ProjectName, ProjectRename};
+use brig_domain::{HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskFilter, TaskId};
 use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -10,8 +10,8 @@ use crate::feed::Feed;
 use crate::store::Store;
 use crate::worker_port::WorkerPort;
 use crate::{
-    COMMIT, ChangeError, Clock, Door, HostSideChange, Project, Status, StoreError, Update, Updates,
-    VERSION, WorkerPorts,
+    COMMIT, ChangeError, Clock, Door, HostSideChange, Project, ReadError, Status, StoreError, Task,
+    TaskSummary, Update, Updates, VERSION, WorkerPorts,
 };
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
@@ -83,8 +83,27 @@ impl Coordinator {
         self.store.projects().await
     }
 
+    /// Adds Tasks, all or none, and records each. Answers with their ids, in the same order.
+    pub async fn add_tasks(
+        &self,
+        tasks: &NewTasks,
+        door: Door,
+    ) -> Result<Vec<TaskId>, ChangeError> {
+        self.store.add_tasks(tasks, self.clock.now(), door).await
+    }
+
+    /// The Tasks a filter leaves, oldest first.
+    pub async fn tasks(&self, filter: &TaskFilter) -> Result<Vec<TaskSummary>, ReadError> {
+        self.store.tasks(filter).await
+    }
+
+    /// One Task in full.
+    pub async fn task(&self, id: TaskId) -> Result<Task, ReadError> {
+        self.store.task(id).await
+    }
+
     /// The record of host-side changes, oldest first.
-    pub async fn history(&self, filter: &HistoryFilter) -> Result<Vec<HostSideChange>, StoreError> {
+    pub async fn history(&self, filter: &HistoryFilter) -> Result<Vec<HostSideChange>, ReadError> {
         self.store.history(filter).await
     }
 

@@ -1,4 +1,4 @@
-use brig_domain::ProjectName;
+use brig_domain::{ProjectName, RepositoryName, TaskId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -43,17 +43,76 @@ pub enum Change {
         /// The name it got.
         new_name: String,
     },
+    /// A Task was added.
+    TaskAdded {
+        /// The id it got.
+        task_id: i64,
+        /// The name of its Project.
+        project: String,
+        /// The title it was given.
+        title: String,
+    },
+}
+
+impl Change {
+    pub(crate) fn task_id(&self) -> Option<i64> {
+        match self {
+            Self::ProjectCreated { .. } | Self::ProjectRenamed { .. } => None,
+            Self::TaskAdded { task_id, .. } => Some(*task_id),
+        }
+    }
+}
+
+/// Something the host side named that does not exist.
+#[derive(Debug, thiserror::Error)]
+pub enum Unknown {
+    /// No Project has this name.
+    #[error("there is no Project named `{0}`")]
+    Project(ProjectName),
+    /// No Repository has this name.
+    #[error("there is no Repository named `{0}`")]
+    Repository(RepositoryName),
+    /// No Task has this id.
+    #[error("there is no Task {0}")]
+    Task(TaskId),
+}
+
+/// Why the host side could not read what it asked for.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    /// It named something that does not exist.
+    #[error(transparent)]
+    Unknown(#[from] Unknown),
+    /// The database failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl From<sqlx::Error> for ReadError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Store(StoreError::Read(error))
+    }
 }
 
 /// Why a host-side change was not made. Nothing is recorded then.
 #[derive(Debug, thiserror::Error)]
 pub enum ChangeError {
-    /// No Project has this name.
-    #[error("there is no Project named `{0}`")]
-    UnknownProject(ProjectName),
+    /// It named something that does not exist.
+    #[error(transparent)]
+    Unknown(#[from] Unknown),
     /// A Project has this name already.
     #[error("there is already a Project named `{0}`")]
     ProjectNameTaken(ProjectName),
+    /// A new Task was to depend on a Task of another Project.
+    #[error(
+        "Task {dependency} is not in the Project `{project}`, so no Task there can depend on it"
+    )]
+    DependencyInAnotherProject {
+        /// The Task it was to depend on.
+        dependency: TaskId,
+        /// The Project of the new Task.
+        project: ProjectName,
+    },
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),

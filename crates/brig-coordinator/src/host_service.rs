@@ -1,12 +1,15 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use brig_domain::{HistoryFilter, Malformed, ProjectName, ProjectRename};
+use brig_domain::{
+    HistoryFilter, Malformed, NewTasks, ProjectName, ProjectRename, TaskFilter, TaskId,
+};
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
-    self, CreateProjectRequest, CreateProjectResponse, GetHistoryRequest, GetHistoryResponse,
-    GetStatusRequest, GetStatusResponse, ListProjectsRequest, ListProjectsResponse,
-    RenameProjectRequest, RenameProjectResponse, host_side_change,
+    self, AddTasksRequest, AddTasksResponse, CreateProjectRequest, CreateProjectResponse,
+    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
+    GetTaskResponse, ListProjectsRequest, ListProjectsResponse, ListTasksRequest,
+    ListTasksResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -15,7 +18,10 @@ use tonic::codegen::http;
 use tonic::{Request, Response, Status};
 
 use crate::gate::{Check, Gate, check_grpc};
-use crate::{Change, ChangeError, Coordinator, Door, HostSideChange, Project, StoreError};
+use crate::{
+    Change, ChangeError, Coordinator, Door, HostSideChange, Project, ReadError, StoreError, Task,
+    TaskSummary, Unknown,
+};
 
 pub struct Host(Arc<Coordinator>);
 
@@ -69,12 +75,44 @@ impl HostService for Host {
         }))
     }
 
+    async fn add_tasks(
+        &self,
+        request: Request<AddTasksRequest>,
+    ) -> Result<Response<AddTasksResponse>, Status> {
+        let tasks: NewTasks = checked(request)?;
+        let added = self.0.add_tasks(&tasks, Door::Socket).await;
+        let ids = added.map_err(refused)?;
+        Ok(Response::new(AddTasksResponse {
+            ids: ids.into_iter().map(|id| id.0).collect(),
+        }))
+    }
+
+    async fn list_tasks(
+        &self,
+        request: Request<ListTasksRequest>,
+    ) -> Result<Response<ListTasksResponse>, Status> {
+        let filter: TaskFilter = checked(request)?;
+        let tasks = self.0.tasks(&filter).await.map_err(unread)?;
+        Ok(Response::new(ListTasksResponse {
+            tasks: tasks.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn get_task(
+        &self,
+        request: Request<GetTaskRequest>,
+    ) -> Result<Response<GetTaskResponse>, Status> {
+        let id = TaskId(request.into_inner().id);
+        let task = self.0.task(id).await.map_err(unread)?;
+        Ok(Response::new(task.into()))
+    }
+
     async fn get_history(
         &self,
         request: Request<GetHistoryRequest>,
     ) -> Result<Response<GetHistoryResponse>, Status> {
         let filter: HistoryFilter = checked(request)?;
-        let changes = self.0.history(&filter).await.map_err(failed)?;
+        let changes = self.0.history(&filter).await.map_err(unread)?;
         Ok(Response::new(GetHistoryResponse {
             changes: changes.into_iter().map(Into::into).collect(),
         }))
@@ -89,10 +127,24 @@ fn checked<Q, T: TryFrom<Q, Error = Malformed>>(request: Request<Q>) -> Result<T
 
 fn refused(error: ChangeError) -> Status {
     match error {
-        ChangeError::UnknownProject(_) => Status::not_found(error.to_string()),
+        ChangeError::Unknown(unknown) => not_found(&unknown),
         ChangeError::ProjectNameTaken(_) => Status::already_exists(error.to_string()),
+        ChangeError::DependencyInAnotherProject { .. } => {
+            Status::invalid_argument(error.to_string())
+        }
         ChangeError::Store(error) => failed(error),
     }
+}
+
+fn unread(error: ReadError) -> Status {
+    match error {
+        ReadError::Unknown(unknown) => not_found(&unknown),
+        ReadError::Store(error) => failed(error),
+    }
+}
+
+fn not_found(unknown: &Unknown) -> Status {
+    Status::not_found(unknown.to_string())
 }
 
 fn failed(error: StoreError) -> Status {
@@ -106,6 +158,35 @@ fn failed(error: StoreError) -> Status {
 impl From<Project> for host::Project {
     fn from(project: Project) -> Self {
         Self { name: project.name }
+    }
+}
+
+impl From<TaskSummary> for host::TaskSummary {
+    fn from(task: TaskSummary) -> Self {
+        Self {
+            id: task.id.0,
+            project: task.project,
+            kind: host::TaskKind::from(task.kind).into(),
+            title: task.title,
+            ticket: task.ticket,
+            is_part_of_ticket: task.is_part_of_ticket,
+            minimum_risk: task
+                .minimum_risk
+                .map(|level| host::RiskLevel::from(level).into()),
+            priority: host::Priority::from(task.priority).into(),
+            depends_on: task.depends_on.into_iter().map(|id| id.0).collect(),
+            state: host::TaskState::from(task.state).into(),
+        }
+    }
+}
+
+impl From<Task> for GetTaskResponse {
+    fn from(task: Task) -> Self {
+        Self {
+            summary: Some(task.summary.into()),
+            description: task.description,
+            dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+        }
     }
 }
 
@@ -130,6 +211,15 @@ impl From<Change> for host_side_change::Change {
             Change::ProjectRenamed { old_name, new_name } => {
                 Self::ProjectRenamed(host::ProjectRenamed { old_name, new_name })
             }
+            Change::TaskAdded {
+                task_id,
+                project,
+                title,
+            } => Self::TaskAdded(host::TaskAdded {
+                task_id,
+                project,
+                title,
+            }),
         }
     }
 }
@@ -271,16 +361,153 @@ mod tests {
             change: Some(change.into()),
         });
         for (since_ms, left_out) in [(None, 0), (Some(2_000), 1), (Some(3_001), 3)] {
-            let request = GetHistoryRequest { since_ms };
+            let request = GetHistoryRequest {
+                since_ms,
+                task_id: None,
+            };
             let history = client.get_history(request).await.unwrap().into_inner();
             assert_eq!(history.changes, changes[left_out..], "{since_ms:?}");
         }
         let since_ms = Some(i64::MAX);
-        let refusal = client.get_history(GetHistoryRequest { since_ms }).await;
+        let refusal = client
+            .get_history(GetHistoryRequest {
+                since_ms,
+                task_id: None,
+            })
+            .await;
         let refusal = refusal.unwrap_err();
         assert_eq!(refusal.code(), Code::InvalidArgument);
         let detail = Refusal::from_status(&refusal);
         assert_eq!(detail, Some(Refusal::of_field("since_ms")));
+    }
+
+    fn new_task(project: &str, title: &str, depends_on: &[i64]) -> host::NewTask {
+        host::NewTask {
+            project: project.into(),
+            kind: host::TaskKind::Report.into(),
+            title: title.into(),
+            description: Some("What is there?".into()),
+            depends_on: depends_on.into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn tasks_are_added_all_or_none_and_each_is_recorded() {
+        let served = Served::new(Clock::set_by(watch::channel(Timestamp::constant(1, 0)).1)).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        for name in ["web", "api"] {
+            let name = name.into();
+            let request = CreateProjectRequest { name };
+            client.create_project(request).await.unwrap();
+        }
+        let tasks = vec![new_task("api", "One", &[]), new_task("web", "Two", &[])];
+        let added = client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+        assert_eq!(added.into_inner().ids, [1, 2]);
+
+        let in_repository = |kind: host::TaskKind, repository: Option<&str>| host::NewTask {
+            kind: kind.into(),
+            repository: repository.map(Into::into),
+            ..new_task("web", "Refused", &[])
+        };
+        for (refused, code, reason) in [
+            (
+                new_task("site", "Refused", &[]),
+                Code::NotFound,
+                "there is no Project named `site`",
+            ),
+            (
+                new_task("web", "Refused", &[2, 99]),
+                Code::NotFound,
+                "there is no Task 99",
+            ),
+            (
+                new_task("web", "Refused", &[3]),
+                Code::NotFound,
+                "there is no Task 3",
+            ),
+            (
+                new_task("web", "Refused", &[1]),
+                Code::InvalidArgument,
+                "Task 1 is not in the Project `web`, so no Task there can depend on it",
+            ),
+            (
+                in_repository(host::TaskKind::Report, Some("brig")),
+                Code::NotFound,
+                "there is no Repository named `brig`",
+            ),
+            (
+                in_repository(host::TaskKind::PullRequest, Some("brig")),
+                Code::NotFound,
+                "there is no Repository named `brig`",
+            ),
+            (
+                in_repository(host::TaskKind::PullRequest, None),
+                Code::InvalidArgument,
+                "`repository` is missing: a pull-request Task names the one it is worked in",
+            ),
+            (
+                new_task("web", "", &[]),
+                Code::InvalidArgument,
+                "`title` is not a title: a title is one line of 1 to 200 bytes",
+            ),
+        ] {
+            let tasks = vec![new_task("web", "Good", &[2]), refused];
+            let refusal = client.add_tasks(AddTasksRequest { tasks }).await;
+            let refusal = refusal.unwrap_err();
+            assert_eq!((refusal.code(), refusal.message()), (code, reason));
+        }
+
+        let listed = client.list_tasks(ListTasksRequest::default()).await;
+        let titles = listed.unwrap().into_inner().tasks;
+        let titles: Vec<_> = titles.iter().map(|task| task.title.as_str()).collect();
+        assert_eq!(titles, ["One", "Two"]);
+        let projects = client.list_projects(ListProjectsRequest {}).await.unwrap();
+        assert_eq!(projects.into_inner().projects.len(), 2);
+
+        let added = |task_id: i64, project: &str, title: &str| host::HostSideChange {
+            at_ms: 1_000,
+            door: host::Door::Socket.into(),
+            change: Some(host_side_change::Change::TaskAdded(host::TaskAdded {
+                task_id,
+                project: project.into(),
+                title: title.into(),
+            })),
+        };
+        let (one, two) = (added(1, "api", "One"), added(2, "web", "Two"));
+        let history = client.get_history(GetHistoryRequest::default()).await;
+        let changes = history.unwrap().into_inner().changes;
+        assert_eq!(changes[2..], [one, two.clone()]);
+        for (since_ms, expected) in [(None, vec![two]), (Some(1_001), vec![])] {
+            let task_id = Some(2);
+            let request = GetHistoryRequest { since_ms, task_id };
+            let history = client.get_history(request).await.unwrap();
+            assert_eq!(history.into_inner().changes, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_what_does_not_exist_is_not_found() {
+        let served = Served::new(Clock::system()).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        for id in [0, 1, -1] {
+            let refusal = client.get_task(GetTaskRequest { id }).await.unwrap_err();
+            assert_eq!(refusal.code(), Code::NotFound);
+            let request = GetHistoryRequest {
+                since_ms: None,
+                task_id: Some(id),
+            };
+            let refusal = client.get_history(request).await.unwrap_err();
+            assert_eq!(refusal.code(), Code::NotFound);
+        }
+        let request = ListTasksRequest {
+            project: Some("web".into()),
+            state: None,
+        };
+        let refusal = client.list_tasks(request).await.unwrap_err();
+        assert_eq!(refusal.code(), Code::NotFound);
     }
 
     #[tokio::test]
@@ -293,6 +520,8 @@ mod tests {
         let created = client.create_project(CreateProjectRequest { name }).await;
         assert_eq!(created.unwrap_err().code(), Code::Internal);
         let listed = client.list_projects(ListProjectsRequest {}).await;
+        assert_eq!(listed.unwrap_err().code(), Code::Internal);
+        let listed = client.list_tasks(ListTasksRequest::default()).await;
         assert_eq!(listed.unwrap_err().code(), Code::Internal);
     }
 

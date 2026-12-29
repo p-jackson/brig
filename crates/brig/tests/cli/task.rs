@@ -1,0 +1,282 @@
+use std::fs;
+
+use anyhow::Result;
+use brig_testkit::{BrigHome, RunningCoordinator};
+use snapbox::cmd::OutputAssert;
+use snapbox::str;
+
+use crate::new_home;
+
+const REPORT: [&str; 6] = ["task", "add", "--project", "web", "--kind", "report"];
+
+fn home_with_projects() -> Result<(BrigHome, RunningCoordinator)> {
+    let home = new_home()?;
+    let coordinator = home.start_coordinator()?;
+    for name in ["web", "api"] {
+        home.brig(["project", "add", name]).assert().code(0);
+    }
+    Ok((home, coordinator))
+}
+
+fn add_report(home: &BrigHome, more: &[&str]) -> OutputAssert {
+    home.brig(REPORT).args(more).assert()
+}
+
+fn home_with_tasks() -> Result<(BrigHome, RunningCoordinator)> {
+    let (home, coordinator) = home_with_projects()?;
+    add_report(
+        &home,
+        &["--title", "Look into caching", "--ticket", "ENG-1"],
+    )
+    .code(0);
+    home.brig(["task", "add", "--project", "api", "--kind", "report"])
+        .args(["--title", "List the endpoints", "--description", "All."])
+        .assert()
+        .code(0);
+    let file = home.path().join("why.md");
+    fs::write(&file, "- Which is faster?\n- Why?\n")?;
+    home.brig(REPORT)
+        .args(["--title", "Compare the two", "--ticket", "owner/repo#12"])
+        .args(["--part-of", "--min-risk", "high", "--priority", "high"])
+        .args(["--depends-on", "1", "--description-file"])
+        .arg(file)
+        .assert()
+        .code(0)
+        .stdout_eq("3\n")
+        .stderr_eq("");
+    Ok((home, coordinator))
+}
+
+#[test]
+fn adding_a_task_prints_its_id_and_ids_are_shared_by_every_project() {
+    let (home, _coordinator) = home_with_projects().unwrap();
+    for (id, project) in [("1\n", "web"), ("2\n", "api"), ("3\n", "web")] {
+        home.brig(["task", "add", "--project", project, "--kind", "report"])
+            .args(["--title", "Look", "--description", "- A list"])
+            .assert()
+            .code(0)
+            .stdout_eq(id)
+            .stderr_eq("");
+    }
+}
+
+#[test]
+fn the_list_shows_where_each_task_stands() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    let list = |more: &[&str]| home.brig(["task", "list"]).args(more).assert().code(0);
+    list(&[]).stdout_eq(str![[r#"
+1  ready    web  Look into caching
+2  ready    api  List the endpoints
+3  blocked  web  Compare the two
+
+"#]]);
+    list(&["--project", "web", "--state", "ready"]).stdout_eq(str![[r#"
+1  ready  web  Look into caching
+
+"#]]);
+    list(&["--state", "blocked"]).stdout_eq(str![[r#"
+3  blocked  web  Compare the two
+
+"#]]);
+    list(&["--state", "complete"]).stdout_eq("");
+    list(&["--project", "web", "--json"]).stdout_eq(str![[r#"
+{
+  "tasks": [
+    {
+      "id": 1,
+      "project": "web",
+      "kind": "report",
+      "title": "Look into caching",
+      "ticket": "ENG-1",
+      "is_part_of_ticket": false,
+      "priority": "normal",
+      "depends_on": [],
+      "state": "ready"
+    },
+    {
+      "id": 3,
+      "project": "web",
+      "kind": "report",
+      "title": "Compare the two",
+      "ticket": "owner/repo#12",
+      "is_part_of_ticket": true,
+      "minimum_risk": "high",
+      "priority": "high",
+      "depends_on": [
+        1
+      ],
+      "state": "blocked"
+    }
+  ]
+}
+
+"#]]);
+}
+
+#[test]
+fn one_task_is_shown_with_what_it_depends_on() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    let show = |more: &[&str]| home.brig(["task", "show"]).args(more).assert().code(0);
+    show(&["1"]).stdout_eq(str![[r#"
+Task 1: Look into caching
+State: ready
+Project: web
+Kind: report
+Priority: normal
+Ticket: ENG-1
+
+"#]]);
+    show(&["3"]).stdout_eq(str![[r#"
+Task 3: Compare the two
+State: blocked
+Project: web
+Kind: report
+Priority: high
+Minimum Risk Level: high
+Ticket: part of owner/repo#12
+Depends on:
+  1  ready  Look into caching
+
+- Which is faster?
+- Why?
+
+"#]]);
+    show(&["3", "--json"]).stdout_eq(str![[r#"
+{
+  "id": 3,
+  "project": "web",
+  "kind": "report",
+  "title": "Compare the two",
+  "ticket": "owner/repo#12",
+  "is_part_of_ticket": true,
+  "minimum_risk": "high",
+  "priority": "high",
+  "depends_on": [
+    1
+  ],
+  "state": "blocked",
+  "description": "- Which is faster?/n- Why?/n",
+  "dependencies": [
+    {
+      "id": 1,
+      "title": "Look into caching",
+      "state": "ready"
+    }
+  ]
+}
+
+"#]]);
+}
+
+#[test]
+fn a_task_has_its_own_history() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    home.brig(["project", "rename", "web", "site"])
+        .assert()
+        .code(0);
+    home.brig(["task", "history", "3"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+[..]  socket  added Task 3 to Project web: Compare the two
+
+"#]]);
+    home.brig(["task", "history", "3", "--json"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+{
+  "changes": [
+    {
+      "at_ms": [..],
+      "door": "socket",
+      "kind": "task_added",
+      "task_id": 3,
+      "project": "web",
+      "title": "Compare the two"
+    }
+  ]
+}
+
+"#]]);
+    home.brig(["coordinator", "history"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+[..]  socket  created Project web
+[..]  socket  created Project api
+[..]  socket  added Task 1 to Project web: Look into caching
+[..]  socket  added Task 2 to Project api: List the endpoints
+[..]  socket  added Task 3 to Project web: Compare the two
+[..]  socket  renamed Project web to site
+
+"#]]);
+}
+
+#[test]
+fn a_refusal_says_why_and_adds_nothing() {
+    let (home, _coordinator) = home_with_projects().unwrap();
+    let look = ["--title", "Look", "--description", "Why?"];
+    home.brig(["task", "add", "--project", "wbe", "--kind", "report"])
+        .args(look)
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: there is no Project named `wbe`
+
+"#]]);
+    home.brig(["task", "add", "--project", "web", "--kind", "pull-request"])
+        .args(look)
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: `repository` is missing: a pull-request Task names the one it is worked in
+
+"#]]);
+    let refused = |more: &[&str]| add_report(&home, more).code(1).stdout_eq("");
+    refused(&["--title", "Look"]).stderr_eq(str![[r#"
+error: the Coordinator refused: `description` is missing: a Task with no Ticket needs one
+
+"#]]);
+    refused(&["--title", "Look", "--ticket", "#12"]).stderr_eq(str![[r#"
+error: the Coordinator refused: `ticket` is not a Ticket identifier: write `ENG-123` for Linear or `owner/repo#12` for GitHub
+
+"#]]);
+    refused(&["--title", "Look", "--description", "Why?", "--part-of"]).stderr_eq(str![[r#"
+error: the Coordinator refused: `is_part_of_ticket` is set and there is no `ticket`
+
+"#]]);
+    refused(&["--title", "Look", "--ticket", "ENG-1", "--repo", "brig"]).stderr_eq(str![[r#"
+error: the Coordinator refused: there is no Repository named `brig`
+
+"#]]);
+    refused(&["--title", "Look", "--ticket", "ENG-1", "--depends-on", "7"]).stderr_eq(str![[r#"
+error: the Coordinator refused: there is no Task 7
+
+"#]]);
+    refused(&["--title", "Look", "--description-file", "nowhere.md"]).stderr_eq(str![[r#"
+error: could not read the description nowhere.md: No such file or directory (os error 2)
+
+"#]]);
+    home.brig(["task", "list"]).assert().code(0).stdout_eq("");
+    for arguments in [["task", "show", "1"], ["task", "history", "1"]] {
+        home.brig(arguments)
+            .assert()
+            .code(1)
+            .stdout_eq("")
+            .stderr_eq(str![[r#"
+error: the Coordinator refused: there is no Task 1
+
+"#]]);
+    }
+    home.brig(["task", "list", "--project", "wbe"])
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: there is no Project named `wbe`
+
+"#]]);
+}

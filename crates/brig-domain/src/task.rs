@@ -1,0 +1,456 @@
+use std::collections::BTreeSet;
+use std::fmt;
+use std::ops::RangeInclusive;
+
+use brig_proto::host::{self, AddTasksRequest, ListTasksRequest};
+
+use crate::ticket::is_ticket;
+use crate::words::words;
+use crate::{Malformed, ProjectName, RepositoryName};
+
+pub const LONGEST_TITLE: usize = 200;
+pub const LONGEST_DESCRIPTION: usize = 64 * 1024;
+const MOST_TASKS_AT_ONCE: usize = 200;
+const MOST_DEPENDENCIES: usize = 50;
+
+/// The number of a Task, which no other Task has in any Project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TaskId(pub i64);
+
+impl fmt::Display for TaskId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+/// What a Task is expected to produce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskKind {
+    /// One pull request or a stack of them.
+    PullRequest,
+    /// A written report.
+    Report,
+}
+
+words!(TaskKind {
+    PullRequest = "pull-request",
+    Report = "report",
+});
+
+/// How soon a Task is handed out, compared with others.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Priority {
+    /// After every other.
+    Low,
+    /// What a Task has unless told otherwise.
+    #[default]
+    Normal,
+    /// Before every other.
+    High,
+}
+
+words!(Priority {
+    Low = "low",
+    Normal = "normal",
+    High = "high",
+});
+
+/// How much could go wrong with a Change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RiskLevel {
+    /// Little.
+    Low,
+    /// Something.
+    Medium,
+    /// A lot.
+    High,
+}
+
+words!(RiskLevel {
+    Low = "low",
+    Medium = "medium",
+    High = "high",
+});
+
+/// Where a Task stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    /// Unclaimed, and it depends on a Task that is not complete.
+    Blocked,
+    /// Unclaimed, with nothing in its way.
+    Ready,
+    /// It produced what it was expected to.
+    Complete,
+}
+
+words!(TaskState {
+    Blocked = "blocked",
+    Ready = "ready",
+    Complete = "complete",
+});
+
+impl TaskState {
+    /// Works the state out. Nothing else does, so every door shows the same one.
+    #[must_use]
+    pub fn of(is_complete: bool, has_incomplete_dependency: bool) -> Self {
+        if is_complete {
+            Self::Complete
+        } else if has_incomplete_dependency {
+            Self::Blocked
+        } else {
+            Self::Ready
+        }
+    }
+}
+
+/// A Task to add. Only the checked conversion makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NewTask {
+    /// The Project it belongs to.
+    pub project: ProjectName,
+    /// What it is expected to produce.
+    pub kind: TaskKind,
+    /// The Repository it must be worked in, which a pull-request Task always has.
+    pub repository: Option<RepositoryName>,
+    /// One line.
+    pub title: String,
+    /// What to do, which a Task with no Ticket always has.
+    pub description: Option<String>,
+    /// A Ticket's identifier.
+    pub ticket: Option<String>,
+    /// Whether it is only part of its Ticket.
+    pub is_part_of_ticket: bool,
+    /// The least Risk Level any of its Changes may have.
+    pub minimum_risk: Option<RiskLevel>,
+    /// How soon it is handed out.
+    pub priority: Priority,
+    /// The Tasks it depends on.
+    pub depends_on: BTreeSet<TaskId>,
+}
+
+impl TryFrom<host::NewTask> for NewTask {
+    type Error = Malformed;
+
+    fn try_from(sent: host::NewTask) -> Result<Self, Malformed> {
+        let unspecified = |field| Malformed::Unspecified { field };
+        let kind = TaskKind::from_wire(sent.kind()).ok_or(unspecified("kind"))?;
+        let priority = match sent.priority {
+            None => Priority::default(),
+            Some(_) => Priority::from_wire(sent.priority()).ok_or(unspecified("priority"))?,
+        };
+        let minimum_risk = sent
+            .minimum_risk
+            .map(|_| RiskLevel::from_wire(sent.minimum_risk()).ok_or(unspecified("minimum_risk")))
+            .transpose()?;
+        let project = ProjectName::from_field("project", &sent.project)?;
+        let repository = sent
+            .repository
+            .map(|name| RepositoryName::from_field("repository", &name))
+            .transpose()?;
+        if kind == TaskKind::PullRequest && repository.is_none() {
+            return Err(Malformed::NoRepository);
+        }
+        if !is_title(&sent.title) {
+            return Err(Malformed::Title);
+        }
+        if sent.ticket.as_deref().is_some_and(|text| !is_ticket(text)) {
+            return Err(Malformed::Ticket);
+        }
+        if sent.is_part_of_ticket && sent.ticket.is_none() {
+            return Err(Malformed::PartOfNoTicket);
+        }
+        match &sent.description {
+            Some(text) if !is_description(text) => return Err(Malformed::Description),
+            None if sent.ticket.is_none() => return Err(Malformed::NothingDescribed),
+            _ => {}
+        }
+        let depends_on: BTreeSet<TaskId> = sent.depends_on.into_iter().map(TaskId).collect();
+        check_count("depends_on", 0..=MOST_DEPENDENCIES, depends_on.len())?;
+        Ok(Self {
+            project,
+            kind,
+            repository,
+            title: sent.title,
+            description: sent.description,
+            ticket: sent.ticket,
+            is_part_of_ticket: sent.is_part_of_ticket,
+            minimum_risk,
+            priority,
+            depends_on,
+        })
+    }
+}
+
+fn is_title(text: &str) -> bool {
+    text.len() <= LONGEST_TITLE && !text.trim().is_empty() && !text.contains(char::is_control)
+}
+
+fn is_description(text: &str) -> bool {
+    text.len() <= LONGEST_DESCRIPTION && !text.trim().is_empty()
+}
+
+/// The Tasks of one call, which are added all or not at all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NewTasks {
+    /// The Tasks: at least one.
+    pub tasks: Vec<NewTask>,
+}
+
+impl TryFrom<AddTasksRequest> for NewTasks {
+    type Error = Malformed;
+
+    fn try_from(request: AddTasksRequest) -> Result<Self, Malformed> {
+        check_count("tasks", 1..=MOST_TASKS_AT_ONCE, request.tasks.len())?;
+        let tasks = request.tasks.into_iter().map(NewTask::try_from);
+        Ok(Self {
+            tasks: tasks.collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+fn check_count(
+    field: &'static str,
+    allowed: RangeInclusive<usize>,
+    found: usize,
+) -> Result<(), Malformed> {
+    if allowed.contains(&found) {
+        return Ok(());
+    }
+    Err(Malformed::Count {
+        field,
+        least: *allowed.start(),
+        most: *allowed.end(),
+        found,
+    })
+}
+
+/// Which Tasks to list. The default is all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskFilter {
+    /// Leaves out the Tasks of every other Project.
+    pub project: Option<ProjectName>,
+    /// Leaves out the Tasks in every other state.
+    pub state: Option<TaskState>,
+}
+
+impl TryFrom<ListTasksRequest> for TaskFilter {
+    type Error = Malformed;
+
+    fn try_from(request: ListTasksRequest) -> Result<Self, Malformed> {
+        let state = request
+            .state
+            .map(|_| {
+                let field = "state";
+                TaskState::from_wire(request.state()).ok_or(Malformed::Unspecified { field })
+            })
+            .transpose()?;
+        let project = request
+            .project
+            .map(|name| ProjectName::from_field("project", &name))
+            .transpose()?;
+        Ok(Self { project, state })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NotAName;
+
+    fn sent() -> host::NewTask {
+        host::NewTask {
+            project: "web".into(),
+            kind: host::TaskKind::Report.into(),
+            title: "Look into caching".into(),
+            description: Some("Which cache?".into()),
+            ..Default::default()
+        }
+    }
+
+    fn refusal(change: impl FnOnce(&mut host::NewTask)) -> Option<Malformed> {
+        let mut task = sent();
+        change(&mut task);
+        NewTask::try_from(task).err()
+    }
+
+    #[test]
+    fn what_is_left_out_is_nothing_and_the_priority_is_normal() {
+        assert_eq!(
+            NewTask::try_from(sent()).unwrap(),
+            NewTask {
+                project: "web".parse().unwrap(),
+                kind: TaskKind::Report,
+                repository: None,
+                title: "Look into caching".into(),
+                description: Some("Which cache?".into()),
+                ticket: None,
+                is_part_of_ticket: false,
+                minimum_risk: None,
+                priority: Priority::Normal,
+                depends_on: BTreeSet::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn everything_that_is_sent_is_kept() {
+        let converted = NewTask::try_from(host::NewTask {
+            kind: host::TaskKind::PullRequest.into(),
+            repository: Some("brig".into()),
+            description: None,
+            ticket: Some("ENG-123".into()),
+            is_part_of_ticket: true,
+            minimum_risk: Some(host::RiskLevel::Medium.into()),
+            priority: Some(host::Priority::High.into()),
+            depends_on: vec![2, 1, 2],
+            ..sent()
+        })
+        .unwrap();
+        assert_eq!(converted.kind, TaskKind::PullRequest);
+        assert_eq!(converted.repository, Some("brig".parse().unwrap()));
+        assert_eq!(converted.description, None);
+        assert_eq!(converted.ticket.as_deref(), Some("ENG-123"));
+        assert!(converted.is_part_of_ticket);
+        assert_eq!(converted.minimum_risk, Some(RiskLevel::Medium));
+        assert_eq!(converted.priority, Priority::High);
+        assert_eq!(converted.depends_on, [TaskId(1), TaskId(2)].into());
+    }
+
+    #[test]
+    fn a_title_is_one_line_of_at_most_200_bytes() {
+        for title in ["x", &"x".repeat(200), &"é".repeat(100)] {
+            assert_eq!(refusal(|task| task.title = title.into()), None);
+        }
+        for title in [
+            "",
+            "  ",
+            "a\nb",
+            "a\n",
+            "a\tb",
+            "a\u{1b}[2J",
+            &"x".repeat(201),
+            &format!("x{}", "é".repeat(100)),
+        ] {
+            let refused = refusal(|task| task.title = title.into());
+            assert_eq!(refused, Some(Malformed::Title), "{title:?}");
+        }
+    }
+
+    #[test]
+    fn a_description_is_at_most_64_kib_and_only_a_ticket_replaces_it() {
+        for text in ["x", "- a\n\t- b\r\n", &"x".repeat(65_536)] {
+            assert_eq!(refusal(|task| task.description = Some(text.into())), None);
+        }
+        for text in ["", " \n", &"x".repeat(65_537)] {
+            for ticket in [None, Some("ENG-1".to_owned())] {
+                let refused = refusal(|task| {
+                    task.description = Some(text.into());
+                    task.ticket = ticket;
+                });
+                assert_eq!(refused, Some(Malformed::Description));
+            }
+        }
+        let refused = refusal(|task| task.description = None);
+        assert_eq!(refused, Some(Malformed::NothingDescribed));
+    }
+
+    #[test]
+    fn a_ticket_has_one_of_the_two_shapes_and_only_a_task_with_one_is_part_of_it() {
+        let refused = refusal(|task| task.ticket = Some("#12".into()));
+        assert_eq!(refused, Some(Malformed::Ticket));
+        let refused = refusal(|task| task.is_part_of_ticket = true);
+        assert_eq!(refused, Some(Malformed::PartOfNoTicket));
+    }
+
+    #[test]
+    fn a_pull_request_task_names_a_repository() {
+        let refused = refusal(|task| task.set_kind(host::TaskKind::PullRequest));
+        assert_eq!(refused, Some(Malformed::NoRepository));
+    }
+
+    #[test]
+    fn a_task_has_at_most_50_dependencies() {
+        assert_eq!(refusal(|task| task.depends_on = (1..=50).collect()), None);
+        assert_eq!(
+            refusal(|task| task.depends_on = (1..=51).collect()),
+            Some(Malformed::Count {
+                field: "depends_on",
+                least: 0,
+                most: 50,
+                found: 51,
+            })
+        );
+    }
+
+    #[test]
+    fn a_field_that_is_missing_or_not_known_is_named() {
+        let unspecified = |field| Some(Malformed::Unspecified { field });
+        for value in [0, 99] {
+            assert_eq!(refusal(|task| task.kind = value), unspecified("kind"));
+            let refused = refusal(|task| task.priority = Some(value));
+            assert_eq!(refused, unspecified("priority"));
+            let refused = refusal(|task| task.minimum_risk = Some(value));
+            assert_eq!(refused, unspecified("minimum_risk"));
+            let project = None;
+            let state = Some(value);
+            let filter = TaskFilter::try_from(ListTasksRequest { project, state });
+            assert_eq!(filter.err(), unspecified("state"));
+        }
+        let not_a_name = |field| {
+            let reason = NotAName;
+            Some(Malformed::Name { field, reason })
+        };
+        let refused = refusal(|task| task.project = String::new());
+        assert_eq!(refused, not_a_name("project"));
+        let refused = refusal(|task| task.repository = Some("a/b".into()));
+        assert_eq!(refused, not_a_name("repository"));
+    }
+
+    #[test]
+    fn one_call_adds_1_to_200_tasks() {
+        let of = |count| {
+            let tasks = vec![sent(); count];
+            NewTasks::try_from(AddTasksRequest { tasks })
+        };
+        for count in [1, 200] {
+            assert_eq!(of(count).unwrap().tasks.len(), count);
+        }
+        for found in [0, 201] {
+            assert_eq!(
+                of(found),
+                Err(Malformed::Count {
+                    field: "tasks",
+                    least: 1,
+                    most: 200,
+                    found,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_task_is_blocked_only_while_a_dependency_is_not_complete() {
+        assert_eq!(TaskState::of(false, true), TaskState::Blocked);
+        assert_eq!(TaskState::of(false, false), TaskState::Ready);
+        assert_eq!(TaskState::of(true, false), TaskState::Complete);
+    }
+
+    #[test]
+    fn every_word_is_read_back_and_no_other() {
+        for &word in TaskKind::WORDS {
+            assert_eq!(word.parse().map(TaskKind::as_str), Ok(word));
+        }
+        for &word in Priority::WORDS {
+            assert_eq!(word.parse().map(Priority::as_str), Ok(word));
+        }
+        for &word in RiskLevel::WORDS {
+            assert_eq!(word.parse().map(RiskLevel::as_str), Ok(word));
+        }
+        for &word in TaskState::WORDS {
+            assert_eq!(word.parse().map(TaskState::as_str), Ok(word));
+        }
+        assert!("Ready".parse::<TaskState>().is_err());
+    }
+}

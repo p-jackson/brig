@@ -4,7 +4,10 @@ use std::io::{self, Write};
 use anyhow::{Result, anyhow};
 use brig_coordinator::Paths;
 use brig_proto::host::host_side_change;
-use brig_proto::host::{Door, GetHistoryRequest, HostSideChange, ProjectCreated, ProjectRenamed};
+use brig_proto::host::{
+    Door, GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated, ProjectRenamed,
+    TaskAdded,
+};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -29,8 +32,18 @@ struct Entry {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Change {
-    ProjectCreated { name: String },
-    ProjectRenamed { old_name: String, new_name: String },
+    ProjectCreated {
+        name: String,
+    },
+    ProjectRenamed {
+        old_name: String,
+        new_name: String,
+    },
+    TaskAdded {
+        task_id: i64,
+        project: String,
+        title: String,
+    },
     Unknown,
 }
 
@@ -42,25 +55,41 @@ pub fn parse_date(text: &str) -> Result<Date, &'static str> {
 }
 
 pub fn show(paths: &Paths, since: Option<Date>, json: bool) -> Result<()> {
-    let time_zone = TimeZone::system();
     let since_ms = since
-        .map(|date| date.to_zoned_datetime(time_zone.clone()))
+        .map(|date| date.to_zoned_datetime(TimeZone::system()))
         .transpose()?
         .map(|midnight| midnight.timestamp().as_millisecond());
-    let answer = call(paths, async |client| {
-        client.get_history(GetHistoryRequest { since_ms }).await
-    })
-    .map_err(|error| match error {
-        CallError::TooLong(_) => {
-            anyhow!("the record is too long to show at once: start from a later day with `--since`")
-        }
-        error => error.into(),
-    })?;
+    let request = GetHistoryRequest {
+        since_ms,
+        task_id: None,
+    };
+    let answer = call(paths, async |client| client.get_history(request).await).map_err(
+        |error| match error {
+            CallError::TooLong(_) => anyhow!(
+                "the record is too long to show at once: start from a later day with `--since`"
+            ),
+            error => error.into(),
+        },
+    )?;
+    print(answer, json)
+}
+
+pub fn show_task(paths: &Paths, id: i64, json: bool) -> Result<()> {
+    let request = GetHistoryRequest {
+        since_ms: None,
+        task_id: Some(id),
+    };
+    let answer = call(paths, async |client| client.get_history(request).await)?;
+    print(answer, json)
+}
+
+fn print(answer: GetHistoryResponse, json: bool) -> Result<()> {
     let changes = answer.changes.into_iter().map(Entry::from).collect();
     let report = Report { changes };
     if json {
         return print_json(&report);
     }
+    let time_zone = TimeZone::system();
     let mut stdout = io::stdout().lock();
     for Entry {
         at_ms,
@@ -98,6 +127,15 @@ impl From<Option<host_side_change::Change>> for Change {
             Some(Sent::ProjectRenamed(ProjectRenamed { old_name, new_name })) => {
                 Self::ProjectRenamed { old_name, new_name }
             }
+            Some(Sent::TaskAdded(TaskAdded {
+                task_id,
+                project,
+                title,
+            })) => Self::TaskAdded {
+                task_id,
+                project,
+                title,
+            },
             None => Self::Unknown,
         }
     }
@@ -110,6 +148,14 @@ impl fmt::Display for Change {
             Self::ProjectRenamed { old_name, new_name } => {
                 write!(formatter, "renamed Project {old_name} to {new_name}")
             }
+            Self::TaskAdded {
+                task_id,
+                project,
+                title,
+            } => write!(
+                formatter,
+                "added Task {task_id} to Project {project}: {title}"
+            ),
             Self::Unknown => write!(formatter, "a change this version of brig does not know"),
         }
     }
