@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT name, path, kits AS \"kits: Json<Vec<String>>\", setup_script,\n               github_token_command, github_owner, github_name\n           FROM repositories ORDER BY name",
+  "describe": {
+    "columns": [
+      {
+        "name": "name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "kits: Json<Vec<String>>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "kits"
+          }
+        }
+      },
+      {
+        "name": "setup_script",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "setup_script"
+          }
+        }
+      },
+      {
+        "name": "github_token_command",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "github_token_command"
+          }
+        }
+      },
+      {
+        "name": "github_owner",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "github_owner"
+          }
+        }
+      },
+      {
+        "name": "github_name",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "github_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "904a163ba37166d375e33102c6ae41e7502c39d3b40d2c14a2382974dc6cf36e"
+}

@@ -14,6 +14,18 @@ service HostService {
   rpc RenameProject(RenameProjectRequest) returns (RenameProjectResponse);
   // Lists every Project, by name.
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // Registers a Repository, after the check that CheckRepository makes.
+  // ALREADY_EXISTS when the name is taken, FAILED_PRECONDITION when the check
+  // refuses the checkout, and INVALID_ARGUMENT when the setup script is missing
+  // or inside a registered checkout.
+  rpc AddRepository(AddRepositoryRequest) returns (AddRepositoryResponse);
+  // Lists every Repository, by name.
+  rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse);
+  // Checks that a Repository's checkout is one a Sandbox may be made from: a
+  // main checkout with no modified, untracked or ignored files, whose `origin`
+  // is where it was at registration. NOT_FOUND when there is no such
+  // Repository, and FAILED_PRECONDITION with what is wrong when the check fails.
+  rpc CheckRepository(CheckRepositoryRequest) returns (CheckRepositoryResponse);
   // Adds one Task or many, all or nothing. NOT_FOUND when a Task names a
   // Project, a Repository or a dependency that does not exist, and
   // INVALID_ARGUMENT when a dependency is in another Project.
@@ -91,6 +103,67 @@ message Project {
   // The name, which no other Project has.
   string name = 1;
 }
+
+// The Repository to register. Every text is one line of 1 to 4,096 bytes.
+message AddRepositoryRequest {
+  // 1 to 48 bytes of lower-case letters, digits and `-`, starting with a letter.
+  string name = 1;
+  // The absolute path of a git checkout, at its top directory.
+  string path = 2;
+  // The kits its Workers get, each a reference `sbx` takes. They are not read.
+  repeated string kits = 3;
+  // The absolute path of a host-side program that runs once for each new
+  // Worker. It is outside every registered checkout.
+  optional string setup_script = 4;
+  // A command that prints the Repository's GitHub token. It is not run.
+  optional string github_token_command = 5;
+}
+
+// The Repository was registered.
+message AddRepositoryResponse {}
+
+// Carries nothing: every Repository is listed.
+message ListRepositoriesRequest {}
+
+// Every Repository.
+message ListRepositoriesResponse {
+  // The Repositories, by name.
+  repeated Repository repositories = 1;
+}
+
+// A registered git repository.
+message Repository {
+  // The name, which no other Repository has.
+  string name = 1;
+  // The absolute path of its checkout, with no symbolic links in it.
+  string path = 2;
+  // The kits its Workers get.
+  repeated string kits = 3;
+  // The program that runs once for each new Worker, when it has one.
+  optional string setup_script = 4;
+  // The command that prints its GitHub token, when it has one.
+  optional string github_token_command = 5;
+  // Where its `origin` was at registration. Absent when that was not on
+  // `github.com`.
+  optional GitHubRepository github = 6;
+}
+
+// A repository on `github.com`.
+message GitHubRepository {
+  // The person or organisation it belongs to.
+  string owner = 1;
+  // Its name, without the owner.
+  string name = 2;
+}
+
+// The Repository to check.
+message CheckRepositoryRequest {
+  // Its name.
+  string name = 1;
+}
+
+// The checkout passed the check.
+message CheckRepositoryResponse {}
 
 // The Tasks to add.
 message AddTasksRequest {
@@ -362,6 +435,8 @@ message HostSideChange {
     TaskCancelled task_cancelled = 6;
     // A Task was released.
     TaskReleased task_released = 7;
+    // A Repository was registered.
+    RepositoryAdded repository_added = 8;
   }
 }
 
@@ -397,6 +472,14 @@ message TaskAdded {
   string project = 2;
   // The title it was given.
   string title = 3;
+}
+
+// A Repository was registered.
+message RepositoryAdded {
+  // The name it was given.
+  string name = 1;
+  // The path of its checkout.
+  string path = 2;
 }
 
 // Carries nothing: there is one board to open.

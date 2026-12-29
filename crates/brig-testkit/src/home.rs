@@ -109,6 +109,8 @@ impl BrigHome {
     fn start(&self, mut command: Command, stderr: impl Into<Stdio>) -> Result<RunningCoordinator> {
         let child = command
             .env("BRIG_HOME", &self.root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .stdout(Stdio::piped())
             .stderr(stderr)
             .spawn()

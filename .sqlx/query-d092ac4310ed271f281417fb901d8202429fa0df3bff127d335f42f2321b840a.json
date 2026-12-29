@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO workers\n                 (name, repository_id, token_hash, port, brig_worker_version, kit_hash)\n             VALUES (?, ?, ?, ?, ?, ?)\n             ON CONFLICT (name) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "d092ac4310ed271f281417fb901d8202429fa0df3bff127d335f42f2321b840a"
+}

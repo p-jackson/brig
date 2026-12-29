@@ -4,6 +4,7 @@ mod changes;
 mod claims;
 mod moves;
 mod projects;
+mod repositories;
 mod tasks;
 
 use std::fs::{self, File};
@@ -16,7 +17,8 @@ use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode};
 use sqlx::{SqlitePool, query};
 
-use crate::{NewWorker, Paths};
+use self::repositories::repository_id;
+use crate::{NewWorker, Paths, RegisterWorkerError, Unknown};
 
 /// Why the Coordinator could not use its database.
 #[derive(Debug, thiserror::Error)]
@@ -187,23 +189,38 @@ impl Store {
         worker: &NewWorker,
         token_hash: &TokenHash,
         port: u16,
-    ) -> Result<Option<i64>, StoreError> {
+    ) -> Result<i64, RegisterWorkerError> {
+        let mut transaction = self.begin_change().await.map_err(StoreError::Write)?;
+        let repository = match &worker.repository_name {
+            None => None,
+            Some(name) => Some(
+                repository_id(&mut transaction, name)
+                    .await
+                    .map_err(StoreError::Read)?
+                    .ok_or_else(|| Unknown::Repository(name.clone()))?,
+            ),
+        };
         let token_hash = &token_hash.as_bytes()[..];
         let inserted = query!(
             "INSERT INTO workers
-                 (name, repository_name, token_hash, port, brig_worker_version, kit_hash)
+                 (name, repository_id, token_hash, port, brig_worker_version, kit_hash)
              VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT (name) DO NOTHING",
             worker.name,
-            worker.repository_name,
+            repository,
             token_hash,
             port,
             worker.brig_worker_version,
             worker.kit_hash
         )
-        .execute(&self.pool)
-        .await?;
-        Ok((inserted.rows_affected() > 0).then(|| inserted.last_insert_rowid()))
+        .execute(&mut *transaction)
+        .await
+        .map_err(StoreError::Write)?;
+        if inserted.rows_affected() == 0 {
+            return Err(RegisterWorkerError::NameTaken(worker.name.clone()));
+        }
+        transaction.commit().await.map_err(StoreError::Write)?;
+        Ok(inserted.last_insert_rowid())
     }
 
     pub async fn confirm_worker(&self, name: &str, at: Timestamp) -> Result<bool, StoreError> {
@@ -220,10 +237,11 @@ impl Store {
 
     pub async fn workers(&self) -> Result<Vec<StoredWorker>, StoreError> {
         query!(
-            r#"SELECT id AS "id!", name, repository_name, token_hash AS "token_hash: [u8; 32]",
-                   port AS "port: u16", brig_worker_version, kit_hash, confirmed_at_ms,
-                   last_check_in_at_ms
-               FROM workers ORDER BY name"#
+            r#"SELECT workers.id AS "id!", workers.name, repositories.name AS "repository_name?",
+                   token_hash AS "token_hash: [u8; 32]", port AS "port: u16", brig_worker_version,
+                   kit_hash, confirmed_at_ms, last_check_in_at_ms
+               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
+               ORDER BY workers.name"#
         )
         .try_map(|row| {
             Ok(StoredWorker {

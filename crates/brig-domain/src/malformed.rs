@@ -1,6 +1,7 @@
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::reason::LONGEST_REASON;
+use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 use crate::{NotAName, TaskKey};
 
@@ -18,6 +19,18 @@ pub enum Malformed {
     /// A field that should hold a time is outside the times there are.
     #[error("`{field}` is not a time")]
     Time {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// A field that should hold one line of text does not.
+    #[error("`{field}` is not one line of 1 to {LONGEST_LINE} bytes")]
+    Line {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// A field that should hold a path from the root holds another.
+    #[error("`{field}` is not an absolute path")]
+    NotAbsolute {
         /// The field, as the message calls it.
         field: &'static str,
     },
@@ -143,6 +156,8 @@ impl Malformed {
         match self {
             Self::Name { field, .. }
             | Self::Time { field }
+            | Self::Line { field }
+            | Self::NotAbsolute { field }
             | Self::Unspecified { field }
             | Self::Count { field, .. } => field,
             Self::Title => "title",

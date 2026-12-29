@@ -1,6 +1,6 @@
+use crate::repository::is_on_github;
+
 const LONGEST_TEAM: usize = 16;
-const LONGEST_OWNER: usize = 39;
-const LONGEST_REPOSITORY: usize = 100;
 
 pub fn is_ticket(text: &str) -> bool {
     is_linear_ticket(text) || is_github_ticket(text)
@@ -21,19 +21,10 @@ fn is_github_ticket(text: &str) -> bool {
     let Some((repository, number)) = text.split_once('#') else {
         return false;
     };
-    repository.split_once('/').is_some_and(|(owner, name)| {
-        owner.len() <= LONGEST_OWNER
-            && owner.starts_with(|first: char| first.is_ascii_alphanumeric())
-            && owner
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            && (1..=LONGEST_REPOSITORY).contains(&name.len())
-            && !matches!(name, "." | "..")
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-            && is_number(number)
-    })
+    is_number(number)
+        && repository
+            .split_once('/')
+            .is_some_and(|(owner, name)| is_on_github(owner, name))
 }
 
 fn is_number(text: &str) -> bool {

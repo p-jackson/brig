@@ -182,9 +182,7 @@ pub mod tests {
     }
 
     async fn pending(coordinator: &Coordinator, name: &str) -> i64 {
-        let mut worker = new_worker(name);
-        worker.repository_name = None;
-        coordinator.register_worker(worker).await.unwrap();
+        coordinator.register_worker(new_worker(name)).await.unwrap();
         let workers = coordinator.store.workers().await.unwrap();
         let worker = workers.into_iter().find(|worker| worker.name == name);
         worker.unwrap().id

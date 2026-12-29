@@ -6,6 +6,7 @@ mod coordinator;
 mod history;
 mod one_file;
 mod project;
+mod repo;
 mod skill;
 mod status;
 mod task;

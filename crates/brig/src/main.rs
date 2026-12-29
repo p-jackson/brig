@@ -7,6 +7,7 @@ mod embedded;
 mod history;
 mod output;
 mod project;
+mod repo;
 mod skill;
 mod status;
 mod task;
@@ -45,6 +46,8 @@ enum Command {
     Coordinator(CoordinatorCommand),
     #[command(subcommand, about = "Create, rename and list Projects")]
     Project(ProjectCommand),
+    #[command(subcommand, about = "Register, list and check Repositories")]
+    Repo(RepoCommand),
     #[command(subcommand, about = "Install the Lead's skills")]
     Skill(SkillCommand),
     #[command(about = "Show how the Coordinator is")]
@@ -80,6 +83,16 @@ enum ProjectCommand {
     #[command(about = "Give a Project another name")]
     Rename { old: String, new: String },
     #[command(about = "List the Projects")]
+    List(Output),
+}
+
+#[derive(Subcommand)]
+enum RepoCommand {
+    #[command(about = "Register a git checkout as a Repository")]
+    Add(repo::Add),
+    #[command(about = "Check that a Repository's checkout is still clean")]
+    Check { name: String },
+    #[command(about = "List the Repositories and what each was registered with")]
     List(Output),
 }
 
@@ -173,6 +186,11 @@ fn run(command: Command) -> Result<()> {
             ProjectCommand::Rename { old, new } => project::rename(&paths, old, new),
             ProjectCommand::List(output) => project::list(&paths, output.json),
         },
+        Command::Repo(command) => match command {
+            RepoCommand::Add(repository) => repo::add(&paths, repository),
+            RepoCommand::Check { name } => repo::check(&paths, &name),
+            RepoCommand::List(output) => repo::list(&paths, output.json),
+        },
         Command::Skill(SkillCommand::Install) => skill::install(),
         Command::Status(output) => status::show(&paths, output.json),
         Command::Task(command) => match command {
@@ -192,7 +210,9 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         return BAD_USAGE;
     }
     match error.downcast_ref() {
-        Some(CallError::NotRunning | CallError::NotReachable(_)) => NOT_REACHABLE,
+        Some(CallError::NotRunning | CallError::NotReachable(_) | CallError::TookTooLong) => {
+            NOT_REACHABLE
+        }
         Some(CallError::Refused(_) | CallError::TooLong(_)) | None => FAILED,
     }
 }
