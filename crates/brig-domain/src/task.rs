@@ -37,8 +37,8 @@ words!(TaskKind {
     Report = "report",
 });
 
-/// How soon a Task is handed out, compared with others.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// How soon a Task is handed out, compared with others. The greatest is handed out first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
     /// After every other.
     Low,
@@ -79,6 +79,8 @@ pub enum TaskState {
     Blocked,
     /// Unclaimed, with nothing in its way.
     Ready,
+    /// A Worker holds it.
+    Claimed,
     /// It produced what it was expected to.
     Complete,
 }
@@ -86,15 +88,18 @@ pub enum TaskState {
 words!(TaskState {
     Blocked = "blocked",
     Ready = "ready",
+    Claimed = "claimed",
     Complete = "complete",
 });
 
 impl TaskState {
     /// Works the state out. Nothing else does, so every door shows the same one.
     #[must_use]
-    pub fn of(is_complete: bool, has_incomplete_dependency: bool) -> Self {
+    pub fn of(is_complete: bool, is_claimed: bool, has_incomplete_dependency: bool) -> Self {
         if is_complete {
             Self::Complete
+        } else if is_claimed {
+            Self::Claimed
         } else if has_incomplete_dependency {
             Self::Blocked
         } else {
@@ -432,9 +437,16 @@ mod tests {
 
     #[test]
     fn a_task_is_blocked_only_while_a_dependency_is_not_complete() {
-        assert_eq!(TaskState::of(false, true), TaskState::Blocked);
-        assert_eq!(TaskState::of(false, false), TaskState::Ready);
-        assert_eq!(TaskState::of(true, false), TaskState::Complete);
+        assert_eq!(TaskState::of(false, false, true), TaskState::Blocked);
+        assert_eq!(TaskState::of(false, false, false), TaskState::Ready);
+        assert_eq!(TaskState::of(false, true, false), TaskState::Claimed);
+        assert_eq!(TaskState::of(true, false, false), TaskState::Complete);
+    }
+
+    #[test]
+    fn a_higher_priority_is_the_greater() {
+        assert!(Priority::High > Priority::Normal);
+        assert!(Priority::Normal > Priority::Low);
     }
 
     #[test]

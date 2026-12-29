@@ -283,6 +283,7 @@ dependencies = [
  "brig-testkit",
  "clap",
  "snapbox",
+ "tempfile",
  "thiserror",
  "tokio",
  "tonic",

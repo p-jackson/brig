@@ -1,6 +1,7 @@
 //! The messages that cross between the Coordinator, the host CLI and a Worker, and the strict codec that reads them.
 
 mod calls;
+mod refusal;
 mod strict;
 mod version;
 
@@ -8,6 +9,7 @@ mod version;
 mod schema_rules;
 
 pub use calls::is_worker_call;
+pub use refusal::RefusalKind;
 pub use strict::{StrictCodec, StrictDecodeError, StrictDecoder, decode_strict};
 pub use version::{
     PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, has_supported_protocol_version,
@@ -35,6 +37,8 @@ pub mod host {
     clippy::allow_attributes_without_reason,
     clippy::default_trait_access,
     clippy::doc_markdown,
+    clippy::must_use_candidate,
+    clippy::too_many_lines,
     reason = "tonic generates this code"
 )]
 pub mod worker {

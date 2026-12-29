@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, tasks.project_id,\n                   claims.start_confirmed_at_ms IS NOT NULL AS \"is_start_confirmed!: bool\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id\n               WHERE claims.worker_id = ?1 AND claims.ended_at_ms IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "project_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "is_start_confirmed!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "773157ea29f7e17bb98c931fd6b7de5986a34e574fb35341d402ae67d480c757"
+}
