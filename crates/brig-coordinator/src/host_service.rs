@@ -3,16 +3,17 @@ use std::sync::Arc;
 
 use brig_domain::{
     AttachmentId, GitHubRepository, HistoryFilter, Malformed, NewRepository, NewTasks, ProjectName,
-    ProjectRename, RepositoryName, TaskFilter, TaskId,
+    ProjectRename, RepositoryName, TaskAndReason, TaskFilter, TaskId,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
     self, AddRepositoryRequest, AddRepositoryResponse, AddTasksRequest, AddTasksResponse,
-    CheckRepositoryRequest, CheckRepositoryResponse, CreateProjectRequest, CreateProjectResponse,
-    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
-    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
-    ListProjectsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
-    ListTasksResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
+    CancelTaskRequest, CancelTaskResponse, CheckRepositoryRequest, CheckRepositoryResponse,
+    CreateProjectRequest, CreateProjectResponse, GetAttachmentRequest, GetAttachmentResponse,
+    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
+    GetTaskResponse, ListProjectsRequest, ListProjectsResponse, ListRepositoriesRequest,
+    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, ReleaseTaskRequest,
+    ReleaseTaskResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -132,6 +133,26 @@ impl HostService for Host {
         }))
     }
 
+    async fn cancel_task(
+        &self,
+        request: Request<CancelTaskRequest>,
+    ) -> Result<Response<CancelTaskResponse>, Status> {
+        let cancel: TaskAndReason = checked(request)?;
+        let cancelled = self.0.cancel_task(&cancel, Door::Socket).await;
+        cancelled.map_err(refused)?;
+        Ok(Response::new(CancelTaskResponse {}))
+    }
+
+    async fn release_task(
+        &self,
+        request: Request<ReleaseTaskRequest>,
+    ) -> Result<Response<ReleaseTaskResponse>, Status> {
+        let release: TaskAndReason = checked(request)?;
+        let released = self.0.release_task(&release, Door::Socket).await;
+        released.map_err(refused)?;
+        Ok(Response::new(ReleaseTaskResponse {}))
+    }
+
     async fn list_tasks(
         &self,
         request: Request<ListTasksRequest>,
@@ -199,7 +220,9 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::SetupScriptInCheckout { .. } => Code::InvalidArgument,
         ChangeError::Checkout(_)
         | ChangeError::CheckoutHoldsSetupScript { .. }
-        | ChangeError::RepositoryNotTaken(_) => Code::FailedPrecondition,
+        | ChangeError::RepositoryNotTaken(_)
+        | ChangeError::TaskEnded { .. }
+        | ChangeError::TaskNotClaimed { .. } => Code::FailedPrecondition,
         ChangeError::InTask { reason, .. } => code_of(reason),
         ChangeError::Store(_) => Code::Internal,
     }
@@ -261,6 +284,11 @@ impl From<TaskSummary> for host::TaskSummary {
             depends_on: task.depends_on.into_iter().map(|id| id.0).collect(),
             state: host::TaskState::from(task.state).into(),
             claim: task.claim.map(Into::into),
+            cancelled_dependencies: task
+                .cancelled_dependencies
+                .into_iter()
+                .map(|id| id.0)
+                .collect(),
         }
     }
 }
@@ -286,6 +314,7 @@ impl From<Task> for GetTaskResponse {
                 .map(|dependency| dependency.task.into())
                 .collect(),
             attachments: task.attachments.into_iter().map(Into::into).collect(),
+            cancel_reason: task.cancel_reason,
         }
     }
 }
@@ -334,6 +363,24 @@ impl From<Change> for host_side_change::Change {
             Change::RepositoryAdded { name, path } => {
                 Self::RepositoryAdded(host::RepositoryAdded { name, path })
             }
+            Change::TaskCancelled {
+                task_id,
+                worker,
+                reason,
+            } => Self::TaskCancelled(host::TaskCancelled {
+                task_id,
+                worker,
+                reason,
+            }),
+            Change::TaskReleased {
+                task_id,
+                worker,
+                reason,
+            } => Self::TaskReleased(host::TaskReleased {
+                task_id,
+                worker,
+                reason,
+            }),
         }
     }
 }
@@ -614,6 +661,67 @@ mod tests {
             let history = client.get_history(request).await.unwrap();
             assert_eq!(history.into_inner().changes, expected);
         }
+    }
+
+    #[tokio::test]
+    async fn a_task_that_cannot_be_cancelled_or_released_is_refused() {
+        let served = Served::new(Clock::system()).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let name = "web".into();
+        let created = client.create_project(CreateProjectRequest { name }).await;
+        created.unwrap();
+        let tasks = vec![
+            keyed("one", new_task("web", "One", &[])),
+            keyed("two", new_task("web", "Two", &[])),
+        ];
+        client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+        let cancel = |id, reason: Option<&str>| CancelTaskRequest {
+            id,
+            reason: reason.map(Into::into),
+        };
+        let release = |id, reason: Option<&str>| ReleaseTaskRequest {
+            id,
+            reason: reason.map(Into::into),
+        };
+        client.cancel_task(cancel(1, None)).await.unwrap();
+        let too_long = "x".repeat(2_001);
+        let not_a_reason = "`reason` is not a reason: a reason is text of 1 to 2000 bytes";
+        for (id, reason, code, message) in [
+            (
+                1,
+                None,
+                Code::FailedPrecondition,
+                "Task 1 is cancelled already, and that is final",
+            ),
+            (99, None, Code::NotFound, "there is no Task 99"),
+            (2, Some(""), Code::InvalidArgument, not_a_reason),
+            (2, Some(&*too_long), Code::InvalidArgument, not_a_reason),
+        ] {
+            let refusal = client.cancel_task(cancel(id, reason)).await.unwrap_err();
+            assert_eq!((refusal.code(), refusal.message()), (code, message));
+        }
+        for (id, reason, code, message) in [
+            (
+                2,
+                None,
+                Code::FailedPrecondition,
+                "Task 2 is ready, and only a claimed Task can be released",
+            ),
+            (99, None, Code::NotFound, "there is no Task 99"),
+            (2, Some(&*too_long), Code::InvalidArgument, not_a_reason),
+        ] {
+            let refusal = client.release_task(release(id, reason)).await.unwrap_err();
+            assert_eq!((refusal.code(), refusal.message()), (code, message));
+        }
+        let state = Some(host::TaskState::Cancelled.into());
+        let request = ListTasksRequest {
+            project: None,
+            state,
+        };
+        let listed = client.list_tasks(request).await.unwrap().into_inner().tasks;
+        let ids: Vec<_> = listed.iter().map(|task| task.id).collect();
+        assert_eq!(ids, [1]);
     }
 
     #[tokio::test]

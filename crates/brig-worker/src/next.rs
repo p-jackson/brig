@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use brig_proto::worker::next_task_response::Answer;
 use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRequest};
 
-use crate::client::Coordinator;
+use crate::client::{Coordinator, still_held};
 use crate::sandbox::Sandbox;
 use crate::tasks::{
     print_accepted_next, print_dependencies, print_description, print_fields, stage_in_words,
@@ -38,9 +38,10 @@ pub async fn run() -> Result<()> {
                 .reset_without_a_clone()
                 .context("the reset failed, so the Task was not started")?;
             let task_id = id(&held)?;
-            coordinator
+            let confirmed = coordinator
                 .call(async |client| client.confirm_start(ConfirmStartRequest { task_id }).await)
                 .await?;
+            still_held(confirmed.no_longer_held)?;
             let directory = sandbox.working_directory();
             print(
                 held,

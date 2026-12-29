@@ -2,11 +2,11 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_proto::worker::{
-    Attachment, AttachmentLabel, Dependency, GetTaskRequest, ListProjectTasksRequest, Move,
-    Priority, Stage, TaskKind, TaskState, TaskSummary,
+    Attachment, AttachmentLabel, Dependency, GetTaskRequest, ListProjectTasksRequest, LostTask,
+    Move, Priority, Stage, TaskKind, TaskState, TaskSummary,
 };
 
-use crate::client::Coordinator;
+use crate::client::{Coordinator, still_held};
 
 const HEADINGS: [&str; 8] = [
     "ID",
@@ -52,6 +52,7 @@ pub async fn show(task_id: i64) -> Result<()> {
     let answer = Coordinator::from_environment()?
         .call(async |client| client.get_task(GetTaskRequest { task_id }).await)
         .await?;
+    still_held(answer.no_longer_held)?;
     let task = answer.task.unwrap_or_default();
     let summary = task.summary.unwrap_or_default();
     let mut stdout = io::stdout().lock();
@@ -128,6 +129,11 @@ pub fn print_accepted_next(out: &mut impl Write, moves: &[Move]) -> io::Result<(
     let moves = moves.iter().map(|each| words(each.as_str_name(), "MOVE_"));
     let moves: Vec<String> = moves.collect();
     writeln!(out, "Accepted next: {}", moves.join(", "))
+}
+
+pub fn lost_in_words(lost: &LostTask) -> String {
+    let end = words(lost.end().as_str_name(), "CLAIM_END_");
+    format!("Task {} was {end}: {}", lost.id, lost.title)
 }
 
 pub fn stage_in_words(stage: Stage) -> String {

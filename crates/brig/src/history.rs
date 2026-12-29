@@ -6,7 +6,7 @@ use brig_coordinator::Paths;
 use brig_proto::host::host_side_change;
 use brig_proto::host::{
     Door, GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated, ProjectRenamed,
-    RepositoryAdded, TaskAdded,
+    RepositoryAdded, TaskAdded, TaskCancelled, TaskReleased,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -47,6 +47,19 @@ enum Change {
     RepositoryAdded {
         name: String,
         path: String,
+    },
+    TaskCancelled {
+        task_id: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        worker: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    TaskReleased {
+        task_id: i64,
+        worker: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     Unknown,
 }
@@ -143,6 +156,24 @@ impl From<Option<host_side_change::Change>> for Change {
             Some(Sent::RepositoryAdded(RepositoryAdded { name, path })) => {
                 Self::RepositoryAdded { name, path }
             }
+            Some(Sent::TaskCancelled(TaskCancelled {
+                task_id,
+                worker,
+                reason,
+            })) => Self::TaskCancelled {
+                task_id,
+                worker,
+                reason,
+            },
+            Some(Sent::TaskReleased(TaskReleased {
+                task_id,
+                worker,
+                reason,
+            })) => Self::TaskReleased {
+                task_id,
+                worker,
+                reason,
+            },
             None => Self::Unknown,
         }
     }
@@ -166,9 +197,36 @@ impl fmt::Display for Change {
             Self::RepositoryAdded { name, path } => {
                 write!(formatter, "registered Repository {name} at {path}")
             }
+            Self::TaskCancelled {
+                task_id,
+                worker,
+                reason,
+            } => {
+                write!(formatter, "cancelled Task {task_id}")?;
+                if let Some(worker) = worker {
+                    write!(formatter, ", held by {worker}")?;
+                }
+                write_reason(formatter, reason.as_deref())
+            }
+            Self::TaskReleased {
+                task_id,
+                worker,
+                reason,
+            } => {
+                write!(formatter, "released Task {task_id} from {worker}")?;
+                write_reason(formatter, reason.as_deref())
+            }
             Self::Unknown => write!(formatter, "a change this version of brig does not know"),
         }
     }
+}
+
+fn write_reason(formatter: &mut fmt::Formatter<'_>, reason: Option<&str>) -> fmt::Result {
+    let Some(reason) = reason else {
+        return Ok(());
+    };
+    let words: Vec<_> = reason.split_whitespace().collect();
+    write!(formatter, ": {}", words.join(" "))
 }
 
 #[cfg(test)]

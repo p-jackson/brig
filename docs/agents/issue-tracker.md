@@ -13,7 +13,7 @@ The tracker was local markdown until build ticket 16, and what was written then 
 ## Conventions
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
-- **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
+- **Read an issue**: `gh issue view <number> --json number,title,body,labels,assignees,comments`.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards.
 - **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>`. A ticket is unblocked when every blocker is closed.
@@ -24,6 +24,15 @@ The tracker was local markdown until build ticket 16, and what was written then 
 - **What a ticket left for later**: before closing, comment on the issue with what was built differently from what it asked and what a later ticket has to pick up, as the `## Comments` of the local tickets do.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
+
+## Picking up a ticket
+
+Several agents work through these tickets in parallel, and an assignee is what tells the others that a ticket is taken. An agent has no GitHub user of its own, so it assigns the ticket to whichever account `gh` is signed in as, which `gh` calls `@me`. Claim a ticket before any other work on it, including reading the code or making a branch, and also when the Operator named the ticket.
+
+1. **Find a free one**, unless you were given one. This lists the open tickets with no assignee and no open blocker, oldest first: `gh issue list --state open --label ready-for-agent --search "no:assignee -is:blocked sort:created-asc" --json number,title --jq '.[] | "#\(.number) \(.title)"'`.
+2. **Claim it**, checking the assignee again in the same command, because the list can be out of date: `[ "$(gh issue view <n> --json assignees --jq '.assignees | length')" = 0 ] && gh issue edit <n> --add-assignee @me`.
+3. **If it already has an assignee, it is taken.** Pick another, or ask if the Operator named this one. Agents share that account, so a ticket assigned to `@me` is not yours unless this session claimed it or the Operator asked you to carry it on.
+4. **If you stop without finishing**, comment with where the work stands, then release it: `gh issue edit <n> --remove-assignee @me`. A ticket whose pull request is waiting to merge is not released.
 
 ## Labels
 
@@ -52,7 +61,7 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Child ticket**: an issue linked to the map as a GitHub sub-issue (see **Make an issue a sub-issue of a parent**). Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
 - **Blocking**: see **Blocking** under Conventions.
 - **Frontier query**: list the map's open sub-issues with no assignee and no open blocker, in map order; the first wins. `gh api --paginate repos/p-jackson/brig/issues/<map>/sub_issues --jq '.[] | select(.state == "open" and (.assignees | length) == 0 and .issue_dependencies_summary.blocked_by == 0) | "#\(.number) \(.title)"'`.
-- **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
+- **Claim**: as in **Picking up a ticket**, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then add a context pointer (gist + link) under the map's `## Decisions so far` heading.
 
 The v1 spec's own map is the local file `.scratch/v1-spec/map.md`, and it is finished.

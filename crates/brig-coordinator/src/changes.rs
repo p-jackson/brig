@@ -1,6 +1,6 @@
 use std::io;
 
-use brig_domain::{AttachmentId, ProjectName, RepositoryName, TaskId, TaskKey};
+use brig_domain::{AttachmentId, ProjectName, RepositoryName, TaskId, TaskKey, TaskState};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +61,24 @@ pub enum Change {
         /// The path of its checkout.
         path: String,
     },
+    /// A Task was cancelled.
+    TaskCancelled {
+        /// Its id.
+        task_id: i64,
+        /// The name of the Worker that held it, when one did.
+        worker: Option<String>,
+        /// Why, when a reason was given.
+        reason: Option<String>,
+    },
+    /// A Task was released.
+    TaskReleased {
+        /// Its id.
+        task_id: i64,
+        /// The name of the Worker that held it.
+        worker: String,
+        /// Why, when a reason was given.
+        reason: Option<String>,
+    },
 }
 
 impl Change {
@@ -69,7 +87,9 @@ impl Change {
             Self::ProjectCreated { .. }
             | Self::ProjectRenamed { .. }
             | Self::RepositoryAdded { .. } => None,
-            Self::TaskAdded { task_id, .. } => Some(*task_id),
+            Self::TaskAdded { task_id, .. }
+            | Self::TaskCancelled { task_id, .. }
+            | Self::TaskReleased { task_id, .. } => Some(*task_id),
         }
     }
 }
@@ -159,6 +179,22 @@ pub enum ChangeError {
         dependency: TaskId,
         /// The Project of the new Task.
         project: ProjectName,
+    },
+    /// A Task that has ended was to be cancelled.
+    #[error("Task {task} is {} already, and that is final", state.as_str())]
+    TaskEnded {
+        /// The Task.
+        task: TaskId,
+        /// How it ended.
+        state: TaskState,
+    },
+    /// A Task that no Worker holds was to be released.
+    #[error("Task {task} is {}, and only a claimed Task can be released", state.as_str())]
+    TaskNotClaimed {
+        /// The Task.
+        task: TaskId,
+        /// Where it stands.
+        state: TaskState,
     },
     /// One of the Tasks of a call was refused.
     #[error("Task `{key}`: {reason}")]

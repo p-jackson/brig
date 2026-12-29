@@ -81,7 +81,9 @@ mod tests {
              (1, 'socket', '{"kind":"project_created","name":"web"}'),
              (2, 'board', '{"kind":"project_renamed","old_name":"web","new_name":"site"}'),
              (3, 'socket', '{"kind":"task_added","task_id":1,"project":"site","title":"Look"}'),
-             (4, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}')"#,
+             (4, 'socket', '{"kind":"task_released","task_id":1,"worker":"ada","reason":null}'),
+             (5, 'board', '{"kind":"task_cancelled","task_id":1,"worker":null,"reason":"No"}'),
+             (6, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}')"#,
         )
         .execute(&store.pool)
         .await
@@ -105,13 +107,25 @@ mod tests {
             name: "brig".into(),
             path: "/srv/brig".into(),
         };
+        let released = Change::TaskReleased {
+            task_id: 1,
+            worker: "ada".into(),
+            reason: None,
+        };
+        let cancelled = Change::TaskCancelled {
+            task_id: 1,
+            worker: None,
+            reason: Some("No".into()),
+        };
         assert_eq!(
             store.history(&HistoryFilter::default()).await.unwrap(),
             [
                 entry(1, Door::Socket, created),
                 entry(2, Door::Board, renamed),
                 entry(3, Door::Socket, added),
-                entry(4, Door::Socket, registered),
+                entry(4, Door::Socket, released),
+                entry(5, Door::Board, cancelled),
+                entry(6, Door::Socket, registered),
             ]
         );
     }

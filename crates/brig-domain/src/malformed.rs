@@ -1,5 +1,6 @@
 use brig_proto::worker::{Refusal, RefusalReason};
 
+use crate::reason::LONGEST_REASON;
 use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 use crate::{NotAName, TaskKey};
@@ -75,6 +76,9 @@ pub enum Malformed {
     /// A pull-request Task names no Repository.
     #[error("`repository` is missing: a pull-request Task names the one it is worked in")]
     NoRepository,
+    /// The reason for a cancel or a release is not one.
+    #[error("`reason` is not a reason: a reason is text of 1 to {LONGEST_REASON} bytes")]
+    Reason,
     /// One of several Tasks of a call has no key.
     #[error("`key` is missing: each of several Tasks needs one")]
     NoKey,
@@ -161,6 +165,7 @@ impl Malformed {
             Self::Ticket => "ticket",
             Self::PartOfNoTicket => "is_part_of_ticket",
             Self::NoRepository => "repository",
+            Self::Reason => "reason",
             Self::NoKey | Self::KeyTaken => "key",
             Self::UnknownKey(_) | Self::KeyInAnotherProject(_) | Self::DependencyCycle(_) => {
                 "depends_on_keys"
@@ -203,6 +208,7 @@ mod tests {
             Malformed::Ticket,
             Malformed::PartOfNoTicket,
             Malformed::NoRepository,
+            Malformed::Reason,
             Malformed::BlankText,
             Malformed::TextTooLong { most: 1, found: 2 },
             Malformed::ControlCharacter,
