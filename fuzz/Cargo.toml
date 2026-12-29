@@ -1,0 +1,59 @@
+[package]
+name = "brig-fuzz"
+description = "Fuzz targets for what a Worker can send"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/p-jackson/brig"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+brig-domain = { path = "../crates/brig-domain" }
+brig-proto = { path = "../crates/brig-proto" }
+libfuzzer-sys = { version = "0.4.13", features = ["arbitrary-derive"] }
+
+[[bin]]
+name = "hello_request"
+path = "fuzz_targets/hello_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "token_check"
+path = "fuzz_targets/token_check.rs"
+test = false
+doc = false
+bench = false
+
+[lints]
+workspace = true
+
+[workspace.lints.cargo]
+unused_dependencies = "warn"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+needless_raw_string_hashes = "allow"
+
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
