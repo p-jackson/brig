@@ -8,8 +8,24 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 brig-board.workspace = true
 brig-coordinator.workspace = true
+brig-proto.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+tonic = { workspace = true, features = ["channel"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+brig-testkit.workspace = true
+snapbox.workspace = true
+tokio-stream.workspace = true
+tonic = { workspace = true, features = ["codegen", "server"] }
 
 [lints]
 workspace = true

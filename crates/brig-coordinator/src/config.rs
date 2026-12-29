@@ -1,0 +1,225 @@
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
+
+/// Why the configuration file was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The file is there and cannot be read.
+    #[error("could not read {}", path.display())]
+    Unreadable {
+        /// The configuration file.
+        path: PathBuf,
+        /// What reading it ended in.
+        source: io::Error,
+    },
+    /// The file is not TOML, has an unknown key or has a value that is not allowed.
+    #[error("{} is not a valid configuration", path.display())]
+    Invalid {
+        /// The configuration file.
+        path: PathBuf,
+        /// What is wrong, and on which line.
+        source: toml::de::Error,
+    },
+}
+
+/// The settings in `config.toml`. Every key is optional.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// The largest Attachment, in bytes: from 64 KiB to 3 MiB.
+    #[serde(deserialize_with = "whole_number::<_, 65_536, 3_145_728>")]
+    pub attachment_bytes: u32,
+    /// How many Attachments a Worker may write under one Claim.
+    #[serde(deserialize_with = "whole_number::<_, 1, { u32::MAX }>")]
+    pub attachments_per_claim: u32,
+    /// How many calls a Worker may make in a minute, and at once.
+    #[serde(deserialize_with = "whole_number::<_, 1, { u32::MAX }>")]
+    pub worker_calls_per_minute: u32,
+    /// How many Usage rows are kept for a Worker in an hour.
+    #[serde(deserialize_with = "whole_number::<_, 1, { u32::MAX }>")]
+    pub usage_rows_per_hour: u32,
+    /// Where a new Worker's port comes from.
+    #[serde(deserialize_with = "worker_ports")]
+    pub worker_ports: WorkerPorts,
+}
+
+/// Where a new Worker's port comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerPorts {
+    /// The lowest free port in the range.
+    Range(RangeInclusive<u16>),
+    /// Whichever port the operating system gives.
+    OperatingSystem,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            attachment_bytes: 1_048_576,
+            attachments_per_claim: 200,
+            worker_calls_per_minute: 60,
+            usage_rows_per_hour: 20_000,
+            worker_ports: WorkerPorts::Range(24_800..=24_999),
+        }
+    }
+}
+
+impl Config {
+    /// Reads the configuration file. A file that is not there gives the defaults.
+    pub fn read(path: &Path) -> Result<Self, ConfigError> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(source) => {
+                let path = path.to_owned();
+                return Err(ConfigError::Unreadable { path, source });
+            }
+        };
+        toml::from_str(&text).map_err(|source| ConfigError::Invalid {
+            path: path.to_owned(),
+            source,
+        })
+    }
+}
+
+fn whole_number<'de, D: Deserializer<'de>, const LEAST: u32, const MOST: u32>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    let number = i64::deserialize(deserializer)?;
+    u32::try_from(number)
+        .ok()
+        .filter(|number| (LEAST..=MOST).contains(number))
+        .ok_or_else(|| D::Error::custom(format!("{number} is not from {LEAST} to {MOST}")))
+}
+
+fn worker_ports<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WorkerPorts, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text == "os" {
+        return Ok(WorkerPorts::OperatingSystem);
+    }
+    port_range(&text).map(WorkerPorts::Range).ok_or_else(|| {
+        D::Error::custom("expected a range of ports such as \"24800-24999\", or \"os\"")
+    })
+}
+
+fn port_range(text: &str) -> Option<RangeInclusive<u16>> {
+    let (first, last) = text.split_once('-')?;
+    let ports = first.parse().ok()?..=last.parse().ok()?;
+    (*ports.start() > 0 && !ports.is_empty()).then_some(ports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> Result<Config, ConfigError> {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        fs::write(&path, text).unwrap();
+        Config::read(&path)
+    }
+
+    fn refusal(text: &str) -> String {
+        match read(text) {
+            Err(ConfigError::Invalid { source, .. }) => source.to_string(),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_absent_file_and_an_empty_one_give_the_defaults() {
+        let directory = tempfile::tempdir().unwrap();
+        let absent = Config::read(&directory.path().join("config.toml")).unwrap();
+        let defaults = Config {
+            attachment_bytes: 1024 * 1024,
+            attachments_per_claim: 200,
+            worker_calls_per_minute: 60,
+            usage_rows_per_hour: 20_000,
+            worker_ports: WorkerPorts::Range(24_800..=24_999),
+        };
+        assert_eq!(absent, defaults);
+        assert_eq!(read("").unwrap(), defaults);
+    }
+
+    #[test]
+    fn every_key_is_read() {
+        let config = read(
+            "attachment_bytes = 65536\nattachments_per_claim = 1\nworker_calls_per_minute = 2\n\
+             usage_rows_per_hour = 3\nworker_ports = \"os\"\n",
+        );
+        let expected = Config {
+            attachment_bytes: 65_536,
+            attachments_per_claim: 1,
+            worker_calls_per_minute: 2,
+            usage_rows_per_hour: 3,
+            worker_ports: WorkerPorts::OperatingSystem,
+        };
+        assert_eq!(config.unwrap(), expected);
+    }
+
+    #[test]
+    fn one_key_leaves_the_others_at_their_defaults() {
+        let config = read("worker_ports = \"1-1\"").unwrap();
+        let expected = Config {
+            worker_ports: WorkerPorts::Range(1..=1),
+            ..Config::default()
+        };
+        assert_eq!(config, expected);
+    }
+
+    #[test]
+    fn an_unknown_key_is_refused_by_name() {
+        assert!(refusal("colour = 1").contains("unknown field `colour`"));
+        assert!(refusal("[colour]").contains("unknown field `colour`"));
+    }
+
+    #[test]
+    fn a_number_out_of_range_is_refused() {
+        read("attachment_bytes = 3145728").unwrap();
+        for value in ["65535", "3145729", "-1", "4295032832"] {
+            let refusal = refusal(&format!("attachment_bytes = {value}"));
+            let expected = format!("{value} is not from 65536 to 3145728");
+            assert!(refusal.contains(&expected), "{refusal}");
+        }
+        for key in [
+            "attachments_per_claim",
+            "worker_calls_per_minute",
+            "usage_rows_per_hour",
+        ] {
+            let refusal = refusal(&format!("{key} = 0"));
+            assert!(refusal.contains("0 is not from 1"), "{refusal}");
+            assert!(refusal.contains(key), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn a_value_of_another_type_is_refused() {
+        for text in [
+            "attachment_bytes = \"1 MiB\"",
+            "attachments_per_claim = 1.5",
+            "worker_ports = 24800",
+        ] {
+            assert!(refusal(text).contains("invalid type"), "{text}");
+        }
+    }
+
+    #[test]
+    fn ports_that_are_not_a_range_are_refused() {
+        for ports in ["", "24800", "2-1", "0-1", "1-65536", "a-b", "1-2-3", "OS"] {
+            let refusal = refusal(&format!("worker_ports = \"{ports}\""));
+            assert!(refusal.contains("expected a range of ports"), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = Config::read(directory.path()).unwrap_err();
+        assert!(matches!(error, ConfigError::Unreadable { .. }));
+    }
+}

@@ -1,4 +1,16 @@
 //! The Coordinator: its store, its services, its listeners and its configuration.
 
+mod config;
+mod host_service;
+mod paths;
+mod run;
+mod socket;
+mod status;
+
 use brig_domain as _;
-use brig_proto as _;
+
+pub use config::{Config, ConfigError, WorkerPorts};
+pub use paths::{Paths, PathsError};
+pub use run::{RunError, run};
+pub use socket::SocketError;
+pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT, status};

@@ -10,6 +10,20 @@ publish.workspace = true
 [dependencies]
 brig-domain.workspace = true
 brig-proto.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-stream.workspace = true
+toml.workspace = true
+tonic = { workspace = true, features = ["codegen", "server"] }
+tracing.workspace = true
+
+[dev-dependencies]
+prost.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tonic = { workspace = true, features = ["channel"] }
+tonic-prost.workspace = true
 
 [lints]
 workspace = true
