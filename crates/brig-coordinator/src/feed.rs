@@ -10,6 +10,8 @@ const KEPT_FOR_A_SLOW_READER: usize = 64;
 pub enum Update {
     /// What the Coordinator says about itself.
     Status,
+    /// Which board sessions there are: every one has ended.
+    BoardSessions,
     /// Which Workers are silent.
     Silence,
 }
@@ -19,15 +21,13 @@ pub enum Update {
 pub struct Updates(broadcast::Receiver<Update>);
 
 impl Updates {
-    /// Waits for the next update of this kind. A reader too slow to have been told of every
-    /// update is told at once.
-    pub async fn wait_for(&mut self, wanted: Update) {
-        loop {
-            match self.0.recv().await {
-                Ok(update) if update != wanted => {}
-                Ok(_) | Err(RecvError::Lagged(_)) => return,
-                Err(RecvError::Closed) => pending().await,
-            }
+    /// Waits for the next update. None tells a reader that was too slow that it missed some, and
+    /// they may have been of any kind.
+    pub async fn next(&mut self) -> Option<Update> {
+        match self.0.recv().await {
+            Ok(update) => Some(update),
+            Err(RecvError::Lagged(_)) => None,
+            Err(RecvError::Closed) => pending().await,
         }
     }
 }

@@ -1,9 +1,11 @@
+mod browser;
 mod checkout;
 mod home;
 mod program;
 mod sbx;
 mod scenario;
 
+pub use browser::stand_in_for_browser;
 pub use checkout::{fixture_checkout, git};
 pub use home::{BrigHome, CoordinatorWithSetClock, RunningCoordinator};
 pub use program::built_program;

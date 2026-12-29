@@ -3,6 +3,8 @@ use std::fmt::{self, Debug, Formatter};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::hex;
+
 /// The secret a Worker shows with every call. Its `Debug` form does not give it away.
 #[derive(Clone)]
 pub struct WorkerToken(String);
@@ -11,12 +13,7 @@ impl WorkerToken {
     /// The token made of these bits, which must come from the operating system's random source.
     #[must_use]
     pub fn from_random_bits(bits: [u8; 32]) -> Self {
-        let digits = bits.iter().flat_map(|byte| [byte >> 4, byte & 0xf]);
-        Self(
-            digits
-                .filter_map(|digit| char::from_digit(digit.into(), 16))
-                .collect(),
-        )
+        Self(hex::digits(bits))
     }
 
     /// The token as its Worker holds it: 64 lower-case hex digits.

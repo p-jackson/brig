@@ -4,8 +4,8 @@ const POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 test("the board shows what brig status shows", async ({ home, page }) => {
-  const coordinator = await home.startCoordinator();
-  await page.goto(coordinator.url);
+  await home.startCoordinator();
+  await home.signIn(page);
   const status = JSON.parse(await home.brig("status", "--json")) as {
     version: string;
     commit: string;
@@ -17,6 +17,7 @@ test("the board shows what brig status shows", async ({ home, page }) => {
 
 test("the status updates with no reload", async ({ home, page }) => {
   const coordinator = await home.startCoordinatorWithSetClock();
+  await home.signIn(page);
   await openLive(page, coordinator.url);
   let loads = 0;
   page.on("load", () => (loads += 1));
@@ -31,6 +32,7 @@ test("the status updates with no reload", async ({ home, page }) => {
 
 test("every response carries the content security policy", async ({ home, page, request }) => {
   const { url } = await home.startCoordinator();
+  await home.signIn(page);
   const responses = new Map<string, string | undefined>();
   page.on("response", (response) => {
     responses.set(response.url(), response.headers()["content-security-policy"]);
@@ -39,9 +41,13 @@ test("every response carries the content security policy", async ({ home, page, 
   expect(responses.size).toBeGreaterThanOrEqual(4);
   expect(new Set(responses.values())).toEqual(new Set([POLICY]));
 
-  const missing = await request.get(`${url}/no-such-page`);
+  const missing = await page.request.get(`${url}/no-such-page`);
   expect(missing.status()).toBe(404);
   expect(missing.headers()["content-security-policy"]).toBe(POLICY);
+
+  const signedOut = await request.get(url);
+  expect(signedOut.status()).toBe(403);
+  expect(signedOut.headers()["content-security-policy"]).toBe(POLICY);
 });
 
 test("a violation of the policy is noticed", async ({ home, page, violations }) => {

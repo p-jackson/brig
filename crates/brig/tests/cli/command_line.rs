@@ -21,6 +21,9 @@ fn bad_usage_exits_2() {
     for arguments in [
         &[][..],
         &["stats"],
+        &["board", "--json"],
+        &["board", "sign-in"],
+        &["board", "sign-out", "now"],
         &["coordinator"],
         &["coordinator", "stop"],
         &["status", "--yaml"],

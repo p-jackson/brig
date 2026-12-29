@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use brig_testkit::{BrigHome, Signal, one_live_worker};
 use snapbox::str;
 
-use crate::board::get;
+use crate::board::{get, sign_in};
 
 const BUILT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/brig");
 
@@ -40,11 +40,11 @@ fn the_one_brig_copied_alone_has_everything_it_needs() {
 
     let coordinator = home.start_coordinator().unwrap();
     let board = coordinator.board_address().unwrap();
-    let page = get(board, "/").unwrap();
+    let page = get(board, "/", &sign_in(&home, board).unwrap()).unwrap();
     let assets = addresses(&page);
     assert_eq!(assets.len(), 3, "{page}");
     for asset in assets {
-        let answer = get(board, asset).unwrap();
+        let answer = get(board, asset, "").unwrap();
         assert!(answer.starts_with("HTTP/1.1 200 "), "{asset}: {answer}");
     }
     coordinator.stop(Signal::TERM).unwrap();

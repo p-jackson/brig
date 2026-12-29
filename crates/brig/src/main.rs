@@ -1,5 +1,6 @@
 mod attachment;
 mod batch;
+mod board;
 mod client;
 mod coordinator;
 mod embedded;
@@ -36,6 +37,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(about = "Open the board in your browser")]
+    Board {
+        #[command(subcommand)]
+        command: Option<BoardCommand>,
+    },
     #[command(subcommand, about = "Run the Coordinator and read its record")]
     Coordinator(CoordinatorCommand),
     #[command(subcommand, about = "Create, rename and list Projects")]
@@ -48,6 +54,12 @@ enum Command {
     Status(Output),
     #[command(subcommand, about = "Add, end and read Tasks")]
     Task(TaskCommand),
+}
+
+#[derive(Subcommand)]
+enum BoardCommand {
+    #[command(about = "End every board session")]
+    SignOut,
 }
 
 #[derive(Subcommand)]
@@ -159,6 +171,10 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<()> {
     let paths = Paths::from_environment()?;
     match command {
+        Command::Board { command: None } => board::open(&paths),
+        Command::Board {
+            command: Some(BoardCommand::SignOut),
+        } => board::sign_out(&paths),
         Command::Coordinator(command) => match command {
             CoordinatorCommand::Run => coordinator::run(&paths),
             CoordinatorCommand::History { since, output } => {
