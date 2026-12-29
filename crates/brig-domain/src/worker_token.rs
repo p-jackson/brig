@@ -55,9 +55,21 @@ impl TokenHash {
         &self.0
     }
 
-    /// Whether this is the hash of the token a caller showed. The compare takes constant time.
+    /// Whether a call with these `authorization` headers shows the token this is the hash of.
+    ///
+    /// There must be exactly one header: `Bearer`, one space and the token. The compare takes constant time.
     #[must_use]
-    pub fn matches(&self, shown: &[u8]) -> bool {
+    pub fn admits<'a>(&self, authorizations: impl IntoIterator<Item = &'a [u8]>) -> bool {
+        let mut authorizations = authorizations.into_iter();
+        let (Some(authorization), None) = (authorizations.next(), authorizations.next()) else {
+            return false;
+        };
+        authorization
+            .strip_prefix(b"Bearer ")
+            .is_some_and(|shown| self.matches(shown))
+    }
+
+    fn matches(&self, shown: &[u8]) -> bool {
         Self::of(shown).0.ct_eq(&self.0).into()
     }
 
@@ -100,6 +112,33 @@ mod tests {
             stored.as_bytes(),
         ] {
             assert!(!stored.matches(shown), "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_call_is_admitted_by_exactly_one_bearer_header_with_the_token() {
+        let token = WorkerToken::from_random_bits([0xab; 32]);
+        let digits = token.as_str();
+        let right = format!("Bearer {digits}");
+        let admits = |authorizations: &[&str]| {
+            token
+                .hash()
+                .admits(authorizations.iter().map(|shown| shown.as_bytes()))
+        };
+        assert!(admits(&[&right]));
+        for authorizations in [
+            &[][..],
+            &[""],
+            &["Bearer "],
+            &[digits],
+            &[&format!("bearer {digits}")],
+            &[&format!("Bearer  {digits}")],
+            &[&format!("{right} ")],
+            &[&right, &right],
+            &[&right, ""],
+            &["", &right],
+        ] {
+            assert!(!admits(authorizations), "{authorizations:?}");
         }
     }
 

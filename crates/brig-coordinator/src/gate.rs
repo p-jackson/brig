@@ -6,7 +6,7 @@ use brig_proto::worker::RefusalReason;
 use brig_proto::{has_supported_protocol_version, is_worker_call};
 use tonic::body::Body;
 use tonic::codegen::http::header::{AUTHORIZATION, CONTENT_TYPE};
-use tonic::codegen::http::{HeaderMap, Method, Request, Response};
+use tonic::codegen::http::{HeaderValue, Method, Request, Response};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 use tonic::{Code, Status};
 
@@ -60,7 +60,8 @@ where
 pub fn worker_check(token_hash: TokenHash) -> impl Check {
     move |request| {
         let headers = request.headers();
-        if !bearer_token(headers).is_some_and(|token| token_hash.matches(token)) {
+        let authorizations = headers.get_all(AUTHORIZATION).iter();
+        if !token_hash.admits(authorizations.map(HeaderValue::as_bytes)) {
             return Err(Status::unauthenticated(
                 "this port needs the token of the Worker it belongs to",
             ));
@@ -94,13 +95,4 @@ fn blame_the_caller_for_bad_framing(answer: Response<Body>) -> Response<Body> {
     } else {
         answer
     }
-}
-
-fn bearer_token(headers: &HeaderMap) -> Option<&[u8]> {
-    let mut values = headers.get_all(AUTHORIZATION).iter();
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    value.as_bytes().strip_prefix(b"Bearer ")
 }

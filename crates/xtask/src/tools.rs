@@ -6,6 +6,7 @@ use anyhow::Result;
 use crate::process::{cargo, run};
 
 const CARGO_DENY: (&str, &str) = ("cargo-deny", "0.22.3");
+const CARGO_FUZZ: (&str, &str) = ("cargo-fuzz", "0.13.2");
 const CARGO_NEXTEST: (&str, &str) = ("cargo-nextest", "0.9.154");
 const SQLX_CLI: (&str, &str) = ("sqlx-cli", "0.9.1");
 const TOPCOAT_CLI: (&str, &str) = ("topcoat-cli", "0.12.1");
@@ -22,6 +23,7 @@ impl Tools {
             root,
             &[
                 (CARGO_DENY, &[]),
+                (CARGO_FUZZ, &[]),
                 (CARGO_NEXTEST, &[]),
                 (SQLX_CLI, &sqlite_only),
                 (TOPCOAT_CLI, &[]),
@@ -52,6 +54,10 @@ impl Tools {
 
     pub fn cargo_deny(&self) -> Command {
         self.command("cargo-deny")
+    }
+
+    pub fn cargo_fuzz(&self) -> Command {
+        self.command("cargo-fuzz")
     }
 
     pub fn cargo_nextest(&self) -> Command {
