@@ -1,6 +1,7 @@
 //! The messages that cross between the Coordinator, the host CLI and a Worker, and the strict codec that reads them.
 
 mod calls;
+mod frames;
 mod marked;
 mod refusal;
 mod strict;
@@ -9,7 +10,8 @@ mod version;
 #[cfg(test)]
 mod schema_rules;
 
-pub use calls::is_worker_call;
+pub use calls::worker_call_name;
+pub use frames::{Frame, FrameReader, NotHttp2};
 pub use marked::Mark;
 pub use refusal::RefusalKind;
 pub use strict::{StrictCodec, StrictDecodeError, StrictDecoder, decode_strict};

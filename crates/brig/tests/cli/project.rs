@@ -97,6 +97,7 @@ fn without_a_coordinator_every_command_says_how_to_start_one() {
         &["task", "list"],
         &["task", "show", "1"],
         &["task", "history", "1"],
+        &["refusal", "list"],
     ] {
         home.brig(arguments)
             .assert()

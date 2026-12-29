@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use brig_domain::{
@@ -12,6 +13,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::board_sessions::BoardLinks;
 use crate::feed::Feed;
+use crate::refusals::Refusals;
 use crate::silence::Listening;
 use crate::store::Store;
 use crate::worker_port::WorkerPort;
@@ -28,6 +30,7 @@ pub struct Coordinator {
     pub(crate) clock: Clock,
     pub(crate) config: Config,
     pub(crate) taken_ports: BTreeSet<u16>,
+    pub(crate) refusals: Arc<Refusals>,
     pub(crate) board_address: SocketAddr,
     pub(crate) board_links: BoardLinks,
     pub(crate) feed: Feed,
@@ -53,6 +56,7 @@ impl Coordinator {
             clock,
             config,
             taken_ports: BTreeSet::new(),
+            refusals: Arc::default(),
             board_address,
             board_links: BoardLinks::default(),
             feed: Feed::new(),

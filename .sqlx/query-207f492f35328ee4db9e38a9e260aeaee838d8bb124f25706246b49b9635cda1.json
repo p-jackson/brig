@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT workers.name AS worker, kind, count, seen_count, first_at_ms, last_at_ms,\n                 call, reason, task_id, field\n             FROM refusals JOIN workers ON workers.id = refusals.worker_id\n             ORDER BY workers.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "count",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "name": "seen_count",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "seen_count"
+          }
+        }
+      },
+      {
+        "name": "first_at_ms",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "first_at_ms"
+          }
+        }
+      },
+      {
+        "name": "last_at_ms",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "last_at_ms"
+          }
+        }
+      },
+      {
+        "name": "call",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "call"
+          }
+        }
+      },
+      {
+        "name": "reason",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "field",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "field"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "207f492f35328ee4db9e38a9e260aeaee838d8bb124f25706246b49b9635cda1"
+}

@@ -10,7 +10,9 @@ use tokio::runtime::Builder;
 use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
 
-const PORTS: &str = "worker_ports = \"os\"\nboard_port = \"os\"\n";
+const BELOW_WHAT_THE_SYSTEM_GIVES_OUT: u32 = 10_000;
+const PORTS_OF_ONE_PROCESS: u32 = 5;
+const SHARES: u32 = 2_000;
 const OPENED: &str = "opened";
 
 pub struct LiveWorker {
@@ -29,8 +31,13 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
 }
 
 pub fn empty(paths: &Paths) -> Result<()> {
+    let share = std::process::id() % SHARES;
+    let first = BELOW_WHAT_THE_SYSTEM_GIVES_OUT + share * PORTS_OF_ONE_PROCESS;
+    let last = first + PORTS_OF_ONE_PROCESS - 1;
     let browser = browser_command(&opened_in(paths))?;
-    let config = format!("{PORTS}browser_command = {browser}\n");
+    let config = format!(
+        "worker_ports = \"{first}-{last}\"\nboard_port = \"os\"\nbrowser_command = {browser}\n"
+    );
     fs::write(paths.config_file(), config)?;
     Ok(())
 }

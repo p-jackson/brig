@@ -4,6 +4,7 @@ mod changes;
 mod claims;
 mod moves;
 mod projects;
+mod refusals;
 mod repositories;
 mod tasks;
 

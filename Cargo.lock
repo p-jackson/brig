@@ -223,6 +223,7 @@ dependencies = [
  "brig-domain",
  "brig-proto",
  "getrandom 0.4.4",
+ "http-body",
  "jiff",
  "prost",
  "rustix",

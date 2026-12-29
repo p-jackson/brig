@@ -48,16 +48,36 @@ pub enum WorkerCallError {
     #[error("Task {} is no longer held", .0.id)]
     NoLongerHeld(LostTask),
     /// The Coordinator refused it.
-    #[error("{0}")]
-    Refused(Refusal),
+    #[error("{refusal}")]
+    Refused {
+        /// What the Worker is told.
+        refusal: Refusal,
+        /// The Task the call is about, once the Worker is known to be allowed to name it.
+        task: Option<TaskId>,
+    },
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
+impl WorkerCallError {
+    pub(crate) fn about(self, task: TaskId) -> Self {
+        match self {
+            Self::Refused { refusal, .. } => Self::Refused {
+                refusal,
+                task: Some(task),
+            },
+            other => other,
+        }
+    }
+}
+
 impl From<Refusal> for WorkerCallError {
     fn from(refusal: Refusal) -> Self {
-        Self::Refused(refusal)
+        Self::Refused {
+            refusal,
+            task: None,
+        }
     }
 }
 
@@ -327,7 +347,7 @@ pub mod tests {
 
     fn out_of_order(result: Result<(), WorkerCallError>) -> (RefusalReason, Vec<worker::Move>) {
         match result.err().unwrap() {
-            WorkerCallError::Refused(refusal) => {
+            WorkerCallError::Refused { refusal, .. } => {
                 assert_eq!(refusal.reason().kind(), brig_proto::RefusalKind::OutOfOrder);
                 (refusal.reason(), refusal.accepted_next().collect())
             }
@@ -337,7 +357,7 @@ pub mod tests {
 
     pub fn reason<T>(result: Result<T, WorkerCallError>) -> RefusalReason {
         match result.err().unwrap() {
-            WorkerCallError::Refused(refusal) => refusal.reason(),
+            WorkerCallError::Refused { refusal, .. } => refusal.reason(),
             error => panic!("{error:?}"),
         }
     }

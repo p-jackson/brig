@@ -385,7 +385,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn widest(cells: impl Iterator<Item = impl AsRef<str>>) -> usize {
+pub fn widest(cells: impl Iterator<Item = impl AsRef<str>>) -> usize {
     cells.map(|cell| cell.as_ref().len()).max().unwrap_or(0)
 }
 

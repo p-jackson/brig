@@ -1,9 +1,15 @@
-const WORKER_CALLS: &[&str] = include!(concat!(env!("OUT_DIR"), "/worker_calls.rs"));
+const WORKER_CALLS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/worker_calls.rs"));
 
-/// Whether a request's path is that of a call in the Worker half.
+/// The name of the call in the Worker half that a request's path is for. None when it is for no
+/// such call.
+///
+/// The name is one of a fixed list and never a part of the path.
 #[must_use]
-pub fn is_worker_call(path: &str) -> bool {
-    WORKER_CALLS.contains(&path)
+pub fn worker_call_name(path: &str) -> Option<&'static str> {
+    WORKER_CALLS
+        .iter()
+        .find(|(known, _)| *known == path)
+        .map(|(_, name)| *name)
 }
 
 #[cfg(test)]
@@ -11,10 +17,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_exact_path_of_a_worker_call_is_one() {
-        assert!(is_worker_call("/brig.worker.v1.WorkerService/Hello"));
+    fn only_the_exact_path_of_a_worker_call_has_a_name() {
+        let hello = "/brig.worker.v1.WorkerService/Hello";
+        assert_eq!(worker_call_name(hello), Some("Hello"));
         let upload = "/brig.worker.v1.AttachmentService/AddAttachment";
-        assert!(is_worker_call(upload));
+        assert_eq!(worker_call_name(upload), Some("AddAttachment"));
         for path in [
             "",
             "/",
@@ -24,7 +31,7 @@ mod tests {
             "/brig.worker.v1.WorkerService/AddAttachment",
             "/brig.host.v1.HostService/GetStatus",
         ] {
-            assert!(!is_worker_call(path), "{path}");
+            assert_eq!(worker_call_name(path), None, "{path}");
         }
     }
 }

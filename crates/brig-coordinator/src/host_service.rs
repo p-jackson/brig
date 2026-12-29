@@ -12,9 +12,10 @@ use brig_proto::host::{
     CreateProjectRequest, CreateProjectResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
     GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
     GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
-    ListProjectsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
-    ListTasksResponse, OpenBoardRequest, OpenBoardResponse, ReleaseTaskRequest,
-    ReleaseTaskResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
+    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
+    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, OpenBoardRequest,
+    OpenBoardResponse, ReleaseTaskRequest, ReleaseTaskResponse, RenameProjectRequest,
+    RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -25,7 +26,8 @@ use tonic::{Code, Request, Response, Status};
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
     Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door,
-    HostSideChange, OpenBoardError, Project, ReadError, Repository, Task, TaskSummary, Unknown,
+    HostSideChange, OpenBoardError, Project, ReadError, RefusalRow, Repository, Task, TaskSummary,
+    Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -197,6 +199,16 @@ impl HostService for Host {
         }))
     }
 
+    async fn list_refusals(
+        &self,
+        _: Request<ListRefusalsRequest>,
+    ) -> Result<Response<ListRefusalsResponse>, Status> {
+        let rows = self.0.refusals().await.map_err(failed)?;
+        Ok(Response::new(ListRefusalsResponse {
+            rows: rows.into_iter().map(Into::into).collect(),
+        }))
+    }
+
     async fn open_board(
         &self,
         _: Request<OpenBoardRequest>,
@@ -352,6 +364,24 @@ impl From<Attachment> for host::Attachment {
             task_id: attachment.task.0,
             label: host::AttachmentLabel::from(attachment.label).into(),
             worker: attachment.worker,
+        }
+    }
+}
+
+impl From<RefusalRow> for host::RefusalRow {
+    fn from(row: RefusalRow) -> Self {
+        Self {
+            worker: row.worker,
+            kind: host::RefusalRowKind::from(row.kind).into(),
+            group: host::RefusalGroup::from(row.kind.group()).into(),
+            count: row.count,
+            first_at_ms: row.first_at.as_millisecond(),
+            last_at_ms: row.last_at.as_millisecond(),
+            is_seen: row.is_seen,
+            call: row.call,
+            reason: row.reason.map(|reason| Refusal::from(reason).to_string()),
+            task_id: row.task.map(|task| task.0),
+            field: row.field,
         }
     }
 }

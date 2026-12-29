@@ -32,6 +32,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "http2_frames"
+path = "fuzz_targets/http2_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "marked_text"
 path = "fuzz_targets/marked_text.rs"
 test = false

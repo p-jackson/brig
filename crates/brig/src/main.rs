@@ -7,6 +7,7 @@ mod embedded;
 mod history;
 mod output;
 mod project;
+mod refusal;
 mod repo;
 mod skill;
 mod status;
@@ -46,6 +47,8 @@ enum Command {
     Coordinator(CoordinatorCommand),
     #[command(subcommand, about = "Create, rename and list Projects")]
     Project(ProjectCommand),
+    #[command(subcommand, about = "Read what the Coordinator refused the Workers")]
+    Refusal(RefusalCommand),
     #[command(subcommand, about = "Register, list and check Repositories")]
     Repo(RepoCommand),
     #[command(subcommand, about = "Install the Lead's skills")]
@@ -83,6 +86,12 @@ enum ProjectCommand {
     #[command(about = "Give a Project another name")]
     Rename { old: String, new: String },
     #[command(about = "List the Projects")]
+    List(Output),
+}
+
+#[derive(Subcommand)]
+enum RefusalCommand {
+    #[command(about = "List the Refusals, one row for each Worker and kind")]
     List(Output),
 }
 
@@ -186,6 +195,7 @@ fn run(command: Command) -> Result<()> {
             ProjectCommand::Rename { old, new } => project::rename(&paths, old, new),
             ProjectCommand::List(output) => project::list(&paths, output.json),
         },
+        Command::Refusal(RefusalCommand::List(output)) => refusal::list(&paths, output.json),
         Command::Repo(command) => match command {
             RepoCommand::Add(repository) => repo::add(&paths, repository),
             RepoCommand::Check { name } => repo::check(&paths, &name),

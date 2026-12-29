@@ -13,14 +13,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let descriptors = protox::compile(FILES, ["proto"])?;
     fs::write(output.join("descriptors.bin"), descriptors.encode_to_vec())?;
 
-    let worker_calls: Vec<String> = descriptors
+    let worker_calls: Vec<(String, &str)> = descriptors
         .file
         .iter()
         .filter(|file| file.package() == WORKER_PACKAGE)
         .flat_map(|file| &file.service)
         .flat_map(|service| {
             let methods = service.method.iter();
-            methods.map(|method| format!("/{WORKER_PACKAGE}.{}/{}", service.name(), method.name()))
+            methods.map(|method| {
+                let name = method.name();
+                (format!("/{WORKER_PACKAGE}.{}/{name}", service.name()), name)
+            })
         })
         .collect();
     fs::write(output.join("worker_calls.rs"), format!("&{worker_calls:?}"))?;

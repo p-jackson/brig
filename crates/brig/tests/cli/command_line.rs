@@ -40,6 +40,8 @@ fn bad_usage_exits_2() {
         &["project", "rename", "web"],
         &["project", "remove", "web"],
         &["project", "archive", "web"],
+        &["refusal"],
+        &["refusal", "seen"],
         &["repo"],
         &["repo", "add"],
         &["repo", "add", "brig"],
