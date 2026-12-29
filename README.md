@@ -1,0 +1,58 @@
+# Brig
+
+Brig lets you hand software tasks to coding agents that you don't have to trust, and keeps you in charge of what gets merged.
+
+Each agent is a [Claude Code](https://claude.com/product/claude-code) session locked in its own [Docker sandbox](https://docs.docker.com/ai/sandboxes/). Brig runs on your machine, holds the list of tasks, gives them out one at a time, and tells you when something needs your attention. It's built for one person on one computer: there's no hosted service and there are no accounts to create.
+
+> [!NOTE]
+> **Brig doesn't do anything yet.** The design is finished and the building has just started. What's here today is the project skeleton and its checks. If you'd like to see where it's going, read on; if you're looking for something to install, come back later.
+
+## Why
+
+Coding agents are most useful when you let them get on with it, and that's also when they're most worrying. An agent that reads the web and your issue tracker can be talked into things by what it reads. Watching every command it runs doesn't scale past one agent, and giving it free run of your laptop isn't a great alternative.
+
+Brig takes the view that the agent may well misbehave, and arranges things so that it matters less when it does.
+
+## How it will work
+
+1. You plan some work, on your own or with an agent you do trust, and add it to Brig as tasks.
+2. A sandboxed agent picks up a task, makes the change in its own private clone, runs the project's checks and reviews its own work.
+3. If the change looks routine, the agent opens a draft pull request. If it's risky, touches something sensitive like access control, or involves a choice you should make, Brig asks you to look first.
+4. You read the change and approve it, send it back with feedback, or reject it, on a web page that Brig serves on your own machine.
+5. The agent moves on to its next task.
+
+Brig never merges anything. That part is always yours.
+
+## What it does and doesn't protect you from
+
+Agents work on a private clone, so nothing they write lands in your own checkout. Each one is identified separately and can only change the task it's working on. Each repository gets its own GitHub token, so an agent can only reach the repository it was made for. You approve changes on the web page and nowhere else, so there's no command an agent could be tricked into running to approve one for you.
+
+There are limits, and it's better to know them up front:
+
+- Brig relies on Docker's sandbox to contain the agent. A hole in the sandbox is a hole in Brig.
+- "Ask me first" is a rule that a well-behaved agent follows. Agents hold a GitHub token and push their own branches, so one that has gone wrong could open a pull request without asking. It's your review before merging that counts.
+- An agent's report that its checks passed is only its word. Your CI is the first independent opinion.
+
+## Building it
+
+You'll need [rustup](https://rustup.rs) and a C compiler, on Linux (x86_64) or an Apple Silicon Mac. So far it has only been tried on Linux.
+
+```sh
+git clone https://github.com/p-jackson/brig.git
+cd brig
+cargo xtask ci
+```
+
+That runs every check the project has: formatting, lints, spelling, dependency checks and tests. The first run takes a few minutes because it builds some tools of its own, which stay inside the repository. After that it takes seconds.
+
+## Finding your way around
+
+- [`crates/`](crates) holds the code, which is all Rust.
+- [`GLOSSARY.md`](GLOSSARY.md) explains the words the project uses, such as Worker, Task and Verdict.
+- [`docs/adr/`](docs/adr) records the decisions that would be hard to reverse, and why they were made.
+- [`.scratch/v1-spec/spec.md`](.scratch/v1-spec/spec.md) is the full design for the first version. It's long and detailed.
+- [`.scratch/v1-build/issues/`](.scratch/v1-build/issues) is the to-do list for building it.
+
+## Licence
+
+Brig is free software under the [GNU General Public License](LICENSE), version 2 or, at your option, any later version.

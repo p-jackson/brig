@@ -1,0 +1,25 @@
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as local markdown files under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Checks
+
+`cargo xtask ci` runs every check the repository has. It must pass before work is finished. The first run builds its own tools into `.tools/`.
+
+## No comments
+
+Hand-written Rust and TypeScript in this repository carries no comments, tests and build scripts included. SQL, TOML and shell follow the same rule by convention.
+
+The exceptions, which are allowed and never required:
+
+- `///` documentation on an item a library crate exports, and one `//!` paragraph at a library crate's root. The programs (`brig`, `brig-worker`, `xtask`) and the test crates (`brig-testkit`) export nothing and carry none.
+- Documentation on services, methods, messages and fields in the `.proto` files.
+- TypeScript's `@ts-expect-error` with its description. `@ts-ignore` and `eslint-disable` are banned.
+
+A Rust lint is suppressed only with `#[expect(…, reason = "…")]`, which carries its reason in the attribute.

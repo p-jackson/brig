@@ -1,0 +1,11 @@
+[package]
+name = "brig-proto"
+description = "Brig's wire protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

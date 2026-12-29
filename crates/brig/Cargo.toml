@@ -1,0 +1,15 @@
+[package]
+name = "brig"
+description = "The host CLI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+brig-board.workspace = true
+brig-coordinator.workspace = true
+
+[lints]
+workspace = true
