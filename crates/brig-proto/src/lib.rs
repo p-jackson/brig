@@ -1,6 +1,7 @@
 //! The messages that cross between the Coordinator, the host CLI and a Worker, and the strict codec that reads them.
 
 mod calls;
+mod marked;
 mod refusal;
 mod strict;
 mod version;
@@ -9,6 +10,7 @@ mod version;
 mod schema_rules;
 
 pub use calls::is_worker_call;
+pub use marked::Mark;
 pub use refusal::RefusalKind;
 pub use strict::{StrictCodec, StrictDecodeError, StrictDecoder, decode_strict};
 pub use version::{

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT tasks.id AS \"id!\", projects.name AS project, tasks.kind, tasks.title,\n               tasks.ticket, tasks.is_part_of_ticket AS \"is_part_of_ticket: bool\",\n               tasks.minimum_risk, tasks.priority,\n               tasks.completed_at_ms IS NOT NULL AS \"is_complete!: bool\",\n               (SELECT json_group_array(dependency_id ORDER BY dependency_id)\n                FROM task_dependencies WHERE task_id = tasks.id) AS \"depends_on!: Json<Vec<i64>>\",\n               EXISTS (SELECT 1 FROM task_dependencies\n                       JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                       WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)\n                   AS \"has_incomplete_dependency!: bool\",\n               workers.name AS \"holder?\"\n           FROM tasks JOIN projects ON projects.id = tasks.project_id\n               LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE (?1 IS NULL OR tasks.project_id = ?1)\n               AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN\n                   (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))\n           ORDER BY tasks.id",
+  "query": "SELECT tasks.id AS \"id!\", projects.name AS project, tasks.kind, tasks.title,\n               tasks.ticket, tasks.is_part_of_ticket AS \"is_part_of_ticket: bool\",\n               tasks.minimum_risk, tasks.priority,\n               tasks.completed_at_ms IS NOT NULL AS \"is_complete!: bool\",\n               (SELECT json_group_array(dependency_id ORDER BY dependency_id)\n                FROM task_dependencies WHERE task_id = tasks.id) AS \"depends_on!: Json<Vec<i64>>\",\n               EXISTS (SELECT 1 FROM task_dependencies\n                       JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                       WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)\n                   AS \"has_incomplete_dependency!: bool\",\n               workers.name AS \"holder?\",\n               (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)\n                   AS \"last_move?\"\n           FROM tasks JOIN projects ON projects.id = tasks.project_id\n               LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE (?1 IS NULL OR tasks.project_id = ?1)\n               AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN\n                   (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))\n           ORDER BY tasks.id",
   "describe": {
     "columns": [
       {
@@ -94,19 +94,19 @@
       {
         "name": "is_complete!: bool",
         "ordinal": 8,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "depends_on!: Json<Vec<i64>>",
         "ordinal": 9,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "has_incomplete_dependency!: bool",
         "ordinal": 10,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
@@ -119,13 +119,24 @@
             "name": "name"
           }
         }
+      },
+      {
+        "name": "last_move?",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "kind"
+          }
+        }
       }
     ],
     "parameters": {
       "Right": 2
     },
     "nullable": [
-      false,
+      null,
       false,
       false,
       false,
@@ -133,11 +144,12 @@
       false,
       true,
       false,
+      null,
+      null,
+      null,
       false,
-      true,
-      false,
-      true
+      false
     ]
   },
-  "hash": "a3c23484b04bbae227b1da463ba7bdf6df1565d6af4deffac50ead253581c96c"
+  "hash": "8e51c47e57e18700539b899bea1d0914a799507f749d20910e7c85b87efde2a3"
 }

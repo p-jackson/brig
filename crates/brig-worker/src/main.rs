@@ -1,11 +1,14 @@
+mod attachment;
 mod check_in;
 mod client;
 mod hello;
+mod moves;
 mod next;
 mod sandbox;
 mod tasks;
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -13,7 +16,9 @@ use brig_proto::RefusalKind;
 use clap::{Parser, Subcommand};
 use tokio::runtime::Builder;
 
+use crate::attachment::Label;
 use crate::client::{CallError, UsageError};
+use crate::tasks::print_accepted_next;
 
 const FAILED: u8 = 1;
 const BAD_USAGE: u8 = 2;
@@ -47,14 +52,49 @@ enum Command {
         #[arg(value_name = "ID", help = "Its id")]
         id: i64,
     },
+    #[command(about = "Print one Attachment of that Task or of one it depends on")]
+    Attachment {
+        #[arg(value_name = "ID", help = "Its id")]
+        id: i64,
+    },
+    #[command(about = "Add a text file to the Task this Worker holds, and print its id")]
+    Attach {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_enum, help = "What kind of document it is")]
+        label: Label,
+        #[arg(help = "A file of plain text, which cannot be changed once it is added")]
+        file: PathBuf,
+    },
+    #[command(about = "Hand in the plan, which ends the plan Stage")]
+    Plan {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "ATTACHMENT")]
+        #[arg(help = "The id of an Attachment labelled plan")]
+        plan: i64,
+    },
+    #[command(about = "Hand in the report, which completes the Task")]
+    Report {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "ATTACHMENT")]
+        #[arg(help = "The id of an Attachment labelled report")]
+        report: i64,
+        #[arg(long, value_name = "COMMIT")]
+        #[arg(help = "A commit to keep, refused from a Worker with no Repository")]
+        commit: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
     match run(&Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            if let Some(refusal @ CallError::Refused { .. }) = error.downcast_ref() {
-                let _ = writeln!(io::stdout(), "{refusal}");
+            if let Some(refusal @ CallError::Refused { accepted_next, .. }) = error.downcast_ref() {
+                let mut stdout = io::stdout().lock();
+                let _ = writeln!(stdout, "{refusal}");
+                let _ = print_accepted_next(&mut stdout, accepted_next);
             } else {
                 let _ = writeln!(io::stderr(), "error: {}", format!("{error:#}").trim_end());
             }
@@ -72,6 +112,14 @@ fn run(command: &Command) -> Result<()> {
             Command::CheckIn => check_in::run().await,
             Command::Tasks => tasks::list().await,
             Command::Task { id } => tasks::show(*id).await,
+            Command::Attachment { id } => attachment::show(*id).await,
+            Command::Attach { task, label, file } => attachment::add(*task, *label, file).await,
+            Command::Plan { task, plan } => moves::plan(*task, *plan).await,
+            Command::Report {
+                task,
+                report,
+                commit,
+            } => moves::report(*task, *report, commit.as_deref()).await,
         }
     })
 }

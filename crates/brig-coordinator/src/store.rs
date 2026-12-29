@@ -1,5 +1,7 @@
+mod attachments;
 mod changes;
 mod claims;
+mod moves;
 mod projects;
 mod tasks;
 

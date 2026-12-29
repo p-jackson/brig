@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO move_attachments (attachment_id, move_id) VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2b02cb0ab664b539cabe9fbc448d0637f4e0627c5be0ee0cf4de339657ae7d6e"
+}

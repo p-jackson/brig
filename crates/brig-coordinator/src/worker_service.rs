@@ -1,22 +1,30 @@
+use std::convert::Infallible;
 use std::error::Error;
 use std::sync::Arc;
 
-use brig_domain::{Stage, TaskId};
+use brig_domain::{AttachmentId, Malformed, Move, NewAttachment, NewMove, Stage, TaskId};
+use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
 use brig_proto::worker::{
-    self, CheckInRequest, CheckInResponse, ConfirmStartRequest, ConfirmStartResponse,
+    self, AddAttachmentRequest, AddAttachmentResponse, CheckInRequest, CheckInResponse,
+    ConfirmStartRequest, ConfirmStartResponse, GetAttachmentRequest, GetAttachmentResponse,
     GetTaskRequest, GetTaskResponse, HeldTask, HelloRequest, HelloResponse,
     ListProjectTasksRequest, ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask,
-    RefusalReason, TaskTitle, next_task_response,
+    PlanRequest, PlanResponse, Refusal, RefusalReason, ReportRequest, ReportResponse, TaskTitle,
+    next_task_response,
 };
+use tonic::body::Body;
+use tonic::codegen::{BoxFuture, Context, Poll, Service, http};
+use tonic::server::NamedService;
 use tonic::{Request, Response, Status};
 
 use crate::claims::WorkerCallError;
 use crate::gate::{Check, Gate, worker_check};
 use crate::worker_port::WorkerPort;
-use crate::{Coordinator, Task, TaskSummary};
+use crate::{Attachment, Coordinator, Dependency, Task, TaskSummary};
 
 const LONGEST_MESSAGE: usize = 64 * 1024;
+const UPLOAD_BESIDES_THE_TEXT: u32 = 16 * 1024;
 
 pub struct Caller {
     coordinator: Arc<Coordinator>,
@@ -101,13 +109,74 @@ impl WorkerService for Caller {
                 summary: Some(task.summary.into()),
                 description: task.description,
             }),
+            attachments: task.attachments.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn get_attachment(
+        &self,
+        request: Request<GetAttachmentRequest>,
+    ) -> Result<Response<GetAttachmentResponse>, Status> {
+        let id = AttachmentId(request.into_inner().attachment_id);
+        let read = self.coordinator.attachment_for_worker(self.worker, id);
+        let (attachment, text) = read.await.map_err(refused)?;
+        Ok(Response::new(GetAttachmentResponse {
+            attachment: Some(attachment.into()),
+            text,
+        }))
+    }
+
+    async fn plan(&self, request: Request<PlanRequest>) -> Result<Response<PlanResponse>, Status> {
+        let made = NewMove::from(request.into_inner());
+        let accepted = self.coordinator.make_move(self.worker, made).await;
+        accepted.map_err(refused)?;
+        let stage = Stage::after(Some(made.kind));
+        Ok(Response::new(PlanResponse {
+            is_held_by_caller: true,
+            stage: on_the_wire(stage),
+            accepted_next: accepted_next(stage),
+        }))
+    }
+
+    async fn report(
+        &self,
+        request: Request<ReportRequest>,
+    ) -> Result<Response<ReportResponse>, Status> {
+        let made = NewMove::try_from(request.into_inner());
+        let made = made.map_err(|error| malformed(&error))?;
+        let accepted = self.coordinator.make_move(self.worker, made).await;
+        accepted.map_err(refused)?;
+        Ok(Response::new(ReportResponse {
+            is_held_by_caller: false,
         }))
     }
 }
 
+#[tonic::async_trait]
+#[deny(clippy::missing_trait_methods)]
+impl AttachmentService for Caller {
+    async fn add_attachment(
+        &self,
+        request: Request<AddAttachmentRequest>,
+    ) -> Result<Response<AddAttachmentResponse>, Status> {
+        let most_bytes = self.coordinator.config.attachment_bytes;
+        let attachment = NewAttachment::checked(request.into_inner(), most_bytes);
+        let attachment = attachment.map_err(|error| malformed(&error))?;
+        let added = self.coordinator.add_attachment(self.worker, &attachment);
+        Ok(Response::new(AddAttachmentResponse {
+            is_held_by_caller: true,
+            attachment_id: added.await.map_err(refused)?.0,
+        }))
+    }
+}
+
+fn malformed(error: &Malformed) -> Status {
+    Refusal::from(error).status()
+}
+
 fn refused(error: WorkerCallError) -> Status {
     match error {
-        WorkerCallError::Refused(reason) => reason.status(),
+        WorkerCallError::Refused(refusal) => refusal.status(),
         WorkerCallError::Store(error) => {
             let error: Box<dyn Error> = error.into();
             tracing::error!(error, "a Worker's call failed");
@@ -119,18 +188,46 @@ fn refused(error: WorkerCallError) -> Status {
 impl From<Task> for HeldTask {
     fn from(task: Task) -> Self {
         let stage = task.summary.claim.as_ref().map(|claim| claim.stage);
-        let accepted_next = stage.map_or(&[][..], Stage::accepted_next);
         Self {
-            stage: stage.map_or(worker::Stage::Unspecified, Into::into).into(),
-            accepted_next: accepted_next
-                .iter()
-                .map(|&accepted| worker::Move::from(accepted).into())
-                .collect(),
+            stage: on_the_wire(stage),
+            accepted_next: accepted_next(stage),
             task: Some(worker::Task {
                 summary: Some(task.summary.into()),
                 description: task.description,
             }),
             dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+fn on_the_wire(stage: Option<Stage>) -> i32 {
+    stage.map_or(worker::Stage::Unspecified, Into::into).into()
+}
+
+fn accepted_next(stage: Option<Stage>) -> Vec<i32> {
+    let moves: &[Move] = stage.map_or(&[], Stage::accepted_next);
+    moves
+        .iter()
+        .map(|&accepted| worker::Move::from(accepted).into())
+        .collect()
+}
+
+impl From<Dependency> for worker::Dependency {
+    fn from(dependency: Dependency) -> Self {
+        Self {
+            task: Some(dependency.task.into()),
+            report: dependency.report.map(Into::into),
+        }
+    }
+}
+
+impl From<Attachment> for worker::Attachment {
+    fn from(attachment: Attachment) -> Self {
+        Self {
+            id: attachment.id.0,
+            task_id: attachment.task.0,
+            label: worker::AttachmentLabel::from(attachment.label).into(),
+            worker: attachment.worker,
         }
     }
 }
@@ -154,18 +251,52 @@ impl From<TaskSummary> for worker::TaskSummary {
     }
 }
 
+#[derive(Clone)]
+pub struct WorkerServices {
+    calls: WorkerServiceServer<Caller>,
+    uploads: AttachmentServiceServer<Caller>,
+}
+
+impl Service<http::Request<Body>> for WorkerServices {
+    type Response = http::Response<Body>;
+    type Error = Infallible;
+    type Future = BoxFuture<Self::Response, Infallible>;
+
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: http::Request<Body>) -> Self::Future {
+        let service = request.uri().path().split('/').nth(1);
+        if service == Some(AttachmentServiceServer::<Caller>::NAME) {
+            self.uploads.call(request)
+        } else {
+            self.calls.call(request)
+        }
+    }
+}
+
 pub fn worker_service(
     coordinator: Arc<Coordinator>,
     port: &WorkerPort,
-) -> Gate<WorkerServiceServer<Caller>, impl Check + use<>> {
-    let caller = Caller {
+) -> Gate<WorkerServices, impl Check + use<>> {
+    let longest_upload = coordinator
+        .config
+        .attachment_bytes
+        .saturating_add(UPLOAD_BESIDES_THE_TEXT);
+    let caller = Arc::new(Caller {
         coordinator,
         worker: port.worker,
         worker_name: port.worker_name.clone(),
         repository_name: port.repository_name.clone(),
+    });
+    let services = WorkerServices {
+        calls: WorkerServiceServer::from_arc(Arc::clone(&caller))
+            .max_decoding_message_size(LONGEST_MESSAGE),
+        uploads: AttachmentServiceServer::from_arc(caller)
+            .max_decoding_message_size(usize::try_from(longest_upload).unwrap_or(usize::MAX)),
     };
-    let service = WorkerServiceServer::new(caller).max_decoding_message_size(LONGEST_MESSAGE);
-    Gate::new(service, worker_check(port.token_hash.clone()))
+    Gate::new(services, worker_check(port.token_hash.clone()))
 }
 
 #[cfg(test)]
@@ -174,15 +305,13 @@ mod tests {
 
     use brig_proto::RefusalKind;
     use brig_proto::host::{self, AddTasksRequest, GetStatusResponse};
-    use brig_proto::worker::Refusal;
+    use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
     use brig_proto::worker::next_task_response::Answer;
     use brig_proto::worker::worker_service_client::WorkerServiceClient;
     use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, send_protocol_version};
     use tonic::Code;
-    use tonic::body::Body;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
-    use tonic::codegen::{Service, http};
     use tonic::metadata::{MetadataMap, MetadataValue};
     use tonic::service::Interceptor;
     use tonic::service::interceptor::InterceptedService;
@@ -191,7 +320,7 @@ mod tests {
 
     use super::*;
     use crate::server::tests::{Served, new_worker};
-    use crate::{Clock, Door, Registration};
+    use crate::{Clock, Config, Door, Registration};
 
     const HELLO: &str = "/brig.worker.v1.WorkerService/Hello";
     const NO_SUCH_METHOD: &str = "/brig.worker.v1.WorkerService/Goodbye";
@@ -627,9 +756,12 @@ mod tests {
                 }),
                 description: Some("Two?".into()),
             }),
-            dependencies: vec![worker::TaskSummary {
-                state: worker::TaskState::Complete.into(),
-                ..summary(1, "One")
+            dependencies: vec![worker::Dependency {
+                task: Some(worker::TaskSummary {
+                    state: worker::TaskState::Complete.into(),
+                    ..summary(1, "One")
+                }),
+                report: None,
             }],
             stage: worker::Stage::Plan.into(),
             accepted_next: vec![worker::Move::Plan.into()],
@@ -678,6 +810,7 @@ mod tests {
                     summary: Some(summary),
                     description,
                 }),
+                attachments: vec![],
             };
             assert_eq!(read.into_inner(), expected);
         }
@@ -693,6 +826,167 @@ mod tests {
             let expected = (Code::PermissionDenied, RefusalReason::NotAllowed);
             assert_eq!(told(&refused), expected);
         }
+    }
+
+    async fn uploads(
+        registration: &Registration,
+    ) -> AttachmentServiceClient<InterceptedService<Channel, impl Interceptor + use<>>> {
+        let authorization: MetadataValue<_> = bearer(registration).parse().unwrap();
+        let channel = channel(registration.port).await;
+        AttachmentServiceClient::with_interceptor(channel, move |mut request: Request<()>| {
+            let metadata = request.metadata_mut();
+            metadata.insert("authorization", authorization.clone());
+            send_protocol_version(request)
+        })
+    }
+
+    fn document(task_id: i64, label: worker::AttachmentLabel, text: &str) -> AddAttachmentRequest {
+        AddAttachmentRequest {
+            task_id,
+            label: label.into(),
+            text: text.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upload_has_a_size_cap_of_its_own_and_a_text_over_its_cap_is_not_cut() {
+        const TEXT_CAP: usize = 100_000;
+        let config = Config {
+            attachment_bytes: 100_000,
+            ..Config::default()
+        };
+        let served = Served::configured(Clock::system(), config).await;
+        let ada = coordinator_with_tasks(&served).await;
+        client(&ada)
+            .await
+            .next_task(NextTaskRequest {})
+            .await
+            .unwrap();
+        let mut uploads = uploads(&ada).await;
+        let of_length = |length| document(1, worker::AttachmentLabel::Plan, &"x".repeat(length));
+        let added = uploads.add_attachment(of_length(TEXT_CAP)).await.unwrap();
+        let added = added.into_inner();
+        assert!(added.is_held_by_caller);
+        let read = GetAttachmentRequest {
+            attachment_id: added.attachment_id,
+        };
+        let read = client(&ada).await.get_attachment(read).await.unwrap();
+        assert_eq!(read.into_inner().text.len(), TEXT_CAP);
+
+        for length in [TEXT_CAP + 1, TEXT_CAP + 16_000] {
+            let refused = uploads.add_attachment(of_length(length)).await;
+            let refused = refused.unwrap_err();
+            let expected = (Code::InvalidArgument, RefusalReason::TextTooLong);
+            assert_eq!(told(&refused), expected);
+            let detail = Refusal::from_status(&refused).unwrap();
+            assert_eq!(detail.field.as_deref(), Some("text"));
+        }
+        let refused = uploads.add_attachment(of_length(TEXT_CAP + 16_384)).await;
+        let refused = refused.unwrap_err();
+        assert_eq!(kind_and_reason(&refused), (RefusalKind::Size, None));
+        let task = served.coordinator.task(TaskId(1)).await.unwrap();
+        assert_eq!(task.attachments.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_upload_goes_through_the_same_gate_as_every_other_call() {
+        const UPLOAD: &str = "/brig.worker.v1.AttachmentService/AddAttachment";
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut sent = Sent::hello(&ada);
+        sent.path = UPLOAD;
+        sent.version = PROTOCOL_VERSION + 1;
+        let version = (RefusalKind::Version, Some(RefusalReason::Version));
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            version
+        );
+        sent.authorization = "Bearer guess".into();
+        let identity = (RefusalKind::Identity, None);
+        assert_eq!(kind_and_reason(&sent.answer(ada.port).await), identity);
+        for path in [
+            "/brig.worker.v1.AttachmentService/Goodbye",
+            "/brig.worker.v1.AttachmentService",
+            "/brig.worker.v1.WorkerService/AddAttachment",
+        ] {
+            let mut sent = Sent::hello(&ada);
+            sent.path = path;
+            let unknown_call = (RefusalKind::UnknownCall, None);
+            let answer = sent.answer(ada.port).await;
+            assert_eq!(kind_and_reason(&answer), unknown_call, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_moves_of_a_report_task_are_answered_over_the_port() {
+        use worker::AttachmentLabel::{Plan, Report};
+        let config = Config {
+            attachments_per_claim: 2,
+            ..Config::default()
+        };
+        let served = Served::configured(Clock::system(), config).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        let mut uploads = uploads(&ada).await;
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        let confirmed = client.confirm_start(ConfirmStartRequest { task_id: 1 });
+        confirmed.await.unwrap();
+        for (label, text) in [(Plan, "- How"), (Report, "- What")] {
+            let added = uploads.add_attachment(document(1, label, text)).await;
+            added.unwrap();
+        }
+        let refused = uploads.add_attachment(document(1, Plan, "- More")).await;
+        let expected = (Code::ResourceExhausted, RefusalReason::TooManyAttachments);
+        assert_eq!(told(&refused.unwrap_err()), expected);
+        let refused = uploads.add_attachment(document(1, Plan, "\u{1b}[2J")).await;
+        let expected = (Code::InvalidArgument, RefusalReason::ControlCharacter);
+        assert_eq!(told(&refused.unwrap_err()), expected);
+
+        let mut report = ReportRequest {
+            task_id: 1,
+            report_attachment_id: 2,
+            commit: None,
+        };
+        let refused = client.report(report.clone()).await.unwrap_err();
+        let expected = (Code::FailedPrecondition, RefusalReason::MoveOutOfOrder);
+        assert_eq!(told(&refused), expected);
+        let detail = Refusal::from_status(&refused).unwrap();
+        let accepted_next: Vec<_> = detail.accepted_next().collect();
+        assert_eq!(accepted_next, [worker::Move::Plan]);
+
+        for _ in 0..2 {
+            let plan = PlanRequest {
+                task_id: 1,
+                plan_attachment_id: 1,
+            };
+            let expected = PlanResponse {
+                is_held_by_caller: true,
+                stage: worker::Stage::Investigate.into(),
+                accepted_next: vec![worker::Move::Report.into()],
+            };
+            let accepted = client.plan(plan).await.unwrap();
+            assert_eq!(accepted.into_inner(), expected);
+        }
+
+        report.commit = Some("a".repeat(40));
+        let refused = client.report(report.clone()).await.unwrap_err();
+        let expected = (Code::InvalidArgument, RefusalReason::CommitNotTaken);
+        assert_eq!(told(&refused), expected);
+        report.commit = None;
+        for _ in 0..2 {
+            let accepted = client.report(report.clone()).await.unwrap();
+            assert!(!accepted.into_inner().is_held_by_caller);
+        }
+
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        let read = client.get_attachment(GetAttachmentRequest { attachment_id: 2 });
+        let refused = read.await.unwrap_err();
+        let expected = (Code::PermissionDenied, RefusalReason::NotAllowed);
+        assert_eq!(told(&refused), expected);
+        let nowhere = GetAttachmentRequest { attachment_id: 99 };
+        let same = client.get_attachment(nowhere).await.unwrap_err();
+        assert_eq!(same.message(), refused.message());
+        assert_eq!(same.details(), refused.details());
     }
 
     #[tokio::test]

@@ -102,7 +102,7 @@ impl Coordinator {
         let token = WorkerToken::from_random_bits(bits);
         let known = self.store.workers().await?;
         let of_others: BTreeSet<u16> = known.iter().map(|worker| worker.port).collect();
-        let (port, listener) = listen_on_free_port(&self.worker_ports, &of_others).await?;
+        let (port, listener) = listen_on_free_port(&self.config.worker_ports, &of_others).await?;
         let token_hash = token.hash();
         let added = self.store.add_pending_worker(&worker, &token_hash, port);
         let Some(id) = added.await? else {

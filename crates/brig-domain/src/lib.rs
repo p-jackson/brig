@@ -1,8 +1,10 @@
 //! Everything pure that decides: domain types, the checked conversion from wire messages, and validators. No I/O.
 
+mod attachment;
 mod duration;
 mod history;
 mod malformed;
+mod moves;
 mod name;
 mod project;
 mod repository;
@@ -12,13 +14,15 @@ mod ticket;
 mod words;
 mod worker_token;
 
+pub use attachment::{AttachmentId, AttachmentLabel, NewAttachment};
 pub use duration::in_words;
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
+pub use moves::{Move, NewMove};
 pub use name::NotAName;
 pub use project::{ProjectName, ProjectRename};
 pub use repository::RepositoryName;
-pub use stage::{Move, Stage};
+pub use stage::Stage;
 pub use task::{NewTask, NewTasks, Priority, RiskLevel, TaskFilter, TaskId, TaskKind, TaskState};
 pub use words::NotAWord;
 pub use worker_token::{TokenHash, WorkerToken};

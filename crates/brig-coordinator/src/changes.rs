@@ -1,4 +1,4 @@
-use brig_domain::{ProjectName, RepositoryName, TaskId};
+use brig_domain::{AttachmentId, ProjectName, RepositoryName, TaskId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +75,9 @@ pub enum Unknown {
     /// No Task has this id.
     #[error("there is no Task {0}")]
     Task(TaskId),
+    /// No Attachment has this id.
+    #[error("there is no Attachment {0}")]
+    Attachment(AttachmentId),
 }
 
 /// Why the host side could not read what it asked for.

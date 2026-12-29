@@ -12,10 +12,11 @@ use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use serde::Serialize;
 
+use crate::attachment::Attachment;
 use crate::client::call;
 use crate::output::print_json;
 
-const UNKNOWN: &str = "unknown";
+pub const UNKNOWN: &str = "unknown";
 
 #[derive(Args)]
 pub struct Add {
@@ -126,6 +127,7 @@ struct Task {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     dependencies: Vec<Dependency>,
+    attachments: Vec<Attachment>,
 }
 
 #[derive(Serialize)]
@@ -206,6 +208,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         summary: answer.summary.unwrap_or_default().into(),
         description: answer.description,
         dependencies: answer.dependencies.into_iter().map(Into::into).collect(),
+        attachments: answer.attachments.into_iter().map(Into::into).collect(),
     };
     if json {
         return print_json(&task);
@@ -240,6 +243,17 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         let state_width = widest(task.dependencies.iter().map(|task| task.state));
         for Dependency { id, title, state } in task.dependencies {
             writeln!(stdout, "  {id:>id_width$}  {state:<state_width$}  {title}")?;
+        }
+    }
+    if !task.attachments.is_empty() {
+        writeln!(stdout, "Attachments:")?;
+        let id_width = widest(task.attachments.iter().map(|each| each.id.to_string()));
+        let label_width = widest(task.attachments.iter().map(|each| each.label));
+        for Attachment { id, label, worker } in task.attachments {
+            writeln!(
+                stdout,
+                "  {id:>id_width$}  {label:<label_width$}  by {worker}"
+            )?;
         }
     }
     if let Some(description) = task.description {

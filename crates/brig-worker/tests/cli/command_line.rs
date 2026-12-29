@@ -12,6 +12,11 @@ fn bad_usage_exits_2() {
         &["goodbye"],
         &["hello", "ada"],
         &["hello", "--json"],
+        &["attach", "--task", "1", "--label", "plan"],
+        &["attach", "--task", "1", "--label", "feedback", "Cargo.toml"],
+        &["attach", "--label", "plan", "Cargo.toml"],
+        &["plan", "--task", "1"],
+        &["report", "--report", "1"],
     ] {
         brig_worker(&home, URL, "token")
             .args(arguments)

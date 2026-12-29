@@ -18,8 +18,29 @@ brig-proto = { path = "../crates/brig-proto" }
 libfuzzer-sys = { version = "0.4.13", features = ["arbitrary-derive"] }
 
 [[bin]]
+name = "add_attachment_request"
+path = "fuzz_targets/add_attachment_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "hello_request"
 path = "fuzz_targets/hello_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "marked_text"
+path = "fuzz_targets/marked_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "move_requests"
+path = "fuzz_targets/move_requests.rs"
 test = false
 doc = false
 bench = false

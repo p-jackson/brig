@@ -13,12 +13,15 @@ mod tests {
     #[test]
     fn only_the_exact_path_of_a_worker_call_is_one() {
         assert!(is_worker_call("/brig.worker.v1.WorkerService/Hello"));
+        let upload = "/brig.worker.v1.AttachmentService/AddAttachment";
+        assert!(is_worker_call(upload));
         for path in [
             "",
             "/",
             "/brig.worker.v1.WorkerService/hello",
             "/brig.worker.v1.WorkerService/Hello/",
             "/brig.worker.v1.WorkerService/Goodbye",
+            "/brig.worker.v1.WorkerService/AddAttachment",
             "/brig.host.v1.HostService/GetStatus",
         ] {
             assert!(!is_worker_call(path), "{path}");

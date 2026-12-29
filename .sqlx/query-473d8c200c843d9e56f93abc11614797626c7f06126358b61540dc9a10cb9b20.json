@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT ?1 = ?2 OR EXISTS (SELECT 1 FROM task_dependencies\n                                     WHERE task_id = ?1 AND dependency_id = ?2)\n               AS \"may_read!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "may_read!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "473d8c200c843d9e56f93abc11614797626c7f06126358b61540dc9a10cb9b20"
+}

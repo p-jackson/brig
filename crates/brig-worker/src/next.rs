@@ -7,7 +7,7 @@ use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRe
 use crate::client::Coordinator;
 use crate::sandbox::Sandbox;
 use crate::tasks::{
-    move_in_words, print_dependencies, print_description, print_fields, stage_in_words,
+    print_accepted_next, print_dependencies, print_description, print_fields, stage_in_words,
 };
 
 pub async fn run() -> Result<()> {
@@ -61,14 +61,14 @@ fn id(held: &HeldTask) -> Result<i64> {
 
 fn print(held: HeldTask, how: &str) -> Result<()> {
     let stage = stage_in_words(held.stage());
-    let accepted_next: Vec<String> = held.accepted_next().map(move_in_words).collect();
+    let accepted_next: Vec<_> = held.accepted_next().collect();
     let task = held.task.unwrap_or_default();
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
     writeln!(stdout, "{how}")?;
     print_fields(&mut stdout, &task.summary.unwrap_or_default())?;
     writeln!(stdout, "Stage: {stage}")?;
-    writeln!(stdout, "Accepted next: {}", accepted_next.join(", "))?;
+    print_accepted_next(&mut stdout, &accepted_next)?;
     print_dependencies(&mut stdout, &held.dependencies)?;
     print_description(&mut stdout, task.description.as_deref())
 }

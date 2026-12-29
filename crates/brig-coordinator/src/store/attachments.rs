@@ -1,0 +1,173 @@
+use brig_domain::{AttachmentId, NewAttachment, TaskId};
+use brig_proto::worker::RefusalReason;
+use jiff::Timestamp;
+use sqlx::sqlite::SqliteConnection;
+use sqlx::{query, query_scalar};
+
+use super::Store;
+use super::claims::holding;
+use crate::claims::WorkerCallError;
+use crate::{Attachment, ReadError, Unknown};
+
+impl Store {
+    pub async fn attachment(&self, id: AttachmentId) -> Result<(Attachment, String), ReadError> {
+        let mut transaction = self.pool.begin().await?;
+        let attachment = attachment(&mut transaction, id)
+            .await?
+            .ok_or(Unknown::Attachment(id))?;
+        let text = text(&mut transaction, id).await?;
+        Ok((attachment, text))
+    }
+
+    pub async fn attachment_for_worker(
+        &self,
+        worker: i64,
+        id: AttachmentId,
+        at: Timestamp,
+    ) -> Result<(Attachment, String), WorkerCallError> {
+        let mut call = self.begin_call(worker, at).await?;
+        let held = call.held.as_ref().ok_or(RefusalReason::NoTaskHeld)?;
+        let attachment = readable_attachment(&mut call.transaction, held.task, id).await?;
+        let text = text(&mut call.transaction, id).await?;
+        call.transaction.commit().await?;
+        Ok((attachment, text))
+    }
+
+    pub async fn add_attachment(
+        &self,
+        worker: i64,
+        attachment: &NewAttachment,
+        most: u32,
+        at: Timestamp,
+    ) -> Result<AttachmentId, WorkerCallError> {
+        let mut call = self.begin_call(worker, at).await?;
+        let claim = holding(call.held.as_ref(), attachment.task)?.claim;
+        let label = attachment.label.as_str();
+        let text_hash = &attachment.text_hash()[..];
+        let added_before = query_scalar!(
+            r#"SELECT id AS "id!" FROM attachments
+               WHERE claim_id = ?1 AND label = ?2 AND text_hash = ?3"#,
+            claim,
+            label,
+            text_hash
+        )
+        .fetch_optional(&mut *call.transaction)
+        .await?;
+        let id = if let Some(id) = added_before {
+            id
+        } else {
+            let count = query_scalar!(
+                "SELECT count(*) FROM attachments WHERE claim_id = ?1",
+                claim
+            )
+            .fetch_one(&mut *call.transaction)
+            .await?;
+            if count >= i64::from(most) {
+                return Err(RefusalReason::TooManyAttachments.into());
+            }
+            let at = at.as_millisecond();
+            query!(
+                "INSERT INTO attachments (task_id, claim_id, label, text_hash, added_at_ms, text)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                attachment.task.0,
+                claim,
+                label,
+                text_hash,
+                at,
+                attachment.text
+            )
+            .execute(&mut *call.transaction)
+            .await?
+            .last_insert_rowid()
+        };
+        call.transaction.commit().await?;
+        Ok(AttachmentId(id))
+    }
+}
+
+pub async fn readable_attachment(
+    connection: &mut SqliteConnection,
+    held: TaskId,
+    id: AttachmentId,
+) -> Result<Attachment, WorkerCallError> {
+    match attachment(connection, id).await? {
+        Some(attachment) if may_read_attachments(connection, held, attachment.task).await? => {
+            Ok(attachment)
+        }
+        _ => Err(RefusalReason::NotAllowed.into()),
+    }
+}
+
+pub async fn may_read_attachments(
+    connection: &mut SqliteConnection,
+    held: TaskId,
+    of: TaskId,
+) -> Result<bool, sqlx::Error> {
+    query_scalar!(
+        r#"SELECT ?1 = ?2 OR EXISTS (SELECT 1 FROM task_dependencies
+                                     WHERE task_id = ?1 AND dependency_id = ?2)
+               AS "may_read!: bool""#,
+        held.0,
+        of.0
+    )
+    .fetch_one(connection)
+    .await
+}
+
+pub async fn of_task_and_reports_of_its_dependencies(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+) -> Result<Vec<Attachment>, sqlx::Error> {
+    query!(
+        r#"SELECT attachments.id AS "id!", attachments.task_id, attachments.label,
+               workers.name AS worker
+           FROM attachments JOIN claims ON claims.id = attachments.claim_id
+               JOIN workers ON workers.id = claims.worker_id
+           WHERE attachments.task_id = ?1
+               OR (attachments.task_id IN
+                       (SELECT dependency_id FROM task_dependencies WHERE task_id = ?1)
+                   AND EXISTS (SELECT 1 FROM move_attachments
+                               JOIN moves ON moves.id = move_attachments.move_id
+                               WHERE move_attachments.attachment_id = attachments.id
+                                   AND moves.kind = 'report'))
+           ORDER BY attachments.id"#,
+        task.0
+    )
+    .try_map(|row| found(row.id, row.task_id, &row.label, row.worker))
+    .fetch_all(connection)
+    .await
+}
+
+async fn attachment(
+    connection: &mut SqliteConnection,
+    id: AttachmentId,
+) -> Result<Option<Attachment>, sqlx::Error> {
+    query!(
+        r#"SELECT attachments.id AS "id!", attachments.task_id, attachments.label,
+               workers.name AS worker
+           FROM attachments JOIN claims ON claims.id = attachments.claim_id
+               JOIN workers ON workers.id = claims.worker_id
+           WHERE attachments.id = ?1"#,
+        id.0
+    )
+    .try_map(|row| found(row.id, row.task_id, &row.label, row.worker))
+    .fetch_optional(connection)
+    .await
+}
+
+async fn text(connection: &mut SqliteConnection, id: AttachmentId) -> Result<String, sqlx::Error> {
+    query_scalar!("SELECT text FROM attachments WHERE id = ?1", id.0)
+        .fetch_one(connection)
+        .await
+}
+
+fn found(id: i64, task: i64, label: &str, worker: String) -> Result<Attachment, sqlx::Error> {
+    Ok(Attachment {
+        id: AttachmentId(id),
+        task: TaskId(task),
+        label: label
+            .parse()
+            .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
+        worker,
+    })
+}

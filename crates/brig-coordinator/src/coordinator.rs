@@ -10,8 +10,8 @@ use crate::feed::Feed;
 use crate::store::Store;
 use crate::worker_port::WorkerPort;
 use crate::{
-    COMMIT, ChangeError, Clock, Door, HostSideChange, Project, ReadError, Status, StoreError, Task,
-    TaskSummary, Update, Updates, VERSION, WorkerPorts,
+    COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Project, ReadError, Status,
+    StoreError, Task, TaskSummary, Update, Updates, VERSION,
 };
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
@@ -20,7 +20,7 @@ const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
 pub struct Coordinator {
     pub(crate) store: Store,
     pub(crate) clock: Clock,
-    pub(crate) worker_ports: WorkerPorts,
+    pub(crate) config: Config,
     pub(crate) taken_ports: BTreeSet<u16>,
     feed: Feed,
     opened: UnboundedSender<WorkerPort>,
@@ -31,14 +31,14 @@ impl Coordinator {
     pub(crate) async fn start(
         store: Store,
         clock: Clock,
-        worker_ports: WorkerPorts,
+        config: Config,
     ) -> Result<(Self, UnboundedReceiver<WorkerPort>), StoreError> {
         let (opened, to_serve) = unbounded_channel();
         let mut coordinator = Self {
             started_at: clock.now(),
             store,
             clock,
-            worker_ports,
+            config,
             taken_ports: BTreeSet::new(),
             feed: Feed::new(),
             opened,

@@ -1,5 +1,7 @@
 use brig_domain::{Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState};
 
+use crate::Attachment;
+
 /// A Task without its description.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSummary {
@@ -44,5 +46,16 @@ pub struct Task {
     /// The description, when it has one.
     pub description: Option<String>,
     /// The Tasks it depends on, oldest first.
-    pub dependencies: Vec<TaskSummary>,
+    pub dependencies: Vec<Dependency>,
+    /// Its Attachments, oldest first. Empty for a Worker that may not read them.
+    pub attachments: Vec<Attachment>,
+}
+
+/// A Task that another depends on, with what it produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    /// The Task.
+    pub task: TaskSummary,
+    /// The report it was completed with, when it was.
+    pub report: Option<Attachment>,
 }
