@@ -232,7 +232,6 @@ impl Recorder {
 #[cfg(test)]
 pub mod tests {
     use sqlx::query_scalar;
-    use tokio::sync::watch;
     use tokio::task::yield_now;
 
     use super::*;
@@ -268,18 +267,18 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_worker_has_one_row_for_each_kind_with_the_latest_detail_and_keeps_it() {
-        let (time, clock) = watch::channel(Timestamp::constant(1, 0));
-        let served = Served::new(Clock::set_by(clock)).await;
+        let (time, clock) = Clock::set_at(Timestamp::constant(1, 0));
+        let served = Served::new(clock).await;
         let grace = recorder(&served, "grace").await;
         let ada = recorder(&served, "ada").await;
         let malformed = RefusalRowKind::Malformed;
         grace.record(malformed, detail(RefusalReason::NotGrpc));
         ada.record(RefusalRowKind::ResetFlood, Detail::default());
         ada.record(malformed, detail(RefusalReason::NotGrpc));
-        time.send(Timestamp::constant(2, 0)).unwrap();
+        time.set(Timestamp::constant(2, 0));
         ada.record(malformed, detail(RefusalReason::NotCanonical));
         assert_eq!(served.coordinator.refusals().await.unwrap().len(), 3);
-        time.send(Timestamp::constant(3, 0)).unwrap();
+        time.set(Timestamp::constant(3, 0));
         let last = Detail {
             call: Some("GetTask"),
             field: Some("task_id".into()),
@@ -345,8 +344,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn what_could_not_be_written_is_tried_again_without_another_refusal() {
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
-        let served = Served::new(Clock::set_by(clock)).await;
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let served = Served::new(clock).await;
         let coordinator = &served.coordinator;
         let ada = recorder(&served, "ada").await;
         execute(coordinator, "ALTER TABLE refusals RENAME TO elsewhere").await;
@@ -357,7 +356,7 @@ pub mod tests {
         execute(coordinator, "ALTER TABLE elsewhere RENAME TO refusals").await;
         let until_written = async {
             while rows_written(&served).await == 0 {
-                time.send_modify(|now| *now += BETWEEN_WRITES);
+                time.pass(BETWEEN_WRITES);
                 yield_now().await;
             }
         };

@@ -1,8 +1,6 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use jiff::Timestamp;
-
 use crate::Clock;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -16,7 +14,7 @@ pub struct CallRate {
 
 struct Taken {
     time_to_give_back: Duration,
-    at: Timestamp,
+    at: Duration,
 }
 
 impl CallRate {
@@ -27,17 +25,17 @@ impl CallRate {
             time_to_refill: between_calls * calls_per_minute.max(1),
             taken: Mutex::new(Taken {
                 time_to_give_back: Duration::ZERO,
-                at: clock.now(),
+                at: passed(&clock),
             }),
             clock,
         }
     }
 
     pub fn take(&self) -> Result<(), Duration> {
-        let now = self.clock.now();
+        let now = passed(&self.clock);
         let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        let passed = Duration::try_from(now.duration_since(taken.at)).unwrap_or_default();
-        taken.time_to_give_back = taken.time_to_give_back.saturating_sub(passed);
+        let since_the_last = now.saturating_sub(taken.at);
+        taken.time_to_give_back = taken.time_to_give_back.saturating_sub(since_the_last);
         taken.at = now;
         let with_this_call = taken.time_to_give_back + self.between_calls;
         if with_this_call > self.time_to_refill {
@@ -48,9 +46,14 @@ impl CallRate {
     }
 }
 
+fn passed(clock: &Clock) -> Duration {
+    let moment = clock.moment();
+    moment.awake + moment.asleep
+}
+
 #[cfg(test)]
 mod tests {
-    use tokio::sync::watch;
+    use jiff::Timestamp;
 
     use super::*;
 
@@ -68,50 +71,52 @@ mod tests {
 
     #[test]
     fn a_minutes_calls_are_taken_at_once_and_then_one_in_each_part_of_it() {
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
-        let rate = CallRate::new(60, Clock::set_by(clock));
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let rate = CallRate::new(60, clock);
         assert_eq!(taken_at_once(&rate), (60, SECOND));
-        time.send_modify(|now| *now += SECOND / 4);
+        time.pass(SECOND / 4);
         assert_eq!(taken_at_once(&rate), (0, SECOND * 3 / 4));
-        time.send_modify(|now| *now += SECOND * 3 / 4);
+        time.pass(SECOND * 3 / 4);
         assert_eq!(taken_at_once(&rate), (1, SECOND));
-        time.send_modify(|now| *now += SECOND * 5 / 2);
+        time.pass(SECOND * 5 / 2);
         assert_eq!(taken_at_once(&rate), (2, SECOND / 2));
-        time.send_modify(|now| *now += MINUTE * 60);
+        time.pass(MINUTE * 60);
         assert_eq!(taken_at_once(&rate), (60, SECOND));
     }
 
     #[test]
-    fn a_clock_that_is_set_back_makes_no_wait_longer() {
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
-        let rate = CallRate::new(60, Clock::set_by(clock));
-        assert_eq!(taken_at_once(&rate), (60, SECOND));
-        time.send_modify(|now| *now -= MINUTE * 60);
-        assert_eq!(taken_at_once(&rate), (0, SECOND));
-        time.send_modify(|now| *now += SECOND);
-        assert_eq!(taken_at_once(&rate), (1, SECOND));
-    }
-
-    #[test]
-    fn a_clock_that_is_set_back_takes_no_calls_away() {
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
-        let rate = CallRate::new(60, Clock::set_by(clock));
-        time.send_modify(|now| *now -= MINUTE * 60);
-        for _ in 0..20 {
-            assert_eq!(rate.take(), Ok(()));
+    fn a_correction_of_the_clock_changes_nothing() {
+        let hour = MINUTE * 60;
+        for corrected in [Timestamp::UNIX_EPOCH - hour, Timestamp::UNIX_EPOCH + hour] {
+            let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+            let rate = CallRate::new(60, clock);
+            for _ in 0..20 {
+                assert_eq!(rate.take(), Ok(()));
+            }
+            time.correct(corrected);
+            assert_eq!(taken_at_once(&rate), (40, SECOND));
+            time.pass(SECOND);
+            assert_eq!(taken_at_once(&rate), (1, SECOND));
         }
-        time.send_modify(|now| *now -= MINUTE * 60);
-        assert_eq!(taken_at_once(&rate), (40, SECOND));
+    }
+
+    #[test]
+    fn time_asleep_gives_calls_back_too() {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let rate = CallRate::new(60, clock);
+        assert_eq!(taken_at_once(&rate), (60, SECOND));
+        time.sleep(SECOND * 30);
+        assert_eq!(taken_at_once(&rate), (30, SECOND));
     }
 
     #[test]
     fn any_number_of_calls_can_be_configured() {
         for (calls, wait) in [(1, MINUTE), (7, MINUTE / 7), (90, MINUTE / 90)] {
-            let (_time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
-            let rate = CallRate::new(calls, Clock::set_by(clock));
+            let (_, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+            let rate = CallRate::new(calls, clock);
             assert_eq!(taken_at_once(&rate), (calls as usize, wait));
         }
-        let (_time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
-        assert_eq!(CallRate::new(u32::MAX, Clock::set_by(clock)).take(), Ok(()));
+        let (_, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        assert_eq!(CallRate::new(u32::MAX, clock).take(), Ok(()));
     }
 }

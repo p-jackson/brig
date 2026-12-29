@@ -335,8 +335,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_connection_that_does_not_finish_its_handshake_is_dropped_after_ten_seconds() {
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
-        let doors = Doors::open(Clock::set_by(clock)).await;
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let doors = Doors::open(clock).await;
         let only_the_preface = PREFACE.to_vec();
         let part_of_the_settings = [PREFACE, b"\0\0\x06\x04\0\0\0\0\0\0\x03"].concat();
         let mut stalled = Vec::new();
@@ -356,7 +356,7 @@ mod tests {
             assert_eq!(kind, SETTINGS);
         }
 
-        time.send_modify(|now| *now += TIME_TO_FINISH_THE_HANDSHAKE);
+        time.pass(TIME_TO_FINISH_THE_HANDSHAKE);
         for mut connection in stalled {
             read_until_closed(&mut *connection).await;
         }

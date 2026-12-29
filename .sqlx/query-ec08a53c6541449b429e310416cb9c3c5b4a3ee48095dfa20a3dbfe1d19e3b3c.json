@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO coordinator_wakes (run_id, woke_at_ms) VALUES (?1, ?2)\n             ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ec08a53c6541449b429e310416cb9c3c5b4a3ee48095dfa20a3dbfe1d19e3b3c"
+}

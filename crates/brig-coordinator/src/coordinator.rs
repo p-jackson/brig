@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use brig_domain::{HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskFilter, TaskId};
 use jiff::Timestamp;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::feed::Feed;
 use crate::refusals::Refusals;
+use crate::silence::Listening;
 use crate::store::Store;
 use crate::worker_port::WorkerPort;
 use crate::{
@@ -25,7 +27,9 @@ pub struct Coordinator {
     pub(crate) config: Config,
     pub(crate) taken_ports: BTreeSet<u16>,
     pub(crate) refusals: Arc<Refusals>,
-    feed: Feed,
+    pub(crate) feed: Feed,
+    pub(crate) listening: Listening,
+    pub(crate) heard: Notify,
     opened: UnboundedSender<WorkerPort>,
     started_at: Timestamp,
 }
@@ -39,6 +43,8 @@ impl Coordinator {
         let (opened, to_serve) = unbounded_channel();
         let mut coordinator = Self {
             started_at: clock.now(),
+            listening: Listening::start(&clock),
+            heard: Notify::new(),
             store,
             clock,
             config,
@@ -98,12 +104,12 @@ impl Coordinator {
 
     /// The Tasks a filter leaves, oldest first.
     pub async fn tasks(&self, filter: &TaskFilter) -> Result<Vec<TaskSummary>, ReadError> {
-        self.store.tasks(filter).await
+        self.store.tasks(filter, &self.silence()).await
     }
 
     /// One Task in full.
     pub async fn task(&self, id: TaskId) -> Result<Task, ReadError> {
-        self.store.task(id).await
+        self.store.task(id, &self.silence()).await
     }
 
     /// The record of host-side changes, oldest first.
@@ -136,15 +142,31 @@ impl Coordinator {
     pub(crate) async fn record_signs_of_life(&self, run: i64) -> ! {
         let mut last_alive_at = self.started_at;
         loop {
-            self.clock
-                .sleep_since(last_alive_at, BETWEEN_SIGNS_OF_LIFE)
-                .await;
-            last_alive_at = self.clock.now();
-            if let Err(error) = self.store.record_alive(run, last_alive_at).await {
-                let error: &dyn Error = &error;
-                tracing::warn!(error, "could not record that the Coordinator is alive");
+            let next = self.clock.sleep_since(last_alive_at, BETWEEN_SIGNS_OF_LIFE);
+            tokio::select! {
+                () = next => {
+                    last_alive_at = self.clock.now();
+                    if let Err(error) = self.store.record_alive(run, last_alive_at).await {
+                        let error: &dyn Error = &error;
+                        tracing::warn!(error, "could not record that the Coordinator is alive");
+                    }
+                    self.feed.tell(Update::Status);
+                }
+                () = self.listening.woke() => {}
             }
-            self.feed.tell(Update::Status);
+            self.record_wakes(run).await;
+        }
+    }
+
+    pub(crate) async fn record_wakes(&self, run: i64) {
+        self.listening.look(&self.clock);
+        while let Some(woke_at) = self.listening.first_unrecorded_wake() {
+            if let Err(error) = self.store.record_wake(run, woke_at).await {
+                let error: &dyn Error = &error;
+                tracing::warn!(error, "could not record that the machine woke");
+                return;
+            }
+            self.listening.forget_recorded_wake(woke_at);
         }
     }
 }

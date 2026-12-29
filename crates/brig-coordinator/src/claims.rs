@@ -4,22 +4,33 @@ use brig_proto::worker::{Refusal, RefusalReason};
 use crate::coordinator::Coordinator;
 use crate::{StoreError, Task, TaskSummary};
 
+/// The Task a Worker is to work on.
+#[derive(Debug)]
 pub struct NextTask {
+    /// The Task.
     pub task: Task,
+    /// Whether the Worker has yet to confirm that it started.
     pub is_newly_claimed: bool,
 }
 
-#[derive(Debug)]
+/// Why a Worker's call was not accepted.
+#[derive(Debug, thiserror::Error)]
 pub enum WorkerCallError {
+    /// The Coordinator refused it.
+    #[error("{refusal}")]
     Refused {
+        /// What the Worker is told.
         refusal: Refusal,
+        /// The Task the call is about, once the Worker is known to be allowed to name it.
         task: Option<TaskId>,
     },
-    Store(StoreError),
+    /// The database failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }
 
 impl WorkerCallError {
-    pub fn about(self, task: TaskId) -> Self {
+    pub(crate) fn about(self, task: TaskId) -> Self {
         match self {
             Self::Refused { refusal, .. } => Self::Refused {
                 refusal,
@@ -45,12 +56,6 @@ impl From<RefusalReason> for WorkerCallError {
     }
 }
 
-impl From<StoreError> for WorkerCallError {
-    fn from(error: StoreError) -> Self {
-        Self::Store(error)
-    }
-}
-
 impl From<sqlx::Error> for WorkerCallError {
     fn from(error: sqlx::Error) -> Self {
         Self::Store(error.into())
@@ -58,12 +63,29 @@ impl From<sqlx::Error> for WorkerCallError {
 }
 
 impl Coordinator {
-    pub(crate) async fn hello(&self, worker: i64) -> Result<(), WorkerCallError> {
-        self.store.hello(worker, self.clock.now()).await
+    pub(crate) async fn answer<T>(
+        &self,
+        worker: i64,
+        call: impl Future<Output = Result<T, WorkerCallError>>,
+    ) -> Result<T, WorkerCallError> {
+        let answer = call.await?;
+        self.listening.hear(worker, &self.clock);
+        self.heard.notify_one();
+        Ok(answer)
     }
 
-    pub(crate) async fn next_task(&self, worker: i64) -> Result<Option<NextTask>, WorkerCallError> {
-        self.store.next_task(worker, self.clock.now()).await
+    pub(crate) async fn hello(&self, worker: i64) -> Result<(), WorkerCallError> {
+        let at = self.clock.now();
+        self.answer(worker, self.store.hello(worker, at)).await
+    }
+
+    /// Answers a Worker that asks what to work on: the Task it holds, or else one that is newly
+    /// claimed for it, or none when there is nothing it may claim.
+    pub async fn next_task(&self, worker: i64) -> Result<Option<NextTask>, WorkerCallError> {
+        self.listening.hear(worker, &self.clock);
+        let silence = self.silence();
+        self.answer(worker, self.store.next_task(worker, &silence))
+            .await
     }
 
     pub(crate) async fn confirm_start(
@@ -72,22 +94,25 @@ impl Coordinator {
         task: TaskId,
     ) -> Result<(), WorkerCallError> {
         let at = self.clock.now();
-        self.store.confirm_start(worker, task, at).await
+        self.answer(worker, self.store.confirm_start(worker, task, at))
+            .await
     }
 
     pub(crate) async fn check_in(
         &self,
         worker: i64,
     ) -> Result<Option<(TaskId, String)>, WorkerCallError> {
-        self.store.check_in(worker, self.clock.now()).await
+        let at = self.clock.now();
+        self.answer(worker, self.store.check_in(worker, at)).await
     }
 
     pub(crate) async fn tasks_in_held_project(
         &self,
         worker: i64,
     ) -> Result<Vec<TaskSummary>, WorkerCallError> {
-        let at = self.clock.now();
-        self.store.tasks_in_held_project(worker, at).await
+        let silence = self.silence();
+        self.answer(worker, self.store.tasks_in_held_project(worker, &silence))
+            .await
     }
 
     pub(crate) async fn task_in_held_project(
@@ -95,8 +120,12 @@ impl Coordinator {
         worker: i64,
         id: TaskId,
     ) -> Result<(Task, bool), WorkerCallError> {
-        let at = self.clock.now();
-        self.store.task_in_held_project(worker, id, at).await
+        let silence = self.silence();
+        self.answer(
+            worker,
+            self.store.task_in_held_project(worker, id, &silence),
+        )
+        .await
     }
 
     pub(crate) async fn make_move(
@@ -104,7 +133,9 @@ impl Coordinator {
         worker: i64,
         made: NewMove,
     ) -> Result<(), WorkerCallError> {
-        self.store.make_move(worker, made, self.clock.now()).await
+        let at = self.clock.now();
+        self.answer(worker, self.store.make_move(worker, made, at))
+            .await
     }
 }
 
@@ -116,7 +147,6 @@ pub mod tests {
     use brig_proto::host::{self, AddTasksRequest, Priority};
     use brig_proto::worker;
     use jiff::Timestamp;
-    use tokio::sync::watch;
 
     use super::*;
     use crate::attachments::tests::attach;
@@ -325,6 +355,7 @@ pub mod tests {
         let claim = Claim {
             worker: "ada".into(),
             stage: Stage::Plan,
+            is_worker_silent: false,
         };
         assert_eq!(task.claim, Some(claim));
     }
@@ -354,8 +385,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_claim_keeps_what_its_worker_was_made_with() {
-        let (_time, clock) = watch::channel(Timestamp::constant(7, 0));
-        let served = served(Clock::set_by(clock)).await;
+        let (_time, clock) = Clock::set_at(Timestamp::constant(7, 0));
+        let served = served(clock).await;
         let coordinator = &served.coordinator;
         let id = add(coordinator, "web", Priority::Normal, &[]).await;
         let ada = live(coordinator, "ada").await;
@@ -406,14 +437,14 @@ pub mod tests {
 
     #[tokio::test]
     async fn every_accepted_call_is_a_check_in_and_a_refused_one_is_not() {
-        let (time, clock) = watch::channel(Timestamp::constant(1, 0));
-        let served = served(Clock::set_by(clock)).await;
+        let (time, clock) = Clock::set_at(Timestamp::constant(1, 0));
+        let served = served(clock).await;
         let coordinator = &served.coordinator;
         let id = TaskId(add(coordinator, "web", Priority::Normal, &[]).await);
         let ada = live(coordinator, "ada").await;
         live(coordinator, "grace").await;
         assert_eq!(check_ins(coordinator).await, [None, None]);
-        let at = |second| time.send(Timestamp::constant(second, 0)).unwrap();
+        let at = |second| time.set(Timestamp::constant(second, 0));
 
         at(2);
         coordinator.hello(ada).await.unwrap();
@@ -464,8 +495,8 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_report_task_is_complete_once_its_plan_and_then_its_report_are_handed_in() {
-        let (time, clock) = watch::channel(Timestamp::constant(1, 0));
-        let served = served(Clock::set_by(clock)).await;
+        let (time, clock) = Clock::set_at(Timestamp::constant(1, 0));
+        let served = served(clock).await;
         let coordinator = &served.coordinator;
         let first = add(coordinator, "web", Priority::Normal, &[]).await;
         let second = add(coordinator, "web", Priority::Normal, &[first]).await;
@@ -476,7 +507,7 @@ pub mod tests {
         let claimed = |stage| (TaskState::Claimed, Some(stage));
         assert_eq!(standing(coordinator, first).await, claimed(Stage::Plan));
 
-        time.send(Timestamp::constant(2, 0)).unwrap();
+        time.set(Timestamp::constant(2, 0));
         let accepted = coordinator.make_move(ada, made(Move::Plan, first, plan));
         accepted.await.unwrap();
         let investigate = claimed(Stage::Investigate);
@@ -486,7 +517,7 @@ pub mod tests {
 
         let report = attach(coordinator, ada, first, AttachmentLabel::Report, "What").await;
         let report = report.unwrap();
-        time.send(Timestamp::constant(3, 0)).unwrap();
+        time.set(Timestamp::constant(3, 0));
         let accepted = coordinator.make_move(ada, made(Move::Report, first, report));
         accepted.await.unwrap();
         assert_eq!(

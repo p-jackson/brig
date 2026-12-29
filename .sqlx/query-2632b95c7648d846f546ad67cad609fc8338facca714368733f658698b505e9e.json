@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, claims.worker_id, workers.name\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.ended_at_ms IS NULL ORDER BY claims.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "worker_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2632b95c7648d846f546ad67cad609fc8338facca714368733f658698b505e9e"
+}

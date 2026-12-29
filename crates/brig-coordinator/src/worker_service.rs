@@ -327,7 +327,6 @@ mod tests {
     use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, send_protocol_version};
     use http_body::{Body as HttpBody, Frame};
     use jiff::Timestamp;
-    use tokio::sync::watch;
     use tonic::Code;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
@@ -1189,12 +1188,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_over_its_rate_is_told_how_long_to_wait() {
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
         let config = Config {
             worker_calls_per_minute: 2,
             ..Config::default()
         };
-        let served = Served::configured(Clock::set_by(clock), config).await;
+        let served = Served::configured(clock, config).await;
         let ada = coordinator_with_tasks(&served).await;
         let grace = served.coordinator.register_worker(new_worker("grace"));
         let grace = grace.await.unwrap();
@@ -1212,7 +1211,7 @@ mod tests {
         old_version.version = PROTOCOL_VERSION - 1;
         let seconds = Duration::from_secs;
         for (passed, wait) in [(0, 30), (12, 18)] {
-            time.send_modify(|now| *now += seconds(passed));
+            time.pass(seconds(passed));
             for sent in [&old_version, &Sent::hello(&ada)] {
                 let refused = sent.clone().answer(ada.port).await;
                 let expected = (Code::ResourceExhausted, RefusalReason::TooManyCalls);
@@ -1228,7 +1227,7 @@ mod tests {
         assert_eq!(answer.code(), Code::Unimplemented);
         hello(&grace).await;
 
-        time.send_modify(|now| *now += seconds(18));
+        time.pass(seconds(18));
         hello(&ada).await;
         let expected = [
             (RefusalRowKind::Identity, 3, "Hello - - -"),
