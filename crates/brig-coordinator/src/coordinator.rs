@@ -6,11 +6,12 @@ use brig_domain::{HistoryFilter, ProjectName, ProjectRename};
 use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::feed::Feed;
 use crate::store::Store;
 use crate::worker_port::WorkerPort;
 use crate::{
-    COMMIT, ChangeError, Clock, Door, HostSideChange, Project, Status, StoreError, VERSION,
-    WorkerPorts,
+    COMMIT, ChangeError, Clock, Door, HostSideChange, Project, Status, StoreError, Update, Updates,
+    VERSION, WorkerPorts,
 };
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
@@ -21,6 +22,7 @@ pub struct Coordinator {
     pub(crate) clock: Clock,
     pub(crate) worker_ports: WorkerPorts,
     pub(crate) taken_ports: BTreeSet<u16>,
+    feed: Feed,
     opened: UnboundedSender<WorkerPort>,
     started_at: Timestamp,
 }
@@ -38,6 +40,7 @@ impl Coordinator {
             clock,
             worker_ports,
             taken_ports: BTreeSet::new(),
+            feed: Feed::new(),
             opened,
         };
         for worker in coordinator.store.workers().await? {
@@ -85,7 +88,15 @@ impl Coordinator {
         self.store.history(filter).await
     }
 
-    pub(crate) fn status(&self) -> Status {
+    /// Follows what is updated from now on. Read after asking for this, so that nothing is missed.
+    #[must_use]
+    pub fn updates(&self) -> Updates {
+        self.feed.follow()
+    }
+
+    /// What the Coordinator says about itself.
+    #[must_use]
+    pub fn status(&self) -> Status {
         let uptime = self.clock.now().duration_since(self.started_at);
         Status {
             version: VERSION,
@@ -110,6 +121,7 @@ impl Coordinator {
                 let error: &dyn Error = &error;
                 tracing::warn!(error, "could not record that the Coordinator is alive");
             }
+            self.feed.tell(Update::Status);
         }
     }
 }

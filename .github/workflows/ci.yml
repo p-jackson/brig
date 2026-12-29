@@ -22,7 +22,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools.rs') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools.rs', 'board-tests/package-lock.json') }}
       - run: rustup toolchain install
       - run: cargo xtask ci
 
@@ -35,5 +35,6 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - run: cargo xtask assets
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace

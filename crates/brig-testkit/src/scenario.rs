@@ -1,8 +1,10 @@
 use std::fs;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use brig_coordinator::{Clock, NewWorker, Paths, with_coordinator};
 use tokio::runtime::Builder;
+
+const CONFIG: &str = "worker_ports = \"os\"\nboard_port = \"os\"\n";
 
 pub struct LiveWorker {
     pub name: String,
@@ -10,8 +12,20 @@ pub struct LiveWorker {
     pub port: u16,
 }
 
+pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
+    match name {
+        "empty" => empty(paths),
+        _ => bail!("there is no scenario named {name}"),
+    }
+}
+
+pub fn empty(paths: &Paths) -> Result<()> {
+    fs::write(paths.config_file(), CONFIG)?;
+    Ok(())
+}
+
 pub fn one_live_worker(paths: &Paths) -> Result<LiveWorker> {
-    fs::write(paths.config_file(), "worker_ports = \"os\"\n")?;
+    empty(paths)?;
     let runtime = Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(with_coordinator(
         paths,

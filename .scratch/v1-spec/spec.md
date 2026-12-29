@@ -751,10 +751,12 @@ All in one process, stopping on one signal. Nothing is mounted inside anything e
 |---|---|
 | One TCP port for each Worker, on `127.0.0.1`, no TLS | The Worker service, the Attachment upload, and OpenTelemetry's logs service for Usage |
 | The unix socket, owner-only | The host service |
-| The board's port | Topcoat's pages and live regions |
+| The board's port, on `127.0.0.1`, no TLS | Topcoat's pages and live regions |
 
 - **Worker ports.** `brig worker add` takes the lowest free port in a range from configuration, `24800-24999` by default. The port is stored and stays the Worker's for its life, because the Sandbox's network rule names it. A removed Worker's port is free again. Tests set the range to `os`, which asks the operating system.
 - **A stored port that is taken when the Coordinator starts** does not stop it. That Worker shows as "port taken", with the port number.
+- **The board's port** is `board_port` from configuration, `24700` by default, on `127.0.0.1` with no TLS. It stays the same from one start to the next, so a tab left open finds the Coordinator again. Tests set it to `os`.
+- **When the board's port is taken** the Coordinator refuses to start, and names the port and the setting that changes it. Approving happens only on the board, so a Coordinator without one could not finish a reviewed Task. The start logs the board's address.
 
 ### Configuration and paths
 
@@ -772,6 +774,7 @@ Settings. Every key is flat, with its unit in its name.
 | `worker_calls_per_minute` | 60 | Also the size of the bucket. |
 | `usage_rows_per_hour` | 20,000 | |
 | `worker_ports` | `24800-24999` | Or `os`. |
+| `board_port` | 24700 | From 1 to 65535, or `os`. |
 | `alert_command` | `["notify-send", "{title}", "{body}"]` on Linux, an `osascript` call on macOS | The Alert command: a list of strings with `{title}` and `{body}` placeholders. `[]` turns Alerts off. |
 | `browser_command` | `["xdg-open"]`, or `["open"]` on macOS | The command that opens the Operator's browser: a list of strings, with the URL added as the last argument. |
 | `silent_after_minutes` | 15 | The time after which a Worker counts as silent. Whole minutes, at least 10, which is twice the check-in hook's 5 minutes. Every "15 minutes" said of silence in this spec is this setting. |
@@ -1445,7 +1448,7 @@ A red banner gives the time of the last known state, the board turns grey, and e
 - **Topcoat 0.12.1, pinned exactly.**
 - **Live regions only.** No streamed responses, runtime expressions or inline event handlers, since those need inline scripts or eval.
 - **The live endpoint has a fixed path,** so a tab left open survives an upgrade.
-- **The content security policy** is `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, attached by the layer that also covers the router's own error pages.
+- **The content security policy** is `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`, attached outside the router to every answer it gives, so that its own error pages and a page that panics carry it too.
 - **Markdown.** `pulldown-cmark` 0.13.6 with an event filter of our own: raw HTML becomes escaped text, a link becomes its text followed by its address as plain text, and an image is kept only when its address is `https`. Tables, strikethrough and task lists are on, wikilinks are off, and there is no syntax highlighting. No sanitiser runs in production.
 - `brig` must reference `brig-board` once (`use brig_board as _;`), or Topcoat finds no pages.
 
@@ -1680,7 +1683,7 @@ Observed in the trials and not stated elsewhere in this spec.
 - **`disableAllHooks`** works at once and silently, and stops sbx's own hooks and status line with Brig's.
 - **`skill.name` in Usage** lasts only for the turn that called the skill. It names each review, and does not cover a whole `/brig-work` run. A subagent type of Brig's own arrives as `custom`.
 - **The export carries more than the request events:** twelve other kinds of event, and on every record the Operator's email, organisation and account ids and plan name. With the two content switches unset it holds no prompt text, no answer and no tool input.
-- **A handler panic in a Topcoat page** becomes a 500 outside every layer, so it carries no content security policy header.
+- **A handler panic in a Topcoat page** becomes a 500 outside every layer, and a request from another origin is refused before any layer runs. A header attached by a layer is on neither, which is why the board attaches its content security policy outside the router.
 
 ### Accepted gaps
 

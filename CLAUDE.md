@@ -14,6 +14,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 After changing a `query!` or a migration, run `cargo xtask prepare` and commit what it writes to `.sqlx/`. A migration that has been committed is never edited: add another one.
 
+`brig coordinator run`, and so most of the CLI tests, needs the board's assets beside the binary. `cargo xtask ci` puts them there. To run without it, run `cargo xtask assets` first, and again after changing a file in `crates/brig-board/assets/`.
+
 ## No comments
 
 Hand-written Rust and TypeScript in this repository carries no comments, tests and build scripts included. SQL, TOML and shell follow the same rule by convention.

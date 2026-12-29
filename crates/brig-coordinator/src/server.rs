@@ -1,4 +1,5 @@
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,12 +19,16 @@ use crate::worker_port::WorkerPort;
 use crate::worker_service::worker_service;
 
 const TIME_TO_FINISH: Duration = Duration::from_secs(5);
-const PAUSE_AFTER_FAILED_ACCEPT: Duration = Duration::from_secs(1);
+pub const PAUSE_AFTER_FAILED_ACCEPT: Duration = Duration::from_secs(1);
 
-pub async fn serve(
+/// Completes when the Coordinator is told to stop.
+pub type Stop = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+pub async fn serve<B: Future<Output = ()>>(
     coordinator: Arc<Coordinator>,
     socket: UnixListener,
     worker_ports: UnboundedReceiver<WorkerPort>,
+    board: impl FnOnce(Stop) -> B,
     stop: impl Future<Output = ()>,
 ) -> Result<(), transport::Error> {
     let clock = coordinator.clock.clone();
@@ -33,6 +38,11 @@ pub async fn serve(
         pause_after_failures(UnixListenerStream::new(socket), clock.clone()),
         wait_for(stopped.clone()),
     );
+    let board = board(Box::pin(wait_for(stopped.clone())));
+    let board = async {
+        board.await;
+        Ok(())
+    };
     let workers = async {
         serve_worker_ports(worker_ports, clock.clone(), stopped).await;
         Ok(())
@@ -44,7 +54,7 @@ pub async fn serve(
         clock.sleep(TIME_TO_FINISH).await;
     };
     tokio::select! {
-        result = async { tokio::try_join!(host, workers) } => result.map(|_| ()),
+        result = async { tokio::try_join!(host, workers, board) } => result.map(|_| ()),
         () = deadline => {
             tracing::warn!("dropped the connections that were still open");
             Ok(())
@@ -168,6 +178,7 @@ pub mod tests {
                 Arc::clone(&coordinator),
                 socket,
                 worker_ports,
+                |stop| stop,
                 async {
                     let _ = stopped.await;
                 },

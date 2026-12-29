@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
+use std::net::SocketAddr;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -12,6 +13,8 @@ use rustix::process::{Pid, Signal, kill_process};
 use snapbox::assert::DEFAULT_ACTION_ENV;
 use snapbox::{Assert, Redactions};
 use tempfile::TempDir;
+
+use crate::scenario::empty;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(5);
@@ -29,13 +32,15 @@ impl BrigHome {
         let directory = tempfile::tempdir()?;
         let root = directory.path().canonicalize()?;
         File::create(root.join("coordinator.log"))?;
+        let paths = Paths::under(&root);
+        empty(&paths)?;
         let mut redactions = Redactions::new();
         redactions.insert("[HOME]", root.clone())?;
         redactions.insert("[VERSION]", VERSION)?;
         redactions.insert("[COMMIT]", COMMIT)?;
         Ok(Self {
             directory,
-            paths: Paths::under(&root),
+            paths,
             root,
             program: program.into(),
             assert: Assert::new()
@@ -107,6 +112,22 @@ pub struct RunningCoordinator {
 impl RunningCoordinator {
     pub fn log(&self) -> Result<String> {
         Ok(fs::read_to_string(&self.log)?)
+    }
+
+    pub fn board_address(&self) -> Result<SocketAddr> {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let log = self.log()?;
+            if let Some((_, rest)) = log.split_once("board=http://")
+                && let Some((address, _)) = rest.split_once(char::is_whitespace)
+            {
+                return Ok(address.parse()?);
+            }
+            if Instant::now() > deadline {
+                bail!("the Coordinator did not log the board's address:\n{log}");
+            }
+            sleep(PAUSE);
+        }
     }
 
     pub fn stop(mut self, signal: Signal) -> Result<Output> {

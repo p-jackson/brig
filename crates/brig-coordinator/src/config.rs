@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::num::NonZeroU16;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +47,9 @@ pub struct Config {
     /// Where a new Worker's port comes from.
     #[serde(deserialize_with = "worker_ports")]
     pub worker_ports: WorkerPorts,
+    /// Where the board listens.
+    #[serde(deserialize_with = "board_port")]
+    pub board_port: BoardPort,
 }
 
 /// Where a new Worker's port comes from.
@@ -57,6 +61,24 @@ pub enum WorkerPorts {
     OperatingSystem,
 }
 
+/// Where the board listens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardPort {
+    /// This port, at every start.
+    Number(NonZeroU16),
+    /// Whichever port the operating system gives.
+    OperatingSystem,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum NumberOrText {
+    Number(i64),
+    Text(String),
+}
+
+const BOARD_PORT: NonZeroU16 = NonZeroU16::new(24_700).unwrap();
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -65,6 +87,7 @@ impl Default for Config {
             worker_calls_per_minute: 60,
             usage_rows_per_hour: 20_000,
             worker_ports: WorkerPorts::Range(24_800..=24_999),
+            board_port: BoardPort::Number(BOARD_PORT),
         }
     }
 }
@@ -113,6 +136,18 @@ fn port_range(text: &str) -> Option<RangeInclusive<u16>> {
     (*ports.start() > 0 && !ports.is_empty()).then_some(ports)
 }
 
+fn board_port<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BoardPort, D::Error> {
+    let port = match NumberOrText::deserialize(deserializer) {
+        Ok(NumberOrText::Number(number)) => u16::try_from(number)
+            .ok()
+            .and_then(NonZeroU16::new)
+            .map(BoardPort::Number),
+        Ok(NumberOrText::Text(text)) if text == "os" => Some(BoardPort::OperatingSystem),
+        Ok(NumberOrText::Text(_)) | Err(_) => None,
+    };
+    port.ok_or_else(|| D::Error::custom("expected a port from 1 to 65535, or \"os\""))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +176,7 @@ mod tests {
             worker_calls_per_minute: 60,
             usage_rows_per_hour: 20_000,
             worker_ports: WorkerPorts::Range(24_800..=24_999),
+            board_port: BoardPort::Number(24_700.try_into().unwrap()),
         };
         assert_eq!(absent, defaults);
         assert_eq!(read("").unwrap(), defaults);
@@ -150,7 +186,7 @@ mod tests {
     fn every_key_is_read() {
         let config = read(
             "attachment_bytes = 65536\nattachments_per_claim = 1\nworker_calls_per_minute = 2\n\
-             usage_rows_per_hour = 3\nworker_ports = \"os\"\n",
+             usage_rows_per_hour = 3\nworker_ports = \"os\"\nboard_port = \"os\"\n",
         );
         let expected = Config {
             attachment_bytes: 65_536,
@@ -158,6 +194,7 @@ mod tests {
             worker_calls_per_minute: 2,
             usage_rows_per_hour: 3,
             worker_ports: WorkerPorts::OperatingSystem,
+            board_port: BoardPort::OperatingSystem,
         };
         assert_eq!(config.unwrap(), expected);
     }
@@ -213,6 +250,22 @@ mod tests {
         for ports in ["", "24800", "2-1", "0-1", "1-65536", "a-b", "1-2-3", "OS"] {
             let refusal = refusal(&format!("worker_ports = \"{ports}\""));
             assert!(refusal.contains("expected a range of ports"), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn the_board_has_one_port() {
+        for port in [1, 65_535] {
+            let config = read(&format!("board_port = {port}")).unwrap();
+            let expected = BoardPort::Number(port.try_into().unwrap());
+            assert_eq!(config.board_port, expected);
+        }
+        for port in ["0", "65536", "-1", "1.5", "\"24700\"", "\"OS\"", "[]"] {
+            let refusal = refusal(&format!("board_port = {port}"));
+            assert!(
+                refusal.contains("expected a port from 1 to 65535"),
+                "{refusal}"
+            );
         }
     }
 

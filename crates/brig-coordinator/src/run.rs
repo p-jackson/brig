@@ -1,12 +1,18 @@
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tonic::transport;
 
+use crate::board_listener::number;
 use crate::coordinator::Coordinator;
-use crate::server::serve;
+use crate::server::{Stop, serve};
 use crate::socket::SocketHold;
 use crate::store::Store;
-use crate::{Clock, Config, ConfigError, Paths, SocketError, StoreError, VERSION_AND_COMMIT};
+use crate::{
+    BoardListener, Clock, Config, ConfigError, Paths, SocketError, StoreError, VERSION_AND_COMMIT,
+};
 
 /// Why the Coordinator did not start, or stopped by itself.
 #[derive(Debug, thiserror::Error)]
@@ -20,22 +26,36 @@ pub enum RunError {
     /// The database could not be opened, migrated or written to.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The board's port could not be opened, most often because another program has it.
+    #[error(
+        "could not listen on {address} for the board: set `board_port` in {} to use another port",
+        config_file.display()
+    )]
+    BoardPort {
+        /// The address the board was to be on.
+        address: SocketAddr,
+        /// The configuration file that can name another port.
+        config_file: PathBuf,
+        /// What the attempt ended in.
+        source: io::Error,
+    },
     /// The host service failed while it ran.
     #[error("the host service failed")]
     Serve(#[from] transport::Error),
 }
 
-/// Runs the Coordinator until `stop` completes.
+/// Runs the Coordinator until `stop` completes. `board` serves the board on its port.
 ///
 /// Calls in flight then get 5 seconds to finish, and every connection still open after that is
 /// dropped.
-pub async fn run(
+pub async fn run<B: Future<Output = ()>>(
     paths: &Paths,
     clock: Clock,
+    board: impl FnOnce(Arc<Coordinator>, BoardListener, Stop) -> B,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
     hold_and_open(paths, async |config, hold, store| {
-        run_on(store, hold, paths, &config, clock, stop).await
+        run_on(store, hold, paths, &config, clock, board, stop).await
     })
     .await?;
     tracing::info!("the Coordinator has stopped");
@@ -48,11 +68,11 @@ pub async fn run(
 pub async fn with_coordinator<T>(
     paths: &Paths,
     clock: Clock,
-    act: impl AsyncFnOnce(&Coordinator) -> T,
+    act: impl AsyncFnOnce(&Arc<Coordinator>) -> T,
 ) -> Result<T, RunError> {
     hold_and_open(paths, async |config, _, store| {
         let (coordinator, _) = Coordinator::start(store, clock, config.worker_ports).await?;
-        Ok(act(&coordinator).await)
+        Ok(act(&Arc::new(coordinator)).await)
     })
     .await
 }
@@ -69,14 +89,22 @@ async fn hold_and_open<T>(
     result
 }
 
-async fn run_on(
+async fn run_on<B: Future<Output = ()>>(
     store: Store,
     hold: &SocketHold,
     paths: &Paths,
     config: &Config,
     clock: Clock,
+    board: impl FnOnce(Arc<Coordinator>, BoardListener, Stop) -> B,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
+    let board_listener = BoardListener::open(config.board_port, clock.clone())
+        .await
+        .map_err(|source| RunError::BoardPort {
+            address: (Ipv4Addr::LOCALHOST, number(config.board_port)).into(),
+            config_file: paths.config_file().to_owned(),
+            source,
+        })?;
     let (coordinator, worker_ports) =
         Coordinator::start(store, clock, config.worker_ports.clone()).await?;
     let coordinator = Arc::new(coordinator);
@@ -85,11 +113,13 @@ async fn run_on(
     tracing::info!(
         version = VERSION_AND_COMMIT,
         socket = %paths.socket().display(),
+        board = %format_args!("http://{}", board_listener.address()),
         ?config,
         "the Coordinator is running"
     );
+    let board = |stop| board(Arc::clone(&coordinator), board_listener, stop);
     tokio::select! {
-        result = serve(Arc::clone(&coordinator), socket, worker_ports, stop) => result?,
+        result = serve(Arc::clone(&coordinator), socket, worker_ports, board, stop) => result?,
         never = coordinator.record_signs_of_life(run) => never,
     }
     Ok(())
@@ -97,6 +127,7 @@ async fn run_on(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::time::Duration;
 
     use jiff::Timestamp;
@@ -119,7 +150,7 @@ mod tests {
             let clock = Clock::set_by(time.subscribe());
             let paths = paths.clone();
             let coordinator = tokio::spawn(async move {
-                run(&paths, clock, async {
+                run(&paths, clock, |_, _, stop| stop, async {
                     let _ = stopped.await;
                 })
                 .await
@@ -144,6 +175,7 @@ mod tests {
     async fn each_run_keeps_its_start_and_when_it_was_last_alive() {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::under(directory.path());
+        fs::write(paths.config_file(), "board_port = \"os\"").unwrap();
         let (time, _) = watch::channel(Timestamp::UNIX_EPOCH);
 
         let first = Running::start(&paths, &time);

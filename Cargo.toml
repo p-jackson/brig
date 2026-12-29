@@ -14,6 +14,8 @@ publish = false
 anyhow = "1.0.105"
 clap = { version = "4", features = ["derive"] }
 getrandom = { version = "0.4", features = ["std"] }
+hyper = "1"
+hyper-util = "0.1"
 jiff = { version = "1", default-features = false, features = ["std"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 prost = "0.14"
@@ -32,6 +34,7 @@ thiserror = "2"
 tokio = "1"
 tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+topcoat = { version = "=0.12.1", default-features = false, features = ["asset", "discover", "router", "runtime", "serve", "view"] }
 tonic = { version = "0.14", default-features = false }
 tonic-prost = "0.14"
 tonic-prost-build = { version = "0.14", default-features = false }

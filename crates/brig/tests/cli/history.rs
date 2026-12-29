@@ -51,7 +51,11 @@ fn home_with_changes() -> Result<BrigHome> {
         coordinator.rename_project(&rename, Door::Board).await?;
         anyhow::Ok(())
     };
-    Runtime::new()?.block_on(with_coordinator(home.paths(), Clock::set_by(clock), act))??;
+    Runtime::new()?.block_on(with_coordinator(
+        home.paths(),
+        Clock::set_by(clock),
+        async |coordinator| act(coordinator).await,
+    ))??;
     Ok(home)
 }
 

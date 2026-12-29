@@ -1,3 +1,4 @@
+mod board;
 mod command_line;
 mod configuration;
 mod coordinator;
