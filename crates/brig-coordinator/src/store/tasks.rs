@@ -9,6 +9,7 @@ use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::projects::project_id;
 use super::repositories::repository_id;
+use crate::silence::Silence;
 use crate::{Change, ChangeError, Claim, Dependency, Door, ReadError, Task, TaskSummary, Unknown};
 
 impl Store {
@@ -49,7 +50,11 @@ impl Store {
         Ok(ids)
     }
 
-    pub async fn tasks(&self, filter: &TaskFilter) -> Result<Vec<TaskSummary>, ReadError> {
+    pub async fn tasks(
+        &self,
+        filter: &TaskFilter,
+        silence: &Silence<'_>,
+    ) -> Result<Vec<TaskSummary>, ReadError> {
         let mut transaction = self.pool.begin().await?;
         let project = match &filter.project {
             None => None,
@@ -59,23 +64,24 @@ impl Store {
                     .ok_or_else(|| Unknown::Project(name.clone()))?,
             ),
         };
-        let mut tasks = summaries(&mut transaction, project, None).await?;
+        let mut tasks = summaries(&mut transaction, silence, project, None).await?;
         tasks.retain(|task| filter.state.is_none_or(|state| state == task.state));
         Ok(tasks)
     }
 
-    pub async fn task(&self, id: TaskId) -> Result<Task, ReadError> {
+    pub async fn task(&self, id: TaskId, silence: &Silence<'_>) -> Result<Task, ReadError> {
         let mut transaction = self.pool.begin().await?;
-        let task = task(&mut transaction, id).await?;
+        let task = task(&mut transaction, silence, id).await?;
         Ok(task.ok_or(Unknown::Task(id))?)
     }
 }
 
 pub async fn task(
     connection: &mut SqliteConnection,
+    silence: &Silence<'_>,
     id: TaskId,
 ) -> Result<Option<Task>, sqlx::Error> {
-    let mut tasks = summaries(connection, None, Some(id)).await?;
+    let mut tasks = summaries(connection, silence, None, Some(id)).await?;
     let Some(summary) = tasks.extract_if(.., |task| task.id == id).next() else {
         return Ok(None);
     };
@@ -184,6 +190,7 @@ pub async fn has_task(executor: impl SqliteExecutor<'_>, id: TaskId) -> Result<b
 
 pub async fn summaries(
     connection: &mut SqliteConnection,
+    silence: &Silence<'_>,
     project: Option<i64>,
     task_and_its_dependencies: Option<TaskId>,
 ) -> Result<Vec<TaskSummary>, sqlx::Error> {
@@ -199,7 +206,7 @@ pub async fn summaries(
                        JOIN tasks AS dependencies ON dependencies.id = dependency_id
                        WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)
                    AS "has_incomplete_dependency!: bool",
-               workers.name AS "holder?",
+               workers.name AS "holder?", workers.id AS "holder_id?",
                (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)
                    AS "last_move?"
            FROM tasks JOIN projects ON projects.id = tasks.project_id
@@ -236,8 +243,13 @@ pub async fn summaries(
             ),
             claim: row
                 .holder
+                .zip(row.holder_id)
                 .zip(stage)
-                .map(|(worker, stage)| Claim { worker, stage }),
+                .map(|((worker, id), stage)| Claim {
+                    worker,
+                    stage,
+                    is_worker_silent: silence.is_silent(id),
+                }),
         })
     })
     .fetch_all(connection)
@@ -252,7 +264,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::Paths;
+    use crate::silence::Listening;
+    use crate::{Clock, Paths};
 
     async fn store_with_a_project() -> (TempDir, Store) {
         let directory = tempfile::tempdir().unwrap();
@@ -284,7 +297,13 @@ mod tests {
     }
 
     async fn states(store: &Store) -> Vec<TaskState> {
-        let tasks = store.tasks(&TaskFilter::default()).await.unwrap();
+        let tasks = store
+            .tasks(
+                &TaskFilter::default(),
+                &Listening::start(&Clock::system()).silence(),
+            )
+            .await
+            .unwrap();
         tasks.into_iter().map(|task| task.state).collect()
     }
 
@@ -308,7 +327,10 @@ mod tests {
                 .unwrap();
             assert_eq!(states(&store).await, expected);
         }
-        let third = store.task(TaskId(third)).await.unwrap();
+        let third = store
+            .task(TaskId(third), &Listening::start(&Clock::system()).silence())
+            .await
+            .unwrap();
         assert_eq!(third.summary.state, Ready);
         assert_eq!(third.summary.depends_on, [TaskId(first), TaskId(second)]);
         let dependencies = third

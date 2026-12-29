@@ -10,6 +10,7 @@ use super::Store;
 use super::attachments::may_read_attachments;
 use super::tasks::{summaries, task};
 use crate::claims::{NextTask, WorkerCallError};
+use crate::silence::{Holder, Silence};
 use crate::{StoreError, Task, TaskSummary};
 
 pub struct Call {
@@ -45,19 +46,20 @@ impl Store {
     pub async fn next_task(
         &self,
         worker: i64,
-        at: Timestamp,
+        silence: &Silence<'_>,
     ) -> Result<Option<NextTask>, WorkerCallError> {
+        let at = silence.now;
         let mut call = self.begin_call(worker, at).await?;
         let (id, is_newly_claimed) = if let Some(held) = &call.held {
             (held.task, !held.is_start_confirmed)
-        } else if let Some(id) = first_claimable(&mut call.transaction).await? {
+        } else if let Some(id) = first_claimable(&mut call.transaction, silence).await? {
             claim(&mut call.transaction, id, call.worker, at).await?;
             (id, true)
         } else {
             call.transaction.commit().await?;
             return Ok(None);
         };
-        let task = task(&mut call.transaction, id)
+        let task = task(&mut call.transaction, silence, id)
             .await?
             .ok_or(sqlx::Error::RowNotFound)?;
         call.transaction.commit().await?;
@@ -110,11 +112,11 @@ impl Store {
     pub async fn tasks_in_held_project(
         &self,
         worker: i64,
-        at: Timestamp,
+        silence: &Silence<'_>,
     ) -> Result<Vec<TaskSummary>, WorkerCallError> {
-        let mut call = self.begin_call(worker, at).await?;
+        let mut call = self.begin_call(worker, silence.now).await?;
         let held = call.held.as_ref().ok_or(RefusalReason::NoTaskHeld)?;
-        let tasks = summaries(&mut call.transaction, Some(held.project), None).await?;
+        let tasks = summaries(&mut call.transaction, silence, Some(held.project), None).await?;
         call.transaction.commit().await?;
         Ok(tasks)
     }
@@ -123,9 +125,9 @@ impl Store {
         &self,
         worker: i64,
         id: TaskId,
-        at: Timestamp,
+        silence: &Silence<'_>,
     ) -> Result<(Task, bool), WorkerCallError> {
-        let mut call = self.begin_call(worker, at).await?;
+        let mut call = self.begin_call(worker, silence.now).await?;
         let held = call.held.as_ref().ok_or(RefusalReason::NoTaskHeld)?;
         let is_in_the_project = query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND project_id = ?2)
@@ -139,7 +141,7 @@ impl Store {
             return Err(RefusalReason::NotAllowed.into());
         }
         let is_held = held.task == id;
-        let mut task = task(&mut call.transaction, id)
+        let mut task = task(&mut call.transaction, silence, id)
             .await?
             .ok_or(RefusalReason::NotAllowed)?;
         if !may_read_attachments(&mut call.transaction, held.task, id).await? {
@@ -147,6 +149,23 @@ impl Store {
         }
         call.transaction.commit().await?;
         Ok((task, is_held))
+    }
+
+    pub async fn holders(&self) -> Result<Vec<Holder>, StoreError> {
+        query!(
+            r#"SELECT claims.id AS "id!", claims.task_id, claims.worker_id, workers.name
+               FROM claims JOIN workers ON workers.id = claims.worker_id
+               WHERE claims.ended_at_ms IS NULL ORDER BY claims.id"#
+        )
+        .map(|row| Holder {
+            claim: row.id,
+            worker: row.worker_id,
+            worker_name: row.name,
+            task: TaskId(row.task_id),
+        })
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::Read)
     }
 
     pub async fn begin_call(&self, worker: i64, at: Timestamp) -> Result<Call, WorkerCallError> {
@@ -193,8 +212,11 @@ async fn check_in(
     .await
 }
 
-async fn first_claimable(connection: &mut SqliteConnection) -> Result<Option<TaskId>, sqlx::Error> {
-    let tasks = summaries(connection, None, None).await?;
+async fn first_claimable(
+    connection: &mut SqliteConnection,
+    silence: &Silence<'_>,
+) -> Result<Option<TaskId>, sqlx::Error> {
+    let tasks = summaries(connection, silence, None, None).await?;
     Ok(tasks
         .into_iter()
         .filter(|task| task.state == TaskState::Ready && task.kind == TaskKind::Report)

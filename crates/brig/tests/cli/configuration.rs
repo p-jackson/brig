@@ -22,7 +22,7 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
   |
 2 | colour = "red"
   | ^^^^^^
-unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`
+unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`, `silent_after_minutes`
 
 "#]]);
     assert!(!home.paths().data_directory().exists());
@@ -42,6 +42,24 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
 1 | attachment_bytes = 65535
   |                    ^^^^^
 65535 is not from 65536 to 3145728
+
+"#]]);
+}
+
+#[test]
+fn a_silence_shorter_than_ten_minutes_refuses_the_start_and_names_the_key() {
+    let home = new_home().unwrap();
+    write_config(&home, "silent_after_minutes = 9\n").unwrap();
+    home.brig(["coordinator", "run"])
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: [HOME]/config.toml is not a valid configuration: TOML parse error at line 1, column 24
+  |
+1 | silent_after_minutes = 9
+  |                        ^
+9 is not from 10 to 4294967295
 
 "#]]);
 }

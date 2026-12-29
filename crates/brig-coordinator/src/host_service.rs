@@ -270,6 +270,7 @@ impl From<Claim> for host::Claim {
         Self {
             worker: claim.worker,
             stage: host::Stage::from(claim.stage).into(),
+            is_worker_silent: claim.is_worker_silent,
         }
     }
 }
@@ -357,7 +358,6 @@ mod tests {
     use brig_proto::{PROTOCOL_VERSION_HEADER, send_protocol_version};
     use jiff::Timestamp;
     use prost::Message;
-    use tokio::sync::watch;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
     use tonic::transport::Channel;
@@ -383,12 +383,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_uptime_follows_the_injected_clock_and_is_never_less_than_nothing() {
-        let (time, clock) = watch::channel(Timestamp::constant(1_000, 0));
-        let served = Served::new(Clock::set_by(clock)).await;
+        let (time, clock) = Clock::set_at(Timestamp::constant(1_000, 0));
+        let served = Served::new(clock).await;
         let channel = served.host_channel().await;
         let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
         for (second, uptime_ms) in [(1_000, 0), (2_200, 1_200_000), (900, 0)] {
-            time.send(Timestamp::constant(second, 0)).unwrap();
+            time.set(Timestamp::constant(second, 0));
             let answer = client.get_status(GetStatusRequest {}).await.unwrap();
             assert_eq!(answer.into_inner().uptime_ms, Some(uptime_ms));
         }
@@ -415,8 +415,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_change_is_recorded_with_its_time_and_the_socket_and_a_refusal_is_not() {
-        let (time, clock) = watch::channel(Timestamp::constant(1, 0));
-        let served = Served::new(Clock::set_by(clock)).await;
+        let (time, clock) = Clock::set_at(Timestamp::constant(1, 0));
+        let served = Served::new(clock).await;
         let channel = served.host_channel().await;
         let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
         let create = |name: &str| CreateProjectRequest { name: name.into() };
@@ -425,9 +425,9 @@ mod tests {
             new_name: new_name.into(),
         };
         client.create_project(create("web")).await.unwrap();
-        time.send(Timestamp::constant(2, 0)).unwrap();
+        time.set(Timestamp::constant(2, 0));
         client.create_project(create("api")).await.unwrap();
-        time.send(Timestamp::constant(3, 0)).unwrap();
+        time.set(Timestamp::constant(3, 0));
         client.rename_project(rename("web", "site")).await.unwrap();
 
         for (name, code) in [
@@ -513,7 +513,7 @@ mod tests {
 
     #[tokio::test]
     async fn tasks_are_added_all_or_none_and_each_is_recorded() {
-        let served = Served::new(Clock::set_by(watch::channel(Timestamp::constant(1, 0)).1)).await;
+        let served = Served::new(Clock::set_at(Timestamp::constant(1, 0)).1).await;
         let channel = served.host_channel().await;
         let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
         for name in ["web", "api"] {

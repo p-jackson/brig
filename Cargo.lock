@@ -223,6 +223,7 @@ dependencies = [
  "getrandom 0.4.4",
  "jiff",
  "prost",
+ "rustix",
  "serde",
  "sqlx",
  "tempfile",

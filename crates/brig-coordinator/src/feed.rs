@@ -10,6 +10,8 @@ const KEPT_FOR_A_SLOW_READER: usize = 64;
 pub enum Update {
     /// What the Coordinator says about itself.
     Status,
+    /// Which Workers are silent.
+    Silence,
 }
 
 /// The feed of updates from the moment it was asked for.
