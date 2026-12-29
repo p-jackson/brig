@@ -12,6 +12,8 @@ pub enum Update {
     Status,
     /// Which board sessions there are: every one has ended.
     BoardSessions,
+    /// Which Workers are silent.
+    Silence,
 }
 
 /// The feed of updates from the moment it was asked for.

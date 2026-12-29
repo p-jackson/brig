@@ -169,11 +169,10 @@ mod tests {
 
     use sqlx::{query, query_scalar};
     use tempfile::TempDir;
-    use tokio::sync::watch;
 
     use super::*;
     use crate::server::tests::Served;
-    use crate::{Clock, CommandLine, Config};
+    use crate::{Clock, ClockHands, CommandLine, Config};
 
     const MINUTE: Duration = Duration::from_secs(60);
 
@@ -189,21 +188,23 @@ mod tests {
 
     struct Board {
         served: Served,
-        time: watch::Sender<Timestamp>,
+        time: ClockHands,
+        clock: Clock,
         directory: TempDir,
     }
 
     impl Board {
         async fn new() -> Self {
             let directory = tempfile::tempdir().unwrap();
-            let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
+            let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
             let config = Config {
                 browser_command: browser(&directory.path().join("opened")),
                 ..Config::default()
             };
             Self {
-                served: Served::configured(Clock::set_by(clock), config).await,
+                served: Served::configured(clock.clone(), config).await,
                 time,
+                clock,
                 directory,
             }
         }
@@ -213,7 +214,7 @@ mod tests {
         }
 
         fn pass(&self, time: Duration) {
-            self.time.send_modify(|now| *now += time);
+            self.time.pass(time);
         }
 
         async fn link(&self) -> String {
@@ -274,7 +275,7 @@ mod tests {
         let board = Board::new().await;
         board.pass(MINUTE);
         let link = board.link().await;
-        board.time.send_modify(|now| *now -= MINUTE);
+        board.time.correct(Timestamp::UNIX_EPOCH);
         assert_eq!(board.redeem(&link).await, None);
     }
 
@@ -327,7 +328,7 @@ mod tests {
         let mut board = Board::new().await;
         let session = board.session().await;
         let link = board.link().await;
-        let clock = Clock::set_by(board.time.subscribe());
+        let clock = board.clock.clone();
         board.served = board.served.restart_with(clock, async || {}).await;
         assert!(board.uses(&session).await);
         assert_eq!(board.redeem(&link).await, None);
@@ -374,16 +375,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_browser_that_stays_in_the_foreground_is_not_waited_for() {
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
         let config = Config {
             browser_command: command(&["sh", "-c", "exec sleep 30"]),
             ..Config::default()
         };
-        let served = Served::configured(Clock::set_by(clock), config).await;
+        let served = Served::configured(clock, config).await;
         let coordinator = served.coordinator.clone();
         let opened = tokio::spawn(async move { coordinator.open_board().await });
         while !opened.is_finished() {
-            time.send_modify(|now| *now += Duration::from_secs(1));
+            time.pass(Duration::from_secs(1));
             tokio::task::yield_now().await;
         }
         opened.await.unwrap().unwrap();

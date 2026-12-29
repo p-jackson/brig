@@ -1,13 +1,14 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use brig_coordinator::{COMMIT, Paths, VERSION};
 use rustix::process::{Pid, Signal, kill_process};
 use snapbox::assert::DEFAULT_ACTION_ENV;
@@ -15,6 +16,7 @@ use snapbox::{Assert, Redactions};
 use tempfile::TempDir;
 
 use crate::browser::opened_addresses;
+use crate::program::built_program;
 use crate::scenario::{empty, opened_in};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -85,14 +87,32 @@ impl BrigHome {
         &self,
         stderr: impl Into<Stdio>,
     ) -> Result<RunningCoordinator> {
-        let child = Command::new(&self.program)
-            .args(["coordinator", "run"])
+        let mut command = Command::new(&self.program);
+        command.args(["coordinator", "run"]).stdin(Stdio::null());
+        self.start(command, stderr)
+    }
+
+    pub fn start_coordinator_with_set_clock(&self) -> Result<CoordinatorWithSetClock> {
+        let program = built_program("brig-testkit", "coordinator-with-set-clock")?;
+        let mut command = Command::new(program);
+        command.stdin(Stdio::piped());
+        let mut coordinator = self.start(command, File::create(self.log())?)?;
+        let child = coordinator.child.as_mut();
+        let child = child.context("the Coordinator is gone")?;
+        Ok(CoordinatorWithSetClock {
+            moves: child.stdin.take().context("its input is not piped")?,
+            answers: BufReader::new(child.stdout.take().context("its output is not piped")?),
+            _coordinator: coordinator,
+        })
+    }
+
+    fn start(&self, mut command: Command, stderr: impl Into<Stdio>) -> Result<RunningCoordinator> {
+        let child = command
             .env("BRIG_HOME", &self.root)
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(stderr)
             .spawn()
-            .with_context(|| format!("could not start {}", self.program.display()))?;
+            .with_context(|| format!("could not start {}", command.get_program().display()))?;
         let mut coordinator = RunningCoordinator {
             child: Some(child),
             log: self.log(),
@@ -113,6 +133,30 @@ impl BrigHome {
 pub struct RunningCoordinator {
     child: Option<Child>,
     log: PathBuf,
+}
+
+pub struct CoordinatorWithSetClock {
+    moves: ChildStdin,
+    answers: BufReader<ChildStdout>,
+    _coordinator: RunningCoordinator,
+}
+
+impl CoordinatorWithSetClock {
+    pub fn pass(&mut self, duration: Duration) -> Result<()> {
+        self.move_clock(&duration.as_secs().to_string())
+    }
+
+    pub fn sleep(&mut self, duration: Duration) -> Result<()> {
+        self.move_clock(&format!("sleep {}", duration.as_secs()))
+    }
+
+    fn move_clock(&mut self, how: &str) -> Result<()> {
+        writeln!(self.moves, "{how}")?;
+        let mut answer = String::new();
+        self.answers.read_line(&mut answer)?;
+        ensure!(answer == "moved\n", "the clock was not moved: {answer:?}");
+        Ok(())
+    }
 }
 
 impl RunningCoordinator {

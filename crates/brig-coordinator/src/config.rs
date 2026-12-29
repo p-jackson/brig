@@ -54,6 +54,10 @@ pub struct Config {
     pub board_port: BoardPort,
     /// Opens the Operator's browser, with the address added as the last argument.
     pub browser_command: CommandLine,
+    /// How many minutes a Worker that holds a Task may go unheard before it counts as silent: at
+    /// least 10.
+    #[serde(deserialize_with = "whole_number::<_, 10, { u32::MAX }>")]
+    pub silent_after_minutes: u32,
 }
 
 /// Where a new Worker's port comes from.
@@ -98,6 +102,7 @@ impl Default for Config {
             worker_ports: WorkerPorts::Range(24_800..=24_999),
             board_port: BoardPort::Number(BOARD_PORT),
             browser_command: CommandLine::of_one_word(OPENS_THE_BROWSER),
+            silent_after_minutes: 15,
         }
     }
 }
@@ -197,6 +202,7 @@ mod tests {
             } else {
                 "xdg-open"
             }]),
+            silent_after_minutes: 15,
         };
         assert_eq!(absent, defaults);
         assert_eq!(read("").unwrap(), defaults);
@@ -207,7 +213,7 @@ mod tests {
         let config = read(
             "attachment_bytes = 65536\nattachments_per_claim = 1\nworker_calls_per_minute = 2\n\
              usage_rows_per_hour = 3\nworker_ports = \"os\"\nboard_port = \"os\"\n\
-             browser_command = [\"firefox\", \"--new-window\"]\n",
+             browser_command = [\"firefox\", \"--new-window\"]\nsilent_after_minutes = 10\n",
         );
         let expected = Config {
             attachment_bytes: 65_536,
@@ -217,6 +223,7 @@ mod tests {
             worker_ports: WorkerPorts::OperatingSystem,
             board_port: BoardPort::OperatingSystem,
             browser_command: command(&["firefox", "--new-window"]),
+            silent_after_minutes: 10,
         };
         assert_eq!(config.unwrap(), expected);
     }
@@ -254,6 +261,12 @@ mod tests {
             assert!(refusal.contains("0 is not from 1"), "{refusal}");
             assert!(refusal.contains(key), "{refusal}");
         }
+        for value in ["9", "0", "-15", "4294967296"] {
+            let refusal = refusal(&format!("silent_after_minutes = {value}"));
+            let expected = format!("{value} is not from 10 to 4294967295");
+            assert!(refusal.contains(&expected), "{refusal}");
+            assert!(refusal.contains("silent_after_minutes"), "{refusal}");
+        }
     }
 
     #[test]
@@ -261,6 +274,7 @@ mod tests {
         for text in [
             "attachment_bytes = \"1 MiB\"",
             "attachments_per_claim = 1.5",
+            "silent_after_minutes = 12.5",
             "worker_ports = 24800",
         ] {
             assert!(refusal(text).contains("invalid type"), "{text}");
