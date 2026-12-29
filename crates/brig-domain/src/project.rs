@@ -4,16 +4,7 @@ use std::str::FromStr;
 use brig_proto::host::{CreateProjectRequest, RenameProjectRequest};
 
 use crate::Malformed;
-
-const LONGEST_NAME: usize = 48;
-
-/// A text that is not the name of anything.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "a name is 1 to {LONGEST_NAME} bytes of lower-case letters, digits and `-`, starting with a \
-     letter"
-)]
-pub struct NotAName;
+use crate::name::{NotAName, checked_name};
 
 /// The name of a Project, which is all a Project is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +17,7 @@ impl ProjectName {
         &self.0
     }
 
-    fn from_field(field: &'static str, value: &str) -> Result<Self, Malformed> {
+    pub(crate) fn from_field(field: &'static str, value: &str) -> Result<Self, Malformed> {
         value
             .parse()
             .map_err(|reason| Malformed::Name { field, reason })
@@ -37,16 +28,7 @@ impl FromStr for ProjectName {
     type Err = NotAName;
 
     fn from_str(text: &str) -> Result<Self, NotAName> {
-        let is_name = text.len() <= LONGEST_NAME
-            && text.starts_with(|first: char| first.is_ascii_lowercase())
-            && text
-                .bytes()
-                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'));
-        if is_name {
-            Ok(Self(text.to_owned()))
-        } else {
-            Err(NotAName)
-        }
+        checked_name(text).map(Self)
     }
 }
 
@@ -87,25 +69,6 @@ impl TryFrom<RenameProjectRequest> for ProjectRename {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_name_is_letters_digits_and_hyphens_after_a_letter() {
-        let longest = "a".repeat(48);
-        for name in ["a", "z9", "web-site-2", "a-", &longest] {
-            assert_eq!(name.parse::<ProjectName>().unwrap().as_str(), name);
-        }
-    }
-
-    #[test]
-    fn anything_else_is_not_a_name() {
-        let too_long = "a".repeat(49);
-        for text in [
-            "", "-a", "9a", "Web", "wEb", "we b", "web_site", "web.site", "web\n", "wéb", "é",
-            &too_long,
-        ] {
-            assert_eq!(text.parse::<ProjectName>(), Err(NotAName), "{text:?}");
-        }
-    }
 
     #[test]
     fn a_refusal_names_the_field_that_failed() {

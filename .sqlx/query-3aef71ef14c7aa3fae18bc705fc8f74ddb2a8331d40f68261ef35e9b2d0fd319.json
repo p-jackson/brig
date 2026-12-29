@@ -1,0 +1,131 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT tasks.id AS \"id!\", projects.name AS project, tasks.kind, tasks.title,\n               tasks.ticket, tasks.is_part_of_ticket AS \"is_part_of_ticket: bool\",\n               tasks.minimum_risk, tasks.priority,\n               tasks.completed_at_ms IS NOT NULL AS \"is_complete!: bool\",\n               (SELECT json_group_array(dependency_id ORDER BY dependency_id)\n                FROM task_dependencies WHERE task_id = tasks.id) AS \"depends_on!: Json<Vec<i64>>\",\n               EXISTS (SELECT 1 FROM task_dependencies\n                       JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                       WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)\n                   AS \"has_incomplete_dependency!: bool\"\n           FROM tasks JOIN projects ON projects.id = tasks.project_id\n           WHERE (?1 IS NULL OR tasks.project_id = ?1)\n               AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN\n                   (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))\n           ORDER BY tasks.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "project",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "ticket",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "ticket"
+          }
+        }
+      },
+      {
+        "name": "is_part_of_ticket: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "is_part_of_ticket"
+          }
+        }
+      },
+      {
+        "name": "minimum_risk",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "minimum_risk"
+          }
+        }
+      },
+      {
+        "name": "priority",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "name": "is_complete!: bool",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "depends_on!: Json<Vec<i64>>",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "has_incomplete_dependency!: bool",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "3aef71ef14c7aa3fae18bc705fc8f74ddb2a8331d40f68261ef35e9b2d0fd319"
+}

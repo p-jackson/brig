@@ -1,0 +1,270 @@
+use std::fs;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use anyhow::{Context, Result};
+use brig_coordinator::Paths;
+use brig_domain::{NotAWord, Priority, RiskLevel, TaskKind, TaskState};
+use brig_proto::host;
+use brig_proto::host::{AddTasksRequest, GetTaskRequest, ListTasksRequest, NewTask};
+use clap::Args;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
+use serde::Serialize;
+
+use crate::client::call;
+use crate::output::print_json;
+
+const UNKNOWN: &str = "unknown";
+
+#[derive(Args)]
+pub struct Add {
+    #[arg(long, value_name = "NAME", help = "The Project it belongs to")]
+    project: String,
+    #[arg(long, value_parser = one_of::<TaskKind>(TaskKind::WORDS))]
+    #[arg(help = "What it is expected to produce")]
+    kind: TaskKind,
+    #[arg(long, value_name = "NAME")]
+    #[arg(help = "The Repository it must be worked in, which a pull request always needs")]
+    repo: Option<String>,
+    #[arg(long, value_name = "TEXT", help = "One line of at most 200 bytes")]
+    title: String,
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    #[arg(value_parser = parse_description)]
+    #[arg(help = "What to do, needed when there is no Ticket")]
+    description: Option<String>,
+    #[arg(long, value_name = "PATH", conflicts_with = "description")]
+    #[arg(help = "Read the description from a file")]
+    description_file: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "TICKET",
+        help = "Its Ticket, as ENG-123 or owner/repo#12"
+    )]
+    ticket: Option<String>,
+    #[arg(long, help = "It is only part of its Ticket")]
+    part_of: bool,
+    #[arg(long, value_name = "LEVEL", value_parser = one_of::<RiskLevel>(RiskLevel::WORDS))]
+    #[arg(help = "The least Risk Level any of its Changes may have")]
+    min_risk: Option<RiskLevel>,
+    #[arg(long, value_parser = one_of::<Priority>(Priority::WORDS))]
+    #[arg(help = "How soon it is handed out: normal when left out")]
+    priority: Option<Priority>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "A Task that has to be complete first; repeatable"
+    )]
+    depends_on: Vec<i64>,
+}
+
+#[derive(Args)]
+pub struct Filter {
+    #[arg(long, value_name = "NAME", help = "Only the Tasks of this Project")]
+    project: Option<String>,
+    #[arg(long, value_parser = one_of::<TaskState>(TaskState::WORDS))]
+    #[arg(help = "Only the Tasks in this state")]
+    state: Option<TaskState>,
+}
+
+fn parse_description(text: &str) -> Result<String, &'static str> {
+    let is_a_flag = text
+        .strip_prefix('-')
+        .is_some_and(|rest| !rest.starts_with(char::is_whitespace));
+    if is_a_flag {
+        Err("it looks like a flag: use `--description-file` for text that starts like this")
+    } else {
+        Ok(text.to_owned())
+    }
+}
+
+fn one_of<T>(words: &'static [&'static str]) -> impl TypedValueParser<Value = T>
+where
+    T: FromStr<Err = NotAWord> + Clone + Send + Sync + 'static,
+{
+    PossibleValuesParser::new(words).try_map(|word| word.parse())
+}
+
+#[derive(Serialize)]
+struct Report {
+    tasks: Vec<Summary>,
+}
+
+#[derive(Serialize)]
+struct Summary {
+    id: i64,
+    project: String,
+    kind: &'static str,
+    title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
+    is_part_of_ticket: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimum_risk: Option<&'static str>,
+    priority: &'static str,
+    depends_on: Vec<i64>,
+    state: &'static str,
+}
+
+#[derive(Serialize)]
+struct Task {
+    #[serde(flatten)]
+    summary: Summary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    dependencies: Vec<Dependency>,
+}
+
+#[derive(Serialize)]
+struct Dependency {
+    id: i64,
+    title: String,
+    state: &'static str,
+}
+
+pub fn add(paths: &Paths, task: Add) -> Result<()> {
+    let description = match task.description_file {
+        None => task.description,
+        Some(path) => Some(
+            fs::read_to_string(&path)
+                .with_context(|| format!("could not read the description {}", path.display()))?,
+        ),
+    };
+    let task = NewTask {
+        project: task.project,
+        kind: host::TaskKind::from(task.kind).into(),
+        repository: task.repo,
+        title: task.title,
+        description,
+        ticket: task.ticket,
+        is_part_of_ticket: task.part_of,
+        minimum_risk: task
+            .min_risk
+            .map(|level| host::RiskLevel::from(level).into()),
+        priority: task
+            .priority
+            .map(|priority| host::Priority::from(priority).into()),
+        depends_on: task.depends_on,
+    };
+    let request = AddTasksRequest { tasks: vec![task] };
+    let answer = call(paths, async |client| client.add_tasks(request).await)?;
+    let mut stdout = io::stdout().lock();
+    for id in answer.ids {
+        writeln!(stdout, "{id}")?;
+    }
+    Ok(())
+}
+
+pub fn list(paths: &Paths, filter: Filter, json: bool) -> Result<()> {
+    let request = ListTasksRequest {
+        project: filter.project,
+        state: filter
+            .state
+            .map(|state| host::TaskState::from(state).into()),
+    };
+    let answer = call(paths, async |client| client.list_tasks(request).await)?;
+    let tasks = answer.tasks.into_iter().map(Summary::from).collect();
+    let report = Report { tasks };
+    if json {
+        return print_json(&report);
+    }
+    let tasks = report.tasks;
+    let id_width = widest(tasks.iter().map(|task| task.id.to_string()));
+    let state_width = widest(tasks.iter().map(|task| task.state));
+    let project_width = widest(tasks.iter().map(|task| &task.project));
+    let mut stdout = io::stdout().lock();
+    for Summary {
+        id,
+        state,
+        project,
+        title,
+        ..
+    } in tasks
+    {
+        writeln!(
+            stdout,
+            "{id:>id_width$}  {state:<state_width$}  {project:<project_width$}  {title}"
+        )?;
+    }
+    Ok(())
+}
+
+pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
+    let request = GetTaskRequest { id };
+    let answer = call(paths, async |client| client.get_task(request).await)?;
+    let task = Task {
+        summary: answer.summary.unwrap_or_default().into(),
+        description: answer.description,
+        dependencies: answer.dependencies.into_iter().map(Into::into).collect(),
+    };
+    if json {
+        return print_json(&task);
+    }
+    let summary = task.summary;
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "Task {}: {}", summary.id, summary.title)?;
+    writeln!(stdout, "State: {}", summary.state)?;
+    writeln!(stdout, "Project: {}", summary.project)?;
+    writeln!(stdout, "Kind: {}", summary.kind)?;
+    writeln!(stdout, "Priority: {}", summary.priority)?;
+    if let Some(level) = summary.minimum_risk {
+        writeln!(stdout, "Minimum Risk Level: {level}")?;
+    }
+    if let Some(ticket) = summary.ticket {
+        let part_of = if summary.is_part_of_ticket {
+            "part of "
+        } else {
+            ""
+        };
+        writeln!(stdout, "Ticket: {part_of}{ticket}")?;
+    }
+    if !task.dependencies.is_empty() {
+        writeln!(stdout, "Depends on:")?;
+        let id_width = widest(task.dependencies.iter().map(|task| task.id.to_string()));
+        let state_width = widest(task.dependencies.iter().map(|task| task.state));
+        for Dependency { id, title, state } in task.dependencies {
+            writeln!(stdout, "  {id:>id_width$}  {state:<state_width$}  {title}")?;
+        }
+    }
+    if let Some(description) = task.description {
+        writeln!(stdout, "\n{}", description.trim_end())?;
+    }
+    Ok(())
+}
+
+fn widest(cells: impl Iterator<Item = impl AsRef<str>>) -> usize {
+    cells.map(|cell| cell.as_ref().len()).max().unwrap_or(0)
+}
+
+impl From<host::TaskSummary> for Summary {
+    fn from(task: host::TaskSummary) -> Self {
+        Self {
+            id: task.id,
+            kind: TaskKind::from_wire(task.kind()).map_or(UNKNOWN, TaskKind::as_str),
+            is_part_of_ticket: task.is_part_of_ticket,
+            minimum_risk: task.minimum_risk.map(|_| {
+                RiskLevel::from_wire(task.minimum_risk()).map_or(UNKNOWN, RiskLevel::as_str)
+            }),
+            priority: Priority::from_wire(task.priority()).map_or(UNKNOWN, Priority::as_str),
+            state: state_in_words(&task),
+            project: task.project,
+            title: task.title,
+            ticket: task.ticket,
+            depends_on: task.depends_on,
+        }
+    }
+}
+
+impl From<host::TaskSummary> for Dependency {
+    fn from(task: host::TaskSummary) -> Self {
+        Self {
+            id: task.id,
+            state: state_in_words(&task),
+            title: task.title,
+        }
+    }
+}
+
+fn state_in_words(task: &host::TaskSummary) -> &'static str {
+    TaskState::from_wire(task.state()).map_or(UNKNOWN, TaskState::as_str)
+}

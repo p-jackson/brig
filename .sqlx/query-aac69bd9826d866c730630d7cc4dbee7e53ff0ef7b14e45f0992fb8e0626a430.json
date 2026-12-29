@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT at_ms, door AS \"door: Door\", change AS \"change: Json<Change>\"\n             FROM host_side_changes WHERE ?1 IS NULL OR at_ms >= ?1 ORDER BY id",
+  "query": "SELECT at_ms, door AS \"door: Door\", change AS \"change: Json<Change>\"\n             FROM host_side_changes\n             WHERE (?1 IS NULL OR at_ms >= ?1) AND (?2 IS NULL OR task_id = ?2) ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "67a67a5ed308158d5a878d38ecabe98dd36fc9805a2606638985c18d7498007a"
+  "hash": "aac69bd9826d866c730630d7cc4dbee7e53ff0ef7b14e45f0992fb8e0626a430"
 }

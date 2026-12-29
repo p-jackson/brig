@@ -5,7 +5,7 @@ use sqlx::{query, query_as, query_scalar};
 
 use super::Store;
 use super::changes::record_change;
-use crate::{Change, ChangeError, Door, Project, StoreError};
+use crate::{Change, ChangeError, Door, Project, StoreError, Unknown};
 
 impl Store {
     pub async fn create_project(
@@ -38,7 +38,7 @@ impl Store {
         let mut transaction = self.begin_change().await?;
         let project = project_id(&mut transaction, old_name)
             .await?
-            .ok_or_else(|| ChangeError::UnknownProject(old_name.clone()))?;
+            .ok_or_else(|| Unknown::Project(old_name.clone()))?;
         refuse_if_taken(&mut transaction, new_name).await?;
         let text = new_name.as_str();
         query!("UPDATE projects SET name = ?1 WHERE id = ?2", text, project)
@@ -71,7 +71,7 @@ async fn refuse_if_taken(
     }
 }
 
-async fn project_id(
+pub async fn project_id(
     connection: &mut SqliteConnection,
     name: &ProjectName,
 ) -> Result<Option<i64>, sqlx::Error> {

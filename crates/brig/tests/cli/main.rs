@@ -7,6 +7,7 @@ mod one_file;
 mod project;
 mod skill;
 mod status;
+mod task;
 
 use anyhow::Result;
 use brig_testkit::BrigHome;

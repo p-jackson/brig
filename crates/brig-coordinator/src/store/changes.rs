@@ -5,19 +5,28 @@ use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
 use sqlx::types::Json;
 
 use super::Store;
-use crate::{Change, Door, HostSideChange, StoreError};
+use super::tasks::has_task;
+use crate::{Change, Door, HostSideChange, ReadError, Unknown};
 
 impl Store {
     pub(super) async fn begin_change(&self) -> Result<SqliteTransaction<'static>, sqlx::Error> {
         self.pool.begin_with("BEGIN IMMEDIATE").await
     }
 
-    pub async fn history(&self, filter: &HistoryFilter) -> Result<Vec<HostSideChange>, StoreError> {
+    pub async fn history(&self, filter: &HistoryFilter) -> Result<Vec<HostSideChange>, ReadError> {
+        if let Some(id) = filter.task
+            && !has_task(&self.pool, id).await?
+        {
+            return Err(Unknown::Task(id).into());
+        }
+        let task = filter.task.map(|id| id.0);
         let since = filter.since.map(Timestamp::as_millisecond);
-        query!(
+        let changes = query!(
             r#"SELECT at_ms, door AS "door: Door", change AS "change: Json<Change>"
-             FROM host_side_changes WHERE ?1 IS NULL OR at_ms >= ?1 ORDER BY id"#,
-            since
+             FROM host_side_changes
+             WHERE (?1 IS NULL OR at_ms >= ?1) AND (?2 IS NULL OR task_id = ?2) ORDER BY id"#,
+            since,
+            task
         )
         .try_map(|row| {
             Ok(HostSideChange {
@@ -28,8 +37,8 @@ impl Store {
             })
         })
         .fetch_all(&self.pool)
-        .await
-        .map_err(StoreError::Read)
+        .await?;
+        Ok(changes)
     }
 }
 
@@ -40,12 +49,14 @@ pub async fn record_change(
     change: Change,
 ) -> Result<(), sqlx::Error> {
     let at = at.as_millisecond();
+    let task = change.task_id();
     let change = Json(change);
     query!(
-        "INSERT INTO host_side_changes (at_ms, door, change) VALUES (?1, ?2, ?3)",
+        "INSERT INTO host_side_changes (at_ms, door, change, task_id) VALUES (?1, ?2, ?3, ?4)",
         at,
         door,
-        change
+        change,
+        task
     )
     .execute(connection)
     .await?;
@@ -68,7 +79,8 @@ mod tests {
         sqlx::query(
             r#"INSERT INTO host_side_changes (at_ms, door, change) VALUES
              (1, 'socket', '{"kind":"project_created","name":"web"}'),
-             (2, 'board', '{"kind":"project_renamed","old_name":"web","new_name":"site"}')"#,
+             (2, 'board', '{"kind":"project_renamed","old_name":"web","new_name":"site"}'),
+             (3, 'socket', '{"kind":"task_added","task_id":1,"project":"site","title":"Look"}')"#,
         )
         .execute(&store.pool)
         .await
@@ -83,11 +95,17 @@ mod tests {
             old_name: "web".into(),
             new_name: "site".into(),
         };
+        let added = Change::TaskAdded {
+            task_id: 1,
+            project: "site".into(),
+            title: "Look".into(),
+        };
         assert_eq!(
             store.history(&HistoryFilter::default()).await.unwrap(),
             [
                 entry(1, Door::Socket, created),
                 entry(2, Door::Board, renamed),
+                entry(3, Door::Socket, added),
             ]
         );
     }

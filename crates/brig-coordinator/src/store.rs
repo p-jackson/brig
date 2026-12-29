@@ -1,5 +1,6 @@
 mod changes;
 mod projects;
+mod tasks;
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};

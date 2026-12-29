@@ -14,7 +14,16 @@ service HostService {
   rpc RenameProject(RenameProjectRequest) returns (RenameProjectResponse);
   // Lists every Project, by name.
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
-  // Reads the record of host-side changes, oldest first.
+  // Adds one Task or many, all or nothing. NOT_FOUND when a Task names a
+  // Project, a Repository or a dependency that does not exist, and
+  // INVALID_ARGUMENT when a dependency is in another Project.
+  rpc AddTasks(AddTasksRequest) returns (AddTasksResponse);
+  // Lists Tasks, oldest first. NOT_FOUND when there is no such Project.
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  // Reads one Task in full. NOT_FOUND when there is no such Task.
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  // Reads the record of host-side changes, oldest first. NOT_FOUND when it is
+  // asked for a Task there is not.
   rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
 }
 
@@ -69,11 +78,151 @@ message Project {
   string name = 1;
 }
 
+// The Tasks to add.
+message AddTasksRequest {
+  // 1 to 200 Tasks.
+  repeated NewTask tasks = 1;
+}
+
+// A Task to add.
+message NewTask {
+  // The name of the Project it belongs to. A Project is never created by this.
+  string project = 1;
+  // What it is expected to produce.
+  TaskKind kind = 2;
+  // The name of the Repository it must be worked in. A pull-request Task always
+  // names one.
+  optional string repository = 3;
+  // One line of 1 to 200 bytes.
+  string title = 4;
+  // 1 byte to 64 KiB of text. Required when there is no Ticket.
+  optional string description = 5;
+  // A Ticket identifier, as `ENG-123` or `owner/repo#12`.
+  optional string ticket = 6;
+  // Whether the Task is only part of its Ticket. Never set when there is none.
+  bool is_part_of_ticket = 7;
+  // The least Risk Level any of its Changes may have.
+  optional RiskLevel minimum_risk = 8;
+  // Absent, it is normal.
+  optional Priority priority = 9;
+  // The ids of the Tasks it depends on: at most 50, each there already and in
+  // the same Project.
+  repeated int64 depends_on = 10;
+}
+
+// The Tasks were added.
+message AddTasksResponse {
+  // The id each Task got, in the order of the request.
+  repeated int64 ids = 1;
+}
+
+// Which Tasks to list.
+message ListTasksRequest {
+  // Leaves out the Tasks of every other Project.
+  optional string project = 1;
+  // Leaves out the Tasks in every other state.
+  optional TaskState state = 2;
+}
+
+// The Tasks that were asked for.
+message ListTasksResponse {
+  // The Tasks, oldest first.
+  repeated TaskSummary tasks = 1;
+}
+
+// The Task to read.
+message GetTaskRequest {
+  // Its id.
+  int64 id = 1;
+}
+
+// The Task that was asked for.
+message GetTaskResponse {
+  // Everything but the description.
+  TaskSummary summary = 1;
+  // The description, when it has one.
+  optional string description = 2;
+  // The Tasks it depends on, oldest first.
+  repeated TaskSummary dependencies = 3;
+}
+
+// A Task without its description.
+message TaskSummary {
+  // The id, which no other Task has in any Project.
+  int64 id = 1;
+  // The name of the Project it belongs to.
+  string project = 2;
+  // What it is expected to produce.
+  TaskKind kind = 3;
+  // The title.
+  string title = 4;
+  // The Ticket identifier, when it has one.
+  optional string ticket = 5;
+  // Whether it is only part of its Ticket.
+  bool is_part_of_ticket = 6;
+  // The least Risk Level any of its Changes may have, when it has one.
+  optional RiskLevel minimum_risk = 7;
+  // The priority.
+  Priority priority = 8;
+  // The ids of the Tasks it depends on, oldest first.
+  repeated int64 depends_on = 9;
+  // Where it stands.
+  TaskState state = 10;
+}
+
+// What a Task is expected to produce.
+enum TaskKind {
+  // No kind. Refused.
+  TASK_KIND_UNSPECIFIED = 0;
+  // One pull request or a stack of them.
+  TASK_KIND_PULL_REQUEST = 1;
+  // A written report.
+  TASK_KIND_REPORT = 2;
+}
+
+// How soon a Task is handed out, compared with others.
+enum Priority {
+  // No priority. Refused.
+  PRIORITY_UNSPECIFIED = 0;
+  // After every other.
+  PRIORITY_LOW = 1;
+  // What a Task has unless told otherwise.
+  PRIORITY_NORMAL = 2;
+  // Before every other.
+  PRIORITY_HIGH = 3;
+}
+
+// How much could go wrong with a Change.
+enum RiskLevel {
+  // No level. Refused.
+  RISK_LEVEL_UNSPECIFIED = 0;
+  // Little.
+  RISK_LEVEL_LOW = 1;
+  // Something.
+  RISK_LEVEL_MEDIUM = 2;
+  // A lot.
+  RISK_LEVEL_HIGH = 3;
+}
+
+// Where a Task stands.
+enum TaskState {
+  // No state. Refused.
+  TASK_STATE_UNSPECIFIED = 0;
+  // Unclaimed, and it depends on a Task that is not complete.
+  TASK_STATE_BLOCKED = 1;
+  // Unclaimed, with nothing in its way.
+  TASK_STATE_READY = 2;
+  // It produced what it was expected to.
+  TASK_STATE_COMPLETE = 3;
+}
+
 // Which part of the record to read.
 message GetHistoryRequest {
   // Leaves out what was changed before this time, in milliseconds since the
   // Unix epoch. Absent, nothing is left out.
   optional int64 since_ms = 1;
+  // Leaves out what was not a change to the Task with this id.
+  optional int64 task_id = 2;
 }
 
 // The part of the record that was asked for.
@@ -94,6 +243,8 @@ message HostSideChange {
     ProjectCreated project_created = 3;
     // A Project was renamed.
     ProjectRenamed project_renamed = 4;
+    // A Task was added.
+    TaskAdded task_added = 5;
   }
 }
 
@@ -119,4 +270,14 @@ message ProjectRenamed {
   string old_name = 1;
   // The name it got.
   string new_name = 2;
+}
+
+// A Task was added.
+message TaskAdded {
+  // The id it got.
+  int64 task_id = 1;
+  // The name its Project had.
+  string project = 2;
+  // The title it was given.
+  string title = 3;
 }

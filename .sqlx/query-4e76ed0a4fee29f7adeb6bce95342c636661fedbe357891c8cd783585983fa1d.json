@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT description FROM tasks WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "description",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "description"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "4e76ed0a4fee29f7adeb6bce95342c636661fedbe357891c8cd783585983fa1d"
+}
