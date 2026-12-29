@@ -4,6 +4,7 @@ use std::net::Ipv4Addr;
 
 use brig_domain::TokenHash;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 use crate::store::StoredWorker;
 use crate::{RegisterWorkerError, WorkerPorts};
@@ -14,6 +15,11 @@ pub struct WorkerPort {
     pub repository_name: Option<String>,
     pub token_hash: TokenHash,
     pub listener: TcpListener,
+}
+
+pub struct OpenPort {
+    pub port: WorkerPort,
+    pub closing: watch::Receiver<()>,
 }
 
 impl WorkerPort {

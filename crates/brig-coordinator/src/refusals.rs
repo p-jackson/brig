@@ -235,9 +235,9 @@ pub mod tests {
     use tokio::task::yield_now;
 
     use super::*;
-    use crate::Clock;
     use crate::claims::tests::execute;
     use crate::server::tests::{Served, new_worker};
+    use crate::{Clock, Door};
 
     pub async fn counts(coordinator: &Coordinator) -> Vec<(RefusalRowKind, u64)> {
         let rows = coordinator.refusals().await.unwrap();
@@ -246,10 +246,10 @@ pub mod tests {
 
     async fn recorder(served: &Served, name: &str) -> Recorder {
         let coordinator = &served.coordinator;
-        coordinator.register_worker(new_worker(name)).await.unwrap();
-        let workers = coordinator.store.workers().await.unwrap();
-        let worker = workers.iter().find(|worker| worker.name == name);
-        Recorder::new(Arc::clone(coordinator), worker.unwrap().id)
+        let registered = coordinator
+            .register_worker(new_worker(name), Door::Socket)
+            .await;
+        Recorder::new(Arc::clone(coordinator), registered.unwrap().worker)
     }
 
     async fn rows_written(served: &Served) -> i64 {

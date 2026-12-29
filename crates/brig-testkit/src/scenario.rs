@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use brig_coordinator::{Clock, Coordinator, Door, NewWorker, Paths, with_coordinator};
-use brig_domain::RepositoryName;
+use brig_coordinator::{Clock, Coordinator, Door, Paths, with_coordinator};
+use brig_domain::{NewWorker, RepositoryName};
 use brig_proto::host::{AddRepositoryRequest, AddTasksRequest, NewTask, TaskKind};
 use tokio::runtime::Builder;
 
@@ -80,7 +81,7 @@ fn held_task(paths: &Paths) -> Result<()> {
     })
 }
 
-pub async fn worker_holding_a_task(coordinator: &Coordinator) -> Result<LiveWorker> {
+pub async fn worker_holding_a_task(coordinator: &Arc<Coordinator>) -> Result<LiveWorker> {
     let worker = live_worker(coordinator, "ada", None).await?;
     coordinator
         .create_project(&"web".parse()?, Door::Socket)
@@ -99,7 +100,7 @@ pub async fn worker_holding_a_task(coordinator: &Coordinator) -> Result<LiveWork
     Ok(worker)
 }
 
-fn build<T>(paths: &Paths, act: impl AsyncFnOnce(&Coordinator) -> Result<T>) -> Result<T> {
+fn build<T>(paths: &Paths, act: impl AsyncFnOnce(&Arc<Coordinator>) -> Result<T>) -> Result<T> {
     empty(paths)?;
     let runtime = Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(with_coordinator(
@@ -133,19 +134,20 @@ async fn register_a_fixture(
 }
 
 async fn live_worker(
-    coordinator: &Coordinator,
+    coordinator: &Arc<Coordinator>,
     name: &str,
-    repository_name: Option<RepositoryName>,
+    repository: Option<RepositoryName>,
 ) -> Result<LiveWorker> {
-    let registration = coordinator
-        .register_worker(NewWorker {
-            name: name.into(),
-            repository_name,
-            brig_worker_version: "0.1.0".into(),
-            kit_hash: "0".repeat(64),
-        })
+    let worker = NewWorker {
+        name: Some(name.parse()?),
+        repository,
+        brig_worker_version: "0.1.0".into(),
+        kit_hash: "0".repeat(64),
+    };
+    let registration = coordinator.register_worker(worker, Door::Socket).await?;
+    coordinator
+        .confirm_worker(&registration.name, Door::Socket)
         .await?;
-    coordinator.confirm_worker(name).await?;
     Ok(LiveWorker {
         id: registration.worker,
         name: name.into(),

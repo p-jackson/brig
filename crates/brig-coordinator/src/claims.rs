@@ -201,16 +201,22 @@ pub mod tests {
         served
     }
 
-    async fn pending(coordinator: &Coordinator, name: &str) -> i64 {
-        coordinator.register_worker(new_worker(name)).await.unwrap();
+    async fn pending(coordinator: &Arc<Coordinator>, name: &str) -> i64 {
+        coordinator
+            .register_worker(new_worker(name), Door::Socket)
+            .await
+            .unwrap();
         let workers = coordinator.store.workers().await.unwrap();
         let worker = workers.into_iter().find(|worker| worker.name == name);
         worker.unwrap().id
     }
 
-    pub async fn live(coordinator: &Coordinator, name: &str) -> i64 {
+    pub async fn live(coordinator: &Arc<Coordinator>, name: &str) -> i64 {
         let id = pending(coordinator, name).await;
-        coordinator.confirm_worker(name).await.unwrap();
+        coordinator
+            .confirm_worker(&name.parse().unwrap(), Door::Socket)
+            .await
+            .unwrap();
         id
     }
 

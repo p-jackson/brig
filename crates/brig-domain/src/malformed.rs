@@ -3,6 +3,7 @@ use brig_proto::worker::{Refusal, RefusalReason};
 use crate::reason::LONGEST_REASON;
 use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
+use crate::worker::{KIT_HASH_DIGITS, LONGEST_VERSION};
 use crate::{NotAName, TaskKey};
 
 /// Why a message from the wire could not be converted into domain types.
@@ -128,6 +129,15 @@ pub enum Malformed {
     /// A report Move carries a commit from a Worker the Coordinator takes none from.
     #[error("`commit` is set and no commit is taken from this Worker")]
     CommitNotTaken,
+    /// The version of `brig-worker` does not have the shape of one.
+    #[error(
+        "`brig_worker_version` is not a version: a version is 1 to {LONGEST_VERSION} bytes of \
+         printable ASCII without spaces"
+    )]
+    BrigWorkerVersion,
+    /// The hash of the kit is not one.
+    #[error("`kit_hash` is not a hash: a hash is {KIT_HASH_DIGITS} lower-case hex digits")]
+    KitHash,
 }
 
 fn around(keys: &[TaskKey]) -> String {
@@ -173,6 +183,8 @@ impl Malformed {
             Self::InTask { reason, .. } | Self::InTaskAt { reason, .. } => reason.field(),
             Self::BlankText | Self::TextTooLong { .. } | Self::ControlCharacter => "text",
             Self::CommitNotTaken => "commit",
+            Self::BrigWorkerVersion => "brig_worker_version",
+            Self::KitHash => "kit_hash",
         }
     }
 }
@@ -213,6 +225,8 @@ mod tests {
             Malformed::TextTooLong { most: 1, found: 2 },
             Malformed::ControlCharacter,
             Malformed::CommitNotTaken,
+            Malformed::BrigWorkerVersion,
+            Malformed::KitHash,
         ] {
             let field = format!("`{}` ", malformed.field());
             assert!(malformed.to_string().starts_with(&field), "{malformed}");

@@ -47,12 +47,12 @@ pub fn run_checks(root: &Path) -> Result<()> {
             .cargo_nextest()
             .args(["nextest", "run", "--locked", "--workspace"]))
     })?;
-    step("one-file test", || {
+    step("one-file tests", || {
         run(tools
             .cargo_nextest()
             .args(["nextest", "run", "--locked", "--workspace"])
             .args(["--run-ignored", "only"])
-            .args(["--filterset", "package(brig) & test(/^one_file::/)"])
+            .args(["--filterset", "package(brig)"])
             .env("BRIG_BUILT", built))
     })?;
     step("board tests", || board::test(root))?;

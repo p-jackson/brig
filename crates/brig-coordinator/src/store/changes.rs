@@ -83,7 +83,10 @@ mod tests {
              (3, 'socket', '{"kind":"task_added","task_id":1,"project":"site","title":"Look"}'),
              (4, 'socket', '{"kind":"task_released","task_id":1,"worker":"ada","reason":null}'),
              (5, 'board', '{"kind":"task_cancelled","task_id":1,"worker":null,"reason":"No"}'),
-             (6, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}')"#,
+             (6, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}'),
+             (7, 'socket', '{"kind":"worker_registered","name":"ada"}'),
+             (8, 'socket', '{"kind":"worker_confirmed","name":"ada"}'),
+             (9, 'socket', '{"kind":"worker_removed","name":"ada"}')"#,
         )
         .execute(&store.pool)
         .await
@@ -93,6 +96,7 @@ mod tests {
             door,
             change,
         };
+        let name = || "ada".to_owned();
         let created = Change::ProjectCreated { name: "web".into() };
         let renamed = Change::ProjectRenamed {
             old_name: "web".into(),
@@ -126,6 +130,9 @@ mod tests {
                 entry(4, Door::Socket, released),
                 entry(5, Door::Board, cancelled),
                 entry(6, Door::Socket, registered),
+                entry(7, Door::Socket, Change::WorkerRegistered { name: name() }),
+                entry(8, Door::Socket, Change::WorkerConfirmed { name: name() }),
+                entry(9, Door::Socket, Change::WorkerRemoved { name: name() }),
             ]
         );
     }

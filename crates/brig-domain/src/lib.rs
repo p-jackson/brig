@@ -17,6 +17,7 @@ mod stage;
 mod task;
 mod ticket;
 mod words;
+mod worker;
 mod worker_token;
 
 pub use attachment::{AttachmentId, AttachmentLabel, NewAttachment};
@@ -34,4 +35,5 @@ pub use repository::{GitHubRepository, NewRepository, RepositoryName};
 pub use stage::Stage;
 pub use task::{NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState};
 pub use words::NotAWord;
+pub use worker::{NewWorker, WorkerName};
 pub use worker_token::{TokenHash, WorkerToken};

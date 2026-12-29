@@ -2,14 +2,14 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Permissions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{env, iter, path, thread};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use tempfile::TempDir;
 
 use crate::program::built_program;
@@ -21,11 +21,13 @@ pub struct Answer {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub status: u8,
+    pub variable_of_create: String,
 }
 
 pub struct Call {
     pub arguments: Vec<OsString>,
     pub environment: BTreeMap<OsString, OsString>,
+    pub input: Vec<u8>,
     pub expected: bool,
 }
 
@@ -69,6 +71,7 @@ impl SbxStandIn {
         fs::write(entry.join("stdout"), &answer.stdout)?;
         fs::write(entry.join("stderr"), &answer.stderr)?;
         fs::write(entry.join("status"), [answer.status])?;
+        fs::write(entry.join("variable"), &answer.variable_of_create)?;
         Ok(())
     }
 
@@ -112,13 +115,25 @@ impl Drop for SbxStandIn {
 pub fn answer_sbx_call() -> Result<ExitCode> {
     let root = called_root()?;
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
-    let Some(answer) = record_and_claim(&root, &arguments)? else {
+    let mut input = Vec::new();
+    if passes_input_on(&arguments) {
+        io::stdin().read_to_end(&mut input)?;
+    }
+    let Some(answer) = record_and_claim(&root, &arguments, &input)? else {
         eprintln!("{}", unexpected_message(&arguments));
         return Ok(ExitCode::FAILURE);
     };
     send(io::stdout(), &answer.stdout)?;
     send(io::stderr(), &answer.stderr)?;
     Ok(ExitCode::from(answer.status))
+}
+
+fn passes_input_on(arguments: &[OsString]) -> bool {
+    let mut arguments = arguments.iter();
+    arguments.next().is_some_and(|command| command == "exec")
+        && arguments
+            .take_while(|argument| argument.as_bytes().starts_with(b"-"))
+            .any(|flag| flag == "-i" || flag == "--interactive")
 }
 
 fn send(mut stream: impl Write, bytes: &[u8]) -> io::Result<()> {
@@ -148,12 +163,13 @@ fn called_root() -> Result<PathBuf> {
         .to_owned())
 }
 
-fn record_and_claim(root: &Path, arguments: &[OsString]) -> Result<Option<Answer>> {
+fn record_and_claim(root: &Path, arguments: &[OsString], input: &[u8]) -> Result<Option<Answer>> {
     let _lock = lock(root)?;
     let environment = env::vars_os().flat_map(|(name, value)| [name, value]);
     let call = new_entry(&root.join("calls"))?;
     fs::write(call.join("arguments"), encode(arguments))?;
     fs::write(call.join("environment"), encode(environment))?;
+    fs::write(call.join("input"), input)?;
     let mut fitting = Vec::new();
     for entry in entries(&root.join("script"))? {
         let first_arguments = decode(&fs::read(entry.join("arguments"))?);
@@ -164,10 +180,29 @@ fn record_and_claim(root: &Path, arguments: &[OsString]) -> Result<Option<Answer
     let Some((_, entry)) = fitting.iter().min_by_key(|(length, _)| Reverse(*length)) else {
         return Ok(None);
     };
-    let answer = read_answer(entry)?;
+    let mut answer = read_answer(entry)?;
+    if !answer.variable_of_create.is_empty() {
+        let name = OsStr::new(&answer.variable_of_create);
+        let value = variable_of_create(root, name)?;
+        answer.stdout.extend_from_slice(value.as_bytes());
+        answer.stdout.push(b'\n');
+    }
     File::create_new(entry.join("claimed"))?;
     File::create_new(call.join("expected"))?;
     Ok(Some(answer))
+}
+
+fn variable_of_create(root: &Path, name: &OsStr) -> Result<OsString> {
+    for entry in entries(&root.join("calls"))?.iter().rev() {
+        let mut call = read_call(entry)?;
+        if call.arguments.first().is_some_and(|word| word == "create") {
+            return call
+                .environment
+                .remove(name)
+                .with_context(|| format!("sbx create was not given {}", name.display()));
+        }
+    }
+    bail!("sbx create was not called")
 }
 
 fn unexpected_message(arguments: &[OsString]) -> String {
@@ -204,6 +239,7 @@ fn read_answer(entry: &Path) -> Result<Answer> {
         stdout: fs::read(entry.join("stdout"))?,
         stderr: fs::read(entry.join("stderr"))?,
         status: *status.first().context("a scripted answer has no status")?,
+        variable_of_create: fs::read_to_string(entry.join("variable"))?,
     })
 }
 
@@ -213,6 +249,7 @@ fn read_call(entry: &Path) -> Result<Call> {
     Ok(Call {
         arguments: decode(&fs::read(entry.join("arguments"))?),
         environment: variables.iter().cloned().map(Into::into).collect(),
+        input: fs::read(entry.join("input"))?,
         expected: entry.join("expected").exists(),
     })
 }

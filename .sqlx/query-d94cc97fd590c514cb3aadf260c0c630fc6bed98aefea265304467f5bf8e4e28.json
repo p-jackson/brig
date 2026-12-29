@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE workers SET confirmed_at_ms = ?1 WHERE id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d94cc97fd590c514cb3aadf260c0c630fc6bed98aefea265304467f5bf8e4e28"
+}

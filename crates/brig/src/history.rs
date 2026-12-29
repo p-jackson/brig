@@ -6,7 +6,8 @@ use brig_coordinator::Paths;
 use brig_proto::host::host_side_change;
 use brig_proto::host::{
     Door, GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated, ProjectRenamed,
-    RepositoryAdded, TaskAdded, TaskCancelled, TaskReleased,
+    RepositoryAdded, TaskAdded, TaskCancelled, TaskReleased, WorkerConfirmed, WorkerRegistered,
+    WorkerRemoved,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -60,6 +61,15 @@ enum Change {
         worker: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+    },
+    WorkerRegistered {
+        name: String,
+    },
+    WorkerConfirmed {
+        name: String,
+    },
+    WorkerRemoved {
+        name: String,
     },
     Unknown,
 }
@@ -156,6 +166,11 @@ impl From<Option<host_side_change::Change>> for Change {
             Some(Sent::RepositoryAdded(RepositoryAdded { name, path })) => {
                 Self::RepositoryAdded { name, path }
             }
+            Some(Sent::WorkerRegistered(WorkerRegistered { name })) => {
+                Self::WorkerRegistered { name }
+            }
+            Some(Sent::WorkerConfirmed(WorkerConfirmed { name })) => Self::WorkerConfirmed { name },
+            Some(Sent::WorkerRemoved(WorkerRemoved { name })) => Self::WorkerRemoved { name },
             Some(Sent::TaskCancelled(TaskCancelled {
                 task_id,
                 worker,
@@ -197,6 +212,9 @@ impl fmt::Display for Change {
             Self::RepositoryAdded { name, path } => {
                 write!(formatter, "registered Repository {name} at {path}")
             }
+            Self::WorkerRegistered { name } => write!(formatter, "registered Worker {name}"),
+            Self::WorkerConfirmed { name } => write!(formatter, "confirmed Worker {name}"),
+            Self::WorkerRemoved { name } => write!(formatter, "removed Worker {name}"),
             Self::TaskCancelled {
                 task_id,
                 worker,

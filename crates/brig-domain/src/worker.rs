@@ -1,0 +1,179 @@
+use std::fmt;
+use std::str::FromStr;
+
+use brig_proto::host::{ConfirmWorkerRequest, RegisterWorkerRequest, RemoveWorkerRequest};
+
+use crate::name::{NotAName, checked_name};
+use crate::{Malformed, RepositoryName};
+
+pub const LONGEST_VERSION: usize = 48;
+pub const KIT_HASH_DIGITS: usize = 64;
+
+/// The name of a Worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerName(String);
+
+impl WorkerName {
+    /// The name as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The name a Worker with no Repository gets when nobody chose one.
+    #[must_use]
+    pub fn for_research(number: u32) -> Self {
+        Self(format!("research-{number}"))
+    }
+
+    fn from_field(field: &'static str, value: &str) -> Result<Self, Malformed> {
+        value
+            .parse()
+            .map_err(|reason| Malformed::Name { field, reason })
+    }
+}
+
+impl FromStr for WorkerName {
+    type Err = NotAName;
+
+    fn from_str(text: &str) -> Result<Self, NotAName> {
+        checked_name(text).map(Self)
+    }
+}
+
+impl fmt::Display for WorkerName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl TryFrom<ConfirmWorkerRequest> for WorkerName {
+    type Error = Malformed;
+
+    fn try_from(request: ConfirmWorkerRequest) -> Result<Self, Malformed> {
+        Self::from_field("name", &request.name)
+    }
+}
+
+impl TryFrom<RemoveWorkerRequest> for WorkerName {
+    type Error = Malformed;
+
+    fn try_from(request: RemoveWorkerRequest) -> Result<Self, Malformed> {
+        Self::from_field("name", &request.name)
+    }
+}
+
+/// What the host side says of a Worker it registers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewWorker {
+    /// The Worker's name, which no other Worker has. With none, the Coordinator gives it one.
+    pub name: Option<WorkerName>,
+    /// The Worker's Repository, or none.
+    pub repository: Option<RepositoryName>,
+    /// The version of the `brig-worker` its Sandbox is made with.
+    pub brig_worker_version: String,
+    /// The hash of the `brig-worker` kit its Sandbox is made with.
+    pub kit_hash: String,
+}
+
+impl TryFrom<RegisterWorkerRequest> for NewWorker {
+    type Error = Malformed;
+
+    fn try_from(request: RegisterWorkerRequest) -> Result<Self, Malformed> {
+        let RegisterWorkerRequest {
+            name,
+            brig_worker_version,
+            kit_hash,
+        } = request;
+        let is_version = (1..=LONGEST_VERSION).contains(&brig_worker_version.len())
+            && brig_worker_version
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic());
+        if !is_version {
+            return Err(Malformed::BrigWorkerVersion);
+        }
+        let is_hash = kit_hash.len() == KIT_HASH_DIGITS
+            && kit_hash
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        if !is_hash {
+            return Err(Malformed::KitHash);
+        }
+        Ok(Self {
+            name: name
+                .map(|name| WorkerName::from_field("name", &name))
+                .transpose()?,
+            repository: None,
+            brig_worker_version,
+            kit_hash,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> RegisterWorkerRequest {
+        RegisterWorkerRequest {
+            name: Some("ada".into()),
+            brig_worker_version: "0.1.0".into(),
+            kit_hash: "0f".repeat(32),
+        }
+    }
+
+    #[test]
+    fn a_name_may_be_left_to_the_coordinator() {
+        let worker = NewWorker::try_from(request()).unwrap();
+        assert_eq!(worker.name.unwrap().as_str(), "ada");
+        let unnamed = RegisterWorkerRequest {
+            name: None,
+            ..request()
+        };
+        assert_eq!(NewWorker::try_from(unnamed).unwrap().name, None);
+    }
+
+    #[test]
+    fn a_name_given_by_number_is_a_name() {
+        for number in [1, u32::MAX] {
+            let name = WorkerName::for_research(number);
+            assert_eq!(name.as_str().parse(), Ok(name));
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_the_field_that_failed() {
+        let refused = |request| NewWorker::try_from(request).unwrap_err();
+        let name = Some("Ada".into());
+        assert_eq!(
+            refused(RegisterWorkerRequest { name, ..request() }).field(),
+            "name"
+        );
+        for version in ["", "0.1 0", "0.1\n", "é", &"1".repeat(49)] {
+            let brig_worker_version = version.into();
+            let request = RegisterWorkerRequest {
+                brig_worker_version,
+                ..request()
+            };
+            assert_eq!(
+                refused(request),
+                Malformed::BrigWorkerVersion,
+                "{version:?}"
+            );
+        }
+        for hash in [
+            "",
+            "0f",
+            &"0F".repeat(32),
+            &"0g".repeat(32),
+            &"0f".repeat(33),
+        ] {
+            let kit_hash = hash.into();
+            let request = RegisterWorkerRequest {
+                kit_hash,
+                ..request()
+            };
+            assert_eq!(refused(request), Malformed::KitHash, "{hash:?}");
+        }
+    }
+}

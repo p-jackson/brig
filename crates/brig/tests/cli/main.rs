@@ -11,9 +11,21 @@ mod repo;
 mod skill;
 mod status;
 mod task;
+mod worker;
+
+use std::env;
+use std::path::PathBuf;
 
 use anyhow::Result;
 use brig_testkit::BrigHome;
+
+const BUILT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/brig");
+
+fn built_program() -> PathBuf {
+    env::var_os("BRIG_BUILT")
+        .unwrap_or_else(|| BUILT.into())
+        .into()
+}
 
 fn new_home() -> Result<BrigHome> {
     BrigHome::new(env!("CARGO_BIN_EXE_brig"))

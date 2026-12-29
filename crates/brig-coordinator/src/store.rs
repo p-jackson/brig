@@ -7,19 +7,20 @@ mod projects;
 mod refusals;
 mod repositories;
 mod tasks;
+mod workers;
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use brig_domain::TokenHash;
 use jiff::Timestamp;
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode};
 use sqlx::{SqlitePool, query};
 
-use self::repositories::repository_id;
-use crate::{NewWorker, Paths, RegisterWorkerError, Unknown};
+use crate::Paths;
+
+pub use workers::StoredWorker;
 
 /// Why the Coordinator could not use its database.
 #[derive(Debug, thiserror::Error)]
@@ -65,18 +66,6 @@ const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
-}
-
-pub struct StoredWorker {
-    pub id: i64,
-    pub name: String,
-    pub repository_name: Option<String>,
-    pub token_hash: TokenHash,
-    pub port: u16,
-    pub brig_worker_version: String,
-    pub kit_hash: String,
-    pub is_confirmed: bool,
-    pub last_check_in_at: Option<Timestamp>,
 }
 
 impl Store {
@@ -183,87 +172,6 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
-    }
-
-    pub async fn add_pending_worker(
-        &self,
-        worker: &NewWorker,
-        token_hash: &TokenHash,
-        port: u16,
-    ) -> Result<i64, RegisterWorkerError> {
-        let mut transaction = self.begin_change().await.map_err(StoreError::Write)?;
-        let repository = match &worker.repository_name {
-            None => None,
-            Some(name) => Some(
-                repository_id(&mut transaction, name)
-                    .await
-                    .map_err(StoreError::Read)?
-                    .ok_or_else(|| Unknown::Repository(name.clone()))?,
-            ),
-        };
-        let token_hash = &token_hash.as_bytes()[..];
-        let inserted = query!(
-            "INSERT INTO workers
-                 (name, repository_id, token_hash, port, brig_worker_version, kit_hash)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON CONFLICT (name) DO NOTHING",
-            worker.name,
-            repository,
-            token_hash,
-            port,
-            worker.brig_worker_version,
-            worker.kit_hash
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(StoreError::Write)?;
-        if inserted.rows_affected() == 0 {
-            return Err(RegisterWorkerError::NameTaken(worker.name.clone()));
-        }
-        transaction.commit().await.map_err(StoreError::Write)?;
-        Ok(inserted.last_insert_rowid())
-    }
-
-    pub async fn confirm_worker(&self, name: &str, at: Timestamp) -> Result<bool, StoreError> {
-        let at = at.as_millisecond();
-        let updated = query!(
-            "UPDATE workers SET confirmed_at_ms = coalesce(confirmed_at_ms, ?) WHERE name = ?",
-            at,
-            name
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(updated.rows_affected() > 0)
-    }
-
-    pub async fn workers(&self) -> Result<Vec<StoredWorker>, StoreError> {
-        query!(
-            r#"SELECT workers.id AS "id!", workers.name, repositories.name AS "repository_name?",
-                   token_hash AS "token_hash: [u8; 32]", port AS "port: u16", brig_worker_version,
-                   kit_hash, confirmed_at_ms, last_check_in_at_ms
-               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
-               ORDER BY workers.name"#
-        )
-        .try_map(|row| {
-            Ok(StoredWorker {
-                id: row.id,
-                name: row.name,
-                repository_name: row.repository_name,
-                token_hash: TokenHash::from_bytes(row.token_hash),
-                port: row.port,
-                brig_worker_version: row.brig_worker_version,
-                kit_hash: row.kit_hash,
-                is_confirmed: row.confirmed_at_ms.is_some(),
-                last_check_in_at: row
-                    .last_check_in_at_ms
-                    .map(Timestamp::from_millisecond)
-                    .transpose()
-                    .map_err(|error| sqlx::Error::Decode(error.into()))?,
-            })
-        })
-        .fetch_all(&self.pool)
-        .await
-        .map_err(StoreError::Read)
     }
 
     #[cfg(test)]

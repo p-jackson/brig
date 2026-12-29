@@ -467,19 +467,22 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let mut with_a_repository = new_worker("ada");
-        with_a_repository.repository_name = Some(register_repository(coordinator, "brig").await);
+        with_a_repository.repository = Some(register_repository(coordinator, "brig").await);
         let ada = coordinator
-            .register_worker(with_a_repository)
+            .register_worker(with_a_repository, Door::Socket)
             .await
             .unwrap();
         let grace = coordinator
-            .register_worker(new_worker("grace"))
+            .register_worker(new_worker("grace"), Door::Socket)
             .await
             .unwrap();
         let pending = hello(&ada).await;
         assert_eq!(pending.worker_name, "ada");
         assert_eq!(pending.repository_name.as_deref(), Some("brig"));
-        coordinator.confirm_worker("ada").await.unwrap();
+        coordinator
+            .confirm_worker(&"ada".parse().unwrap(), Door::Socket)
+            .await
+            .unwrap();
         assert_eq!(hello(&ada).await, pending);
         assert_eq!(hello(&grace).await.worker_name, "grace");
         assert_eq!(hello(&grace).await.repository_name, None);
@@ -490,11 +493,11 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let ada = coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
         let grace = coordinator
-            .register_worker(new_worker("grace"))
+            .register_worker(new_worker("grace"), Door::Socket)
             .await
             .unwrap();
         let channel = channel(ada.port).await;
@@ -526,7 +529,7 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let ada = coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
         let channel = channel(ada.port).await;
@@ -551,7 +554,7 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let ada = coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
         let channel = channel(ada.port).await;
@@ -624,7 +627,10 @@ mod tests {
     #[tokio::test]
     async fn the_first_check_that_fails_answers() {
         let served = Served::new(Clock::system()).await;
-        let ada = served.coordinator.register_worker(new_worker("ada")).await;
+        let ada = served
+            .coordinator
+            .register_worker(new_worker("ada"), Door::Socket)
+            .await;
         let ada = ada.unwrap();
         let mut sent = Sent {
             authorization: "Bearer guess".into(),
@@ -687,7 +693,10 @@ mod tests {
     #[tokio::test]
     async fn only_a_grpc_call_with_one_whole_uncompressed_message_is_taken() {
         let served = Served::new(Clock::system()).await;
-        let ada = served.coordinator.register_worker(new_worker("ada")).await;
+        let ada = served
+            .coordinator
+            .register_worker(new_worker("ada"), Door::Socket)
+            .await;
         let ada = ada.unwrap();
         for content_type in ["application/grpc", "application/grpc+proto"] {
             let mut sent = Sent::hello(&ada);
@@ -770,10 +779,13 @@ mod tests {
             coordinator.add_tasks(&tasks, Door::Socket).await.unwrap();
         }
         let registration = coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
-        coordinator.confirm_worker("ada").await.unwrap();
+        coordinator
+            .confirm_worker(&"ada".parse().unwrap(), Door::Socket)
+            .await
+            .unwrap();
         registration
     }
 
@@ -1255,7 +1267,9 @@ mod tests {
         };
         let served = Served::configured(clock, config).await;
         let ada = coordinator_with_tasks(&served).await;
-        let grace = served.coordinator.register_worker(new_worker("grace"));
+        let grace = served
+            .coordinator
+            .register_worker(new_worker("grace"), Door::Socket);
         let grace = grace.await.unwrap();
         let mut wrong_token = Sent::hello(&ada);
         wrong_token.authorization = "Bearer guess".into();
@@ -1401,7 +1415,7 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let ada = coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
         let _served = served.restart(async || {}).await;

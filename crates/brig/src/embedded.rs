@@ -13,7 +13,14 @@ struct File {
     contents: &'static [u8],
 }
 
+const KIT: &str = "kits/brig-worker";
+
 pub struct Unpacked(PathBuf);
+
+pub struct Kit {
+    pub path: PathBuf,
+    pub hash: String,
+}
 
 impl Unpacked {
     pub fn assets(&self) -> PathBuf {
@@ -24,6 +31,17 @@ impl Unpacked {
 pub fn unpack(data_directory: &Path) -> io::Result<Option<Unpacked>> {
     EMBEDDED
         .map(|files| unpack_files(files, data_directory).map(Unpacked))
+        .transpose()
+}
+
+pub fn brig_worker_kit(data_directory: &Path) -> io::Result<Option<Kit>> {
+    EMBEDDED
+        .map(|files| {
+            Ok(Kit {
+                path: unpack_files(files, data_directory)?.join(KIT),
+                hash: kit_hash(files),
+            })
+        })
         .transpose()
 }
 
@@ -62,9 +80,20 @@ fn write_file(directory: &Path, file: &File) -> io::Result<()> {
 }
 
 fn content_hash(files: &[File]) -> String {
+    hash_of(files.iter().map(|file| (file.path, file)))
+}
+
+fn kit_hash(files: &[File]) -> String {
+    hash_of(files.iter().filter_map(|file| {
+        let path = file.path.strip_prefix(KIT)?.strip_prefix('/')?;
+        Some((path, file))
+    }))
+}
+
+fn hash_of<'a>(files: impl IntoIterator<Item = (&'a str, &'a File)>) -> String {
     let mut hash = Sha256::new();
-    for file in files {
-        for part in [file.path.as_bytes(), file.contents] {
+    for (path, file) in files {
+        for part in [path.as_bytes(), file.contents] {
             hash.update(part.len().to_le_bytes());
             hash.update(part);
         }
@@ -170,5 +199,38 @@ mod tests {
             assert_ne!(content_hash(&[other]), hash);
         }
         assert_ne!(content_hash(&[STYLE, PROGRAM]), hash);
+    }
+
+    #[test]
+    fn the_kits_hash_follows_what_is_in_the_kit_and_nothing_else() {
+        let program = |contents| File {
+            path: "kits/brig-worker/bin/brig-worker",
+            executable: true,
+            contents,
+        };
+        let another_kit = File {
+            path: "kits/brig-worker-2/bin/brig-worker",
+            ..PROGRAM
+        };
+        let hash = kit_hash(&[program(b"program")]);
+        assert_eq!(kit_hash(&[STYLE, program(b"program"), another_kit]), hash);
+        assert_ne!(kit_hash(&[program(b"another")]), hash);
+        let below_the_kit = File {
+            path: "bin/brig-worker",
+            ..program(b"program")
+        };
+        assert_eq!(content_hash(&[below_the_kit]), hash);
+    }
+
+    #[test]
+    fn the_kit_names_the_version_of_the_brig_worker_in_it() {
+        let kit = include_str!("../kits/brig-worker/brig-worker.yaml");
+        let version = brig_coordinator::VERSION;
+        for line in [
+            format!("version: \"{version}\""),
+            format!("provides: [\"brig-worker@{version}\"]"),
+        ] {
+            assert!(kit.lines().any(|found| found == line), "{line}");
+        }
     }
 }
