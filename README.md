@@ -43,7 +43,7 @@ cd brig
 cargo xtask ci
 ```
 
-That runs every check the project has: formatting, lints, spelling, dependency checks and tests. The first run takes a few minutes because it builds some tools of its own, which stay inside the repository. After that it takes seconds.
+That runs every check the project has: formatting, comments, lints, spelling, dependency checks and tests. The first run takes a few minutes because it builds some tools of its own, which stay inside the repository. After that it takes seconds.
 
 ## Finding your way around
 
