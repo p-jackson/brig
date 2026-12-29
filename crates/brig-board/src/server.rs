@@ -7,7 +7,8 @@ use topcoat::asset::{Asset, AssetBundle, RouterBuilderAssetExt};
 use topcoat::router::{Router, RouterBuilder, RouterBuilderDiscoverExt};
 use topcoat::runtime::RuntimeLayer;
 
-use crate::connections;
+use crate::connections::{self, Door};
+use crate::session::SessionLayer;
 use crate::status::ASSETS;
 
 /// The board with its assets, ready to be served.
@@ -43,8 +44,9 @@ impl Board {
 
     /// Serves the board until `stop` completes.
     pub async fn serve(self, coordinator: Arc<Coordinator>, listener: BoardListener, stop: Stop) {
+        let origin = coordinator.board_origin();
         let router = router(coordinator).assets(self.assets).build();
-        connections::serve(router, listener, stop).await;
+        connections::serve(Door::new(router, &origin), listener, stop).await;
     }
 }
 
@@ -52,15 +54,18 @@ fn router(coordinator: Arc<Coordinator>) -> RouterBuilder {
     Router::builder()
         .discover()
         .with(coordinator)
+        .layer(SessionLayer)
         .layer(RuntimeLayer::new())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::time::Duration;
     use std::{env, fs};
 
     use brig_coordinator::{COMMIT, Clock, Paths, VERSION, with_coordinator};
+    use hyper::http::request::Builder;
     use jiff::Timestamp;
     use tokio::sync::watch;
     use topcoat::Result;
@@ -68,12 +73,11 @@ mod tests {
     use topcoat::context::{Cx, context};
     use topcoat::router::page;
     use topcoat::router::request::Request;
-    use topcoat::router::{Body, Method, StatusCode, header, to_bytes};
+    use topcoat::router::{Body, HeaderMap, HeaderName, Method, StatusCode, header, to_bytes};
 
     use topcoat::view::{View, view};
 
     use super::*;
-    use crate::connections::answer;
 
     const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
@@ -83,42 +87,134 @@ mod tests {
         Ok(view! { <p>(missing.clone())</p> })
     }
 
+    const BROWSER: &str = r#"printf '%s' "$1" > "$0""#;
+
     struct Pages {
         time: watch::Sender<Timestamp>,
-        router: Router,
+        coordinator: Arc<Coordinator>,
+        opened: PathBuf,
+        door: Door,
+        session: String,
+    }
+
+    struct Answer {
+        status: StatusCode,
+        headers: HeaderMap,
+        body: String,
+    }
+
+    impl Answer {
+        fn header(&self, name: HeaderName) -> Option<&str> {
+            let mut values = self.headers.get_all(name).iter();
+            let value = values.next().map(|value| value.to_str().unwrap());
+            assert_eq!(values.next(), None);
+            value
+        }
+
+        fn assert_signed_out(&self) {
+            assert_eq!(self.status, StatusCode::FORBIDDEN);
+            assert_eq!(self.header(header::SET_COOKIE), None);
+            assert!(self.body.contains("<code>brig board</code>"));
+            for shown_when_signed_in in [VERSION, "status", "<script", "Not Found"] {
+                assert!(!self.body.contains(shown_when_signed_in), "{}", self.body);
+            }
+        }
     }
 
     impl Pages {
-        async fn ask(&self, method: Method, path: &str) -> (StatusCode, Option<String>, String) {
-            let request = Request::builder().method(method).uri(path);
-            self.send(request.body(Body::empty()).unwrap()).await
+        fn origin(&self) -> String {
+            self.coordinator.board_origin()
         }
 
-        async fn send(&self, request: Request) -> (StatusCode, Option<String>, String) {
-            let response = answer(&self.router, request).await;
-            let status = response.status();
-            let policy = response.headers().get(header::CONTENT_SECURITY_POLICY);
-            let policy = policy.map(|policy| policy.to_str().unwrap().to_owned());
+        fn request(&self, method: Method, path: &str) -> Builder {
+            let origin = self.origin();
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, origin.strip_prefix("http://").unwrap())
+                .header(header::ORIGIN, origin)
+        }
+
+        fn signed_in(&self, method: Method, path: &str) -> Builder {
+            let cookies = format!("theme=dark; brig-session-24700={}", self.session);
+            self.request(method, path).header(header::COOKIE, cookies)
+        }
+
+        async fn send(&self, request: Builder, body: impl Into<Body>) -> Answer {
+            let request = request.body(body.into()).unwrap();
+            let response = self.door.answer(request).await;
+            let (status, headers) = (response.status(), response.headers().clone());
             let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
-            (status, policy, String::from_utf8(body.to_vec()).unwrap())
+            let body = String::from_utf8(body.to_vec()).unwrap();
+            let answer = Answer {
+                status,
+                headers,
+                body,
+            };
+            let policy = answer.header(header::CONTENT_SECURITY_POLICY);
+            assert_eq!(policy, Some(POLICY));
+            answer
+        }
+
+        async fn ask(&self, method: Method, path: &str) -> Answer {
+            self.send(self.signed_in(method, path), Body::empty()).await
         }
 
         async fn board(&self) -> String {
-            let (status, _, page) = self.ask(Method::GET, "/").await;
-            assert_eq!(status, StatusCode::OK, "{page}");
-            page
+            let answer = self.ask(Method::GET, "/").await;
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            answer.body
         }
+
+        async fn link(&self) -> String {
+            self.coordinator.open_board().await.unwrap();
+            let link = fs::read_to_string(&self.opened).unwrap();
+            let start = format!("{}/sign-in#", self.origin());
+            link.strip_prefix(&start).unwrap().to_owned()
+        }
+
+        async fn redeem(&self, link: &str) -> Answer {
+            let form = "application/x-www-form-urlencoded";
+            let request = self.request(Method::POST, "/sign-in");
+            let request = request.header(header::CONTENT_TYPE, form);
+            let answer = self.send(request, format!("link={link}")).await;
+            assert_eq!(answer.status, StatusCode::SEE_OTHER);
+            assert_eq!(answer.header(header::LOCATION), Some("/"));
+            answer
+        }
+    }
+
+    fn session_in(answer: &Answer) -> Option<&str> {
+        let cookie = answer.header(header::SET_COOKIE)?;
+        let (session, attributes) = cookie.split_once("; ").unwrap();
+        let expected = "Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict";
+        assert_eq!(attributes, expected);
+        Some(session.strip_prefix("brig-session-24700=").unwrap())
     }
 
     async fn on_pages(act: impl AsyncFnOnce(Pages)) {
         let home = tempfile::tempdir().unwrap();
         let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
         let paths = Paths::under(home.path());
+        let opened = home.path().join("opened");
+        let config = format!("browser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]");
+        fs::write(paths.config_file(), config).unwrap();
         with_coordinator(&paths, Clock::set_by(clock), async |coordinator| {
             let router = router(Arc::clone(coordinator))
                 .assets(stub_assets())
                 .build();
-            act(Pages { time, router }).await;
+            let mut pages = Pages {
+                time,
+                coordinator: Arc::clone(coordinator),
+                opened,
+                door: Door::new(router, &coordinator.board_origin()),
+                session: String::new(),
+            };
+            let redeemed = pages.redeem(&pages.link().await).await;
+            session_in(&redeemed)
+                .unwrap()
+                .clone_into(&mut pages.session);
+            act(pages).await;
         })
         .await
         .unwrap();
@@ -177,23 +273,28 @@ mod tests {
     async fn the_live_region_has_a_fixed_path() {
         on_pages(async |pages| {
             assert!(pages.board().await.contains("/board/status"));
-            let (status, ..) = pages.ask(Method::POST, "/board/status").await;
-            assert_ne!(status, StatusCode::NOT_FOUND);
+            let answer = pages.ask(Method::POST, "/board/status").await;
+            assert_ne!(answer.status, StatusCode::NOT_FOUND);
         })
         .await;
     }
 
     #[tokio::test]
-    async fn every_response_carries_the_content_security_policy() {
+    async fn every_answer_to_a_session_carries_the_policy_and_is_not_kept() {
         on_pages(async |pages| {
             for (method, path, expected) in [
                 (Method::GET, "/", StatusCode::OK),
+                (Method::GET, "/sign-in", StatusCode::OK),
                 (Method::GET, "/no-such-page", StatusCode::NOT_FOUND),
                 (Method::DELETE, "/", StatusCode::METHOD_NOT_ALLOWED),
+                (Method::GET, "/panics", StatusCode::INTERNAL_SERVER_ERROR),
             ] {
-                let (status, policy, _) = pages.ask(method, path).await;
-                assert_eq!(status, expected, "{path}");
-                assert_eq!(policy.as_deref(), Some(POLICY), "{path}");
+                let answer = pages.ask(method, path).await;
+                assert_eq!(answer.status, expected, "{path}");
+                if path != "/panics" {
+                    let kept = answer.header(header::CACHE_CONTROL);
+                    assert_eq!(kept, Some("no-store"), "{path}");
+                }
             }
         })
         .await;
@@ -224,19 +325,163 @@ mod tests {
                     "not an identity",
                     StatusCode::BAD_REQUEST,
                 ),
+            ] {
+                let request = pages.signed_in(method, path).header(name, value);
+                let answer = pages.send(request, Body::empty()).await;
+                assert_eq!(answer.status, expected, "{name}");
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn without_a_session_every_path_shows_how_to_sign_in_and_nothing_else() {
+        on_pages(async |pages| {
+            for (method, path) in [
+                (Method::GET, "/"),
+                (Method::GET, "/no-such-page"),
+                (Method::GET, "/_topcoat/assets/no-such-asset"),
+                (Method::GET, "/sign-in/more"),
+                (Method::DELETE, "/"),
+                (Method::POST, "/board/status"),
+                (Method::GET, "/board/status"),
+                (Method::GET, "/panics"),
+            ] {
+                let request = pages.request(method, path);
+                let answer = pages.send(request, Body::empty()).await;
+                answer.assert_signed_out();
+            }
+            let session = pages.session.as_str();
+            for cookies in [
+                "brig-session-24700=".to_owned(),
+                format!("brig-session-24700={}", session.to_uppercase()),
+                format!("session={session}"),
+                format!("brig-session-1={session}"),
+                session.to_owned(),
+            ] {
+                let request = pages.request(Method::GET, "/");
+                let request = request.header(header::COOKIE, cookies);
+                pages.send(request, Body::empty()).await.assert_signed_out();
+            }
+            let request = pages.request(Method::POST, "/");
+            let request = request.header("x-topcoat-runtime", "true");
+            let request = request.header(header::CONTENT_TYPE, "application/json");
+            pages.send(request, "{}").await.assert_signed_out();
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_link_signs_in_once_and_only_when_it_is_posted() {
+        on_pages(async |pages| {
+            let link = pages.link().await;
+            for path in ["/sign-in".to_owned(), format!("/sign-in?link={link}")] {
+                let request = pages.request(Method::GET, &path);
+                let answer = pages.send(request, Body::empty()).await;
+                assert_eq!(answer.status, StatusCode::OK);
+                assert_eq!(session_in(&answer), None);
+                assert!(!answer.body.contains(&link));
+            }
+            let redeemed = pages.redeem(&link).await;
+            let session = session_in(&redeemed).unwrap();
+            assert_ne!(session, link);
+            assert_ne!(session, pages.session);
+            for shown in [link.as_str(), "", session] {
+                assert_eq!(session_in(&pages.redeem(shown).await), None);
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn using_the_board_keeps_the_session() {
+        on_pages(async |pages| {
+            let answer = pages.ask(Method::GET, "/").await;
+            assert_eq!(session_in(&answer), Some(pages.session.as_str()));
+            pages.coordinator.end_board_sessions().await.unwrap();
+            pages.ask(Method::GET, "/").await.assert_signed_out();
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn another_host_or_origin_is_refused() {
+        on_pages(async |pages| {
+            let origin = pages.origin();
+            let host = origin.strip_prefix("http://").unwrap();
+            let cookie = format!("brig-session-24700={}", pages.session);
+            let (get, post) = (Method::GET, Method::POST);
+            let page = "/";
+            let region = "/board/status";
+            let other_uri = "http://brig.example/";
+            let web_socket = ("upgrade", "websocket");
+            for (method, uri, headers, is_refused) in [
+                (&get, page, vec![("host", host)], false),
+                (&get, page, vec![("host", host), ("origin", &origin)], false),
                 (
-                    Method::GET,
-                    "/panics",
-                    "accept",
-                    "*/*",
-                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &post,
+                    region,
+                    vec![("host", host), ("origin", &origin)],
+                    false,
+                ),
+                (&get, page, vec![], true),
+                (&get, page, vec![("host", "brig.example")], true),
+                (&get, page, vec![("host", "127.0.0.1")], true),
+                (&get, page, vec![("host", "localhost:24700")], true),
+                (&get, page, vec![("host", host), ("host", host)], true),
+                (&get, other_uri, vec![("host", host)], true),
+                (&get, page, vec![("host", host), ("origin", "null")], true),
+                (&get, page, vec![("host", host), web_socket], true),
+                (&post, region, vec![("host", host)], true),
+                (
+                    &post,
+                    region,
+                    vec![("host", host), ("origin", "null")],
+                    true,
+                ),
+                (
+                    &post,
+                    region,
+                    vec![("host", host), ("origin", "http://127.0.0.1:3000")],
+                    true,
+                ),
+                (
+                    &post,
+                    region,
+                    vec![("host", host), ("origin", &origin), ("origin", &origin)],
+                    true,
                 ),
             ] {
-                let request = Request::builder().method(method).uri(path);
-                let request = request.header(name, value).body(Body::empty()).unwrap();
-                let (status, policy, _) = pages.send(request).await;
-                assert_eq!(status, expected, "{name}");
-                assert_eq!(policy.as_deref(), Some(POLICY), "{name}");
+                let mut request = Request::builder().method(method).uri(uri);
+                request = request.header(header::COOKIE, &cookie);
+                for &(name, value) in &headers {
+                    request = request.header(name, value);
+                }
+                let answer = pages.send(request, Body::empty()).await;
+                let words = format!("The board is at {origin} and answers nothing else.");
+                assert_eq!(answer.body == words, is_refused, "{method} {headers:?}");
+                assert_eq!(answer.status == StatusCode::FORBIDDEN, is_refused);
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn the_assets_need_no_session() {
+        on_pages(async |pages| {
+            let directory = tempfile::tempdir().unwrap();
+            let router = router(Arc::clone(&pages.coordinator))
+                .assets(bundle(directory.path(), &ASSETS))
+                .build();
+            let door = Door::new(router, &pages.origin());
+            let pages = Pages { door, ..pages };
+            for file in ["0.txt", "1.txt", "2.txt", "3.txt"] {
+                let path = format!("/_topcoat/assets/{file}");
+                let request = pages.request(Method::GET, &path);
+                let answer = pages.send(request, Body::empty()).await;
+                assert_eq!(answer.status, StatusCode::OK);
+                let kept = answer.header(header::CACHE_CONTROL).unwrap();
+                assert!(kept.contains("immutable"), "{kept}");
             }
         })
         .await;

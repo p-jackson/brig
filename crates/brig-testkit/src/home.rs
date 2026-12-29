@@ -14,7 +14,8 @@ use snapbox::assert::DEFAULT_ACTION_ENV;
 use snapbox::{Assert, Redactions};
 use tempfile::TempDir;
 
-use crate::scenario::empty;
+use crate::browser::opened_addresses;
+use crate::scenario::{empty, opened_in};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(5);
@@ -98,6 +99,10 @@ impl BrigHome {
         };
         coordinator.wait_for(&self.paths.socket())?;
         Ok(coordinator)
+    }
+
+    pub fn opened_in_the_browser(&self) -> Result<Vec<String>> {
+        Ok(opened_addresses(&opened_in(&self.paths))?)
     }
 
     fn log(&self) -> PathBuf {

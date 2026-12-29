@@ -1,10 +1,14 @@
 use std::fs;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::{Clock, NewWorker, Paths, with_coordinator};
 use tokio::runtime::Builder;
 
-const CONFIG: &str = "worker_ports = \"os\"\nboard_port = \"os\"\n";
+use crate::browser::browser_command;
+
+const PORTS: &str = "worker_ports = \"os\"\nboard_port = \"os\"\n";
+const OPENED: &str = "opened";
 
 pub struct LiveWorker {
     pub name: String,
@@ -20,8 +24,14 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
 }
 
 pub fn empty(paths: &Paths) -> Result<()> {
-    fs::write(paths.config_file(), CONFIG)?;
+    let browser = browser_command(&opened_in(paths))?;
+    let config = format!("{PORTS}browser_command = {browser}\n");
+    fs::write(paths.config_file(), config)?;
     Ok(())
+}
+
+pub fn opened_in(paths: &Paths) -> PathBuf {
+    paths.config_file().with_file_name(OPENED)
 }
 
 pub fn one_live_worker(paths: &Paths) -> Result<LiveWorker> {

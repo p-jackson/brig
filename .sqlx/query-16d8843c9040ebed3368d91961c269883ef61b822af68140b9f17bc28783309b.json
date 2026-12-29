@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE board_sessions SET last_used_at_ms = max(last_used_at_ms, ?1)\n             WHERE secret_hash = ?2 AND ended_at_ms IS NULL AND last_used_at_ms > ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "16d8843c9040ebed3368d91961c269883ef61b822af68140b9f17bc28783309b"
+}

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
+use crate::CommandLine;
+
 /// Why the configuration file was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -50,6 +52,8 @@ pub struct Config {
     /// Where the board listens.
     #[serde(deserialize_with = "board_port")]
     pub board_port: BoardPort,
+    /// Opens the Operator's browser, with the address added as the last argument.
+    pub browser_command: CommandLine,
 }
 
 /// Where a new Worker's port comes from.
@@ -77,6 +81,11 @@ enum NumberOrText {
     Text(String),
 }
 
+const OPENS_THE_BROWSER: &str = if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
+};
 const BOARD_PORT: NonZeroU16 = NonZeroU16::new(24_700).unwrap();
 
 impl Default for Config {
@@ -88,6 +97,7 @@ impl Default for Config {
             usage_rows_per_hour: 20_000,
             worker_ports: WorkerPorts::Range(24_800..=24_999),
             board_port: BoardPort::Number(BOARD_PORT),
+            browser_command: CommandLine::of_one_word(OPENS_THE_BROWSER),
         }
     }
 }
@@ -159,6 +169,11 @@ mod tests {
         Config::read(&path)
     }
 
+    fn command(words: &[&str]) -> CommandLine {
+        let words: Vec<_> = words.iter().map(|&word| word.to_owned()).collect();
+        words.try_into().unwrap()
+    }
+
     fn refusal(text: &str) -> String {
         match read(text) {
             Err(ConfigError::Invalid { source, .. }) => source.to_string(),
@@ -177,6 +192,11 @@ mod tests {
             usage_rows_per_hour: 20_000,
             worker_ports: WorkerPorts::Range(24_800..=24_999),
             board_port: BoardPort::Number(24_700.try_into().unwrap()),
+            browser_command: command(&[if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            }]),
         };
         assert_eq!(absent, defaults);
         assert_eq!(read("").unwrap(), defaults);
@@ -186,7 +206,8 @@ mod tests {
     fn every_key_is_read() {
         let config = read(
             "attachment_bytes = 65536\nattachments_per_claim = 1\nworker_calls_per_minute = 2\n\
-             usage_rows_per_hour = 3\nworker_ports = \"os\"\nboard_port = \"os\"\n",
+             usage_rows_per_hour = 3\nworker_ports = \"os\"\nboard_port = \"os\"\n\
+             browser_command = [\"firefox\", \"--new-window\"]\n",
         );
         let expected = Config {
             attachment_bytes: 65_536,
@@ -195,6 +216,7 @@ mod tests {
             usage_rows_per_hour: 3,
             worker_ports: WorkerPorts::OperatingSystem,
             board_port: BoardPort::OperatingSystem,
+            browser_command: command(&["firefox", "--new-window"]),
         };
         assert_eq!(config.unwrap(), expected);
     }
@@ -266,6 +288,19 @@ mod tests {
                 refusal.contains("expected a port from 1 to 65535"),
                 "{refusal}"
             );
+        }
+    }
+
+    #[test]
+    fn a_command_names_a_program() {
+        for words in ["[]", "[\"\"]", "[\"\", \"firefox\"]"] {
+            let refusal = refusal(&format!("browser_command = {words}"));
+            let expected = "expected a list that starts with a program";
+            assert!(refusal.contains(expected), "{refusal}");
+        }
+        for words in ["\"xdg-open\"", "[1]"] {
+            let refusal = refusal(&format!("browser_command = {words}"));
+            assert!(refusal.contains("invalid type"), "{refusal}");
         }
     }
 

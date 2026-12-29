@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -53,6 +53,8 @@ export class Coordinator {
 export interface Home {
   readonly path: string;
   readonly brig: (...args: string[]) => Promise<string>;
+  readonly openBoard: () => Promise<string>;
+  readonly signIn: (page: Page) => Promise<void>;
   readonly startCoordinator: () => Promise<Coordinator>;
   readonly startCoordinatorWithSetClock: () => Promise<Coordinator>;
 }
@@ -75,10 +77,25 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       started.push(coordinator);
       return coordinator;
     };
+    const brig = async (...args: string[]) =>
+      (await run(join(PROGRAMS, "brig"), args, { env: { BRIG_HOME: path } })).stdout;
+    const openBoard = async () => {
+      expect(await brig("board")).toBe("opened\n");
+      const opened = await readFile(join(path, "opened"), "utf8");
+      const link = opened.trimEnd().split("\n").at(-1);
+      if (link === undefined) throw new Error("no browser was opened");
+      return link;
+    };
     await use({
       path,
-      brig: async (...args) =>
-        (await run(join(PROGRAMS, "brig"), args, { env: { BRIG_HOME: path } })).stdout,
+      brig,
+      openBoard,
+      signIn: async (page) => {
+        const link = await openBoard();
+        await page.goto(link);
+        await page.waitForURL(new URL("/", link).href);
+        await expect(page.locator("#status")).toBeVisible();
+      },
       startCoordinator: () => start("brig", "coordinator", "run"),
       startCoordinatorWithSetClock: () => start("coordinator-with-set-clock"),
     });
