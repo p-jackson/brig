@@ -39,6 +39,9 @@ pub struct Claim {
     pub worker: String,
     /// The Stage the Task is in.
     pub stage: Stage,
+    /// Whether the Worker is silent: the Coordinator has not heard from it for the time the
+    /// configuration sets.
+    pub is_worker_silent: bool,
 }
 
 /// A Task in full.

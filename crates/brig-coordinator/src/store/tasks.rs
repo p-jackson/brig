@@ -13,6 +13,7 @@ use super::changes::record_change;
 use super::claims::end_claim;
 use super::projects::project_id;
 use crate::claims::ClaimEnd;
+use crate::silence::Silence;
 use crate::{Change, ChangeError, Claim, Dependency, Door, ReadError, Task, TaskSummary, Unknown};
 
 impl Store {
@@ -56,12 +57,12 @@ impl Store {
     pub async fn cancel_task(
         &self,
         cancel: &TaskAndReason,
-        at: Timestamp,
+        silence: &Silence<'_>,
         door: Door,
     ) -> Result<(), ChangeError> {
-        let (id, reason) = (cancel.task, &cancel.reason);
+        let (id, reason, at) = (cancel.task, &cancel.reason, silence.now);
         let mut transaction = self.begin_change().await?;
-        let task = summary(&mut transaction, id).await?;
+        let task = summary(&mut transaction, silence, id).await?;
         if let state @ (TaskState::Complete | TaskState::Cancelled) = task.state {
             return Err(ChangeError::TaskEnded { task: id, state });
         }
@@ -88,12 +89,12 @@ impl Store {
     pub async fn release_task(
         &self,
         release: &TaskAndReason,
-        at: Timestamp,
+        silence: &Silence<'_>,
         door: Door,
     ) -> Result<(), ChangeError> {
-        let (id, reason) = (release.task, &release.reason);
+        let (id, reason, at) = (release.task, &release.reason, silence.now);
         let mut transaction = self.begin_change().await?;
-        let task = summary(&mut transaction, id).await?;
+        let task = summary(&mut transaction, silence, id).await?;
         let Some(claim) = task.claim else {
             let state = task.state;
             return Err(ChangeError::TaskNotClaimed { task: id, state });
@@ -109,7 +110,11 @@ impl Store {
         Ok(())
     }
 
-    pub async fn tasks(&self, filter: &TaskFilter) -> Result<Vec<TaskSummary>, ReadError> {
+    pub async fn tasks(
+        &self,
+        filter: &TaskFilter,
+        silence: &Silence<'_>,
+    ) -> Result<Vec<TaskSummary>, ReadError> {
         let mut transaction = self.pool.begin().await?;
         let project = match &filter.project {
             None => None,
@@ -119,23 +124,24 @@ impl Store {
                     .ok_or_else(|| Unknown::Project(name.clone()))?,
             ),
         };
-        let mut tasks = summaries(&mut transaction, project, None).await?;
+        let mut tasks = summaries(&mut transaction, silence, project, None).await?;
         tasks.retain(|task| filter.state.is_none_or(|state| state == task.state));
         Ok(tasks)
     }
 
-    pub async fn task(&self, id: TaskId) -> Result<Task, ReadError> {
+    pub async fn task(&self, id: TaskId, silence: &Silence<'_>) -> Result<Task, ReadError> {
         let mut transaction = self.pool.begin().await?;
-        let task = task(&mut transaction, id).await?;
+        let task = task(&mut transaction, silence, id).await?;
         Ok(task.ok_or(Unknown::Task(id))?)
     }
 }
 
 pub async fn task(
     connection: &mut SqliteConnection,
+    silence: &Silence<'_>,
     id: TaskId,
 ) -> Result<Option<Task>, sqlx::Error> {
-    let mut tasks = summaries(connection, None, Some(id)).await?;
+    let mut tasks = summaries(connection, silence, None, Some(id)).await?;
     let Some(summary) = tasks.extract_if(.., |task| task.id == id).next() else {
         return Ok(None);
     };
@@ -168,9 +174,10 @@ pub async fn task(
 
 async fn summary(
     connection: &mut SqliteConnection,
+    silence: &Silence<'_>,
     id: TaskId,
 ) -> Result<TaskSummary, ChangeError> {
-    let tasks = summaries(connection, None, Some(id)).await?;
+    let tasks = summaries(connection, silence, None, Some(id)).await?;
     let task = tasks.into_iter().find(|task| task.id == id);
     Ok(task.ok_or(Unknown::Task(id))?)
 }
@@ -254,6 +261,7 @@ pub async fn has_task(executor: impl SqliteExecutor<'_>, id: TaskId) -> Result<b
 
 pub async fn summaries(
     connection: &mut SqliteConnection,
+    silence: &Silence<'_>,
     project: Option<i64>,
     task_and_its_dependencies: Option<TaskId>,
 ) -> Result<Vec<TaskSummary>, sqlx::Error> {
@@ -274,7 +282,7 @@ pub async fn summaries(
                 FROM task_dependencies JOIN tasks AS dependencies ON dependencies.id = dependency_id
                 WHERE task_id = tasks.id AND dependencies.cancelled_at_ms IS NOT NULL)
                    AS "cancelled_dependencies!: Json<Vec<i64>>",
-               workers.name AS "holder?",
+               workers.name AS "holder?", workers.id AS "holder_id?",
                (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)
                    AS "last_move?"
            FROM tasks JOIN projects ON projects.id = tasks.project_id
@@ -312,8 +320,13 @@ pub async fn summaries(
             state: TaskState::of(end, row.holder.is_some(), row.has_incomplete_dependency),
             claim: row
                 .holder
+                .zip(row.holder_id)
                 .zip(stage)
-                .map(|(worker, stage)| Claim { worker, stage }),
+                .map(|((worker, id), stage)| Claim {
+                    worker,
+                    stage,
+                    is_worker_silent: silence.is_silent(id),
+                }),
             cancelled_dependencies: row
                 .cancelled_dependencies
                 .0
@@ -334,7 +347,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::Paths;
+    use crate::silence::Listening;
+    use crate::{Clock, Paths};
 
     async fn store_with_a_project() -> (TempDir, Store) {
         let directory = tempfile::tempdir().unwrap();
@@ -366,7 +380,13 @@ mod tests {
     }
 
     async fn states(store: &Store) -> Vec<TaskState> {
-        let tasks = store.tasks(&TaskFilter::default()).await.unwrap();
+        let tasks = store
+            .tasks(
+                &TaskFilter::default(),
+                &Listening::start(&Clock::system()).silence(),
+            )
+            .await
+            .unwrap();
         tasks.into_iter().map(|task| task.state).collect()
     }
 
@@ -390,7 +410,10 @@ mod tests {
                 .unwrap();
             assert_eq!(states(&store).await, expected);
         }
-        let third = store.task(TaskId(third)).await.unwrap();
+        let third = store
+            .task(TaskId(third), &Listening::start(&Clock::system()).silence())
+            .await
+            .unwrap();
         assert_eq!(third.summary.state, Ready);
         assert_eq!(third.summary.depends_on, [TaskId(first), TaskId(second)]);
         let dependencies = third

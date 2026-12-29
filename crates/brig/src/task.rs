@@ -159,12 +159,16 @@ struct Summary {
     holder: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stage: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_holder_silent: Option<bool>,
 }
 
 impl Summary {
     fn standing(&self) -> String {
         match (&self.holder, self.stage) {
-            (Some(holder), Some(stage)) => format!("{} by {holder}, {stage}", self.state),
+            (Some(holder), Some(stage)) => {
+                format!("{} by {holder}, {stage}{}", self.state, self.silent_mark())
+            }
             _ => self.state_and_why(),
         }
     }
@@ -181,6 +185,14 @@ impl Summary {
         };
         let ids: Vec<_> = cancelled.iter().map(ToString::to_string).collect();
         format!("{} by cancelled {tasks} {}", self.state, ids.join(", "))
+    }
+
+    fn silent_mark(&self) -> &'static str {
+        if self.is_holder_silent == Some(true) {
+            ", silent"
+        } else {
+            ""
+        }
     }
 }
 
@@ -329,7 +341,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         writeln!(stdout, "Reason: {}", reason.trim_end())?;
     }
     if let Some(holder) = &summary.holder {
-        writeln!(stdout, "Worker: {holder}")?;
+        writeln!(stdout, "Worker: {holder}{}", summary.silent_mark())?;
     }
     if let Some(stage) = summary.stage {
         writeln!(stdout, "Stage: {stage}")?;
@@ -392,6 +404,7 @@ impl From<host::TaskSummary> for Summary {
                 .claim
                 .as_ref()
                 .map(|claim| Stage::from_wire(claim.stage()).map_or(UNKNOWN, Stage::as_str)),
+            is_holder_silent: task.claim.as_ref().map(|claim| claim.is_worker_silent),
             holder: task.claim.map(|claim| claim.worker),
             project: task.project,
             title: task.title,

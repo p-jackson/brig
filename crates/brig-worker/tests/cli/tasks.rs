@@ -132,7 +132,8 @@ Ticket: ENG-1
       "state": "claimed",
       "cancelled_dependencies": [],
       "holder": "ada",
-      "stage": "plan"
+      "stage": "plan",
+      "is_holder_silent": false
     }
   ]
 }

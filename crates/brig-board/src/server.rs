@@ -60,9 +60,8 @@ mod tests {
     use std::time::Duration;
     use std::{env, fs};
 
-    use brig_coordinator::{COMMIT, Clock, Paths, VERSION, with_coordinator};
+    use brig_coordinator::{COMMIT, Clock, ClockHands, Paths, VERSION, with_coordinator};
     use jiff::Timestamp;
-    use tokio::sync::watch;
     use topcoat::Result;
     use topcoat::asset::{AssetConfig, Manifest, ManifestEntry, RawAsset};
     use topcoat::context::{Cx, context};
@@ -84,7 +83,7 @@ mod tests {
     }
 
     struct Pages {
-        time: watch::Sender<Timestamp>,
+        time: ClockHands,
         router: Router,
     }
 
@@ -112,9 +111,9 @@ mod tests {
 
     async fn on_pages(act: impl AsyncFnOnce(Pages)) {
         let home = tempfile::tempdir().unwrap();
-        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
         let paths = Paths::under(home.path());
-        with_coordinator(&paths, Clock::set_by(clock), async |coordinator| {
+        with_coordinator(&paths, clock, async |coordinator| {
             let router = router(Arc::clone(coordinator))
                 .assets(stub_assets())
                 .build();
@@ -148,7 +147,7 @@ mod tests {
                 (3 * 3600 + 5 * 60 + 59, "3h 5m"),
             ] {
                 let now = Timestamp::UNIX_EPOCH + Duration::from_secs(uptime);
-                pages.time.send(now).unwrap();
+                pages.time.set(now);
                 let page = pages.board().await;
                 let expected = format!("Version {VERSION} ({COMMIT}), up for {words}</p>");
                 assert!(page.contains(&expected), "{page}");

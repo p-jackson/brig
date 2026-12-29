@@ -28,9 +28,8 @@ impl Coordinator {
         attachment: &NewAttachment,
     ) -> Result<AttachmentId, WorkerCallError> {
         let (most, at) = (self.config.attachments_per_claim, self.clock.now());
-        self.store
-            .add_attachment(worker, attachment, most, at)
-            .await
+        let added = self.store.add_attachment(worker, attachment, most, at);
+        self.answer(worker, added).await
     }
 
     pub(crate) async fn attachment_for_worker(
@@ -39,7 +38,8 @@ impl Coordinator {
         id: AttachmentId,
     ) -> Result<(Attachment, String), WorkerCallError> {
         let at = self.clock.now();
-        self.store.attachment_for_worker(worker, id, at).await
+        self.answer(worker, self.store.attachment_for_worker(worker, id, at))
+            .await
     }
 }
 

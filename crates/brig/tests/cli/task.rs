@@ -1,7 +1,8 @@
 use std::fs;
+use std::time::Duration;
 
 use anyhow::Result;
-use brig_testkit::{BrigHome, RunningCoordinator};
+use brig_testkit::{BrigHome, RunningCoordinator, build_scenario};
 use snapbox::cmd::OutputAssert;
 use snapbox::str;
 
@@ -409,4 +410,61 @@ error: the Coordinator refused: Task 1 is ready, and only a claimed Task can be 
 [..]  socket  cancelled Task 1: - A duplicate of 2
 
 "#]]);
+}
+
+#[test]
+fn a_silent_worker_is_marked_on_the_task_it_holds() {
+    const MINUTE: Duration = Duration::from_secs(60);
+    let home = new_home().unwrap();
+    build_scenario("held-task", home.paths()).unwrap();
+    let mut coordinator = home.start_coordinator_with_set_clock().unwrap();
+    let list = || home.brig(["task", "list"]).assert().code(0);
+    let heard = "1  claimed by ada, plan  web  Look into caching\n";
+    let silent = "1  claimed by ada, plan, silent  web  Look into caching\n";
+    list().stdout_eq(heard);
+    coordinator.sleep(20 * MINUTE).unwrap();
+    list().stdout_eq(heard);
+    coordinator.pass(20 * MINUTE).unwrap();
+    list().stdout_eq(silent);
+    home.brig(["task", "show", "1"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+Task 1: Look into caching
+State: claimed
+Worker: ada, silent
+Stage: plan
+Project: web
+Kind: report
+Priority: normal
+
+- What is there?
+
+"#]]);
+    home.brig(["task", "show", "1", "--json"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+{
+...
+  "state": "claimed",
+  "cancelled_dependencies": [],
+  "holder": "ada",
+  "stage": "plan",
+  "is_holder_silent": true,
+...
+"#]]);
+    home.brig(["task", "list", "--json"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+{
+...
+      "is_holder_silent": true
+...
+"#]]);
+
+    drop(coordinator);
+    let _coordinator = home.start_coordinator_with_set_clock().unwrap();
+    list().stdout_eq(heard);
 }
