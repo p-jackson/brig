@@ -17,13 +17,25 @@ pub struct Tools {
 
 impl Tools {
     pub fn install(root: &Path) -> Result<Self> {
-        for ((package, version), features) in [
-            (CARGO_DENY, &[][..]),
-            (CARGO_NEXTEST, &[]),
-            (SQLX_CLI, &["--no-default-features", "--features", "sqlite"]),
-            (TOPCOAT_CLI, &[]),
-            (TYPOS, &[]),
-        ] {
+        let sqlite_only = ["--no-default-features", "--features", "sqlite"];
+        Self::install_each(
+            root,
+            &[
+                (CARGO_DENY, &[]),
+                (CARGO_NEXTEST, &[]),
+                (SQLX_CLI, &sqlite_only),
+                (TOPCOAT_CLI, &[]),
+                (TYPOS, &[]),
+            ],
+        )
+    }
+
+    pub fn install_for_building(root: &Path) -> Result<Self> {
+        Self::install_each(root, &[(TOPCOAT_CLI, &[])])
+    }
+
+    fn install_each(root: &Path, packages: &[((&str, &str), &[&str])]) -> Result<Self> {
+        for &((package, version), features) in packages {
             run(cargo(root)
                 .args(["install", "--quiet", "--locked", "--root", ".tools"])
                 .args(["--version", &format!("={version}"), package])

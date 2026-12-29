@@ -1,8 +1,10 @@
 mod client;
 mod coordinator;
+mod embedded;
 mod history;
 mod output;
 mod project;
+mod skill;
 mod status;
 
 use std::io::{self, Write};
@@ -32,6 +34,8 @@ enum Command {
     Coordinator(CoordinatorCommand),
     #[command(subcommand, about = "Create, rename and list Projects")]
     Project(ProjectCommand),
+    #[command(subcommand, about = "Install the Lead's skills")]
+    Skill(SkillCommand),
     #[command(about = "Show how the Coordinator is")]
     Status(Output),
 }
@@ -58,6 +62,12 @@ enum ProjectCommand {
     Rename { old: String, new: String },
     #[command(about = "List the Projects")]
     List(Output),
+}
+
+#[derive(Subcommand)]
+enum SkillCommand {
+    #[command(about = "Write the Lead's skills to ~/.claude/skills, over what is there")]
+    Install,
 }
 
 #[derive(Args)]
@@ -90,6 +100,7 @@ fn run(command: Command) -> Result<()> {
             ProjectCommand::Rename { old, new } => project::rename(&paths, old, new),
             ProjectCommand::List(output) => project::list(&paths, output.json),
         },
+        Command::Skill(SkillCommand::Install) => skill::install(),
         Command::Status(output) => status::show(&paths, output.json),
     }
 }

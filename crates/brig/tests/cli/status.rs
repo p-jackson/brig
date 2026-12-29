@@ -52,6 +52,7 @@ fn a_running_coordinator_is_shown() {
 Version: [VERSION] ([COMMIT])
 Protocol version: 2
 Up for: [..]s
+Lead's skills: not installed: run `brig skill install`
 
 "#]])
         .stderr_eq("");
@@ -70,7 +71,8 @@ fn json_holds_the_same() {
   "version": "[VERSION]",
   "commit": "[COMMIT]",
   "protocol_version": 2,
-  "uptime_ms": [..]
+  "uptime_ms": [..],
+  "lead_skills": "not_installed"
 }
 
 "#]])
@@ -85,6 +87,7 @@ fn without_a_coordinator_it_says_how_to_start_one() {
         .code(3)
         .stdout_eq(str![[r#"
 Version: [VERSION] ([COMMIT])
+Lead's skills: not installed: run `brig skill install`
 
 "#]])
         .stderr_eq(str![[r#"
@@ -103,7 +106,8 @@ fn json_without_a_coordinator_says_so_too() {
 {
   "reachable": false,
   "version": "[VERSION]",
-  "commit": "[COMMIT]"
+  "commit": "[COMMIT]",
+  "lead_skills": "not_installed"
 }
 
 "#]])
@@ -140,6 +144,7 @@ fn a_connection_that_is_lost_exits_3() {
         .code(3)
         .stdout_eq(str![[r#"
 Version: [VERSION] ([COMMIT])
+Lead's skills: not installed: run `brig skill install`
 
 "#]])
         .stderr_eq(str![[r#"
@@ -187,6 +192,7 @@ fn a_coordinator_that_does_not_say_its_uptime_is_shown_without_one() {
         .stdout_eq(str![[r#"
 Version: 0.0.9 (an-older-commit)
 Protocol version: 1
+Lead's skills: not installed: run `brig skill install`
 
 "#]])
         .stderr_eq("");

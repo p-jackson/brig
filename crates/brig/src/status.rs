@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::client::{CallError, call};
 use crate::output::print_json;
+use crate::skill::LeadSkills;
 
 #[derive(Serialize)]
 struct Report {
@@ -19,6 +20,7 @@ struct Report {
     protocol_version: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     uptime_ms: Option<u64>,
+    lead_skills: LeadSkills,
 }
 
 pub fn show(paths: &Paths, json: bool) -> Result<()> {
@@ -42,6 +44,7 @@ impl Report {
             commit: status.commit,
             protocol_version: Some(status.protocol_version),
             uptime_ms: status.uptime_ms,
+            lead_skills: LeadSkills::installed(),
         }
     }
 
@@ -52,6 +55,7 @@ impl Report {
             commit: COMMIT.into(),
             protocol_version: None,
             uptime_ms: None,
+            lead_skills: LeadSkills::installed(),
         }
     }
 }
@@ -72,5 +76,6 @@ fn print(report: &Report, json: bool) -> Result<()> {
             in_words(Duration::from_millis(uptime_ms))
         )?;
     }
+    writeln!(stdout, "Lead's skills: {}", report.lead_skills.in_words())?;
     Ok(())
 }
