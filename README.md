@@ -43,7 +43,17 @@ cd brig
 cargo xtask ci
 ```
 
-That runs every check the project has: formatting, comments, lints, spelling, dependency checks and tests. The first run takes a few minutes because it builds some tools of its own, which stay inside the repository. After that it takes seconds.
+That runs every check the project has: formatting, comments, lints, spelling, dependency checks, tests, and a build of the program as you would install it. The first run takes several minutes because it builds some tools of its own, which stay inside the repository. After that it takes a minute or two. It adds Rust's Linux musl target to your toolchain, for the program that runs in the sandbox.
+
+## Installing it
+
+```sh
+cargo xtask install
+```
+
+There's little reason to yet, but this is how. It builds a single `brig` program, copies it to `~/.local/bin/brig` and writes two [skills](https://code.claude.com/docs/en/skills) for your own Claude Code sessions to `~/.claude/skills/brig/` and `~/.claude/skills/brig-plan/`, replacing any that are there. The skills are placeholders for now. Make sure `~/.local/bin` is on your `PATH`.
+
+Then run `brig coordinator run` in a terminal on your desktop and leave it running. Run `cargo xtask install` again to upgrade, and restart the Coordinator afterwards.
 
 ## Finding your way around
 

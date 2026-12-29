@@ -7,7 +7,7 @@ use snapbox::str;
 
 use crate::new_home;
 
-fn get(address: SocketAddr, path: &str) -> io::Result<String> {
+pub fn get(address: SocketAddr, path: &str) -> io::Result<String> {
     let mut connection = TcpStream::connect(address)?;
     write!(
         connection,

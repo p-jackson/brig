@@ -7,10 +7,19 @@ use crate::process::{cargo, run};
 use crate::tools::Tools;
 
 pub fn bundle_assets(tools: &Tools, release: bool) -> Result<()> {
-    run(tools
-        .topcoat()
+    run(bundle(tools).args(release.then_some("--release")))
+}
+
+pub fn bundle_release_assets_into(tools: &Tools, directory: &Path) -> Result<()> {
+    run(bundle(tools).arg("--release").arg("--out").arg(directory))
+}
+
+fn bundle(tools: &Tools) -> Command {
+    let mut command = tools.topcoat();
+    command
         .args(["asset", "bundle", "--package", "brig", "--bin", "brig"])
-        .args(release.then_some("--release")))
+        .env_remove("BRIG_EMBED");
+    command
 }
 
 pub fn install_packages(root: &Path) -> Result<()> {
