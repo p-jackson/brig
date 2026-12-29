@@ -50,7 +50,7 @@ pub mod tests {
 
     use super::*;
     use crate::claims::tests::{
-        add, execute, hand_in_a_report, live, reason, served, served_as, start,
+        add, hand_in_a_report, live, reason, release, served, served_as, start,
     };
     use crate::{Clock, Config};
 
@@ -104,7 +104,7 @@ pub mod tests {
         assert_eq!(attach(Plan, "- One").await.unwrap(), first);
         assert_eq!(attach(Report, "- One").await.unwrap(), second);
 
-        execute(coordinator, "UPDATE claims SET ended_at_ms = 1").await;
+        release(coordinator, task).await.unwrap();
         assert_eq!(start(coordinator, ada).await, task);
         let under_the_new_claim = attach(Plan, "- One").await.unwrap();
         assert_ne!(under_the_new_claim, first);
@@ -151,7 +151,7 @@ pub mod tests {
         let label = AttachmentLabel::Plan;
         let earlier = attach(coordinator, ada, held, label, "Of ada").await;
         let earlier = earlier.unwrap();
-        execute(coordinator, "UPDATE claims SET ended_at_ms = 1").await;
+        release(coordinator, held).await.unwrap();
         let grace = live(coordinator, "grace").await;
         assert_eq!(start(coordinator, grace).await, held);
         let own = attach(coordinator, grace, held, label, "Of grace").await;

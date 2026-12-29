@@ -19,7 +19,7 @@ use tonic::server::NamedService;
 use tonic::{Request, Response, Status};
 
 use crate::call_rate::CallRate;
-use crate::claims::WorkerCallError;
+use crate::claims::{ClaimEnd, LostTask, Standing, WorkerCallError};
 use crate::gate::{Check, Gate, Recorded, worker_check};
 use crate::refusals::{AboutTask, Recorder};
 use crate::worker_port::WorkerPort;
@@ -69,9 +69,15 @@ impl WorkerService for Caller {
     ) -> Result<Response<ConfirmStartResponse>, Status> {
         let task = TaskId(request.into_inner().task_id);
         let confirmed = self.coordinator.confirm_start(self.worker, task).await;
-        confirmed.map_err(refused)?;
-        Ok(Response::new(ConfirmStartResponse {
-            is_held_by_caller: true,
+        Ok(Response::new(match unless_lost(confirmed)? {
+            Ok(()) => ConfirmStartResponse {
+                is_held_by_caller: true,
+                no_longer_held: None,
+            },
+            Err(lost) => ConfirmStartResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
         }))
     }
 
@@ -79,12 +85,13 @@ impl WorkerService for Caller {
         &self,
         _: Request<CheckInRequest>,
     ) -> Result<Response<CheckInResponse>, Status> {
-        let held = self.coordinator.check_in(self.worker).await;
-        Ok(Response::new(CheckInResponse {
-            held: held
-                .map_err(refused)?
-                .map(|(id, title)| TaskTitle { id: id.0, title }),
-        }))
+        let standing = self.coordinator.check_in(self.worker).await;
+        let (held, last_held) = match standing.map_err(refused)? {
+            Standing::Holds { id, title } => (Some(TaskTitle { id: id.0, title }), None),
+            Standing::Lost(lost) => (None, Some(lost.into())),
+            Standing::HoldsNothing => (None, None),
+        };
+        Ok(Response::new(CheckInResponse { held, last_held }))
     }
 
     async fn list_project_tasks(
@@ -104,14 +111,20 @@ impl WorkerService for Caller {
     ) -> Result<Response<GetTaskResponse>, Status> {
         let id = TaskId(request.into_inner().task_id);
         let read = self.coordinator.task_in_held_project(self.worker, id);
-        let (task, is_held_by_caller) = read.await.map_err(refused)?;
-        Ok(Response::new(GetTaskResponse {
-            is_held_by_caller,
-            task: Some(worker::Task {
-                summary: Some(task.summary.into()),
-                description: task.description,
-            }),
-            attachments: task.attachments.into_iter().map(Into::into).collect(),
+        Ok(Response::new(match unless_lost(read.await)? {
+            Ok((task, is_held_by_caller)) => GetTaskResponse {
+                is_held_by_caller,
+                task: Some(worker::Task {
+                    summary: Some(task.summary.into()),
+                    description: task.description,
+                }),
+                attachments: task.attachments.into_iter().map(Into::into).collect(),
+                no_longer_held: None,
+            },
+            Err(lost) => GetTaskResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
         }))
     }
 
@@ -131,12 +144,18 @@ impl WorkerService for Caller {
     async fn plan(&self, request: Request<PlanRequest>) -> Result<Response<PlanResponse>, Status> {
         let made = NewMove::from(request.into_inner());
         let accepted = self.coordinator.make_move(self.worker, made).await;
-        accepted.map_err(refused)?;
         let stage = Stage::after(Some(made.kind));
-        Ok(Response::new(PlanResponse {
-            is_held_by_caller: true,
-            stage: on_the_wire(stage),
-            accepted_next: accepted_next(stage),
+        Ok(Response::new(match unless_lost(accepted)? {
+            Ok(()) => PlanResponse {
+                is_held_by_caller: true,
+                stage: on_the_wire(stage),
+                accepted_next: accepted_next(stage),
+                no_longer_held: None,
+            },
+            Err(lost) => PlanResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
         }))
     }
 
@@ -147,9 +166,9 @@ impl WorkerService for Caller {
         let made = NewMove::try_from(request.into_inner());
         let made = made.map_err(|error| malformed(&error))?;
         let accepted = self.coordinator.make_move(self.worker, made).await;
-        accepted.map_err(refused)?;
         Ok(Response::new(ReportResponse {
             is_held_by_caller: false,
+            no_longer_held: unless_lost(accepted)?.err(),
         }))
     }
 }
@@ -165,9 +184,16 @@ impl AttachmentService for Caller {
         let attachment = NewAttachment::checked(request.into_inner(), most_bytes);
         let attachment = attachment.map_err(|error| malformed(&error))?;
         let added = self.coordinator.add_attachment(self.worker, &attachment);
-        Ok(Response::new(AddAttachmentResponse {
-            is_held_by_caller: true,
-            attachment_id: added.await.map_err(refused)?.0,
+        Ok(Response::new(match unless_lost(added.await)? {
+            Ok(id) => AddAttachmentResponse {
+                is_held_by_caller: true,
+                attachment_id: id.0,
+                no_longer_held: None,
+            },
+            Err(lost) => AddAttachmentResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
         }))
     }
 }
@@ -176,8 +202,19 @@ fn malformed(error: &Malformed) -> Status {
     Refusal::from(error).status()
 }
 
+fn unless_lost<T>(
+    result: Result<T, WorkerCallError>,
+) -> Result<Result<T, worker::LostTask>, Status> {
+    match result {
+        Ok(answer) => Ok(Ok(answer)),
+        Err(WorkerCallError::NoLongerHeld(lost)) => Ok(Err(lost.into())),
+        Err(error) => Err(refused(error)),
+    }
+}
+
 fn refused(error: WorkerCallError) -> Status {
     match error {
+        WorkerCallError::NoLongerHeld(_) => RefusalReason::NoTaskHeld.status(),
         WorkerCallError::Refused { refusal, task } => {
             let mut status = refusal.status();
             if let Some(task) = task {
@@ -204,6 +241,20 @@ impl From<Task> for HeldTask {
                 description: task.description,
             }),
             dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<LostTask> for worker::LostTask {
+    fn from(lost: LostTask) -> Self {
+        let end = match lost.end {
+            ClaimEnd::Cancelled => worker::ClaimEnd::Cancelled,
+            ClaimEnd::Released => worker::ClaimEnd::Released,
+        };
+        Self {
+            id: lost.id.0,
+            title: lost.title,
+            end: end.into(),
         }
     }
 }
@@ -320,7 +371,9 @@ mod tests {
     use brig_domain::RefusalRowKind;
     use brig_proto::RefusalKind;
     use brig_proto::host::host_service_client::HostServiceClient;
-    use brig_proto::host::{self, AddTasksRequest, GetStatusResponse};
+    use brig_proto::host::{
+        self, AddTasksRequest, CancelTaskRequest, GetStatusResponse, ReleaseTaskRequest,
+    };
     use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
     use brig_proto::worker::next_task_response::Answer;
     use brig_proto::worker::worker_service_client::WorkerServiceClient;
@@ -345,6 +398,8 @@ mod tests {
     const NO_SUCH_METHOD: &str = "/brig.worker.v1.WorkerService/Goodbye";
     const NO_SUCH_SERVICE: &str = "/nowhere";
     const GET_STATUS: &str = "/brig.host.v1.HostService/GetStatus";
+    const CANCEL_TASK: &str = "/brig.host.v1.HostService/CancelTask";
+    const RELEASE_TASK: &str = "/brig.host.v1.HostService/ReleaseTask";
 
     async fn channel(port: u16) -> Channel {
         Endpoint::from_shared(format!("http://127.0.0.1:{port}"))
@@ -499,10 +554,12 @@ mod tests {
             .register_worker(new_worker("ada"))
             .await
             .unwrap();
-        let headers = headers(&[bearer(&ada)], Some(PROTOCOL_VERSION));
-        let refusal =
-            call::<GetStatusResponse>(&channel(ada.port).await, GET_STATUS, headers).await;
-        assert_eq!(refusal.unwrap_err().code(), Code::Unimplemented);
+        let channel = channel(ada.port).await;
+        for path in [GET_STATUS, CANCEL_TASK, RELEASE_TASK] {
+            let headers = headers(&[bearer(&ada)], Some(PROTOCOL_VERSION));
+            let refusal = call::<GetStatusResponse>(&channel, path, headers).await;
+            assert_eq!(refusal.unwrap_err().code(), Code::Unimplemented, "{path}");
+        }
     }
 
     const MESSAGE_CAP: usize = 64 * 1024;
@@ -743,7 +800,7 @@ mod tests {
         let mut client = client(&ada).await;
         client.hello(HelloRequest {}).await.unwrap();
         let held = client.check_in(CheckInRequest {}).await.unwrap();
-        assert_eq!(held.into_inner().held, None);
+        assert_eq!(held.into_inner(), CheckInResponse::default());
         let confirmed = client.confirm_start(ConfirmStartRequest { task_id: 1 });
         let confirmed = confirmed.await.unwrap_err();
         let listed = client.list_project_tasks(ListProjectTasksRequest {});
@@ -830,6 +887,7 @@ mod tests {
                     description,
                 }),
                 attachments: vec![],
+                no_longer_held: None,
             };
             assert_eq!(read.into_inner(), expected);
         }
@@ -982,6 +1040,7 @@ mod tests {
                 is_held_by_caller: true,
                 stage: worker::Stage::Investigate.into(),
                 accepted_next: vec![worker::Move::Report.into()],
+                no_longer_held: None,
             };
             let accepted = client.plan(plan).await.unwrap();
             assert_eq!(accepted.into_inner(), expected);
@@ -994,7 +1053,7 @@ mod tests {
         report.commit = None;
         for _ in 0..2 {
             let accepted = client.report(report.clone()).await.unwrap();
-            assert!(!accepted.into_inner().is_held_by_caller);
+            assert_eq!(accepted.into_inner(), ReportResponse::default());
         }
 
         client.next_task(NextTaskRequest {}).await.unwrap();
@@ -1236,6 +1295,93 @@ mod tests {
         ]
         .map(|(kind, count, detail)| (kind, count, detail.to_owned()));
         assert_eq!(details(&served).await, expected);
+    }
+
+    #[tokio::test]
+    async fn losing_the_hold_is_an_ordinary_answer_to_every_call_that_names_the_task() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let coordinator = &served.coordinator;
+        let mut client = client(&ada).await;
+        let mut uploads = uploads(&ada).await;
+        for (task_id, title, end) in [
+            (1, "One", worker::ClaimEnd::Released),
+            (1, "One", worker::ClaimEnd::Cancelled),
+            (2, "Secret", worker::ClaimEnd::Cancelled),
+        ] {
+            client.next_task(NextTaskRequest {}).await.unwrap();
+            let reason = None;
+            if end == worker::ClaimEnd::Released {
+                let release = ReleaseTaskRequest {
+                    id: task_id,
+                    reason,
+                };
+                let release = release.try_into().unwrap();
+                let released = coordinator.release_task(&release, Door::Socket);
+                released.await.unwrap();
+            } else {
+                let cancel = CancelTaskRequest {
+                    id: task_id,
+                    reason,
+                };
+                let cancel = cancel.try_into().unwrap();
+                let cancelled = coordinator.cancel_task(&cancel, Door::Socket);
+                cancelled.await.unwrap();
+            }
+            let lost = Some(worker::LostTask {
+                id: task_id,
+                title: title.into(),
+                end: end.into(),
+            });
+
+            let confirmed = client.confirm_start(ConfirmStartRequest { task_id }).await;
+            let expected = ConfirmStartResponse {
+                is_held_by_caller: false,
+                no_longer_held: lost.clone(),
+            };
+            assert_eq!(confirmed.unwrap().into_inner(), expected);
+            let read = client.get_task(GetTaskRequest { task_id }).await;
+            let expected = GetTaskResponse {
+                no_longer_held: lost.clone(),
+                ..Default::default()
+            };
+            assert_eq!(read.unwrap().into_inner(), expected);
+            let more = document(task_id, worker::AttachmentLabel::Plan, "- More");
+            let added = uploads.add_attachment(more).await;
+            let expected = AddAttachmentResponse {
+                no_longer_held: lost.clone(),
+                ..Default::default()
+            };
+            assert_eq!(added.unwrap().into_inner(), expected);
+            let plan = PlanRequest {
+                task_id,
+                plan_attachment_id: 1,
+            };
+            let expected = PlanResponse {
+                no_longer_held: lost.clone(),
+                ..Default::default()
+            };
+            let planned = client.plan(plan).await.unwrap();
+            assert_eq!(planned.into_inner(), expected);
+            let report = ReportRequest {
+                task_id,
+                report_attachment_id: 1,
+                commit: None,
+            };
+            let expected = ReportResponse {
+                is_held_by_caller: false,
+                no_longer_held: lost.clone(),
+            };
+            let reported = client.report(report).await.unwrap();
+            assert_eq!(reported.into_inner(), expected);
+            let expected = CheckInResponse {
+                held: None,
+                last_held: lost,
+            };
+            let standing = client.check_in(CheckInRequest {}).await.unwrap();
+            assert_eq!(standing.into_inner(), expected);
+        }
+        assert_eq!(details(&served).await, []);
     }
 
     #[tokio::test]

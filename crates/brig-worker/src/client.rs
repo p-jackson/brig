@@ -5,7 +5,7 @@ use std::{env, io, iter};
 
 use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
 use brig_proto::worker::worker_service_client::WorkerServiceClient;
-use brig_proto::worker::{Move, Refusal};
+use brig_proto::worker::{LostTask, Move, Refusal};
 use brig_proto::{RefusalKind, send_protocol_version};
 use h2::Reason;
 use tokio::time::{Instant, sleep, timeout_at};
@@ -14,6 +14,8 @@ use tonic::service::Interceptor;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Response, Status, TimeoutExpired};
+
+use crate::tasks::lost_in_words;
 
 const CALL_LIMIT: Duration = Duration::from_secs(30);
 const RETRY_LIMIT: Duration = Duration::from_secs(90);
@@ -60,6 +62,14 @@ pub enum CallError {
         accepted_next: Vec<Move>,
         wait: Option<Duration>,
     },
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("no longer held\n{}", lost_in_words(.0))]
+pub struct NoLongerHeld(LostTask);
+
+pub fn still_held(lost: Option<LostTask>) -> Result<(), NoLongerHeld> {
+    lost.map_or(Ok(()), |lost| Err(NoLongerHeld(lost)))
 }
 
 impl CallError {

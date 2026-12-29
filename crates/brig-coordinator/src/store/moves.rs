@@ -6,7 +6,7 @@ use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::attachments::readable_attachment;
-use super::claims::holding;
+use super::claims::{end_claim, holding};
 use crate::claims::WorkerCallError;
 
 impl Store {
@@ -16,7 +16,7 @@ impl Store {
         made: NewMove,
         at: Timestamp,
     ) -> Result<(), WorkerCallError> {
-        let mut call = self.begin_call(worker, at).await?;
+        let mut call = self.begin_call_about(made.task, worker, at).await?;
         let last = last_move(&mut call.transaction, worker, made.task).await?;
         if last == Some(made) {
             call.transaction.commit().await?;
@@ -51,7 +51,7 @@ impl Store {
         }
         insert(&mut call.transaction, made, held.claim, at).await?;
         if Stage::after(Some(made.kind)).is_none() {
-            complete(&mut call.transaction, made.task, held.claim, at).await?;
+            complete(&mut call.transaction, made.task, at).await?;
         }
         call.transaction.commit().await?;
         Ok(())
@@ -66,8 +66,9 @@ async fn last_move(
     query!(
         "SELECT moves.kind, move_attachments.attachment_id
          FROM moves JOIN move_attachments ON move_attachments.move_id = moves.id
-         WHERE moves.claim_id =
-             (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)
+             JOIN claims ON claims.id = moves.claim_id
+         WHERE claims.id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)
+             AND claims.lost_as IS NULL
          ORDER BY moves.id DESC LIMIT 1",
         worker,
         task.0
@@ -142,23 +143,15 @@ async fn insert(
 async fn complete(
     connection: &mut SqliteConnection,
     task: TaskId,
-    claim: i64,
     at: Timestamp,
 ) -> Result<(), sqlx::Error> {
-    let at = at.as_millisecond();
+    let at_ms = at.as_millisecond();
     query!(
         "UPDATE tasks SET completed_at_ms = ?1 WHERE id = ?2",
-        at,
+        at_ms,
         task.0
     )
     .execute(&mut *connection)
     .await?;
-    query!(
-        "UPDATE claims SET ended_at_ms = ?1 WHERE id = ?2",
-        at,
-        claim
-    )
-    .execute(connection)
-    .await?;
-    Ok(())
+    end_claim(connection, task, None, at).await
 }

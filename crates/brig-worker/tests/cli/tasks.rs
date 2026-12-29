@@ -130,6 +130,7 @@ Ticket: ENG-1
       "priority": "normal",
       "depends_on": [],
       "state": "claimed",
+      "cancelled_dependencies": [],
       "holder": "ada",
       "stage": "plan",
       "is_holder_silent": false

@@ -4,6 +4,10 @@ package brig.worker.v1;
 
 // What a Worker may ask of the Coordinator. Served on the Worker's own port, to
 // a caller that is not trusted.
+//
+// A call that names the Task the caller held under its latest Claim, since
+// cancelled or released by the host side, does nothing and is not refused: its
+// answer has no_longer_held, and nothing else in it means anything.
 service WorkerService {
   // Says which Worker the caller is. It is the only call a pending Worker is
   // answered.
@@ -105,6 +109,8 @@ message ConfirmStartRequest {
 message ConfirmStartResponse {
   // Whether the caller holds the Task.
   bool is_held_by_caller = 1;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 2;
 }
 
 // Carries nothing: that the call was made is what counts.
@@ -114,6 +120,9 @@ message CheckInRequest {}
 message CheckInResponse {
   // The Task the caller holds. Absent when it holds none.
   optional TaskTitle held = 1;
+  // The Task the caller held last, when it holds none and the host side ended
+  // that Claim. Absent when that Task was completed.
+  optional LostTask last_held = 2;
 }
 
 // A Task by its id and title.
@@ -122,6 +131,26 @@ message TaskTitle {
   int64 id = 1;
   // The title.
   string title = 2;
+}
+
+// A Task whose Claim the host side ended.
+message LostTask {
+  // The id.
+  int64 id = 1;
+  // The title.
+  string title = 2;
+  // How the Claim ended.
+  ClaimEnd end = 3;
+}
+
+// How the host side ended a Claim.
+enum ClaimEnd {
+  // No end. Never sent.
+  CLAIM_END_UNSPECIFIED = 0;
+  // The Task was cancelled, which is final.
+  CLAIM_END_CANCELLED = 1;
+  // The Task was released, so that it can be claimed again.
+  CLAIM_END_RELEASED = 2;
 }
 
 // Carries nothing: the Task the caller holds says which Project.
@@ -148,6 +177,8 @@ message GetTaskResponse {
   // Its Attachments, oldest first. Empty unless the caller holds the Task or
   // holds one that depends on it.
   repeated Attachment attachments = 3;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 4;
 }
 
 // The Attachment to read.
@@ -182,6 +213,8 @@ message AddAttachmentResponse {
   bool is_held_by_caller = 1;
   // The Attachment's id.
   int64 attachment_id = 2;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 3;
 }
 
 // The plan Move of a report Task.
@@ -201,6 +234,8 @@ message PlanResponse {
   Stage stage = 2;
   // The Moves the Coordinator would accept next.
   repeated Move accepted_next = 3;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 4;
 }
 
 // The report Move.
@@ -218,6 +253,9 @@ message ReportRequest {
 message ReportResponse {
   // Whether the caller holds the Task, which it no longer does.
   bool is_held_by_caller = 1;
+  // Set when the host side ended the caller's Claim on the Task. The Move was not
+  // accepted then.
+  optional LostTask no_longer_held = 2;
 }
 
 // A text document on a Task, without its text.
@@ -320,6 +358,8 @@ enum TaskState {
   TASK_STATE_COMPLETE = 3;
   // A Worker holds it.
   TASK_STATE_CLAIMED = 4;
+  // The host side ended it for good.
+  TASK_STATE_CANCELLED = 5;
 }
 
 // A step in the progress through a claimed Task.
