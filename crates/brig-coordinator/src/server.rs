@@ -1,24 +1,33 @@
+use std::convert::Infallible;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use brig_proto::worker::RefusalReason;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 use tokio_stream::wrappers::UnixListenerStream;
 use tokio_stream::{Stream, StreamExt};
-use tonic::transport::server::TcpIncoming;
-use tonic::transport::{self, Server};
+use tonic::Status;
+use tonic::body::Body;
+use tonic::codegen::Service;
+use tonic::codegen::http::{Request, Response};
+use tonic::transport;
+use tonic::transport::server::{Connected, TcpIncoming};
 
 use crate::Clock;
+use crate::connection::{Admission, http2_server};
 use crate::coordinator::Coordinator;
 use crate::host_service::host_service;
 use crate::worker_port::WorkerPort;
 use crate::worker_service::worker_service;
 
 const TIME_TO_FINISH: Duration = Duration::from_secs(5);
+const MOST_CONNECTIONS_TO_A_WORKER_PORT: usize = 16;
 pub const PAUSE_AFTER_FAILED_ACCEPT: Duration = Duration::from_secs(1);
 
 /// Completes when the Coordinator is told to stop.
@@ -33,18 +42,24 @@ pub async fn serve<B: Future<Output = ()>>(
 ) -> Result<(), transport::Error> {
     let clock = coordinator.clock.clone();
     let (running, stopped) = watch::channel(());
-    let host = Server::builder().serve_with_incoming_shutdown(
+    let (_connected, cut) = watch::channel(());
+    let listeners = Listeners {
+        clock: clock.clone(),
+        stopped: stopped.clone(),
+        cut,
+    };
+    let host = listeners.clone().serve(
         host_service(Arc::clone(&coordinator)),
-        pause_after_failures(UnixListenerStream::new(socket), clock.clone()),
-        wait_for(stopped.clone()),
+        UnixListenerStream::new(socket),
+        None,
     );
-    let board = board(Box::pin(wait_for(stopped.clone())));
+    let board = board(Box::pin(wait_for(stopped)));
     let board = async {
         board.await;
         Ok(())
     };
     let workers = async {
-        serve_worker_ports(coordinator, worker_ports, stopped).await;
+        serve_worker_ports(coordinator, worker_ports, listeners).await;
         Ok(())
     };
     let deadline = async {
@@ -62,19 +77,53 @@ pub async fn serve<B: Future<Output = ()>>(
     }
 }
 
+#[derive(Clone)]
+struct Listeners {
+    clock: Clock,
+    stopped: watch::Receiver<()>,
+    cut: watch::Receiver<()>,
+}
+
+impl Listeners {
+    async fn serve<S, C>(
+        self,
+        service: S,
+        connections: impl Stream<Item = io::Result<C>>,
+        most_connections: Option<usize>,
+    ) -> Result<(), transport::Error>
+    where
+        S: Service<Request<Body>, Response = Response<Body>, Error = Infallible>,
+        S: Clone + Send + 'static,
+        S::Future: Send,
+        C: AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
+    {
+        let admission = Admission::new(most_connections, self.clock.clone(), self.cut);
+        let admitted =
+            pause_after_failures(connections, self.clock).filter_map(move |connection| {
+                match connection {
+                    Ok(io) => admission.admit(io).map(Ok),
+                    Err(error) => Some(Err(error)),
+                }
+            });
+        http2_server()
+            .serve_with_incoming_shutdown(service, admitted, wait_for(self.stopped))
+            .await
+    }
+}
+
 async fn serve_worker_ports(
     coordinator: Arc<Coordinator>,
     mut ports: UnboundedReceiver<WorkerPort>,
-    stopped: watch::Receiver<()>,
+    listeners: Listeners,
 ) {
     let mut servers = JoinSet::new();
-    let mut stop = std::pin::pin!(wait_for(stopped.clone()));
+    let mut stop = std::pin::pin!(wait_for(listeners.stopped.clone()));
     loop {
         tokio::select! {
             () = &mut stop => break,
             Some(port) = ports.recv() => {
                 let coordinator = Arc::clone(&coordinator);
-                servers.spawn(serve_worker_port(coordinator, port, stopped.clone()));
+                servers.spawn(serve_worker_port(coordinator, port, listeners.clone()));
             }
             Some(ended) = servers.join_next() => log_failure(ended),
         }
@@ -87,18 +136,27 @@ async fn serve_worker_ports(
 async fn serve_worker_port(
     coordinator: Arc<Coordinator>,
     port: WorkerPort,
-    stopped: watch::Receiver<()>,
+    listeners: Listeners,
 ) -> Result<(), transport::Error> {
-    let clock = coordinator.clock.clone();
     let service = worker_service(coordinator, &port);
     let connections = TcpIncoming::from(port.listener).with_nodelay(Some(true));
-    Server::builder()
-        .serve_with_incoming_shutdown(
-            service,
-            pause_after_failures(connections, clock),
-            wait_for(stopped),
-        )
-        .await
+    let most = Some(MOST_CONNECTIONS_TO_A_WORKER_PORT);
+    listeners.serve(service, connections, most).await
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "`Wait` and `HoldPane` are the calls it holds")
+)]
+pub async fn hold<T>(
+    stopped: watch::Receiver<()>,
+    answer: impl Future<Output = T>,
+) -> Result<T, Status> {
+    tokio::select! {
+        biased;
+        answer = answer => Ok(answer),
+        () = wait_for(stopped) => Err(RefusalReason::Stopping.status()),
+    }
 }
 
 fn log_failure(ended: Result<Result<(), transport::Error>, JoinError>) {
@@ -137,16 +195,22 @@ fn pause_after_failures<C>(
 )]
 pub mod tests {
     use std::fs;
+    use std::future::{pending, ready};
     use std::path::PathBuf;
 
     use brig_proto::host::GetStatusRequest;
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::send_protocol_version;
+    use brig_proto::worker::worker_service_client::WorkerServiceClient;
+    use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
+    use brig_proto::worker::{HelloRequest, HelloResponse, Refusal};
     use tempfile::TempDir;
-    use tokio::net::{TcpStream, UnixStream};
-    use tokio::sync::oneshot;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::{TcpListener, TcpStream, UnixStream};
+    use tokio::sync::{Notify, oneshot};
     use tokio::task::JoinHandle;
     use tokio::time::{Instant, pause, timeout};
+    use tonic::Code;
     use tonic::transport::{Channel, Endpoint};
 
     use super::*;
@@ -202,7 +266,7 @@ pub mod tests {
             Self::on(self.directory, Clock::system()).await
         }
 
-        fn socket(&self) -> PathBuf {
+        pub fn socket(&self) -> PathBuf {
             self.directory.path().join("s")
         }
 
@@ -241,8 +305,8 @@ pub mod tests {
         let served = Served::new(Clock::system()).await;
         let registered = served.coordinator.register_worker(new_worker("ada")).await;
         let port = registered.unwrap().port;
-        let _silent_worker = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let _silent = UnixStream::connect(served.socket()).await.unwrap();
+        let silent_worker = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let silent = UnixStream::connect(served.socket()).await.unwrap();
         let channel = served.host_channel().await;
         HostServiceClient::with_interceptor(channel, send_protocol_version)
             .get_status(GetStatusRequest {})
@@ -257,5 +321,77 @@ pub mod tests {
             .unwrap()
             .unwrap();
         assert!(asked.elapsed() >= TIME_TO_FINISH);
+        assert!(asked.elapsed() < TIME_TO_FINISH * 2);
+        assert_closes(silent_worker).await;
+        assert_closes(silent).await;
+    }
+
+    async fn assert_closes(mut connection: impl AsyncRead + Unpin) {
+        let mut left = Vec::new();
+        let at_once = Duration::from_secs(1);
+        let closed = timeout(at_once, connection.read_to_end(&mut left)).await;
+        assert!(closed.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_held_call_gets_its_answer_or_is_told_to_try_again() {
+        let (running, stopped) = watch::channel(());
+        assert_eq!(hold(stopped.clone(), ready(1)).await.unwrap(), 1);
+        let held = tokio::spawn(hold(stopped.clone(), pending::<()>()));
+        tokio::task::yield_now().await;
+        assert!(!held.is_finished());
+        drop(running);
+        let refusal = held.await.unwrap().unwrap_err();
+        assert_eq!(refusal.code(), Code::Unavailable);
+        assert_eq!(hold(stopped, ready(2)).await.unwrap(), 2);
+    }
+
+    #[derive(Clone)]
+    struct Holds {
+        stopped: watch::Receiver<()>,
+        is_held: Arc<Notify>,
+    }
+
+    #[tonic::async_trait]
+    impl WorkerService for Holds {
+        async fn hello(
+            &self,
+            _: tonic::Request<HelloRequest>,
+        ) -> Result<tonic::Response<HelloResponse>, Status> {
+            self.is_held.notify_one();
+            hold(self.stopped.clone(), pending()).await?
+        }
+    }
+
+    #[tokio::test]
+    async fn a_held_call_is_answered_over_its_connection_when_the_coordinator_stops() {
+        let (running, stopped) = watch::channel(());
+        let (_connected, cut) = watch::channel(());
+        let is_held = Arc::new(Notify::new());
+        let service = WorkerServiceServer::new(Holds {
+            stopped: stopped.clone(),
+            is_held: Arc::clone(&is_held),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let listeners = Listeners {
+            clock: Clock::system(),
+            stopped,
+            cut,
+        };
+        let server = tokio::spawn(listeners.serve(service, TcpIncoming::from(listener), None));
+        let channel = Endpoint::from_shared(url).unwrap().connect().await.unwrap();
+        let mut client = WorkerServiceClient::new(channel);
+        let call = tokio::spawn(async move { client.hello(HelloRequest {}).await });
+        is_held.notified().await;
+
+        let asked = Instant::now();
+        drop(running);
+        let refusal = call.await.unwrap().unwrap_err();
+        assert_eq!(refusal.code(), Code::Unavailable);
+        let detail = Refusal::from_status(&refusal).unwrap();
+        assert_eq!(detail.reason(), RefusalReason::Stopping);
+        server.await.unwrap().unwrap();
+        assert!(asked.elapsed() < TIME_TO_FINISH);
     }
 }

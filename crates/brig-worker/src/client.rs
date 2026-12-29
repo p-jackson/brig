@@ -1,17 +1,27 @@
-use std::env;
 use std::error::Error;
 use std::time::Duration;
+use std::{env, iter};
 
 use brig_proto::worker::Refusal;
 use brig_proto::worker::worker_service_client::WorkerServiceClient;
 use brig_proto::{RefusalKind, send_protocol_version};
+use h2::Reason;
+use tokio::time::{Instant, sleep, timeout_at};
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::service::Interceptor;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
-use tonic::{Request, Response, Status};
+use tonic::{Code, Request, Response, Status, TimeoutExpired};
 
 const CALL_LIMIT: Duration = Duration::from_secs(30);
+const RETRY_LIMIT: Duration = Duration::from_secs(90);
+const FIRST_PAUSES: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+const LATER_PAUSE: Duration = Duration::from_secs(15);
 const URL: &str = "BRIG_COORDINATOR_URL";
 const TOKEN: &str = "BRIG_WORKER_TOKEN";
 
@@ -34,10 +44,22 @@ pub enum CallError {
     #[error("could not reach the Coordinator at {url}")]
     NotReachable {
         url: String,
+        is_connection_lost: bool,
         source: Box<dyn Error + Send + Sync>,
     },
     #[error("refused: {kind}: {reason}")]
     Refused { kind: RefusalKind, reason: String },
+}
+
+impl CallError {
+    fn is_worth_retrying(&self) -> bool {
+        match self {
+            Self::NotReachable {
+                is_connection_lost, ..
+            } => *is_connection_lost,
+            Self::Refused { kind, .. } => *kind == RefusalKind::TryAgain,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -60,8 +82,10 @@ pub struct Coordinator {
 
 impl Coordinator {
     pub fn from_environment() -> Result<Self, UsageError> {
-        let url = variable(URL)?;
-        let token = variable(TOKEN)?;
+        Self::at(variable(URL)?, &variable(TOKEN)?)
+    }
+
+    pub fn at(url: String, token: &str) -> Result<Self, UsageError> {
         let endpoint = Endpoint::from_shared(url)
             .ok()
             .filter(|endpoint| endpoint.uri().scheme_str() == Some("http"))
@@ -80,10 +104,30 @@ impl Coordinator {
 
     pub async fn call<T>(
         &self,
-        make: impl AsyncFnOnce(&mut Client) -> Result<Response<T>, Status>,
+        make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
+    ) -> Result<T, CallError> {
+        let give_up_at = Instant::now() + RETRY_LIMIT;
+        let mut pauses = FIRST_PAUSES.into_iter().chain(iter::repeat(LATER_PAUSE));
+        loop {
+            let error = match timeout_at(give_up_at, self.call_once(&make)).await {
+                Ok(Ok(answer)) => return Ok(answer),
+                Ok(Err(error)) => error,
+                Err(elapsed) => return Err(self.not_reachable(false, elapsed)),
+            };
+            let pause = pauses.next().unwrap_or(LATER_PAUSE);
+            if !error.is_worth_retrying() || Instant::now() + pause >= give_up_at {
+                return Err(error);
+            }
+            sleep(pause).await;
+        }
+    }
+
+    async fn call_once<T>(
+        &self,
+        make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
         let connected = self.endpoint.connect().await;
-        let channel = connected.map_err(|error| self.not_reachable(error))?;
+        let channel = connected.map_err(|error| self.not_reachable(true, error))?;
         let mut client = WorkerServiceClient::with_interceptor(channel, self.headers.clone());
         match make(&mut client).await {
             Ok(answer) => Ok(answer.into_inner()),
@@ -92,8 +136,11 @@ impl Coordinator {
     }
 
     fn error(&self, status: &Status) -> CallError {
+        if is_deadline(status) {
+            return self.not_reachable(false, "it did not answer in time");
+        }
         if status.source().is_some() {
-            return self.not_reachable(status.message());
+            return self.not_reachable(is_connection_lost(status), status.message());
         }
         match Refusal::from_status(status) {
             Some(refusal) => CallError::Refused {
@@ -107,12 +154,42 @@ impl Coordinator {
         }
     }
 
-    fn not_reachable(&self, source: impl Into<Box<dyn Error + Send + Sync>>) -> CallError {
+    fn not_reachable(
+        &self,
+        is_connection_lost: bool,
+        source: impl Into<Box<dyn Error + Send + Sync>>,
+    ) -> CallError {
         CallError::NotReachable {
             url: self.endpoint.uri().to_string(),
+            is_connection_lost,
             source: source.into(),
         }
     }
+}
+
+fn is_deadline(status: &Status) -> bool {
+    match status.source() {
+        None => status.code() == Code::Cancelled,
+        Some(_) => sources(status).any(<dyn Error>::is::<TimeoutExpired>),
+    }
+}
+
+fn is_connection_lost(status: &Status) -> bool {
+    match sources(status).find_map(<dyn Error>::downcast_ref::<h2::Error>) {
+        Some(error) => {
+            error.is_io()
+                || error.reason() == Some(Reason::REFUSED_STREAM)
+                || (error.is_go_away() && error.reason() == Some(Reason::NO_ERROR))
+        }
+        None => matches!(
+            status.code(),
+            Code::Unavailable | Code::Unknown | Code::Cancelled
+        ),
+    }
+}
+
+fn sources(status: &Status) -> impl Iterator<Item = &(dyn Error + 'static)> {
+    iter::successors(status.source(), |&error| error.source())
 }
 
 fn variable(name: &'static str) -> Result<String, UsageError> {
@@ -120,4 +197,220 @@ fn variable(name: &'static str) -> Result<String, UsageError> {
         .ok()
         .filter(|value| !value.is_empty())
         .ok_or(UsageError::NotSet(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::future::pending;
+    use std::sync::{Arc, Mutex};
+
+    use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
+    use brig_proto::worker::{HelloRequest, HelloResponse, RefusalReason};
+    use tokio::net::TcpListener;
+    use tonic::transport::Server;
+    use tonic::transport::server::TcpIncoming;
+
+    use super::*;
+    use crate::exit_code;
+
+    const UNTIL_THE_LAST_TRY: Duration = Duration::from_secs(75);
+
+    enum Answer {
+        Accept,
+        Refuse(Status),
+        Nothing,
+    }
+
+    #[derive(Clone)]
+    struct StandIn {
+        answers: Arc<Mutex<VecDeque<Answer>>>,
+    }
+
+    #[tonic::async_trait]
+    impl WorkerService for StandIn {
+        async fn hello(&self, _: Request<HelloRequest>) -> Result<Response<HelloResponse>, Status> {
+            let answer = self.answers.lock().unwrap().pop_front();
+            match answer.unwrap() {
+                Answer::Accept => Ok(Response::new(HelloResponse::default())),
+                Answer::Refuse(status) => Err(status),
+                Answer::Nothing => pending().await,
+            }
+        }
+    }
+
+    struct Outcome {
+        result: Result<(), CallError>,
+        took: Duration,
+        answers_left: usize,
+    }
+
+    async fn hello(url: String) -> (Result<(), CallError>, Duration) {
+        let coordinator = Coordinator::at(url, "token").unwrap();
+        let started = Instant::now();
+        let result = coordinator
+            .call(async |client| client.hello(HelloRequest {}).await)
+            .await;
+        (result.map(|_| ()), started.elapsed())
+    }
+
+    async fn hello_answered_with(answers: impl IntoIterator<Item = Answer>) -> Outcome {
+        let answers = Arc::new(Mutex::new(answers.into_iter().collect()));
+        let service = WorkerServiceServer::new(StandIn {
+            answers: Arc::clone(&answers),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(Server::builder().serve_with_incoming(service, TcpIncoming::from(listener)));
+        let (result, took) = hello(url).await;
+        let answers_left = answers.lock().unwrap().len();
+        Outcome {
+            result,
+            took,
+            answers_left,
+        }
+    }
+
+    fn printed(result: Result<(), CallError>) -> (String, u8) {
+        let error = anyhow::Error::from(result.unwrap_err());
+        (error.to_string(), exit_code(&error))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_stays_refused_is_given_up_within_ninety_seconds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let (result, took) = hello(url.clone()).await;
+        assert_eq!(took.as_secs(), UNTIL_THE_LAST_TRY.as_secs());
+        let message = format!("could not reach the Coordinator at {url}/");
+        assert_eq!(printed(result), (message, 3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_is_lost_is_tried_again_after_each_pause() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let started = Instant::now();
+        let tries = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&tries);
+        tokio::spawn(async move {
+            loop {
+                drop(listener.accept().await.unwrap());
+                seen.lock().unwrap().push(started.elapsed().as_secs());
+            }
+        });
+        let (result, _) = hello(url).await;
+        assert_eq!(printed(result).1, 3);
+        let mut tries = tries.lock().unwrap().clone();
+        tries.dedup();
+        assert_eq!(tries, [0, 1, 3, 7, 15, 30, 45, 60, 75]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn try_again_is_tried_again_until_it_is_accepted() {
+        let outcome = hello_answered_with([
+            Answer::Refuse(RefusalReason::Stopping.status()),
+            Answer::Refuse(Status::unavailable("a proxy's answer")),
+            Answer::Accept,
+        ])
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.took.as_secs(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn try_again_to_the_end_is_printed_and_exits_3() {
+        let stopping = || Answer::Refuse(RefusalReason::Stopping.status());
+        let outcome = hello_answered_with(iter::repeat_with(stopping).take(20)).await;
+        assert_eq!(outcome.took.as_secs(), UNTIL_THE_LAST_TRY.as_secs());
+        let expected = "refused: try again: the Coordinator is stopping";
+        assert_eq!(printed(outcome.result), (expected.into(), 3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn any_other_refusal_is_printed_from_its_detail_and_not_tried_again() {
+        let not_from_the_message = RefusalReason::NotProtobuf.status();
+        let field = Refusal::of_field("task_id").status_saying("not shown");
+        for (status, expected) in [
+            (
+                Status::unauthenticated("no token"),
+                "refused: identity: no token",
+            ),
+            (
+                Status::unimplemented("no call"),
+                "refused: unknown call: no call",
+            ),
+            (Status::out_of_range("too long"), "refused: size: too long"),
+            (
+                RefusalReason::Version.status(),
+                "refused: version: the Coordinator does not speak the protocol version of this \
+                 call: the Worker must be recreated",
+            ),
+            (
+                not_from_the_message,
+                "refused: malformed: the request is not a valid protobuf message",
+            ),
+            (
+                field,
+                "refused: malformed: a field does not hold what it should: `task_id`",
+            ),
+            (
+                RefusalReason::NotAllowed.status(),
+                "refused: not allowed: this Worker may not name that Task",
+            ),
+            (
+                RefusalReason::NoTaskHeld.status(),
+                "refused: out of order: this Worker holds no Task: `brig-worker next` asks for one",
+            ),
+            (
+                RefusalReason::CoordinatorFailed.status(),
+                "refused: Coordinator's fault: the Coordinator failed, and its log says why",
+            ),
+        ] {
+            let outcome = hello_answered_with([Answer::Refuse(status), Answer::Accept]).await;
+            assert_eq!(outcome.answers_left, 1, "{expected}");
+            assert_eq!(printed(outcome.result), (expected.into(), 1));
+        }
+    }
+
+    async fn calls_made_when_each_is_reset(reason: Reason) -> usize {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let calls = Arc::new(Mutex::new(0));
+        let seen = Arc::clone(&calls);
+        tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let seen = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let mut connection = h2::server::handshake(stream).await.unwrap();
+                    while let Some(Ok((_, mut answer))) = connection.accept().await {
+                        *seen.lock().unwrap() += 1;
+                        answer.send_reset(reason);
+                    }
+                });
+            }
+        });
+        let (result, _) = hello(url).await;
+        assert_eq!(printed(result).1, 3);
+        *calls.lock().unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_is_reset_is_made_again_only_when_it_was_never_begun() {
+        for reason in [Reason::INTERNAL_ERROR, Reason::CANCEL, Reason::NO_ERROR] {
+            assert_eq!(calls_made_when_each_is_reset(reason).await, 1, "{reason}");
+        }
+        let calls = calls_made_when_each_is_reset(Reason::REFUSED_STREAM).await;
+        assert!(calls >= 9, "{calls}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_is_not_answered_in_time_is_not_made_again() {
+        let outcome = hello_answered_with([Answer::Nothing, Answer::Accept]).await;
+        assert_eq!(outcome.answers_left, 1);
+        assert_eq!(outcome.took.as_secs(), CALL_LIMIT.as_secs());
+        assert_eq!(printed(outcome.result).1, 3);
+    }
 }

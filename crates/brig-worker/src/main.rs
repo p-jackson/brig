@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use anyhow::Result;
+use brig_proto::RefusalKind;
 use clap::{Parser, Subcommand};
 use tokio::runtime::Builder;
 
@@ -80,7 +81,13 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         return BAD_USAGE;
     }
     match error.downcast_ref() {
-        Some(CallError::NotReachable { .. }) => NOT_REACHABLE,
+        Some(
+            CallError::NotReachable { .. }
+            | CallError::Refused {
+                kind: RefusalKind::TryAgain,
+                ..
+            },
+        ) => NOT_REACHABLE,
         Some(CallError::Refused { .. }) | None => FAILED,
     }
 }

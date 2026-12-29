@@ -1,6 +1,7 @@
 mod command_line;
 mod hello;
 mod next;
+mod stopping;
 mod tasks;
 
 use std::fs;

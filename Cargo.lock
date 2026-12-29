@@ -282,6 +282,7 @@ dependencies = [
  "brig-proto",
  "brig-testkit",
  "clap",
+ "h2",
  "snapbox",
  "tempfile",
  "thiserror",

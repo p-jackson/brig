@@ -5,6 +5,7 @@ mod changes;
 mod claims;
 mod clock;
 mod config;
+mod connection;
 mod coordinator;
 mod feed;
 mod gate;

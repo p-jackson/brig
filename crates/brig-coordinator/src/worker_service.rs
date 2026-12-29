@@ -12,9 +12,11 @@ use brig_proto::worker::{
 use tonic::{Request, Response, Status};
 
 use crate::claims::WorkerCallError;
-use crate::gate::Gate;
+use crate::gate::{Check, Gate, worker_check};
 use crate::worker_port::WorkerPort;
 use crate::{Coordinator, Task, TaskSummary};
+
+const LONGEST_MESSAGE: usize = 64 * 1024;
 
 pub struct Caller {
     coordinator: Arc<Coordinator>,
@@ -155,27 +157,33 @@ impl From<TaskSummary> for worker::TaskSummary {
 pub fn worker_service(
     coordinator: Arc<Coordinator>,
     port: &WorkerPort,
-) -> Gate<WorkerServiceServer<Caller>> {
+) -> Gate<WorkerServiceServer<Caller>, impl Check + use<>> {
     let caller = Caller {
         coordinator,
         worker: port.worker,
         worker_name: port.worker_name.clone(),
         repository_name: port.repository_name.clone(),
     };
-    Gate::new(port.token_hash.clone(), WorkerServiceServer::new(caller))
+    let service = WorkerServiceServer::new(caller).max_decoding_message_size(LONGEST_MESSAGE);
+    Gate::new(service, worker_check(port.token_hash.clone()))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
+
+    use brig_proto::RefusalKind;
     use brig_proto::host::{self, AddTasksRequest, GetStatusResponse};
     use brig_proto::worker::Refusal;
     use brig_proto::worker::next_task_response::Answer;
     use brig_proto::worker::worker_service_client::WorkerServiceClient;
-    use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER};
+    use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, send_protocol_version};
     use tonic::Code;
+    use tonic::body::Body;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
-    use tonic::metadata::MetadataMap;
+    use tonic::codegen::{Service, http};
+    use tonic::metadata::{MetadataMap, MetadataValue};
     use tonic::service::Interceptor;
     use tonic::service::interceptor::InterceptedService;
     use tonic::transport::{Channel, Endpoint};
@@ -321,8 +329,12 @@ mod tests {
         let channel = channel(ada.port).await;
         for version in [None, Some(PROTOCOL_VERSION + 1)] {
             let headers = headers(&[bearer(&ada)], version);
-            let (code, reason) = refusal(&channel, HELLO, headers.clone()).await;
-            assert_eq!(code, Code::FailedPrecondition);
+            let refused = call::<HelloResponse>(&channel, HELLO, headers.clone()).await;
+            let refused = refused.unwrap_err();
+            assert_eq!(refused.code(), Code::FailedPrecondition);
+            let detail = Refusal::from_status(&refused).unwrap();
+            assert_eq!(detail, RefusalReason::Version.into());
+            let reason = detail.to_string();
             assert!(reason.ends_with("the Worker must be recreated"), "{reason}");
             for path in [NO_SUCH_METHOD, NO_SUCH_SERVICE, GET_STATUS] {
                 let (code, _) = refusal(&channel, path, headers.clone()).await;
@@ -345,14 +357,187 @@ mod tests {
         assert_eq!(refusal.unwrap_err().code(), Code::Unimplemented);
     }
 
+    const MESSAGE_CAP: usize = 64 * 1024;
+
+    #[derive(Clone)]
+    struct Sent {
+        authorization: String,
+        path: &'static str,
+        version: u32,
+        method: &'static str,
+        content_type: &'static str,
+        encoding: Option<&'static str>,
+        body: String,
+    }
+
+    impl Sent {
+        fn hello(registration: &Registration) -> Self {
+            Self {
+                authorization: bearer(registration),
+                path: HELLO,
+                version: PROTOCOL_VERSION,
+                method: "POST",
+                content_type: "application/grpc",
+                encoding: None,
+                body: framed(""),
+            }
+        }
+
+        async fn answer(self, port: u16) -> Status {
+            let mut request = http::Request::builder()
+                .method(self.method)
+                .uri(self.path)
+                .header("authorization", self.authorization)
+                .header("content-type", self.content_type)
+                .header(PROTOCOL_VERSION_HEADER, self.version);
+            if let Some(encoding) = self.encoding {
+                request = request.header("grpc-encoding", encoding);
+            }
+            let request = request.body(Body::new(self.body)).unwrap();
+            let mut channel = channel(port).await;
+            poll_fn(|context| channel.poll_ready(context))
+                .await
+                .unwrap();
+            let answer = channel.call(request).await.unwrap();
+            assert_eq!(answer.status(), http::StatusCode::OK);
+            Status::from_header_map(answer.headers()).unwrap_or_else(|| Status::ok(""))
+        }
+    }
+
+    fn framed(message: &str) -> String {
+        let length = u32::try_from(message.len()).unwrap().to_be_bytes();
+        let header = String::from_utf8([&[0], &length[..]].concat()).unwrap();
+        header + message
+    }
+
+    fn kind_and_reason(status: &Status) -> (RefusalKind, Option<RefusalReason>) {
+        let reason = Refusal::from_status(status).map(|refusal| refusal.reason());
+        assert_eq!(status.details().is_empty(), reason.is_none());
+        (RefusalKind::without_detail(status.code()), reason)
+    }
+
+    #[tokio::test]
+    async fn the_first_check_that_fails_answers() {
+        let served = Served::new(Clock::system()).await;
+        let ada = served.coordinator.register_worker(new_worker("ada")).await;
+        let ada = ada.unwrap();
+        let mut sent = Sent {
+            authorization: "Bearer guess".into(),
+            path: NO_SUCH_METHOD,
+            version: PROTOCOL_VERSION + 1,
+            method: "GET",
+            content_type: "text/plain",
+            encoding: None,
+            body: framed(&"x".repeat(MESSAGE_CAP + 1)),
+        };
+        let identity = (RefusalKind::Identity, None);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            identity
+        );
+
+        sent.authorization = bearer(&ada);
+        let unknown_call = (RefusalKind::UnknownCall, None);
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            unknown_call
+        );
+
+        sent.path = HELLO;
+        let version = (RefusalKind::Version, Some(RefusalReason::Version));
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            version
+        );
+
+        sent.version = PROTOCOL_VERSION;
+        let not_grpc = (RefusalKind::Malformed, Some(RefusalReason::NotGrpc));
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            not_grpc
+        );
+        sent.method = "POST";
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            not_grpc
+        );
+
+        sent.content_type = "application/grpc";
+        let size = (RefusalKind::Size, None);
+        assert_eq!(kind_and_reason(&sent.clone().answer(ada.port).await), size);
+
+        sent.body = framed(&"\x07".repeat(MESSAGE_CAP));
+        let not_protobuf = (RefusalKind::Malformed, Some(RefusalReason::NotProtobuf));
+        assert_eq!(
+            kind_and_reason(&sent.clone().answer(ada.port).await),
+            not_protobuf
+        );
+
+        let unknown_field = "\x78\x01";
+        sent.body = framed(unknown_field);
+        let not_canonical = (RefusalKind::Malformed, Some(RefusalReason::NotCanonical));
+        assert_eq!(kind_and_reason(&sent.answer(ada.port).await), not_canonical);
+    }
+
+    #[tokio::test]
+    async fn only_a_grpc_call_with_one_whole_uncompressed_message_is_taken() {
+        let served = Served::new(Clock::system()).await;
+        let ada = served.coordinator.register_worker(new_worker("ada")).await;
+        let ada = ada.unwrap();
+        for content_type in ["application/grpc", "application/grpc+proto"] {
+            let mut sent = Sent::hello(&ada);
+            sent.content_type = content_type;
+            assert_eq!(sent.answer(ada.port).await.code(), Code::Ok);
+        }
+        let not_grpc = (RefusalKind::Malformed, Some(RefusalReason::NotGrpc));
+        for content_type in ["", "application/grpc-web", "application/grpc+json"] {
+            let mut sent = Sent::hello(&ada);
+            sent.content_type = content_type;
+            let answer = sent.answer(ada.port).await;
+            assert_eq!(kind_and_reason(&answer), not_grpc, "{content_type}");
+        }
+        for method in ["GET", "PUT", "OPTIONS"] {
+            let mut sent = Sent::hello(&ada);
+            sent.method = method;
+            assert_eq!(
+                kind_and_reason(&sent.answer(ada.port).await),
+                not_grpc,
+                "{method}"
+            );
+        }
+        let mut compressed = Sent::hello(&ada);
+        compressed.encoding = Some("gzip");
+        let unknown_call = (RefusalKind::UnknownCall, None);
+        assert_eq!(
+            kind_and_reason(&compressed.answer(ada.port).await),
+            unknown_call
+        );
+
+        let not_one_message = (RefusalKind::Malformed, Some(RefusalReason::NotOneMessage));
+        for body in [
+            String::new(),
+            "\0\0\0".into(),
+            "\0\0\0\0\x05x".into(),
+            "\x01\0\0\0\0".into(),
+            "\x07\0\0\0\0".into(),
+            framed("").repeat(2),
+        ] {
+            let mut sent = Sent::hello(&ada);
+            sent.body.clone_from(&body);
+            let answer = sent.answer(ada.port).await;
+            assert_eq!(kind_and_reason(&answer), not_one_message, "{body:?}");
+        }
+    }
+
     async fn client(
         registration: &Registration,
     ) -> WorkerServiceClient<InterceptedService<Channel, impl Interceptor + use<>>> {
-        let headers = headers(&[bearer(registration)], Some(PROTOCOL_VERSION));
+        let authorization: MetadataValue<_> = bearer(registration).parse().unwrap();
         let channel = channel(registration.port).await;
         WorkerServiceClient::with_interceptor(channel, move |mut request: Request<()>| {
-            *request.metadata_mut() = headers.clone();
-            Ok(request)
+            let metadata = request.metadata_mut();
+            metadata.insert("authorization", authorization.clone());
+            send_protocol_version(request)
         })
     }
 

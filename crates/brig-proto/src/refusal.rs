@@ -10,11 +10,11 @@ use crate::worker::{Refusal, RefusalReason};
 pub enum RefusalKind {
     /// No token, a wrong token or another port's token.
     Identity,
-    /// A call the port does not serve.
+    /// A call the port does not serve, or a compressed request.
     UnknownCall,
     /// The protocol version is missing or not supported.
     Version,
-    /// A message that is too long.
+    /// A message over its service's cap.
     Size,
     /// A request that is not what it should be.
     Malformed,
@@ -22,12 +22,15 @@ pub enum RefusalKind {
     NotAllowed,
     /// A call that cannot be accepted where the caller stands now.
     OutOfOrder,
+    /// The same call may succeed when it is made again.
+    TryAgain,
     /// A bug or a database error.
     CoordinatorsFault,
 }
 
 impl RefusalKind {
-    /// The kind of an answer that carries no detail.
+    /// The kind of an answer that carries no detail. Only identity, size and an unknown call are
+    /// meant to be told by the status alone.
     #[must_use]
     pub fn without_detail(code: Code) -> Self {
         match code {
@@ -37,6 +40,7 @@ impl RefusalKind {
             Code::OutOfRange => Self::Size,
             Code::InvalidArgument => Self::Malformed,
             Code::PermissionDenied => Self::NotAllowed,
+            Code::Unavailable => Self::TryAgain,
             _ => Self::CoordinatorsFault,
         }
     }
@@ -49,6 +53,7 @@ impl RefusalKind {
             Self::Size => Code::OutOfRange,
             Self::Malformed => Code::InvalidArgument,
             Self::NotAllowed => Code::PermissionDenied,
+            Self::TryAgain => Code::Unavailable,
             Self::CoordinatorsFault => Code::Internal,
         }
     }
@@ -64,6 +69,7 @@ impl fmt::Display for RefusalKind {
             Self::Malformed => "malformed",
             Self::NotAllowed => "not allowed",
             Self::OutOfOrder => "out of order",
+            Self::TryAgain => "try again",
             Self::CoordinatorsFault => "Coordinator's fault",
         })
     }
@@ -74,8 +80,15 @@ impl RefusalReason {
     #[must_use]
     pub fn kind(self) -> RefusalKind {
         match self {
+            Self::Version => RefusalKind::Version,
+            Self::NotGrpc
+            | Self::NotOneMessage
+            | Self::NotProtobuf
+            | Self::NotCanonical
+            | Self::Field => RefusalKind::Malformed,
             Self::NotAllowed => RefusalKind::NotAllowed,
             Self::NoTaskHeld | Self::WorkerPending => RefusalKind::OutOfOrder,
+            Self::Stopping => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
     }
@@ -83,15 +96,29 @@ impl RefusalReason {
     /// The status that refuses a call for this reason, with the reason in words as its message.
     #[must_use]
     pub fn status(self) -> Status {
-        let refusal = Refusal {
-            reason: self.into(),
-        };
-        let details = refusal.encode_to_vec().into();
-        Status::with_details(self.kind().code(), refusal.to_string(), details)
+        Refusal::from(self).status()
+    }
+}
+
+impl From<RefusalReason> for Refusal {
+    fn from(reason: RefusalReason) -> Self {
+        Self {
+            reason: reason.into(),
+            field: None,
+        }
     }
 }
 
 impl Refusal {
+    /// The Refusal of a request for one of its fields.
+    #[must_use]
+    pub fn of_field(field: &'static str) -> Self {
+        Self {
+            reason: RefusalReason::Field.into(),
+            field: Some(field.into()),
+        }
+    }
+
     /// Reads the detail of an error status. None when there is none, or none this build knows.
     #[must_use]
     pub fn from_status(status: &Status) -> Option<Self> {
@@ -99,19 +126,49 @@ impl Refusal {
             .ok()
             .filter(|refusal| refusal.reason() != RefusalReason::Unspecified)
     }
+
+    /// The status that carries this Refusal as its detail, with the reason in words as its
+    /// message.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        self.status_saying(self.to_string())
+    }
+
+    /// The status that carries this Refusal as its detail, with a message of the caller's own.
+    #[must_use]
+    pub fn status_saying(&self, message: impl Into<String>) -> Status {
+        let code = self.reason().kind().code();
+        Status::with_details(code, message, self.encode_to_vec().into())
+    }
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self.reason() {
             RefusalReason::Unspecified => "no reason was given",
+            RefusalReason::Version => {
+                "the Coordinator does not speak the protocol version of this call: the Worker \
+                 must be recreated"
+            }
+            RefusalReason::NotGrpc => "the request is not a gRPC call",
+            RefusalReason::NotOneMessage => "the request is not exactly one whole message",
+            RefusalReason::NotProtobuf => "the request is not a valid protobuf message",
+            RefusalReason::NotCanonical => {
+                "the request has an unknown field or is not in its canonical encoding"
+            }
+            RefusalReason::Field => "a field does not hold what it should",
+            RefusalReason::Stopping => "the Coordinator is stopping",
             RefusalReason::CoordinatorFailed => "the Coordinator failed, and its log says why",
             RefusalReason::NotAllowed => "this Worker may not name that Task",
             RefusalReason::NoTaskHeld => {
                 "this Worker holds no Task: `brig-worker next` asks for one"
             }
             RefusalReason::WorkerPending => "the host side has not finished making this Worker",
-        })
+        })?;
+        match &self.field {
+            Some(field) => write!(formatter, ": `{field}`"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -119,25 +176,54 @@ impl fmt::Display for Refusal {
 mod tests {
     use super::*;
 
+    const LONGEST_DETAIL: usize = 4096;
+
+    fn every_reason() -> impl Iterator<Item = RefusalReason> {
+        (1..).map_while(|number| RefusalReason::try_from(number).ok())
+    }
+
     #[test]
-    fn a_reason_travels_in_its_status() {
-        for (reason, code) in [
-            (RefusalReason::CoordinatorFailed, Code::Internal),
-            (RefusalReason::NotAllowed, Code::PermissionDenied),
-            (RefusalReason::NoTaskHeld, Code::FailedPrecondition),
-            (RefusalReason::WorkerPending, Code::FailedPrecondition),
-        ] {
+    fn every_reason_travels_in_its_status_and_fits() {
+        assert_eq!(every_reason().last(), Some(RefusalReason::WorkerPending));
+        for reason in every_reason() {
             let status = reason.status();
-            assert_eq!(status.code(), code);
-            let read = Refusal::from_status(&status).unwrap();
-            assert_eq!(read.reason(), reason);
-            assert_eq!(status.message(), read.to_string());
+            assert_eq!(Refusal::from_status(&status), Some(reason.into()));
+            assert_eq!(status.code(), reason.kind().code());
+            assert!(status.details().len() <= LONGEST_DETAIL, "{reason:?}");
         }
     }
 
     #[test]
+    fn only_out_of_order_needs_its_detail_to_be_told() {
+        for kind in every_reason().map(RefusalReason::kind) {
+            let told = RefusalKind::without_detail(kind.code());
+            if kind == RefusalKind::OutOfOrder {
+                assert_eq!(told, RefusalKind::Version);
+            } else {
+                assert_eq!(told, kind);
+            }
+        }
+    }
+
+    #[test]
+    fn the_field_that_failed_is_carried_and_named() {
+        let refusal = Refusal::of_field("task_id");
+        let status = refusal.status();
+        assert_eq!(status.code(), Code::InvalidArgument);
+        let read = Refusal::from_status(&status).unwrap();
+        assert_eq!(read, refusal);
+        assert_eq!(
+            read.to_string(),
+            "a field does not hold what it should: `task_id`"
+        );
+    }
+
+    #[test]
     fn a_status_without_a_detail_this_build_knows_has_none() {
-        let unknown = Refusal { reason: 1_000 };
+        let unknown = Refusal {
+            reason: 1_000,
+            field: None,
+        };
         for details in [Vec::new(), b"\xff".to_vec(), unknown.encode_to_vec()] {
             let status = Status::with_details(Code::Internal, "", details.into());
             assert_eq!(Refusal::from_status(&status), None);

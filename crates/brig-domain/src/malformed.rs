@@ -61,3 +61,41 @@ pub enum Malformed {
     #[error("`repository` is missing: a pull-request Task names the one it is worked in")]
     NoRepository,
 }
+
+impl Malformed {
+    /// The field that failed, as the message calls it.
+    #[must_use]
+    pub fn field(&self) -> &'static str {
+        match self {
+            Self::Name { field, .. }
+            | Self::Time { field }
+            | Self::Unspecified { field }
+            | Self::Count { field, .. } => field,
+            Self::Title => "title",
+            Self::Description | Self::NothingDescribed => "description",
+            Self::Ticket => "ticket",
+            Self::PartOfNoTicket => "is_part_of_ticket",
+            Self::NoRepository => "repository",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_message_names_the_field_that_failed() {
+        for malformed in [
+            Malformed::Title,
+            Malformed::Description,
+            Malformed::NothingDescribed,
+            Malformed::Ticket,
+            Malformed::PartOfNoTicket,
+            Malformed::NoRepository,
+        ] {
+            let field = format!("`{}` ", malformed.field());
+            assert!(malformed.to_string().starts_with(&field), "{malformed}");
+        }
+    }
+}
