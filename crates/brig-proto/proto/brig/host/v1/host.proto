@@ -27,6 +27,9 @@ service HostService {
   // Reads the record of host-side changes, oldest first. NOT_FOUND when it is
   // asked for a Task there is not.
   rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+  // Lists what the Coordinator refused each Worker, folded to one row for each
+  // Worker and kind.
+  rpc ListRefusals(ListRefusalsRequest) returns (ListRefusalsResponse);
 }
 
 // Carries nothing: there is one Coordinator to ask about.
@@ -349,4 +352,97 @@ message TaskAdded {
   string project = 2;
   // The title it was given.
   string title = 3;
+}
+
+// Carries nothing: every row is listed.
+message ListRefusalsRequest {}
+
+// Every Refusal there was.
+message ListRefusalsResponse {
+  // The rows, by the Worker's name and then in the order of the kinds.
+  repeated RefusalRow rows = 1;
+}
+
+// The Refusals of one kind that one Worker was given. Nothing in it is a
+// Worker's own words.
+message RefusalRow {
+  // The name of the Worker, known from the port that was called.
+  string worker = 1;
+  // The kind.
+  RefusalRowKind kind = 2;
+  // What the kind says about the Worker.
+  RefusalGroup group = 3;
+  // How many there were.
+  uint64 count = 4;
+  // When the first was, in milliseconds since the Unix epoch.
+  int64 first_at_ms = 5;
+  // When the last was, in milliseconds since the Unix epoch.
+  int64 last_at_ms = 6;
+  // Whether the Operator has seen them all.
+  bool is_seen = 7;
+  // The name of the call the last one refused. Absent when it was not a call the
+  // Coordinator knows.
+  optional string call = 8;
+  // The reason of the last one, in words. Absent when the kind says it all.
+  optional string reason = 9;
+  // The id of the Task the last one was about. Absent when the call was refused
+  // before the Coordinator knew that the Worker may name the Task.
+  optional int64 task_id = 10;
+  // The field of the request that failed in the last one. Absent when no one
+  // field did.
+  optional string field = 11;
+}
+
+// A kind of Refusal, or of trouble with a connection to a Worker's port.
+enum RefusalRowKind {
+  // No kind. Never sent.
+  REFUSAL_ROW_KIND_UNSPECIFIED = 0;
+  // No token, a wrong token or another port's token.
+  REFUSAL_ROW_KIND_IDENTITY = 1;
+  // A call the port does not serve, or a compressed request.
+  REFUSAL_ROW_KIND_UNKNOWN_CALL = 2;
+  // Calls made faster than they may be.
+  REFUSAL_ROW_KIND_RATE = 3;
+  // The protocol version is missing or not supported.
+  REFUSAL_ROW_KIND_VERSION = 4;
+  // A message over its service's cap.
+  REFUSAL_ROW_KIND_SIZE = 5;
+  // A request that is not what it should be.
+  REFUSAL_ROW_KIND_MALFORMED = 6;
+  // A Task or an Attachment the Worker may not name.
+  REFUSAL_ROW_KIND_NOT_ALLOWED = 7;
+  // One more of something the Worker has as many of as it may.
+  REFUSAL_ROW_KIND_COUNT = 8;
+  // A call that could not be accepted where the Worker stood.
+  REFUSAL_ROW_KIND_OUT_OF_ORDER = 9;
+  // The same call may succeed when it is made again.
+  REFUSAL_ROW_KIND_TRY_AGAIN = 10;
+  // A bug or a database error.
+  REFUSAL_ROW_KIND_COORDINATORS_FAULT = 11;
+  // A connection past the most a port takes.
+  REFUSAL_ROW_KIND_CONNECTION_OVER_CAP = 12;
+  // A connection that did not finish its HTTP/2 handshake in time.
+  REFUSAL_ROW_KIND_HANDSHAKE_TIMEOUT = 13;
+  // A connection dropped because the caller did not answer a keepalive ping.
+  REFUSAL_ROW_KIND_KEEPALIVE_TIMEOUT = 14;
+  // A connection dropped because the caller had too many requests reset, or
+  // flooded it in another way that HTTP/2 allows.
+  REFUSAL_ROW_KIND_RESET_FLOOD = 15;
+  // A connection that began with an HTTP/1.1 request, or with anything else that
+  // is not HTTP/2.
+  REFUSAL_ROW_KIND_HTTP1_REQUEST = 16;
+}
+
+// What a kind of Refusal says about the Worker.
+enum RefusalGroup {
+  // No group. Never sent.
+  REFUSAL_GROUP_UNSPECIFIED = 0;
+  // The Worker is broken or steered.
+  REFUSAL_GROUP_BOUNDARY = 1;
+  // Nothing: the factory loop works as it should.
+  REFUSAL_GROUP_LOOP = 2;
+  // Nothing: the Coordinator failed.
+  REFUSAL_GROUP_OWN = 3;
+  // A connection was in trouble, which an honest Worker's can be.
+  REFUSAL_GROUP_CONNECTION_EVENT = 4;
 }

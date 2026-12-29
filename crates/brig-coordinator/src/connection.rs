@@ -4,12 +4,15 @@ use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
+use brig_domain::RefusalRowKind;
+use brig_proto::{Frame, FrameReader, NotHttp2};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tonic::transport::Server;
 use tonic::transport::server::Connected;
 
 use crate::Clock;
+use crate::refusals::{Detail, Recorder};
 
 const BETWEEN_PINGS: Duration = Duration::from_secs(30);
 const TIME_TO_ANSWER_A_PING: Duration = Duration::from_secs(20);
@@ -17,8 +20,10 @@ const WINDOW_BYTES: u32 = 65_535;
 const MOST_STREAMS: u32 = 8;
 const MOST_RESETS_AFTER_ERRORS: usize = 32;
 const TIME_TO_FINISH_THE_HANDSHAKE: Duration = Duration::from_secs(10);
-const PREFACE_BYTES: usize = 24;
-const REST_OF_FRAME_HEADER_BYTES: usize = 6;
+const MOST_CONNECTIONS_TO_A_WORKER_PORT: usize = 16;
+const NO_ERROR: u32 = 0;
+const ENHANCE_YOUR_CALM: u32 = 11;
+const NO_STREAM_IN_PARTICULAR: u32 = u32::MAX >> 1;
 
 type Moment = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -34,37 +39,48 @@ pub fn http2_server() -> Server {
 }
 
 pub struct Admission {
-    places: Option<Arc<Semaphore>>,
+    worker_port: Option<(Arc<Semaphore>, Recorder)>,
     clock: Clock,
     cut: watch::Receiver<()>,
 }
 
 impl Admission {
-    pub fn new(most: Option<usize>, clock: Clock, cut: watch::Receiver<()>) -> Self {
+    pub fn new(recorder: Option<Recorder>, clock: Clock, cut: watch::Receiver<()>) -> Self {
         Self {
-            places: most.map(|most| Arc::new(Semaphore::new(most))),
+            worker_port: recorder.map(|recorder| {
+                let places = Semaphore::new(MOST_CONNECTIONS_TO_A_WORKER_PORT);
+                (Arc::new(places), recorder)
+            }),
             clock,
             cut,
         }
     }
 
     pub fn admit<C>(&self, io: C) -> Option<Connection<C>> {
-        let place = match &self.places {
-            Some(places) => Some(Arc::clone(places).try_acquire_owned().ok()?),
-            None => None,
+        let (place, recorder) = match &self.worker_port {
+            Some((places, recorder)) => {
+                let Ok(place) = Arc::clone(places).try_acquire_owned() else {
+                    recorder.record(RefusalRowKind::ConnectionOverCap, Detail::default());
+                    return None;
+                };
+                (Some(place), Some(recorder.clone()))
+            }
+            None => (None, None),
         };
         let (clock, admitted_at) = (self.clock.clone(), self.clock.now());
         let mut cut = self.cut.clone();
         Some(Connection {
             io,
-            handshake: Some(Handshake {
-                received: Vec::new(),
-                time_is_up: Box::pin(async move {
-                    clock
-                        .sleep_since(admitted_at, TIME_TO_FINISH_THE_HANDSHAKE)
-                        .await;
-                }),
-            }),
+            handshake_time_is_up: Some(Box::pin(async move {
+                clock
+                    .sleep_since(admitted_at, TIME_TO_FINISH_THE_HANDSHAKE)
+                    .await;
+            })),
+            incoming: Some(FrameReader::of_client()),
+            outgoing: FrameReader::of_server(),
+            unanswered_ping: None,
+            is_caller_leaving: false,
+            recorder,
             cut: Box::pin(async move {
                 let _ = cut.changed().await;
             }),
@@ -76,27 +92,15 @@ impl Admission {
 
 pub struct Connection<C> {
     io: C,
-    handshake: Option<Handshake>,
+    handshake_time_is_up: Option<Moment>,
+    incoming: Option<FrameReader>,
+    outgoing: FrameReader,
+    unanswered_ping: Option<[u8; 8]>,
+    is_caller_leaving: bool,
+    recorder: Option<Recorder>,
     cut: Moment,
     ended: Option<ErrorKind>,
     _place: Option<OwnedSemaphorePermit>,
-}
-
-struct Handshake {
-    received: Vec<u8>,
-    time_is_up: Moment,
-}
-
-impl Handshake {
-    fn is_finished(&self) -> bool {
-        match self.received.get(PREFACE_BYTES..) {
-            Some([high, middle, low, rest @ ..]) => {
-                let settings_bytes = u32::from_be_bytes([0, *high, *middle, *low]) as usize;
-                rest.len() >= REST_OF_FRAME_HEADER_BYTES + settings_bytes
-            }
-            _ => false,
-        }
-    }
 }
 
 impl<C> Connection<C> {
@@ -104,13 +108,64 @@ impl<C> Connection<C> {
         if self.ended.is_none() {
             if self.cut.as_mut().poll(context).is_ready() {
                 self.ended = Some(ErrorKind::ConnectionAborted);
-            } else if let Some(handshake) = &mut self.handshake
-                && handshake.time_is_up.as_mut().poll(context).is_ready()
+            } else if let Some(time_is_up) = &mut self.handshake_time_is_up
+                && time_is_up.as_mut().poll(context).is_ready()
             {
                 self.ended = Some(ErrorKind::TimedOut);
+                self.record_once(RefusalRowKind::HandshakeTimeout);
             }
         }
         self.ended.map_or(Ok(()), |kind| Err(kind.into()))
+    }
+
+    fn follow_received(&mut self, mut bytes: &[u8]) {
+        while let Some(incoming) = &mut self.incoming {
+            match incoming.next(&mut bytes) {
+                Ok(Some(frame)) => {
+                    self.handshake_time_is_up = None;
+                    match frame {
+                        Frame::Pong(value) if self.unanswered_ping == Some(value) => {
+                            self.unanswered_ping = None;
+                        }
+                        Frame::GoAway { .. } => self.is_caller_leaving = true,
+                        _ => {}
+                    }
+                }
+                Ok(None) => return,
+                Err(NotHttp2) => {
+                    self.incoming = None;
+                    self.record_once(RefusalRowKind::Http1Request);
+                }
+            }
+        }
+    }
+
+    fn follow_sent(&mut self, mut bytes: &[u8]) {
+        while let Ok(Some(frame)) = self.outgoing.next(&mut bytes) {
+            match frame {
+                Frame::Ping(value) => self.unanswered_ping = Some(value),
+                Frame::GoAway {
+                    error: ENHANCE_YOUR_CALM,
+                    ..
+                } => self.record_once(RefusalRowKind::ResetFlood),
+                Frame::GoAway {
+                    error: NO_ERROR,
+                    last_stream,
+                } if last_stream != NO_STREAM_IN_PARTICULAR
+                    && self.unanswered_ping.is_some()
+                    && !self.is_caller_leaving =>
+                {
+                    self.record_once(RefusalRowKind::KeepaliveTimeout);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn record_once(&mut self, event: RefusalRowKind) {
+        if let Some(recorder) = self.recorder.take() {
+            recorder.record(event, Detail::default());
+        }
     }
 }
 
@@ -131,13 +186,7 @@ impl<C: AsyncRead + Unpin> AsyncRead for Connection<C> {
         self.check_open(context)?;
         let already_filled = buffer.filled().len();
         ready!(Pin::new(&mut self.io).poll_read(context, buffer))?;
-        if let Some(handshake) = &mut self.handshake {
-            let read = buffer.filled().get(already_filled..).unwrap_or_default();
-            handshake.received.extend_from_slice(read);
-            if handshake.is_finished() {
-                self.handshake = None;
-            }
-        }
+        self.follow_received(buffer.filled().get(already_filled..).unwrap_or_default());
         Poll::Ready(Ok(()))
     }
 }
@@ -149,7 +198,9 @@ impl<C: AsyncWrite + Unpin> AsyncWrite for Connection<C> {
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
         self.check_open(context)?;
-        Pin::new(&mut self.io).poll_write(context, bytes)
+        let written = ready!(Pin::new(&mut self.io).poll_write(context, bytes))?;
+        self.follow_sent(bytes.get(..written).unwrap_or_default());
+        Poll::Ready(Ok(written))
     }
 
     fn poll_write_vectored(
@@ -158,7 +209,14 @@ impl<C: AsyncWrite + Unpin> AsyncWrite for Connection<C> {
         slices: &[IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
         self.check_open(context)?;
-        Pin::new(&mut self.io).poll_write_vectored(context, slices)
+        let written = ready!(Pin::new(&mut self.io).poll_write_vectored(context, slices))?;
+        let mut left = written;
+        for slice in slices {
+            let sent = slice.get(..left.min(slice.len())).unwrap_or_default();
+            self.follow_sent(sent);
+            left -= sent.len();
+        }
+        Poll::Ready(Ok(written))
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -183,9 +241,10 @@ mod tests {
     use jiff::Timestamp;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpStream, UnixStream};
-    use tokio::time::{Instant, pause, timeout};
+    use tokio::time::{Instant, pause, resume, timeout};
 
     use super::*;
+    use crate::refusals::tests::counts;
     use crate::server::tests::{Served, new_worker};
 
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -218,6 +277,10 @@ mod tests {
         async fn both(&self) -> [Box<dyn Raw>; 2] {
             let socket = UnixStream::connect(self.served.socket()).await.unwrap();
             [Box::new(self.worker_port().await), Box::new(socket)]
+        }
+
+        async fn events(&self) -> Vec<(RefusalRowKind, u64)> {
+            counts(&self.served.coordinator).await
         }
     }
 
@@ -252,7 +315,12 @@ mod tests {
             assert!(is_admitted(&mut connection).await);
             held.push(connection);
         }
-        assert!(!is_admitted(&mut doors.worker_port().await).await);
+        assert_eq!(doors.events().await, []);
+        for _ in 0..2 {
+            assert!(!is_admitted(&mut doors.worker_port().await).await);
+        }
+        let over_the_cap = [(RefusalRowKind::ConnectionOverCap, 2)];
+        assert_eq!(doors.events().await, over_the_cap);
         let mut on_the_socket = Vec::new();
         for _ in 0..20 {
             let mut connection = UnixStream::connect(doors.served.socket()).await.unwrap();
@@ -292,6 +360,8 @@ mod tests {
         for mut connection in stalled {
             read_until_closed(&mut *connection).await;
         }
+        let timed_out = [(RefusalRowKind::HandshakeTimeout, 3)];
+        assert_eq!(doors.events().await, timed_out);
         for mut connection in finished {
             let ping = b"\0\0\x08\x06\0\0\0\0\0brigbrig";
             connection.write_all(ping).await.unwrap();
@@ -336,6 +406,59 @@ mod tests {
             let waited = silent_from.elapsed().as_secs();
             assert!((49..=51).contains(&waited), "{waited}");
         }
+        resume();
+        let dropped = [(RefusalRowKind::KeepaliveTimeout, 1)];
+        assert_eq!(doors.events().await, dropped);
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_sends_anything_but_the_answer_to_a_ping_is_dropped_all_the_same() {
+        const PING: u8 = 6;
+        let doors = Doors::open(Clock::system()).await;
+        let mut connection = doors.worker_port().await;
+        let handshake = [PREFACE, EMPTY_SETTINGS].concat();
+        connection.write_all(&handshake).await.unwrap();
+        assert!(is_admitted(&mut connection).await);
+        assert!(is_admitted(&mut connection).await);
+        pause();
+        loop {
+            let (kind, _) = read_frame(&mut connection).await.unwrap();
+            if kind == PING {
+                break;
+            }
+        }
+        let answer_to_another = b"\0\0\x08\x06\x01\0\0\0\0brigbrig";
+        connection.write_all(answer_to_another).await.unwrap();
+        connection.write_all(EMPTY_SETTINGS).await.unwrap();
+        read_until_closed(&mut connection).await;
+        resume();
+        let dropped = [(RefusalRowKind::KeepaliveTimeout, 1)];
+        assert_eq!(doors.events().await, dropped);
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_leaves_is_nothing_to_record_even_with_a_ping_on_its_way() {
+        const PING: u8 = 6;
+        let doors = Doors::open(Clock::system()).await;
+        let mut connection = doors.worker_port().await;
+        let handshake = [PREFACE, EMPTY_SETTINGS].concat();
+        connection.write_all(&handshake).await.unwrap();
+        pause();
+        for _ in 0..3 {
+            let value = loop {
+                let (kind, payload) = read_frame(&mut connection).await.unwrap();
+                if kind == PING {
+                    break payload;
+                }
+            };
+            let answer = [b"\0\0\x08\x06\x01\0\0\0\0", &value[..]].concat();
+            connection.write_all(&answer).await.unwrap();
+        }
+        let leaving = b"\0\0\x08\x07\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        connection.write_all(leaving).await.unwrap();
+        read_until_closed(&mut connection).await;
+        resume();
+        assert_eq!(doors.events().await, []);
     }
 
     #[tokio::test]
@@ -362,6 +485,8 @@ mod tests {
                 assert_eq!(ended_by == "dropped", is_dropped, "{requests}");
             }
         }
+        let flooded = [(RefusalRowKind::ResetFlood, 1)];
+        assert_eq!(doors.events().await, flooded);
     }
 
     #[tokio::test]
@@ -373,5 +498,7 @@ mod tests {
             let answer = read_until_closed(&mut *connection).await;
             assert!(!String::from_utf8_lossy(&answer).contains("HTTP/1.1"));
         }
+        let http_1 = [(RefusalRowKind::Http1Request, 1)];
+        assert_eq!(doors.events().await, http_1);
     }
 }

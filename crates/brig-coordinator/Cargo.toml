@@ -11,6 +11,7 @@ publish.workspace = true
 brig-domain.workspace = true
 brig-proto.workspace = true
 getrandom.workspace = true
+http-body.workspace = true
 jiff.workspace = true
 serde.workspace = true
 sqlx.workspace = true

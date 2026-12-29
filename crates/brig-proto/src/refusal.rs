@@ -1,9 +1,12 @@
 use std::fmt;
+use std::time::Duration;
 
 use prost::Message;
 use tonic::{Code, Status};
 
 use crate::worker::{Move, Refusal, RefusalReason};
+
+const NANOSECONDS_IN_A_MILLISECOND: u128 = 1_000_000;
 
 /// The kind of a Refusal, which decides its gRPC status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +15,8 @@ pub enum RefusalKind {
     Identity,
     /// A call the port does not serve, or a compressed request.
     UnknownCall,
+    /// Calls made faster than they may be.
+    Rate,
     /// The protocol version is missing or not supported.
     Version,
     /// A message over its service's cap.
@@ -42,7 +47,7 @@ impl RefusalKind {
             Code::OutOfRange => Self::Size,
             Code::InvalidArgument => Self::Malformed,
             Code::PermissionDenied => Self::NotAllowed,
-            Code::ResourceExhausted => Self::Count,
+            Code::ResourceExhausted => Self::Rate,
             Code::Unavailable => Self::TryAgain,
             _ => Self::CoordinatorsFault,
         }
@@ -56,7 +61,7 @@ impl RefusalKind {
             Self::Size => Code::OutOfRange,
             Self::Malformed => Code::InvalidArgument,
             Self::NotAllowed => Code::PermissionDenied,
-            Self::Count => Code::ResourceExhausted,
+            Self::Rate | Self::Count => Code::ResourceExhausted,
             Self::TryAgain => Code::Unavailable,
             Self::CoordinatorsFault => Code::Internal,
         }
@@ -68,6 +73,7 @@ impl fmt::Display for RefusalKind {
         formatter.write_str(match self {
             Self::Identity => "identity",
             Self::UnknownCall => "unknown call",
+            Self::Rate => "rate",
             Self::Version => "version",
             Self::Size => "size",
             Self::Malformed => "malformed",
@@ -85,6 +91,7 @@ impl RefusalReason {
     #[must_use]
     pub fn kind(self) -> RefusalKind {
         match self {
+            Self::TooManyCalls => RefusalKind::Rate,
             Self::Version => RefusalKind::Version,
             Self::NotGrpc
             | Self::NotOneMessage
@@ -121,6 +128,7 @@ impl From<RefusalReason> for Refusal {
             reason: reason.into(),
             field: None,
             accepted_next: Vec::new(),
+            wait_ms: None,
         }
     }
 }
@@ -148,6 +156,22 @@ impl Refusal {
             accepted_next: moves.into_iter().map(Into::into).collect(),
             ..self
         }
+    }
+
+    /// The same Refusal, saying how long to wait. A part of a millisecond counts as a whole one.
+    #[must_use]
+    pub fn after(self, wait: Duration) -> Self {
+        let wait_ms = wait.as_nanos().div_ceil(NANOSECONDS_IN_A_MILLISECOND);
+        Self {
+            wait_ms: Some(u64::try_from(wait_ms).unwrap_or(u64::MAX)),
+            ..self
+        }
+    }
+
+    /// How long to wait before the same call can be accepted, when the Refusal says so.
+    #[must_use]
+    pub fn wait(&self) -> Option<Duration> {
+        self.wait_ms.map(Duration::from_millis)
     }
 
     /// Reads the detail of an error status. None when there is none, or none this build knows.
@@ -214,11 +238,15 @@ impl fmt::Display for Refusal {
                 "the Attachment does not have the label this Move needs"
             }
             RefusalReason::AttachmentUsed => "an earlier Move named the Attachment already",
+            RefusalReason::TooManyCalls => "this Worker makes calls faster than it may",
         })?;
-        match &self.field {
-            Some(field) => write!(formatter, ": `{field}`"),
-            None => Ok(()),
+        if let Some(field) = &self.field {
+            write!(formatter, ": `{field}`")?;
         }
+        if let Some(wait_ms) = self.wait_ms {
+            write!(formatter, ": wait {wait_ms} ms")?;
+        }
+        Ok(())
     }
 }
 
@@ -234,7 +262,7 @@ mod tests {
 
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
-        assert_eq!(every_reason().last(), Some(RefusalReason::AttachmentUsed));
+        assert_eq!(every_reason().last(), Some(RefusalReason::TooManyCalls));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));
@@ -244,14 +272,15 @@ mod tests {
     }
 
     #[test]
-    fn only_out_of_order_needs_its_detail_to_be_told() {
+    fn only_out_of_order_and_count_need_their_detail_to_be_told() {
         for kind in every_reason().map(RefusalReason::kind) {
             let told = RefusalKind::without_detail(kind.code());
-            if kind == RefusalKind::OutOfOrder {
-                assert_eq!(told, RefusalKind::Version);
-            } else {
-                assert_eq!(told, kind);
-            }
+            let expected = match kind {
+                RefusalKind::OutOfOrder => RefusalKind::Version,
+                RefusalKind::Count => RefusalKind::Rate,
+                kind => kind,
+            };
+            assert_eq!(told, expected);
         }
     }
 
@@ -274,6 +303,23 @@ mod tests {
         let read = Refusal::from_status(&refusal.status()).unwrap();
         assert_eq!(read, refusal);
         assert_eq!(read.accepted_next().collect::<Vec<_>>(), [Move::Report]);
+    }
+
+    #[test]
+    fn the_wait_is_carried_and_never_shorter_than_it_is() {
+        let too_many_calls = Refusal::from(RefusalReason::TooManyCalls);
+        for (microseconds, wait_ms) in [(1, 1), (1_000, 1), (1_001, 2), (60_000_000, 60_000)] {
+            let refusal = too_many_calls
+                .clone()
+                .after(Duration::from_micros(microseconds));
+            let status = refusal.status();
+            assert_eq!(status.code(), Code::ResourceExhausted);
+            let read = Refusal::from_status(&status).unwrap();
+            assert_eq!(read.wait(), Some(Duration::from_millis(wait_ms)));
+            let expected = format!("this Worker makes calls faster than it may: wait {wait_ms} ms");
+            assert_eq!(read.to_string(), expected);
+        }
+        assert_eq!(too_many_calls.wait(), None);
     }
 
     #[test]

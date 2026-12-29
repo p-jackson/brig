@@ -63,7 +63,8 @@ impl Store {
             .fetch_one(&mut *call.transaction)
             .await?;
             if count >= i64::from(most) {
-                return Err(RefusalReason::TooManyAttachments.into());
+                let refused = WorkerCallError::from(RefusalReason::TooManyAttachments);
+                return Err(refused.about(attachment.task));
             }
             let at = at.as_millisecond();
             query!(

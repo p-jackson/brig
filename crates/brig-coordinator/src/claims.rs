@@ -11,13 +11,31 @@ pub struct NextTask {
 
 #[derive(Debug)]
 pub enum WorkerCallError {
-    Refused(Refusal),
+    Refused {
+        refusal: Refusal,
+        task: Option<TaskId>,
+    },
     Store(StoreError),
+}
+
+impl WorkerCallError {
+    pub fn about(self, task: TaskId) -> Self {
+        match self {
+            Self::Refused { refusal, .. } => Self::Refused {
+                refusal,
+                task: Some(task),
+            },
+            failed @ Self::Store(_) => failed,
+        }
+    }
 }
 
 impl From<Refusal> for WorkerCallError {
     fn from(refusal: Refusal) -> Self {
-        Self::Refused(refusal)
+        Self::Refused {
+            refusal,
+            task: None,
+        }
     }
 }
 
@@ -224,7 +242,7 @@ pub mod tests {
 
     fn out_of_order(result: Result<(), WorkerCallError>) -> (RefusalReason, Vec<worker::Move>) {
         match result.err().unwrap() {
-            WorkerCallError::Refused(refusal) => {
+            WorkerCallError::Refused { refusal, .. } => {
                 assert_eq!(refusal.reason().kind(), brig_proto::RefusalKind::OutOfOrder);
                 (refusal.reason(), refusal.accepted_next().collect())
             }
@@ -234,7 +252,7 @@ pub mod tests {
 
     pub fn reason<T>(result: Result<T, WorkerCallError>) -> RefusalReason {
         match result.err().unwrap() {
-            WorkerCallError::Refused(refusal) => refusal.reason(),
+            WorkerCallError::Refused { refusal, .. } => refusal.reason(),
             WorkerCallError::Store(error) => panic!("{error}"),
         }
     }

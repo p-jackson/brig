@@ -353,6 +353,9 @@ message Refusal {
   // The Moves the Coordinator would accept next, when a Move was refused for
   // what came before it.
   repeated Move accepted_next = 3;
+  // How long to wait before the same call can be accepted, in milliseconds.
+  // Absent unless the caller made too many calls.
+  optional uint64 wait_ms = 4;
 }
 
 // Every reason a Refusal can give.
@@ -402,4 +405,6 @@ enum RefusalReason {
   REFUSAL_REASON_ATTACHMENT_LABEL = 19;
   // An earlier Move named the Attachment.
   REFUSAL_REASON_ATTACHMENT_USED = 20;
+  // The caller makes calls faster than it may.
+  REFUSAL_REASON_TOO_MANY_CALLS = 21;
 }

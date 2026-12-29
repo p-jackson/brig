@@ -23,10 +23,13 @@ impl Store {
             return Ok(());
         }
         let held = holding(call.held.as_ref(), made.task)?;
-        let attachment =
-            readable_attachment(&mut call.transaction, held.task, made.attachment).await?;
+        let refused_about_the_task = |error: WorkerCallError| error.about(held.task);
+        let attachment = readable_attachment(&mut call.transaction, held.task, made.attachment)
+            .await
+            .map_err(refused_about_the_task)?;
         if !held.is_start_confirmed {
-            return Err(RefusalReason::StartNotConfirmed.into());
+            let refused = RefusalReason::StartNotConfirmed.into();
+            return Err(refused_about_the_task(refused));
         }
         let stage = Stage::after(last.map(|last| last.kind));
         let accepted_next = stage.map_or(&[][..], Stage::accepted_next);
@@ -43,7 +46,8 @@ impl Store {
         };
         if let Some(reason) = refused {
             let accepted_next = accepted_next.iter().copied().map(Move::from);
-            return Err(Refusal::from(reason).accepting(accepted_next).into());
+            let refused = Refusal::from(reason).accepting(accepted_next).into();
+            return Err(refused_about_the_task(refused));
         }
         insert(&mut call.transaction, made, held.claim, at).await?;
         if Stage::after(Some(made.kind)).is_none() {

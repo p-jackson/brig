@@ -58,16 +58,30 @@ pub enum CallError {
         kind: RefusalKind,
         reason: String,
         accepted_next: Vec<Move>,
+        wait: Option<Duration>,
     },
 }
 
 impl CallError {
-    fn is_worth_retrying(&self) -> bool {
+    fn pause_before_retrying(
+        &self,
+        pauses: &mut impl Iterator<Item = Duration>,
+    ) -> Option<Duration> {
         match self {
             Self::NotReachable {
-                is_connection_lost, ..
-            } => *is_connection_lost,
-            Self::Refused { kind, .. } => *kind == RefusalKind::TryAgain,
+                is_connection_lost: true,
+                ..
+            }
+            | Self::Refused {
+                kind: RefusalKind::TryAgain,
+                ..
+            } => pauses.next(),
+            Self::Refused {
+                kind: RefusalKind::Rate,
+                wait,
+                ..
+            } => *wait,
+            Self::NotReachable { .. } | Self::Refused { .. } => None,
         }
     }
 }
@@ -120,6 +134,14 @@ impl Coordinator {
             .await
     }
 
+    pub async fn call_without_retrying<T>(
+        &self,
+        make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
+    ) -> Result<T, CallError> {
+        self.call_once(&async |connection| make(&mut Client::new(connection)).await)
+            .await
+    }
+
     pub async fn upload<T>(
         &self,
         make: impl AsyncFn(&mut UploadClient) -> Result<Response<T>, Status>,
@@ -140,17 +162,16 @@ impl Coordinator {
                 Ok(Err(error)) => error,
                 Err(elapsed) => return Err(self.not_reachable(false, elapsed)),
             };
-            let pause = pauses.next().unwrap_or(LATER_PAUSE);
-            if !error.is_worth_retrying() || Instant::now() + pause >= give_up_at {
-                return Err(error);
+            match error.pause_before_retrying(&mut pauses) {
+                Some(pause) if Instant::now() + pause < give_up_at => sleep(pause).await,
+                _ => return Err(error),
             }
-            sleep(pause).await;
         }
     }
 
     async fn call_once<T>(
         &self,
-        make: impl AsyncFn(Connection) -> Result<Response<T>, Status>,
+        make: &impl AsyncFn(Connection) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
         let connected = self.endpoint.connect().await;
         let channel = connected.map_err(|error| self.not_reachable(true, error))?;
@@ -173,11 +194,13 @@ impl Coordinator {
                 kind: refusal.reason().kind(),
                 reason: refusal.to_string(),
                 accepted_next: refusal.accepted_next().collect(),
+                wait: refusal.wait(),
             },
             None => CallError::Refused {
                 kind: RefusalKind::without_detail(status.code()),
                 reason: status.message().into(),
                 accepted_next: Vec::new(),
+                wait: None,
             },
         }
     }
@@ -282,16 +305,20 @@ mod tests {
         (result.map(|_| ()), started.elapsed())
     }
 
-    async fn hello_answered_with(answers: impl IntoIterator<Item = Answer>) -> Outcome {
+    async fn serve(answers: impl IntoIterator<Item = Answer>) -> (String, StandIn) {
         let answers = Arc::new(Mutex::new(answers.into_iter().collect()));
-        let service = WorkerServiceServer::new(StandIn {
-            answers: Arc::clone(&answers),
-        });
+        let stand_in = StandIn { answers };
+        let service = WorkerServiceServer::new(stand_in.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(Server::builder().serve_with_incoming(service, TcpIncoming::from(listener)));
+        (url, stand_in)
+    }
+
+    async fn hello_answered_with(answers: impl IntoIterator<Item = Answer>) -> Outcome {
+        let (url, stand_in) = serve(answers).await;
         let (result, took) = hello(url).await;
-        let answers_left = answers.lock().unwrap().len();
+        let answers_left = stand_in.answers.lock().unwrap().len();
         Outcome {
             result,
             took,
@@ -354,6 +381,51 @@ mod tests {
         assert_eq!(outcome.took.as_secs(), UNTIL_THE_LAST_TRY.as_secs());
         let expected = "refused: try again: the Coordinator is stopping";
         assert_eq!(printed(outcome.result), (expected.into(), 3));
+    }
+
+    fn too_many_calls(wait: Duration) -> Answer {
+        let refusal = Refusal::from(RefusalReason::TooManyCalls).after(wait);
+        Answer::Refuse(refusal.status())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_over_the_rate_is_made_again_after_the_wait_it_was_told() {
+        let outcome = hello_answered_with([
+            too_many_calls(Duration::from_millis(1_250)),
+            too_many_calls(Duration::from_secs(20)),
+            Answer::Refuse(RefusalReason::Stopping.status()),
+            Answer::Accept,
+        ])
+        .await;
+        outcome.result.unwrap();
+        assert_eq!(outcome.took.as_millis() / 10, 2_225);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_past_ninety_seconds_is_not_begun() {
+        let half_a_minute = Duration::from_secs(30);
+        let answers = iter::repeat_with(|| too_many_calls(half_a_minute)).take(9);
+        let outcome = hello_answered_with(answers).await;
+        assert_eq!(outcome.took.as_secs(), 60);
+        assert_eq!(outcome.answers_left, 6);
+        let expected = "refused: rate: this Worker makes calls faster than it may: wait 30000 ms";
+        assert_eq!(printed(outcome.result), (expected.into(), 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_retrying_a_call_is_made_once_whatever_the_answer() {
+        for refusal in [
+            too_many_calls(Duration::from_secs(1)),
+            Answer::Refuse(RefusalReason::Stopping.status()),
+        ] {
+            let (url, stand_in) = serve([refusal, Answer::Accept]).await;
+            let coordinator = Coordinator::at(url, "token").unwrap();
+            let refused = coordinator
+                .call_without_retrying(async |client| client.hello(HelloRequest {}).await)
+                .await;
+            assert!(matches!(refused, Err(CallError::Refused { .. })));
+            assert_eq!(stand_in.answers.lock().unwrap().len(), 1);
+        }
     }
 
     #[tokio::test(start_paused = true)]

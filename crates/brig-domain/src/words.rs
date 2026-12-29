@@ -5,6 +5,17 @@ pub struct NotAWord;
 
 macro_rules! words {
     ($name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
+        $crate::words::words!(host $name { $($variant = $word),+ });
+
+        impl From<$name> for brig_proto::worker::$name {
+            fn from(value: $name) -> Self {
+                match value {
+                    $($name::$variant => Self::$variant),+
+                }
+            }
+        }
+    };
+    (host $name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
         $crate::words::words!(only $name { $($variant = $word),+ });
 
         impl $name {
@@ -18,14 +29,6 @@ macro_rules! words {
         }
 
         impl From<$name> for brig_proto::host::$name {
-            fn from(value: $name) -> Self {
-                match value {
-                    $($name::$variant => Self::$variant),+
-                }
-            }
-        }
-
-        impl From<$name> for brig_proto::worker::$name {
             fn from(value: $name) -> Self {
                 match value {
                     $($name::$variant => Self::$variant),+

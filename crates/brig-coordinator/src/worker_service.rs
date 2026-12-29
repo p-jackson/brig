@@ -18,8 +18,10 @@ use tonic::codegen::{BoxFuture, Context, Poll, Service, http};
 use tonic::server::NamedService;
 use tonic::{Request, Response, Status};
 
+use crate::call_rate::CallRate;
 use crate::claims::WorkerCallError;
-use crate::gate::{Check, Gate, worker_check};
+use crate::gate::{Check, Gate, Recorded, worker_check};
+use crate::refusals::{AboutTask, Recorder};
 use crate::worker_port::WorkerPort;
 use crate::{Attachment, Coordinator, Dependency, Task, TaskSummary};
 
@@ -176,7 +178,13 @@ fn malformed(error: &Malformed) -> Status {
 
 fn refused(error: WorkerCallError) -> Status {
     match error {
-        WorkerCallError::Refused(refusal) => refusal.status(),
+        WorkerCallError::Refused { refusal, task } => {
+            let mut status = refusal.status();
+            if let Some(task) = task {
+                status.set_source(Arc::new(AboutTask(task)));
+            }
+            status
+        }
         WorkerCallError::Store(error) => {
             let error: Box<dyn Error> = error.into();
             tracing::error!(error, "a Worker's call failed");
@@ -279,7 +287,10 @@ impl Service<http::Request<Body>> for WorkerServices {
 pub fn worker_service(
     coordinator: Arc<Coordinator>,
     port: &WorkerPort,
-) -> Gate<WorkerServices, impl Check + use<>> {
+) -> Recorded<Gate<WorkerServices, impl Check + use<>>> {
+    let recorder = Recorder::new(Arc::clone(&coordinator), port.worker);
+    let calls_per_minute = coordinator.config.worker_calls_per_minute;
+    let rate = CallRate::new(calls_per_minute, coordinator.clock.clone());
     let longest_upload = coordinator
         .config
         .attachment_bytes
@@ -296,22 +307,31 @@ pub fn worker_service(
         uploads: AttachmentServiceServer::from_arc(caller)
             .max_decoding_message_size(usize::try_from(longest_upload).unwrap_or(usize::MAX)),
     };
-    Gate::new(services, worker_check(port.token_hash.clone()))
+    let check = worker_check(port.token_hash.clone(), rate);
+    Recorded::new(Gate::new(services, check), recorder)
 }
 
 #[cfg(test)]
 mod tests {
     use std::future::poll_fn;
+    use std::pin::Pin;
+    use std::time::Duration;
 
+    use brig_domain::RefusalRowKind;
     use brig_proto::RefusalKind;
+    use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::host::{self, AddTasksRequest, GetStatusResponse};
     use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
     use brig_proto::worker::next_task_response::Answer;
     use brig_proto::worker::worker_service_client::WorkerServiceClient;
     use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, send_protocol_version};
+    use http_body::{Body as HttpBody, Frame};
+    use jiff::Timestamp;
+    use tokio::sync::watch;
     use tonic::Code;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
+    use tonic::codegen::{Bytes, Context, Poll};
     use tonic::metadata::{MetadataMap, MetadataValue};
     use tonic::service::Interceptor;
     use tonic::service::interceptor::InterceptedService;
@@ -987,6 +1007,236 @@ mod tests {
         let same = client.get_attachment(nowhere).await.unwrap_err();
         assert_eq!(same.message(), refused.message());
         assert_eq!(same.details(), refused.details());
+    }
+
+    async fn details(served: &Served) -> Vec<(RefusalRowKind, u64, String)> {
+        let rows = served.coordinator.refusals().await.unwrap();
+        rows.into_iter()
+            .map(|row| {
+                assert_eq!(row.worker, "ada");
+                let call = row.call.unwrap_or("-".into());
+                let reason = row.reason.map_or("-", |reason| reason.as_str_name());
+                let task = row.task.map_or("-".into(), |task| task.to_string());
+                let field = row.field.unwrap_or("-".into());
+                let reason = reason.trim_start_matches("REFUSAL_REASON_");
+                (
+                    row.kind,
+                    row.count,
+                    format!("{call} {reason} {task} {field}"),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn every_refusal_is_recorded_and_no_byte_the_worker_sent() {
+        let config = Config {
+            attachments_per_claim: 1,
+            ..Config::default()
+        };
+        let served = Served::configured(Clock::system(), config).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let hello = Sent::hello(&ada);
+        for path in [HELLO, NO_SUCH_METHOD] {
+            let mut sent = hello.clone();
+            (sent.authorization, sent.path) = ("Bearer guess".into(), path);
+            sent.answer(ada.port).await;
+        }
+        for path in [NO_SUCH_SERVICE, NO_SUCH_METHOD, GET_STATUS] {
+            let mut sent = hello.clone();
+            sent.path = path;
+            sent.answer(ada.port).await;
+        }
+        let mut sent = hello.clone();
+        sent.encoding = Some("gzip");
+        sent.answer(ada.port).await;
+        let mut sent = hello.clone();
+        sent.version = PROTOCOL_VERSION + 1;
+        sent.answer(ada.port).await;
+        let mut sent = hello.clone();
+        sent.body = framed(&"x".repeat(MESSAGE_CAP + 1));
+        sent.answer(ada.port).await;
+        for body in [String::new(), framed("\x78\x01")] {
+            let mut sent = hello.clone();
+            sent.body = body;
+            sent.answer(ada.port).await;
+        }
+
+        let mut client = client(&ada).await;
+        let mut uploads = uploads(&ada).await;
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        let read = client.get_task(GetTaskRequest { task_id: 4_242 }).await;
+        read.unwrap_err();
+        let label = worker::AttachmentLabel::Plan;
+        let blank = uploads.add_attachment(document(1, label, " ")).await;
+        blank.unwrap_err();
+        let added = uploads.add_attachment(document(1, label, "- How")).await;
+        added.unwrap();
+        let one_more = uploads.add_attachment(document(1, label, "- More")).await;
+        one_more.unwrap_err();
+        let plan = PlanRequest {
+            task_id: 1,
+            plan_attachment_id: 1,
+        };
+        client.plan(plan).await.unwrap_err();
+
+        let expected = [
+            (RefusalRowKind::Identity, 2, "- - - -"),
+            (RefusalRowKind::UnknownCall, 4, "Hello - - -"),
+            (RefusalRowKind::Version, 1, "Hello VERSION - -"),
+            (RefusalRowKind::Size, 1, "Hello - - -"),
+            (RefusalRowKind::Malformed, 3, "AddAttachment FIELD - text"),
+            (RefusalRowKind::NotAllowed, 1, "GetTask NOT_ALLOWED - -"),
+            (
+                RefusalRowKind::Count,
+                1,
+                "AddAttachment TOO_MANY_ATTACHMENTS 1 -",
+            ),
+            (
+                RefusalRowKind::OutOfOrder,
+                1,
+                "Plan START_NOT_CONFIRMED 1 -",
+            ),
+        ]
+        .map(|(kind, count, detail)| (kind, count, detail.to_owned()));
+        assert_eq!(details(&served).await, expected);
+
+        let mut unknown = hello;
+        unknown.path = NO_SUCH_METHOD;
+        unknown.answer(ada.port).await;
+        let no_name = (RefusalRowKind::UnknownCall, 5, "- - - -".to_owned());
+        assert_eq!(details(&served).await[1], no_name);
+    }
+
+    #[tokio::test]
+    async fn an_expired_deadline_and_a_refusal_on_the_socket_are_not_recorded() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let pool = served.coordinator.store.pool();
+        let holds_up_every_call = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let mut request = Request::new(HelloRequest {});
+        let deadline = "50m".parse().unwrap();
+        request.metadata_mut().insert("grpc-timeout", deadline);
+        let expired = client(&ada).await.hello(request).await.unwrap_err();
+        assert_eq!(expired.code(), Code::Cancelled);
+        holds_up_every_call.rollback().await.unwrap();
+
+        let channel = served.host_channel().await;
+        let status = HostServiceClient::new(channel)
+            .get_status(host::GetStatusRequest {})
+            .await;
+        assert_eq!(status.unwrap_err().code(), Code::FailedPrecondition);
+        assert_eq!(details(&served).await, []);
+    }
+
+    struct NeverWhole(Option<Bytes>);
+
+    impl HttpBody for NeverWhole {
+        type Data = Bytes;
+        type Error = Status;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
+            match self.0.take() {
+                Some(part) => Poll::Ready(Some(Ok(Frame::data(part)))),
+                None => Poll::Pending,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_the_worker_gave_up_part_way_is_not_recorded() {
+        let clock = Clock::system();
+        let served = Served::new(clock.clone()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut channel = channel(ada.port).await;
+        let request = |body| {
+            http::Request::builder()
+                .method("POST")
+                .uri(HELLO)
+                .header("authorization", bearer(&ada))
+                .header("content-type", "application/grpc")
+                .header(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION)
+                .body(body)
+                .unwrap()
+        };
+        for _ in 0..5 {
+            let half = framed("0123456789").into_bytes()[..10].to_vec();
+            let half = Body::new(NeverWhole(Some(half.into())));
+            poll_fn(|context| channel.poll_ready(context))
+                .await
+                .unwrap();
+            let call = channel.call(request(half));
+            tokio::select! {
+                answer = call => panic!("half a message was answered: {answer:?}"),
+                () = clock.sleep(Duration::from_millis(50)) => {}
+            }
+        }
+        poll_fn(|context| channel.poll_ready(context))
+            .await
+            .unwrap();
+        let empty = Body::new(String::new());
+        channel.call(request(empty)).await.unwrap();
+        let expected = (
+            RefusalRowKind::Malformed,
+            1,
+            "Hello NOT_ONE_MESSAGE - -".to_owned(),
+        );
+        assert_eq!(details(&served).await, [expected]);
+    }
+
+    #[tokio::test]
+    async fn a_worker_over_its_rate_is_told_how_long_to_wait() {
+        let (time, clock) = watch::channel(Timestamp::UNIX_EPOCH);
+        let config = Config {
+            worker_calls_per_minute: 2,
+            ..Config::default()
+        };
+        let served = Served::configured(Clock::set_by(clock), config).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let grace = served.coordinator.register_worker(new_worker("grace"));
+        let grace = grace.await.unwrap();
+        let mut wrong_token = Sent::hello(&ada);
+        wrong_token.authorization = "Bearer guess".into();
+        let mut unknown_call = Sent::hello(&ada);
+        unknown_call.path = NO_SUCH_METHOD;
+        for not_counted in [&wrong_token, &unknown_call, &wrong_token, &unknown_call] {
+            not_counted.clone().answer(ada.port).await;
+        }
+        for _ in 0..2 {
+            hello(&ada).await;
+        }
+        let mut old_version = Sent::hello(&ada);
+        old_version.version = PROTOCOL_VERSION - 1;
+        let seconds = Duration::from_secs;
+        for (passed, wait) in [(0, 30), (12, 18)] {
+            time.send_modify(|now| *now += seconds(passed));
+            for sent in [&old_version, &Sent::hello(&ada)] {
+                let refused = sent.clone().answer(ada.port).await;
+                let expected = (Code::ResourceExhausted, RefusalReason::TooManyCalls);
+                assert_eq!(told(&refused), expected);
+                let detail = Refusal::from_status(&refused).unwrap();
+                assert_eq!(detail.wait(), Some(seconds(wait)));
+            }
+        }
+        let identity = (RefusalKind::Identity, None);
+        let answer = wrong_token.answer(ada.port).await;
+        assert_eq!(kind_and_reason(&answer), identity);
+        let answer = unknown_call.answer(ada.port).await;
+        assert_eq!(answer.code(), Code::Unimplemented);
+        hello(&grace).await;
+
+        time.send_modify(|now| *now += seconds(18));
+        hello(&ada).await;
+        let expected = [
+            (RefusalRowKind::Identity, 3, "Hello - - -"),
+            (RefusalRowKind::UnknownCall, 3, "- - - -"),
+            (RefusalRowKind::Rate, 4, "Hello TOO_MANY_CALLS - -"),
+        ]
+        .map(|(kind, count, detail)| (kind, count, detail.to_owned()));
+        assert_eq!(details(&served).await, expected);
     }
 
     #[tokio::test]

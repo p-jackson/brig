@@ -7,7 +7,7 @@ use crate::client::Coordinator;
 
 pub async fn run() -> Result<()> {
     let answer = Coordinator::from_environment()?
-        .call(async |client| client.check_in(CheckInRequest {}).await)
+        .call_without_retrying(async |client| client.check_in(CheckInRequest {}).await)
         .await?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::sync::Arc;
 use std::time::Duration;
 
 use brig_domain::{HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskFilter, TaskId};
@@ -7,6 +8,7 @@ use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::feed::Feed;
+use crate::refusals::Refusals;
 use crate::store::Store;
 use crate::worker_port::WorkerPort;
 use crate::{
@@ -22,6 +24,7 @@ pub struct Coordinator {
     pub(crate) clock: Clock,
     pub(crate) config: Config,
     pub(crate) taken_ports: BTreeSet<u16>,
+    pub(crate) refusals: Arc<Refusals>,
     feed: Feed,
     opened: UnboundedSender<WorkerPort>,
     started_at: Timestamp,
@@ -40,6 +43,7 @@ impl Coordinator {
             clock,
             config,
             taken_ports: BTreeSet::new(),
+            refusals: Arc::default(),
             feed: Feed::new(),
             opened,
         };

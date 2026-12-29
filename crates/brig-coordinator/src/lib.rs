@@ -2,6 +2,7 @@
 
 mod attachments;
 mod board_listener;
+mod call_rate;
 mod changes;
 mod claims;
 mod clock;
@@ -13,6 +14,7 @@ mod gate;
 mod host_service;
 mod paths;
 mod project;
+mod refusals;
 mod run;
 mod server;
 mod socket;
@@ -32,6 +34,7 @@ pub use coordinator::Coordinator;
 pub use feed::{Update, Updates};
 pub use paths::{Paths, PathsError};
 pub use project::Project;
+pub use refusals::RefusalRow;
 pub use run::{RunError, run, with_coordinator};
 pub use server::Stop;
 pub use socket::SocketError;

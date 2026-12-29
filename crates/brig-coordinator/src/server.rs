@@ -23,11 +23,12 @@ use crate::Clock;
 use crate::connection::{Admission, http2_server};
 use crate::coordinator::Coordinator;
 use crate::host_service::host_service;
+use crate::refusals::Recorder;
 use crate::worker_port::WorkerPort;
 use crate::worker_service::worker_service;
 
 const TIME_TO_FINISH: Duration = Duration::from_secs(5);
-const MOST_CONNECTIONS_TO_A_WORKER_PORT: usize = 16;
+const TIME_FOR_THE_LAST_WRITE: Duration = Duration::from_secs(1);
 pub const PAUSE_AFTER_FAILED_ACCEPT: Duration = Duration::from_secs(1);
 
 /// Completes when the Coordinator is told to stop.
@@ -42,7 +43,7 @@ pub async fn serve<B: Future<Output = ()>>(
 ) -> Result<(), transport::Error> {
     let clock = coordinator.clock.clone();
     let (running, stopped) = watch::channel(());
-    let (_connected, cut) = watch::channel(());
+    let (connected, cut) = watch::channel(());
     let listeners = Listeners {
         clock: clock.clone(),
         stopped: stopped.clone(),
@@ -59,7 +60,7 @@ pub async fn serve<B: Future<Output = ()>>(
         Ok(())
     };
     let workers = async {
-        serve_worker_ports(coordinator, worker_ports, listeners).await;
+        serve_worker_ports(Arc::clone(&coordinator), worker_ports, listeners).await;
         Ok(())
     };
     let deadline = async {
@@ -68,13 +69,22 @@ pub async fn serve<B: Future<Output = ()>>(
         drop(running);
         clock.sleep(TIME_TO_FINISH).await;
     };
-    tokio::select! {
+    let result = tokio::select! {
         result = async { tokio::try_join!(host, workers, board) } => result.map(|_| ()),
         () = deadline => {
             tracing::warn!("dropped the connections that were still open");
             Ok(())
         }
+        never = coordinator.keep_writing_refusals() => never,
+    };
+    drop(connected);
+    tokio::select! {
+        () = coordinator.write_refusals_or_log() => {}
+        () = clock.sleep(TIME_FOR_THE_LAST_WRITE) => {
+            tracing::warn!("stopped before the last of what was refused was written");
+        }
     }
+    result
 }
 
 #[derive(Clone)]
@@ -89,7 +99,7 @@ impl Listeners {
         self,
         service: S,
         connections: impl Stream<Item = io::Result<C>>,
-        most_connections: Option<usize>,
+        recorder: Option<Recorder>,
     ) -> Result<(), transport::Error>
     where
         S: Service<Request<Body>, Response = Response<Body>, Error = Infallible>,
@@ -97,7 +107,7 @@ impl Listeners {
         S::Future: Send,
         C: AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
     {
-        let admission = Admission::new(most_connections, self.clock.clone(), self.cut);
+        let admission = Admission::new(recorder, self.clock.clone(), self.cut);
         let admitted =
             pause_after_failures(connections, self.clock).filter_map(move |connection| {
                 match connection {
@@ -138,10 +148,10 @@ async fn serve_worker_port(
     port: WorkerPort,
     listeners: Listeners,
 ) -> Result<(), transport::Error> {
+    let recorder = Recorder::new(Arc::clone(&coordinator), port.worker);
     let service = worker_service(coordinator, &port);
     let connections = TcpIncoming::from(port.listener).with_nodelay(Some(true));
-    let most = Some(MOST_CONNECTIONS_TO_A_WORKER_PORT);
-    listeners.serve(service, connections, most).await
+    listeners.serve(service, connections, Some(recorder)).await
 }
 
 #[cfg_attr(
@@ -198,6 +208,7 @@ pub mod tests {
     use std::future::{pending, ready};
     use std::path::PathBuf;
 
+    use brig_domain::RefusalRowKind;
     use brig_proto::host::GetStatusRequest;
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::send_protocol_version;
@@ -214,6 +225,7 @@ pub mod tests {
     use tonic::transport::{Channel, Endpoint};
 
     use super::*;
+    use crate::refusals::Detail;
     use crate::store::Store;
     use crate::{Config, NewWorker, Paths, WorkerPorts};
 
@@ -331,6 +343,27 @@ pub mod tests {
         assert!(asked.elapsed() < TIME_TO_FINISH * 2);
         assert_closes(silent_worker).await;
         assert_closes(silent).await;
+    }
+
+    #[tokio::test]
+    async fn a_database_that_is_held_up_does_not_keep_the_coordinator_from_stopping() {
+        let served = Served::new(Clock::system()).await;
+        let registered = served.coordinator.register_worker(new_worker("ada")).await;
+        let port = registered.unwrap().port;
+        let silent_worker = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        served.host_channel().await;
+        let pool = served.coordinator.store.pool();
+        let holds_up_every_write = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        Recorder::new(Arc::clone(&served.coordinator), 1)
+            .record(RefusalRowKind::Identity, Detail::default());
+        pause();
+        let asked = Instant::now();
+        served.stop.send(()).unwrap();
+        served.server.await.unwrap().unwrap();
+        let at_the_latest = TIME_TO_FINISH + TIME_FOR_THE_LAST_WRITE;
+        assert!(asked.elapsed() <= at_the_latest + Duration::from_millis(100));
+        assert_closes(silent_worker).await;
+        holds_up_every_write.rollback().await.unwrap();
     }
 
     async fn assert_closes(mut connection: impl AsyncRead + Unpin) {

@@ -1,14 +1,22 @@
 use std::convert::Infallible;
-use std::future::ready;
+use std::future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::ready;
 
 use brig_domain::TokenHash;
-use brig_proto::worker::RefusalReason;
-use brig_proto::{has_supported_protocol_version, is_worker_call};
+use brig_proto::worker::{Refusal, RefusalReason};
+use brig_proto::{has_supported_protocol_version, worker_call_name};
+use http_body::{Body as HttpBody, Frame, SizeHint};
 use tonic::body::Body;
 use tonic::codegen::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use tonic::codegen::http::{HeaderValue, Method, Request, Response};
-use tonic::codegen::{BoxFuture, Context, Poll, Service};
+use tonic::codegen::{BoxFuture, Bytes, Context, Poll, Service};
 use tonic::{Code, Status};
+
+use crate::call_rate::CallRate;
+use crate::refusals::Recorder;
 
 const GRPC_CONTENT_TYPES: [&str; 2] = ["application/grpc", "application/grpc+proto"];
 
@@ -52,12 +60,93 @@ where
                 let answer = self.service.call(request);
                 Box::pin(async move { Ok(blame_the_caller_for_bad_framing(answer.await?)) })
             }
-            Err(refusal) => Box::pin(ready(Ok(refusal.into_http()))),
+            Err(refusal) => Box::pin(future::ready(Ok(refusal.into_http()))),
         }
     }
 }
 
-pub fn worker_check(token_hash: TokenHash) -> impl Check {
+#[derive(Clone)]
+pub struct Recorded<S> {
+    service: S,
+    recorder: Recorder,
+}
+
+impl<S> Recorded<S> {
+    pub fn new(service: S, recorder: Recorder) -> Self {
+        Self { service, recorder }
+    }
+}
+
+impl<S> Service<Request<Body>> for Recorded<S>
+where
+    S: Service<
+            Request<Body>,
+            Response = Response<Body>,
+            Error = Infallible,
+            Future = BoxFuture<Response<Body>, Infallible>,
+        >,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+    type Future = S::Future;
+
+    fn poll_ready(&mut self, context: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        self.service.poll_ready(context)
+    }
+
+    fn call(&mut self, request: Request<Body>) -> Self::Future {
+        let call = worker_call_name(request.uri().path());
+        let recorder = self.recorder.clone();
+        let is_given_up = Arc::new(AtomicBool::new(false));
+        let answer = self.service.call(request.map(|body| {
+            Body::new(Watched {
+                body,
+                is_given_up: Arc::clone(&is_given_up),
+            })
+        }));
+        Box::pin(async move {
+            let answer = answer.await?;
+            if !is_given_up.load(Ordering::Relaxed) {
+                recorder.record_answer(call, &answer);
+            }
+            Ok(answer)
+        })
+    }
+}
+
+struct Watched {
+    body: Body,
+    is_given_up: Arc<AtomicBool>,
+}
+
+impl HttpBody for Watched {
+    type Data = Bytes;
+    type Error = Status;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Status>>> {
+        let frame = ready!(Pin::new(&mut self.body).poll_frame(context));
+        if let Some(Err(status)) = &frame
+            && status.code() == Code::Cancelled
+        {
+            self.is_given_up.store(true, Ordering::Relaxed);
+        }
+        Poll::Ready(frame)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
+pub fn worker_check(token_hash: TokenHash, rate: CallRate) -> impl Check {
+    let rate = Arc::new(rate);
     move |request| {
         let headers = request.headers();
         let authorizations = headers.get_all(AUTHORIZATION).iter();
@@ -66,9 +155,14 @@ pub fn worker_check(token_hash: TokenHash) -> impl Check {
                 "this port needs the token of the Worker it belongs to",
             ));
         }
-        if !is_worker_call(request.uri().path()) {
+        if worker_call_name(request.uri().path()).is_none() {
             return Ok(());
         }
+        rate.take().map_err(|wait| {
+            Refusal::from(RefusalReason::TooManyCalls)
+                .after(wait)
+                .status()
+        })?;
         if !has_supported_protocol_version(headers) {
             return Err(RefusalReason::Version.status());
         }
