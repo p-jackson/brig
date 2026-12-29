@@ -214,6 +214,7 @@ pub mod tests {
     use tonic::transport::{Channel, Endpoint};
 
     use super::*;
+    use crate::board_listener::configured_address;
     use crate::store::Store;
     use crate::{Config, NewWorker, Paths, WorkerPorts};
 
@@ -240,9 +241,11 @@ pub mod tests {
                 worker_ports: WorkerPorts::OperatingSystem,
                 ..config
             };
+            let board = configured_address(config.board_port);
             let store = Store::open(&Paths::under(directory.path())).await.unwrap();
-            let (coordinator, worker_ports) =
-                Coordinator::start(store, clock, config).await.unwrap();
+            let (coordinator, worker_ports) = Coordinator::start(store, clock, config, board)
+                .await
+                .unwrap();
             let coordinator = Arc::new(coordinator);
             let socket = UnixListener::bind(directory.path().join("s")).unwrap();
             let (stop, stopped) = oneshot::channel();
@@ -264,13 +267,17 @@ pub mod tests {
         }
 
         pub async fn restart(self, between: impl AsyncFnOnce()) -> Self {
+            self.restart_with(Clock::system(), between).await
+        }
+
+        pub async fn restart_with(self, clock: Clock, between: impl AsyncFnOnce()) -> Self {
             self.stop.send(()).unwrap();
             self.server.await.unwrap().unwrap();
             self.coordinator.store.close().await;
             fs::remove_file(self.directory.path().join("s")).unwrap();
             between().await;
             let config = self.coordinator.config.clone();
-            Self::on(self.directory, Clock::system(), config).await
+            Self::on(self.directory, clock, config).await
         }
 
         pub fn socket(&self) -> PathBuf {

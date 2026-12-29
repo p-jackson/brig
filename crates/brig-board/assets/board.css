@@ -27,6 +27,14 @@ h1 {
   font-size: 21px;
 }
 
+code {
+  font: 13px/1.45 ui-monospace, monospace;
+}
+
+#signed-out p {
+  margin: 6px 0 0;
+}
+
 #status {
   margin: 0;
   color: var(--dim);

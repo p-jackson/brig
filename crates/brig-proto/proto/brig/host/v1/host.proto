@@ -34,6 +34,11 @@ service HostService {
   // Reads the record of host-side changes, oldest first. NOT_FOUND when it is
   // asked for a Task there is not.
   rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+  // Opens the Operator's browser on a one-time link to the board. The link is
+  // never in the answer. FAILED_PRECONDITION when the browser did not open.
+  rpc OpenBoard(OpenBoardRequest) returns (OpenBoardResponse);
+  // Ends every board session, and every link that has not been used.
+  rpc EndBoardSessions(EndBoardSessionsRequest) returns (EndBoardSessionsResponse);
 }
 
 // Carries nothing: there is one Coordinator to ask about.
@@ -393,6 +398,18 @@ message TaskAdded {
   // The title it was given.
   string title = 3;
 }
+
+// Carries nothing: there is one board to open.
+message OpenBoardRequest {}
+
+// The browser was opened. Carries nothing, the link least of all.
+message OpenBoardResponse {}
+
+// Carries nothing: every session is ended.
+message EndBoardSessionsRequest {}
+
+// Every board session was ended.
+message EndBoardSessionsResponse {}
 
 // A Task was cancelled.
 message TaskCancelled {

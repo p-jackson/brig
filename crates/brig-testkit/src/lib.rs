@@ -1,8 +1,10 @@
+mod browser;
 mod home;
 mod program;
 mod sbx;
 mod scenario;
 
+pub use browser::stand_in_for_browser;
 pub use home::{BrigHome, CoordinatorWithSetClock, RunningCoordinator};
 pub use program::built_program;
 pub use rustix::process::Signal;

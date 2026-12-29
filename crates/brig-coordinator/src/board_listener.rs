@@ -16,7 +16,7 @@ pub struct BoardListener {
 
 impl BoardListener {
     pub(crate) async fn open(port: BoardPort, clock: Clock) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, number(port))).await?;
+        let listener = TcpListener::bind(configured_address(port)).await?;
         let address = listener.local_addr()?;
         Ok(Self {
             listener,
@@ -46,9 +46,10 @@ impl BoardListener {
     }
 }
 
-pub fn number(port: BoardPort) -> u16 {
-    match port {
+pub fn configured_address(port: BoardPort) -> SocketAddr {
+    let number = match port {
         BoardPort::Number(number) => number.get(),
         BoardPort::OperatingSystem => 0,
-    }
+    };
+    (Ipv4Addr::LOCALHOST, number).into()
 }

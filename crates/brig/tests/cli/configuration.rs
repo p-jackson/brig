@@ -22,7 +22,7 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
   |
 2 | colour = "red"
   | ^^^^^^
-unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`, `silent_after_minutes`
+unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`, `browser_command`, `silent_after_minutes`
 
 "#]]);
     assert!(!home.paths().data_directory().exists());

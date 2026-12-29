@@ -1,18 +1,20 @@
-use std::sync::Arc;
 use std::time::Duration;
 
-use brig_coordinator::{Coordinator, Update};
+use brig_coordinator::Update;
 use brig_domain::in_words;
 use topcoat::Result;
 use topcoat::asset::{Asset, asset};
-use topcoat::context::{Cx, context};
+use topcoat::context::Cx;
 use topcoat::router::page;
 use topcoat::runtime::{SCRIPT, connected, script, shard};
 use topcoat::view::{View, emit, live, view};
 
+use crate::page::{STYLE, head_of_every_page};
+use crate::session::{SignedInUpdates, coordinator};
+use crate::sign_in;
+
 const LOST_CONNECTION: Asset = asset!("assets/lost-connection.js");
-const STYLE: Asset = asset!("assets/board.css");
-pub const ASSETS: [Asset; 3] = [SCRIPT, LOST_CONNECTION, STYLE];
+pub const ASSETS: [Asset; 4] = [SCRIPT, LOST_CONNECTION, STYLE, sign_in::SCRIPT];
 
 const MINUTE: u64 = 60;
 
@@ -22,10 +24,7 @@ async fn board(cx: &Cx) -> Result<impl View> {
         <!DOCTYPE html>
         <html lang="en">
             <head>
-                <meta charset="utf-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1">
-                <title>"Brig"</title>
-                <link rel="stylesheet" href=(STYLE)>
+                head_of_every_page()
                 <script src=(LOST_CONNECTION)></script>
                 script()
             </head>
@@ -47,8 +46,8 @@ async fn board(cx: &Cx) -> Result<impl View> {
 #[shard("/board/status")]
 async fn status(cx: &Cx) -> Result<impl View> {
     Ok(live! {
-        let coordinator = context::<Arc<Coordinator>>(cx);
-        let mut updates = coordinator.updates();
+        let coordinator = coordinator(cx);
+        let mut updates = SignedInUpdates::follow(cx).await?;
         loop {
             let now = coordinator.status();
             let token = emit! {
@@ -64,7 +63,7 @@ async fn status(cx: &Cx) -> Result<impl View> {
             if !connected(cx) {
                 break Ok(token);
             }
-            updates.wait_for(Update::Status).await;
+            updates.wait_for(Update::Status).await?;
         }
     })
 }
