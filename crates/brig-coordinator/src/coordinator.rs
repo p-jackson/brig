@@ -2,12 +2,16 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::time::Duration;
 
+use brig_domain::{HistoryFilter, ProjectName, ProjectRename};
 use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::store::Store;
 use crate::worker_port::WorkerPort;
-use crate::{COMMIT, Clock, Status, StoreError, VERSION, WorkerPorts};
+use crate::{
+    COMMIT, ChangeError, Clock, Door, HostSideChange, Project, Status, StoreError, VERSION,
+    WorkerPorts,
+};
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
 
@@ -51,6 +55,34 @@ impl Coordinator {
 
     pub(crate) fn open(&self, port: WorkerPort) {
         let _ = self.opened.send(port);
+    }
+
+    /// Creates a Project and records it.
+    pub async fn create_project(&self, name: &ProjectName, door: Door) -> Result<(), ChangeError> {
+        self.store
+            .create_project(name, self.clock.now(), door)
+            .await
+    }
+
+    /// Gives a Project another name and records it.
+    pub async fn rename_project(
+        &self,
+        rename: &ProjectRename,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        self.store
+            .rename_project(rename, self.clock.now(), door)
+            .await
+    }
+
+    /// Every Project, by name.
+    pub async fn projects(&self) -> Result<Vec<Project>, StoreError> {
+        self.store.projects().await
+    }
+
+    /// The record of host-side changes, oldest first.
+    pub async fn history(&self, filter: &HistoryFilter) -> Result<Vec<HostSideChange>, StoreError> {
+        self.store.history(filter).await
     }
 
     pub(crate) fn status(&self) -> Status {

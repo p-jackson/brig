@@ -13,6 +13,7 @@ brig-board.workspace = true
 brig-coordinator.workspace = true
 brig-proto.workspace = true
 clap.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -22,6 +23,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+brig-domain.workspace = true
 brig-testkit.workspace = true
 snapbox.workspace = true
 tokio-stream.workspace = true

@@ -11,6 +11,7 @@ pub struct Caller {
 }
 
 #[tonic::async_trait]
+#[deny(clippy::missing_trait_methods)]
 impl WorkerService for Caller {
     async fn hello(&self, _: Request<HelloRequest>) -> Result<Response<HelloResponse>, Status> {
         Ok(Response::new(HelloResponse {

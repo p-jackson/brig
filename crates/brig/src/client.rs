@@ -6,9 +6,10 @@ use std::time::Duration;
 use brig_coordinator::Paths;
 use brig_proto::host::host_service_client::HostServiceClient;
 use brig_proto::send_protocol_version;
+use tokio::runtime::Runtime;
 use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
-use tonic::{Request, Status};
+use tonic::{Code, Request, Response, Status};
 
 const CALL_LIMIT: Duration = Duration::from_secs(30);
 
@@ -23,19 +24,36 @@ pub enum CallError {
     NotReachable(#[source] Box<dyn Error + Send + Sync>),
     #[error("the Coordinator refused: {0}")]
     Refused(String),
+    #[error("a message between this command and the Coordinator is too long: {0}")]
+    TooLong(String),
 }
 
 impl From<Status> for CallError {
     fn from(status: Status) -> Self {
         if status.source().is_some() {
             Self::NotReachable(status.message().into())
+        } else if status.code() == Code::OutOfRange {
+            Self::TooLong(status.message().into())
+        } else if status.code() == Code::Unimplemented {
+            Self::Refused("it does not know this command: restart the Coordinator".into())
         } else {
             Self::Refused(status.message().into())
         }
     }
 }
 
-pub async fn connect(paths: &Paths) -> Result<Client, CallError> {
+pub fn call<T>(
+    paths: &Paths,
+    make: impl AsyncFnOnce(&mut Client) -> Result<Response<T>, Status>,
+) -> Result<T, CallError> {
+    let runtime = Runtime::new().map_err(|error| CallError::NotReachable(error.into()))?;
+    runtime.block_on(async {
+        let mut client = connect(paths).await?;
+        Ok(make(&mut client).await?.into_inner())
+    })
+}
+
+async fn connect(paths: &Paths) -> Result<Client, CallError> {
     let socket = paths.socket();
     let address = socket
         .to_str()
