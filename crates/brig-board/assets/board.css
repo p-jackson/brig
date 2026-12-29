@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#f1f3f4, #14181b);
+  --ink: light-dark(#182126, #e3e9ec);
+  --dim: light-dark(#58666e, #97a6ae);
+  --bad: light-dark(#b3261e, #ff8f85);
+  --on-bad: light-dark(#fff, #2a0b09);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, sans-serif;
+}
+
+main {
+  padding: 10px 20px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 21px;
+}
+
+#status {
+  margin: 0;
+  color: var(--dim);
+}
+
+#lost-connection {
+  margin: 0;
+  padding: 9px 20px;
+  background: var(--bad);
+  color: var(--on-bad);
+}
+
+#lost-connection[hidden] {
+  display: none;
+}
+
+.lost main {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

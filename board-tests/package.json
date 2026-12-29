@@ -1,0 +1,20 @@
+{
+  "name": "board-tests",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "scripts": {
+    "lint": "tsc && eslint --max-warnings 0 .",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.17.0",
+    "jiti": "^2.7.0",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.79.0"
+  }
+}

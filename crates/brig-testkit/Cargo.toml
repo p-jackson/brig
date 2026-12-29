@@ -9,12 +9,15 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+brig-board.workspace = true
 brig-coordinator.workspace = true
+jiff.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 snapbox.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

@@ -22,7 +22,7 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
   |
 2 | colour = "red"
   | ^^^^^^
-unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`
+unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`
 
 "#]]);
     assert!(!home.paths().data_directory().exists());
@@ -49,7 +49,7 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
 #[test]
 fn the_settings_are_read_once_at_start() {
     let home = new_home().unwrap();
-    write_config(&home, "worker_ports = \"os\"\n").unwrap();
+    write_config(&home, "worker_ports = \"os\"\nboard_port = \"os\"\n").unwrap();
     let coordinator = home.start_coordinator().unwrap();
     write_config(&home, "colour = \"red\"\n").unwrap();
     home.brig(["status"]).assert().code(0);

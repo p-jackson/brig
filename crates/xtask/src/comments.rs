@@ -75,8 +75,9 @@ fn read_sources(root: &Path, directory: &Path, sources: &mut Sources) -> Result<
         let entry = entry?;
         let path = directory.join(entry.file_name());
         let kind = entry.file_type()?;
-        let is_hidden = entry.file_name().to_string_lossy().starts_with('.');
-        if kind.is_dir() && !is_hidden {
+        let name = entry.file_name();
+        let is_ours = name != "node_modules" && !name.to_string_lossy().starts_with('.');
+        if kind.is_dir() && is_ours {
             read_sources(root, &path, sources)?;
         } else if kind.is_file() && path.extension().is_some_and(|extension| extension == "rs") {
             let source = Source::read(root, &path)?;
@@ -445,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_generated_code_schemas_and_hidden_directories_alone() {
+    fn leaves_generated_code_schemas_packages_and_hidden_directories_alone() {
         assert_refused(
             &[
                 (
@@ -461,6 +462,7 @@ mod tests {
                     "// A message.\nmessage M {}\n",
                 ),
                 (".scratch/prototype/src/main.rs", "// prototype\n"),
+                ("board-tests/node_modules/a/src/lib.rs", "// a package\n"),
             ],
             &[],
         );

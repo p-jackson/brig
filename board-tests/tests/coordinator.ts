@@ -1,0 +1,118 @@
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+
+import { expect, type Page, test as base } from "@playwright/test";
+
+const PROGRAMS = join(import.meta.dirname, "../../target/debug");
+const run = promisify(execFile);
+
+export class Coordinator {
+  private constructor(
+    readonly url: string,
+    private readonly process: ChildProcess,
+  ) {}
+
+  static async start(home: string, program: string, ...args: string[]): Promise<Coordinator> {
+    const process = spawn(join(PROGRAMS, program), args, {
+      env: { BRIG_HOME: home },
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    const url = await new Promise<string>((resolve, reject) => {
+      const log: string[] = [];
+      const lines = createInterface(process.stderr);
+      lines.on("line", (line) => {
+        log.push(line);
+        const address = /board=(http:\S+)/.exec(line)?.[1];
+        if (address !== undefined) resolve(address);
+      });
+      lines.on("close", () => {
+        reject(new Error(`the Coordinator did not start:\n${log.join("\n")}`));
+      });
+      process.on("error", reject);
+    });
+    return new Coordinator(url, process);
+  }
+
+  moveClock(seconds: number): void {
+    this.process.stdin?.write(`${seconds.toString()}\n`);
+  }
+
+  async kill(): Promise<void> {
+    if (this.process.exitCode !== null || this.process.signalCode !== null) return;
+    const exited = once(this.process, "exit");
+    this.process.kill("SIGKILL");
+    await exited;
+  }
+}
+
+export interface Home {
+  readonly path: string;
+  readonly brig: (...args: string[]) => Promise<string>;
+  readonly startCoordinator: () => Promise<Coordinator>;
+  readonly startCoordinatorWithSetClock: () => Promise<Coordinator>;
+}
+
+declare global {
+  interface Window {
+    reportViolation: (violation: string) => Promise<void>;
+  }
+}
+
+export const test = base.extend<{ scenario: string; home: Home; violations: string[] }>({
+  scenario: ["empty", { option: true }],
+
+  home: async ({ scenario }, use) => {
+    const path = await mkdtemp(join(tmpdir(), "brig-board-"));
+    await run(join(PROGRAMS, "scenario"), [scenario, path]);
+    const started: Coordinator[] = [];
+    const start = async (program: string, ...args: string[]) => {
+      const coordinator = await Coordinator.start(path, program, ...args);
+      started.push(coordinator);
+      return coordinator;
+    };
+    await use({
+      path,
+      brig: async (...args) =>
+        (await run(join(PROGRAMS, "brig"), args, { env: { BRIG_HOME: path } })).stdout,
+      startCoordinator: () => start("brig", "coordinator", "run"),
+      startCoordinatorWithSetClock: () => start("coordinator-with-set-clock"),
+    });
+    for (const coordinator of started) await coordinator.kill();
+    await rm(path, { recursive: true });
+  },
+
+  violations: [
+    async ({ context }, use) => {
+      const violations: string[] = [];
+      await context.exposeFunction("reportViolation", (violation: string) => {
+        violations.push(violation);
+      });
+      await context.addInitScript(() => {
+        document.addEventListener("securitypolicyviolation", (event) => {
+          void window.reportViolation(`${event.effectiveDirective} ${event.blockedURI}`);
+        });
+      });
+      await use(violations);
+      for (const page of context.pages()) {
+        await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+      }
+      expect(violations, "content security policy violations").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+export async function openLive(page: Page, url: string): Promise<void> {
+  const firstFrame = page
+    .waitForEvent("websocket")
+    .then((socket) => socket.waitForEvent("framereceived"));
+  await page.goto(url);
+  await firstFrame;
+}
+
+export { expect };

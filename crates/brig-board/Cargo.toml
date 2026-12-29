@@ -10,6 +10,15 @@ publish.workspace = true
 [dependencies]
 brig-coordinator.workspace = true
 brig-domain.workspace = true
+hyper.workspace = true
+hyper-util = { workspace = true, features = ["server-auto", "server-graceful", "tokio"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+topcoat.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 
 [lints]
 workspace = true

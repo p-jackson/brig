@@ -9,7 +9,6 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use anyhow::Result;
-use brig_board as _;
 use brig_coordinator::{Paths, VERSION_AND_COMMIT};
 use clap::{Args, Parser, Subcommand};
 use jiff::civil::Date;

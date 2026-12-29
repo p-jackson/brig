@@ -8,6 +8,7 @@ use crate::process::{cargo, run};
 const CARGO_DENY: (&str, &str) = ("cargo-deny", "0.22.3");
 const CARGO_NEXTEST: (&str, &str) = ("cargo-nextest", "0.9.154");
 const SQLX_CLI: (&str, &str) = ("sqlx-cli", "0.9.1");
+const TOPCOAT_CLI: (&str, &str) = ("topcoat-cli", "0.12.1");
 const TYPOS: (&str, &str) = ("typos-cli", "1.53.0");
 
 pub struct Tools {
@@ -20,6 +21,7 @@ impl Tools {
             (CARGO_DENY, &[][..]),
             (CARGO_NEXTEST, &[]),
             (SQLX_CLI, &["--no-default-features", "--features", "sqlite"]),
+            (TOPCOAT_CLI, &[]),
             (TYPOS, &[]),
         ] {
             run(cargo(root)
@@ -48,6 +50,10 @@ impl Tools {
         self.command("cargo-sqlx")
     }
 
+    pub fn topcoat(&self) -> Command {
+        self.command("topcoat")
+    }
+
     pub fn typos(&self) -> Command {
         self.command("typos")
     }
@@ -64,9 +70,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sqlx_cli_has_the_version_of_sqlx() {
+    fn a_library_and_its_program_have_the_same_version() {
         let manifest = include_str!("../../../Cargo.toml");
-        let pin = format!("\nsqlx = {{ version = \"={}\"", SQLX_CLI.1);
-        assert!(manifest.contains(&pin));
+        for (library, (_, version)) in [("sqlx", SQLX_CLI), ("topcoat", TOPCOAT_CLI)] {
+            let pin = format!("\n{library} = {{ version = \"={version}\"");
+            assert!(manifest.contains(&pin), "{library}");
+        }
     }
 }
