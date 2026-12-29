@@ -24,7 +24,7 @@ use crate::connection::{Admission, http2_server};
 use crate::coordinator::Coordinator;
 use crate::host_service::host_service;
 use crate::refusals::Recorder;
-use crate::worker_port::WorkerPort;
+use crate::worker_port::OpenPort;
 use crate::worker_service::worker_service;
 
 const TIME_TO_FINISH: Duration = Duration::from_secs(5);
@@ -37,7 +37,7 @@ pub type Stop = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub async fn serve<B: Future<Output = ()>>(
     coordinator: Arc<Coordinator>,
     socket: UnixListener,
-    worker_ports: UnboundedReceiver<WorkerPort>,
+    worker_ports: UnboundedReceiver<OpenPort>,
     board: impl FnOnce(Stop) -> B,
     stop: impl Future<Output = ()>,
 ) -> Result<(), transport::Error> {
@@ -123,7 +123,7 @@ impl Listeners {
 
 async fn serve_worker_ports(
     coordinator: Arc<Coordinator>,
-    mut ports: UnboundedReceiver<WorkerPort>,
+    mut ports: UnboundedReceiver<OpenPort>,
     listeners: Listeners,
 ) {
     let mut servers = JoinSet::new();
@@ -145,13 +145,18 @@ async fn serve_worker_ports(
 
 async fn serve_worker_port(
     coordinator: Arc<Coordinator>,
-    port: WorkerPort,
+    OpenPort { port, mut closing }: OpenPort,
     listeners: Listeners,
 ) -> Result<(), transport::Error> {
+    let (_connected, cut) = watch::channel(());
+    let listeners = Listeners { cut, ..listeners };
     let recorder = Recorder::new(Arc::clone(&coordinator), port.worker);
     let service = worker_service(coordinator, &port);
     let connections = TcpIncoming::from(port.listener).with_nodelay(Some(true));
-    listeners.serve(service, connections, Some(recorder)).await
+    tokio::select! {
+        result = listeners.serve(service, connections, Some(recorder)) => result,
+        _ = closing.changed() => Ok(()),
+    }
 }
 
 #[cfg_attr(
@@ -208,7 +213,7 @@ pub mod tests {
     use std::future::{pending, ready};
     use std::path::PathBuf;
 
-    use brig_domain::{RefusalRowKind, RepositoryName};
+    use brig_domain::{NewWorker, RefusalRowKind, RepositoryName};
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::host::{AddRepositoryRequest, GetStatusRequest};
     use brig_proto::send_protocol_version;
@@ -229,7 +234,7 @@ pub mod tests {
     use crate::checkout::Checkout;
     use crate::refusals::Detail;
     use crate::store::Store;
-    use crate::{Config, Door, NewWorker, Paths, WorkerPorts};
+    use crate::{Config, Door, Paths, WorkerPorts};
 
     pub struct Served {
         pub coordinator: Arc<Coordinator>,
@@ -328,8 +333,8 @@ pub mod tests {
 
     pub fn new_worker(name: &str) -> NewWorker {
         NewWorker {
-            name: name.into(),
-            repository_name: None,
+            name: Some(name.parse().unwrap()),
+            repository: None,
             brig_worker_version: "0.1.0".into(),
             kit_hash: "c0ffee".into(),
         }
@@ -350,7 +355,10 @@ pub mod tests {
     #[tokio::test]
     async fn silent_connections_are_dropped_when_the_time_to_finish_is_over() {
         let served = Served::new(Clock::system()).await;
-        let registered = served.coordinator.register_worker(new_worker("ada")).await;
+        let registered = served
+            .coordinator
+            .register_worker(new_worker("ada"), Door::Socket)
+            .await;
         let port = registered.unwrap().port;
         let silent_worker = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let silent = UnixStream::connect(served.socket()).await.unwrap();
@@ -376,7 +384,10 @@ pub mod tests {
     #[tokio::test]
     async fn a_database_that_is_held_up_does_not_keep_the_coordinator_from_stopping() {
         let served = Served::new(Clock::system()).await;
-        let registered = served.coordinator.register_worker(new_worker("ada")).await;
+        let registered = served
+            .coordinator
+            .register_worker(new_worker("ada"), Door::Socket)
+            .await;
         let port = registered.unwrap().port;
         let silent_worker = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         served.host_channel().await;

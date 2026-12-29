@@ -1,0 +1,16 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: brig-worker
+description: The program a Worker reaches Brig's Coordinator with, and the Worker's skills.
+version: "0.1.0"
+provides: ["brig-worker@0.1.0"]
+
+capabilities:
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/brig-worker/skills/brig-work
+
+  - type: com.docker.sandbox/agent-skill@1
+    config:
+      path: /usr/share/brig-worker/skills/brig-review-interface

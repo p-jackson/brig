@@ -1,6 +1,8 @@
 use std::io;
 
-use brig_domain::{AttachmentId, ProjectName, RepositoryName, TaskId, TaskKey, TaskState};
+use brig_domain::{
+    AttachmentId, ProjectName, RepositoryName, TaskId, TaskKey, TaskState, WorkerName,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +81,21 @@ pub enum Change {
         /// Why, when a reason was given.
         reason: Option<String>,
     },
+    /// A Worker was registered, and was pending from then on.
+    WorkerRegistered {
+        /// The name it got.
+        name: String,
+    },
+    /// A Worker was made live.
+    WorkerConfirmed {
+        /// Its name.
+        name: String,
+    },
+    /// A Worker was removed.
+    WorkerRemoved {
+        /// The name it had.
+        name: String,
+    },
 }
 
 impl Change {
@@ -86,7 +103,10 @@ impl Change {
         match self {
             Self::ProjectCreated { .. }
             | Self::ProjectRenamed { .. }
-            | Self::RepositoryAdded { .. } => None,
+            | Self::RepositoryAdded { .. }
+            | Self::WorkerRegistered { .. }
+            | Self::WorkerConfirmed { .. }
+            | Self::WorkerRemoved { .. } => None,
             Self::TaskAdded { task_id, .. }
             | Self::TaskCancelled { task_id, .. }
             | Self::TaskReleased { task_id, .. } => Some(*task_id),
@@ -109,6 +129,9 @@ pub enum Unknown {
     /// No Attachment has this id.
     #[error("there is no Attachment {0}")]
     Attachment(AttachmentId),
+    /// No Worker has this name.
+    #[error("there is no Worker named `{0}`")]
+    Worker(WorkerName),
 }
 
 /// Why the host side could not read what it asked for.
@@ -204,6 +227,12 @@ pub enum ChangeError {
         /// Why it was refused.
         reason: Box<ChangeError>,
     },
+    /// A Worker has this name already.
+    #[error("there is already a Worker named `{0}`")]
+    WorkerNameTaken(WorkerName),
+    /// The Worker to remove is live.
+    #[error("the Worker `{0}` is live, and only one that is still pending can be removed")]
+    WorkerIsLive(WorkerName),
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),

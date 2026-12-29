@@ -51,6 +51,4 @@ pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
 pub use task::{Claim, Dependency, Task, TaskSummary};
-pub use workers::{
-    ConfirmWorkerError, NewWorker, RegisterWorkerError, Registration, Worker, WorkerStanding,
-};
+pub use workers::{RegisterWorkerError, Registration, Worker, WorkerStanding};

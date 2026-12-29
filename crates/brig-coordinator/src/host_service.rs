@@ -2,20 +2,21 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, GitHubRepository, HistoryFilter, Malformed, NewRepository, NewTasks, ProjectName,
-    ProjectRename, RepositoryName, TaskAndReason, TaskFilter, TaskId,
+    AttachmentId, GitHubRepository, HistoryFilter, Malformed, NewRepository, NewTasks, NewWorker,
+    ProjectName, ProjectRename, RepositoryName, TaskAndReason, TaskFilter, TaskId, WorkerName,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
     self, AddRepositoryRequest, AddRepositoryResponse, AddTasksRequest, AddTasksResponse,
     CancelTaskRequest, CancelTaskResponse, CheckRepositoryRequest, CheckRepositoryResponse,
-    CreateProjectRequest, CreateProjectResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
-    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
-    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
-    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
-    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, OpenBoardRequest,
-    OpenBoardResponse, ReleaseTaskRequest, ReleaseTaskResponse, RenameProjectRequest,
-    RenameProjectResponse, host_side_change,
+    ConfirmWorkerRequest, ConfirmWorkerResponse, CreateProjectRequest, CreateProjectResponse,
+    EndBoardSessionsRequest, EndBoardSessionsResponse, GetAttachmentRequest, GetAttachmentResponse,
+    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
+    GetTaskResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
+    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
+    ListTasksResponse, OpenBoardRequest, OpenBoardResponse, RegisterWorkerRequest,
+    RegisterWorkerResponse, ReleaseTaskRequest, ReleaseTaskResponse, RemoveWorkerRequest,
+    RemoveWorkerResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -26,8 +27,8 @@ use tonic::{Code, Request, Response, Status};
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
     Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door,
-    HostSideChange, OpenBoardError, Project, ReadError, RefusalRow, Repository, Task, TaskSummary,
-    Unknown,
+    HostSideChange, OpenBoardError, Project, ReadError, RefusalRow, RegisterWorkerError,
+    Repository, Task, TaskSummary, Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -80,6 +81,44 @@ impl HostService for Host {
         Ok(Response::new(ListProjectsResponse {
             projects: projects.into_iter().map(Into::into).collect(),
         }))
+    }
+
+    async fn register_worker(
+        &self,
+        request: Request<RegisterWorkerRequest>,
+    ) -> Result<Response<RegisterWorkerResponse>, Status> {
+        let worker: NewWorker = checked(request)?;
+        let registered = self.0.register_worker(worker, Door::Socket).await;
+        let registration = registered.map_err(not_registered)?;
+        Ok(Response::new(RegisterWorkerResponse {
+            name: registration.name.to_string(),
+            token: registration.token.as_str().into(),
+            port: registration.port.into(),
+        }))
+    }
+
+    async fn confirm_worker(
+        &self,
+        request: Request<ConfirmWorkerRequest>,
+    ) -> Result<Response<ConfirmWorkerResponse>, Status> {
+        let name: WorkerName = checked(request)?;
+        self.0
+            .confirm_worker(&name, Door::Socket)
+            .await
+            .map_err(refused)?;
+        Ok(Response::new(ConfirmWorkerResponse {}))
+    }
+
+    async fn remove_worker(
+        &self,
+        request: Request<RemoveWorkerRequest>,
+    ) -> Result<Response<RemoveWorkerResponse>, Status> {
+        let name: WorkerName = checked(request)?;
+        self.0
+            .remove_worker(&name, Door::Socket)
+            .await
+            .map_err(refused)?;
+        Ok(Response::new(RemoveWorkerResponse {}))
     }
 
     async fn add_repository(
@@ -241,9 +280,9 @@ fn refused(error: ChangeError) -> Status {
 fn code_of(error: &ChangeError) -> Code {
     match error {
         ChangeError::Unknown(_) => Code::NotFound,
-        ChangeError::ProjectNameTaken(_) | ChangeError::RepositoryNameTaken(_) => {
-            Code::AlreadyExists
-        }
+        ChangeError::ProjectNameTaken(_)
+        | ChangeError::RepositoryNameTaken(_)
+        | ChangeError::WorkerNameTaken(_) => Code::AlreadyExists,
         ChangeError::DependencyInAnotherProject { .. }
         | ChangeError::NoSetupScript { .. }
         | ChangeError::SetupScriptInCheckout { .. } => Code::InvalidArgument,
@@ -251,9 +290,18 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::CheckoutHoldsSetupScript { .. }
         | ChangeError::RepositoryNotTaken(_)
         | ChangeError::TaskEnded { .. }
-        | ChangeError::TaskNotClaimed { .. } => Code::FailedPrecondition,
+        | ChangeError::TaskNotClaimed { .. }
+        | ChangeError::WorkerIsLive(_) => Code::FailedPrecondition,
         ChangeError::InTask { reason, .. } => code_of(reason),
         ChangeError::Store(_) => Code::Internal,
+    }
+}
+
+fn not_registered(error: RegisterWorkerError) -> Status {
+    match error {
+        RegisterWorkerError::Change(error) => refused(error),
+        RegisterWorkerError::NoFreePort(_) => Status::resource_exhausted(error.to_string()),
+        RegisterWorkerError::Listen(_) | RegisterWorkerError::Token(_) => failed(error),
     }
 }
 
@@ -416,6 +464,13 @@ impl From<Change> for host_side_change::Change {
                 project,
                 title,
             }),
+            Change::WorkerRegistered { name } => {
+                Self::WorkerRegistered(host::WorkerRegistered { name })
+            }
+            Change::WorkerConfirmed { name } => {
+                Self::WorkerConfirmed(host::WorkerConfirmed { name })
+            }
+            Change::WorkerRemoved { name } => Self::WorkerRemoved(host::WorkerRemoved { name }),
             Change::RepositoryAdded { name, path } => {
                 Self::RepositoryAdded(host::RepositoryAdded { name, path })
             }
@@ -594,6 +649,74 @@ mod tests {
         assert_eq!(refusal.code(), Code::InvalidArgument);
         let detail = Refusal::from_status(&refusal);
         assert_eq!(detail, Some(Refusal::of_field("since_ms")));
+    }
+
+    fn new_worker(name: Option<&str>) -> RegisterWorkerRequest {
+        RegisterWorkerRequest {
+            name: name.map(Into::into),
+            brig_worker_version: "0.1.0".into(),
+            kit_hash: "0f".repeat(32),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_change_to_a_worker_is_recorded_and_a_refusal_is_not() {
+        let served = Served::new(Clock::set_at(Timestamp::constant(1, 0)).1).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let confirm = |name: &str| ConfirmWorkerRequest { name: name.into() };
+        let remove = |name: &str| RemoveWorkerRequest { name: name.into() };
+
+        let ada = client.register_worker(new_worker(Some("ada"))).await;
+        let ada = ada.unwrap().into_inner();
+        let unnamed = client.register_worker(new_worker(None)).await;
+        let unnamed = unnamed.unwrap().into_inner();
+        assert_eq!((&*ada.name, &*unnamed.name), ("ada", "research-1"));
+        assert_eq!(ada.token.len(), 64);
+        assert_ne!(ada.port, unnamed.port);
+        for _ in 0..2 {
+            client.confirm_worker(confirm("ada")).await.unwrap();
+        }
+        client.remove_worker(remove("research-1")).await.unwrap();
+
+        for (request, code) in [
+            (new_worker(Some("ada")), Code::AlreadyExists),
+            (new_worker(Some("Ada")), Code::InvalidArgument),
+        ] {
+            let refusal = client.register_worker(request).await.unwrap_err();
+            assert_eq!(refusal.code(), code);
+        }
+        let refusal = client.confirm_worker(confirm("research-1")).await;
+        assert_eq!(refusal.unwrap_err().code(), Code::NotFound);
+        for (name, code) in [
+            ("ada", Code::FailedPrecondition),
+            ("research-1", Code::NotFound),
+        ] {
+            let refusal = client.remove_worker(remove(name)).await.unwrap_err();
+            assert_eq!(refusal.code(), code, "{name}");
+        }
+
+        let (ada, unnamed) = (|| ada.name.clone(), || unnamed.name.clone());
+        let changes = [
+            Change::WorkerRegistered { name: ada() },
+            Change::WorkerRegistered { name: unnamed() },
+            Change::WorkerConfirmed { name: ada() },
+            Change::WorkerRemoved { name: unnamed() },
+        ]
+        .map(|change| host::HostSideChange {
+            at_ms: 1_000,
+            door: host::Door::Socket.into(),
+            change: Some(change.into()),
+        });
+        let history = client.get_history(GetHistoryRequest::default()).await;
+        assert_eq!(history.unwrap().into_inner().changes, changes);
+    }
+
+    #[test]
+    fn a_full_range_of_ports_is_not_the_coordinators_fault() {
+        let refusal = not_registered(RegisterWorkerError::NoFreePort(1..=2));
+        assert_eq!(refusal.code(), Code::ResourceExhausted);
+        assert_eq!(refusal.message(), "no port from 1 to 2 is free");
     }
 
     fn new_task(project: &str, title: &str, depends_on: &[i64]) -> host::NewTask {

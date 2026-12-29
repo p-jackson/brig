@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -17,7 +18,7 @@ async fn is_silent(coordinator: &Coordinator) -> Result<bool> {
 async fn on_a_set_clock(
     paths: &Paths,
     clock: &Clock,
-    act: impl AsyncFnOnce(&Coordinator) -> Result<()>,
+    act: impl AsyncFnOnce(&Arc<Coordinator>) -> Result<()>,
 ) -> Result<()> {
     with_coordinator(paths, clock.clone(), async |coordinator| {
         act(coordinator).await

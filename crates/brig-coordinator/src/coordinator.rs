@@ -1,7 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use brig_domain::{
@@ -10,13 +10,14 @@ use brig_domain::{
 use jiff::Timestamp;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 
 use crate::board_sessions::BoardLinks;
 use crate::feed::Feed;
 use crate::refusals::Refusals;
 use crate::silence::Listening;
 use crate::store::Store;
-use crate::worker_port::WorkerPort;
+use crate::worker_port::{OpenPort, WorkerPort};
 use crate::{
     COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Project, ReadError, Status,
     StoreError, Task, TaskSummary, Update, Updates, VERSION,
@@ -29,14 +30,14 @@ pub struct Coordinator {
     pub(crate) store: Store,
     pub(crate) clock: Clock,
     pub(crate) config: Config,
-    pub(crate) taken_ports: BTreeSet<u16>,
     pub(crate) refusals: Arc<Refusals>,
     pub(crate) board_address: SocketAddr,
     pub(crate) board_links: BoardLinks,
     pub(crate) feed: Feed,
     pub(crate) listening: Listening,
     pub(crate) heard: Notify,
-    opened: UnboundedSender<WorkerPort>,
+    opened: UnboundedSender<OpenPort>,
+    open_ports: Mutex<BTreeMap<i64, watch::Sender<()>>>,
     started_at: Timestamp,
 }
 
@@ -46,21 +47,21 @@ impl Coordinator {
         clock: Clock,
         config: Config,
         board_address: SocketAddr,
-    ) -> Result<(Self, UnboundedReceiver<WorkerPort>), StoreError> {
+    ) -> Result<(Self, UnboundedReceiver<OpenPort>), StoreError> {
         let (opened, to_serve) = unbounded_channel();
-        let mut coordinator = Self {
+        let coordinator = Self {
             started_at: clock.now(),
             listening: Listening::start(&clock),
             heard: Notify::new(),
             store,
             clock,
             config,
-            taken_ports: BTreeSet::new(),
             refusals: Arc::default(),
             board_address,
             board_links: BoardLinks::default(),
             feed: Feed::new(),
             opened,
+            open_ports: Mutex::default(),
         };
         for worker in coordinator.store.workers().await? {
             let (name, port) = (worker.name.clone(), worker.port);
@@ -68,7 +69,6 @@ impl Coordinator {
                 Ok(port) => coordinator.open(port),
                 Err(error) => {
                     tracing::warn!(worker = name, port, %error, "could not open a Worker's port");
-                    coordinator.taken_ports.insert(port);
                 }
             }
         }
@@ -76,7 +76,27 @@ impl Coordinator {
     }
 
     pub(crate) fn open(&self, port: WorkerPort) {
-        let _ = self.opened.send(port);
+        let (close, closing) = watch::channel(());
+        self.open_ports().insert(port.worker, close);
+        let _ = self.opened.send(OpenPort { port, closing });
+    }
+
+    pub(crate) async fn close(&self, worker: i64) {
+        let close = self.open_ports().remove(&worker);
+        if let Some(close) = close {
+            let _ = close.send(());
+            close.closed().await;
+        }
+    }
+
+    pub(crate) fn has_open_port(&self, worker: i64) -> bool {
+        self.open_ports().contains_key(&worker)
+    }
+
+    fn open_ports(&self) -> MutexGuard<'_, BTreeMap<i64, watch::Sender<()>>> {
+        self.open_ports
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Creates a Project and records it.

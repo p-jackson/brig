@@ -1,33 +1,25 @@
 use std::collections::BTreeSet;
+use std::future::pending;
 use std::io;
 use std::ops::RangeInclusive;
+use std::panic::resume_unwind;
+use std::sync::Arc;
 
-use brig_domain::{RepositoryName, WorkerToken};
+use brig_domain::{NewWorker, WorkerName, WorkerToken};
 use jiff::Timestamp;
 
 use crate::coordinator::Coordinator;
 use crate::store::StoredWorker;
 use crate::worker_port::{WorkerPort, listen_on_free_port};
-use crate::{StoreError, Unknown};
-
-/// What the host side says of a Worker it registers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewWorker {
-    /// The Worker's name, which no other Worker has.
-    pub name: String,
-    /// The name of the Worker's Repository, which is registered, or none.
-    pub repository_name: Option<RepositoryName>,
-    /// The version of the `brig-worker` its Sandbox is made with.
-    pub brig_worker_version: String,
-    /// The hash of the kits its Sandbox is made with.
-    pub kit_hash: String,
-}
+use crate::{ChangeError, Door, StoreError};
 
 /// What a Worker needs to reach the Coordinator. The token is shown here and never again.
 #[derive(Debug, Clone)]
 pub struct Registration {
     /// The id the Coordinator knows the Worker by.
     pub worker: i64,
+    /// The name the Worker got.
+    pub name: WorkerName,
     /// The token the Coordinator accepts on the Worker's port only.
     pub token: WorkerToken,
     /// The Worker's own port on `127.0.0.1`.
@@ -43,7 +35,7 @@ pub struct Worker {
     pub repository_name: Option<String>,
     /// The version of `brig-worker` the Worker was registered with.
     pub brig_worker_version: String,
-    /// The hash of the kits the Worker was registered with.
+    /// The hash of the `brig-worker` kit the Worker was registered with.
     pub kit_hash: String,
     /// Whether the Worker can work, and if not, why.
     pub standing: WorkerStanding,
@@ -65,12 +57,6 @@ pub enum WorkerStanding {
 /// Why a Worker was not registered.
 #[derive(Debug, thiserror::Error)]
 pub enum RegisterWorkerError {
-    /// Another Worker has the name.
-    #[error("there is already a Worker named {0}")]
-    NameTaken(String),
-    /// The Repository it was to be made for is not registered.
-    #[error(transparent)]
-    Unknown(#[from] Unknown),
     /// Every port in the configured range belongs to a Worker or is in use.
     #[error("no port from {} to {} is free", .0.start(), .0.end())]
     NoFreePort(RangeInclusive<u16>),
@@ -80,61 +66,81 @@ pub enum RegisterWorkerError {
     /// The operating system gave no random bits to make a token of.
     #[error("could not make a token for the Worker")]
     Token(#[from] getrandom::Error),
-    /// The database failed.
+    /// Another Worker has the name, its Repository is not registered, or the database failed.
     #[error(transparent)]
-    Store(#[from] StoreError),
-}
-
-/// Why a Worker was not confirmed.
-#[derive(Debug, thiserror::Error)]
-pub enum ConfirmWorkerError {
-    /// No Worker has the name.
-    #[error("there is no Worker named {0}")]
-    Unknown(String),
-    /// The database failed.
-    #[error(transparent)]
-    Store(#[from] StoreError),
+    Change(#[from] ChangeError),
 }
 
 impl Coordinator {
-    /// Registers a Worker as pending, with a new token and a port of its own that opens at once.
+    /// Registers a Worker as pending and records it. Its token is new, and its port opens at once.
+    ///
+    /// Once begun this runs to its end, also when the caller stops waiting for it.
     pub async fn register_worker(
+        self: &Arc<Self>,
+        worker: NewWorker,
+        door: Door,
+    ) -> Result<Registration, RegisterWorkerError> {
+        let coordinator = Arc::clone(self);
+        to_its_end(async move { coordinator.register(worker, door).await }).await
+    }
+
+    async fn register(
         &self,
         worker: NewWorker,
+        door: Door,
     ) -> Result<Registration, RegisterWorkerError> {
         let mut bits = [0; 32];
         getrandom::fill(&mut bits)?;
         let token = WorkerToken::from_random_bits(bits);
-        let known = self.store.workers().await?;
+        let known = self.store.workers().await.map_err(ChangeError::from)?;
         let of_others: BTreeSet<u16> = known.iter().map(|worker| worker.port).collect();
         let (port, listener) = listen_on_free_port(&self.config.worker_ports, &of_others).await?;
         let token_hash = token.hash();
-        let id = self
+        let at = self.clock.now();
+        let (id, name) = self
             .store
-            .add_pending_worker(&worker, &token_hash, port)
+            .add_pending_worker(&worker, &token_hash, port, at, door)
             .await?;
-        tracing::info!(worker = worker.name, port, "registered a Worker");
+        tracing::info!(worker = name.as_str(), port, "registered a Worker");
         self.open(WorkerPort {
             worker: id,
-            worker_name: worker.name,
-            repository_name: worker.repository_name.map(|name| name.to_string()),
+            worker_name: name.to_string(),
+            repository_name: worker.repository.map(|name| name.to_string()),
             token_hash,
             listener,
         });
         Ok(Registration {
             worker: id,
+            name,
             token,
             port,
         })
     }
 
-    /// Makes a pending Worker live. Confirming it again changes nothing.
-    pub async fn confirm_worker(&self, name: &str) -> Result<(), ConfirmWorkerError> {
-        if self.store.confirm_worker(name, self.clock.now()).await? {
-            Ok(())
-        } else {
-            Err(ConfirmWorkerError::Unknown(name.into()))
-        }
+    /// Makes a pending Worker live and records it. Confirming it again changes nothing.
+    pub async fn confirm_worker(&self, name: &WorkerName, door: Door) -> Result<(), ChangeError> {
+        let at = self.clock.now();
+        self.store.confirm_worker(name, at, door).await
+    }
+
+    /// Removes a pending Worker and records it. Its port is closed when this answers.
+    ///
+    /// Once begun this runs to its end, also when the caller stops waiting for it.
+    pub async fn remove_worker(
+        self: &Arc<Self>,
+        name: &WorkerName,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let (coordinator, name) = (Arc::clone(self), name.clone());
+        to_its_end(async move { coordinator.remove(&name, door).await }).await
+    }
+
+    async fn remove(&self, name: &WorkerName, door: Door) -> Result<(), ChangeError> {
+        let at = self.clock.now();
+        let id = self.store.remove_pending_worker(name, at, door).await?;
+        self.close(id).await;
+        tracing::info!(worker = name.as_str(), "removed a Worker");
+        Ok(())
     }
 
     /// Every Worker, by name.
@@ -156,7 +162,7 @@ impl Coordinator {
     fn standing(&self, worker: &StoredWorker) -> WorkerStanding {
         if !worker.is_confirmed {
             WorkerStanding::Pending
-        } else if self.taken_ports.contains(&worker.port) {
+        } else if !self.has_open_port(worker.id) {
             WorkerStanding::PortTaken(worker.port)
         } else {
             WorkerStanding::Live
@@ -164,13 +170,41 @@ impl Coordinator {
     }
 }
 
+async fn to_its_end<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
+    match tokio::spawn(work).await {
+        Ok(done) => done,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => resume_unwind(panic),
+            Err(_) => pending().await,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
     use std::net::{Ipv4Addr, TcpListener};
+    use std::pin::Pin;
+    use std::task::Poll;
+
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpStream;
+    use tokio::task::yield_now;
 
     use super::*;
     use crate::Clock;
     use crate::server::tests::{Served, new_worker, register_repository};
+
+    fn name(text: &str) -> WorkerName {
+        text.parse().unwrap()
+    }
+
+    fn unnamed() -> NewWorker {
+        NewWorker {
+            name: None,
+            ..new_worker("ada")
+        }
+    }
 
     async fn standings(coordinator: &Coordinator) -> Vec<(String, WorkerStanding)> {
         let workers = coordinator.workers().await.unwrap();
@@ -185,18 +219,24 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let ada = NewWorker {
-            repository_name: Some(register_repository(coordinator, "brig").await),
+            repository: Some(register_repository(coordinator, "brig").await),
             ..new_worker("ada")
         };
-        let first = coordinator.register_worker(ada).await.unwrap();
+        let first = coordinator
+            .register_worker(ada, Door::Socket)
+            .await
+            .unwrap();
         let second = coordinator
-            .register_worker(new_worker("grace"))
+            .register_worker(new_worker("grace"), Door::Socket)
             .await
             .unwrap();
         assert_ne!(first.port, second.port);
         assert_ne!(first.token.as_str(), second.token.as_str());
         for _ in 0..2 {
-            coordinator.confirm_worker("ada").await.unwrap();
+            coordinator
+                .confirm_worker(&name("ada"), Door::Socket)
+                .await
+                .unwrap();
         }
         let expected = Worker {
             name: "ada".into(),
@@ -216,7 +256,7 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let ada = coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
         let stored = coordinator.store.workers().await.unwrap();
@@ -229,11 +269,15 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         coordinator
-            .register_worker(new_worker("ada"))
+            .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
-        let refused = coordinator.register_worker(new_worker("ada")).await;
-        assert!(matches!(refused, Err(RegisterWorkerError::NameTaken(name)) if name == "ada"));
+        let refused = coordinator
+            .register_worker(new_worker("ada"), Door::Socket)
+            .await;
+        assert!(
+            matches!(refused, Err(RegisterWorkerError::Change(ChangeError::WorkerNameTaken(taken))) if taken == name("ada"))
+        );
         assert_eq!(coordinator.workers().await.unwrap().len(), 1);
     }
 
@@ -242,19 +286,30 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
         let ada = NewWorker {
-            repository_name: Some("brig".parse().unwrap()),
+            repository: Some("brig".parse().unwrap()),
             ..new_worker("ada")
         };
-        let refused = coordinator.register_worker(ada).await.unwrap_err();
-        assert_eq!(refused.to_string(), "there is no Repository named `brig`");
+        let refused = coordinator.register_worker(ada, Door::Socket).await;
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "there is no Repository named `brig`"
+        );
         assert_eq!(coordinator.workers().await.unwrap(), []);
     }
 
     #[tokio::test]
-    async fn a_worker_nobody_registered_cannot_be_confirmed() {
+    async fn a_worker_nobody_registered_is_neither_confirmed_nor_removed() {
         let served = Served::new(Clock::system()).await;
-        let refused = served.coordinator.confirm_worker("ada").await;
-        assert!(matches!(refused, Err(ConfirmWorkerError::Unknown(name)) if name == "ada"));
+        let coordinator = &served.coordinator;
+        let ada = name("ada");
+        let refused = [
+            coordinator.confirm_worker(&ada, Door::Socket).await,
+            coordinator.remove_worker(&ada, Door::Socket).await,
+        ];
+        for refused in refused {
+            let error = refused.unwrap_err();
+            assert_eq!(error.to_string(), "there is no Worker named `ada`");
+        }
     }
 
     #[tokio::test]
@@ -262,11 +317,18 @@ mod tests {
         let served = Served::new(Clock::system()).await;
         let mut ports = Vec::new();
         for name in ["ada", "grace", "mary"] {
-            let registered = served.coordinator.register_worker(new_worker(name)).await;
+            let registered = served
+                .coordinator
+                .register_worker(new_worker(name), Door::Socket)
+                .await;
             ports.push(registered.unwrap().port);
         }
-        for name in ["ada", "grace"] {
-            served.coordinator.confirm_worker(name).await.unwrap();
+        for confirmed in ["ada", "grace"] {
+            let confirmed = served
+                .coordinator
+                .confirm_worker(&name(confirmed), Door::Socket)
+                .await;
+            confirmed.unwrap();
         }
         let mut held = Vec::new();
         let served = served
@@ -287,5 +349,104 @@ mod tests {
         let served = served.restart(async || {}).await;
         let live = ("ada".to_owned(), WorkerStanding::Live);
         assert_eq!(standings(&served.coordinator).await[0], live);
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_stops_waiting_does_not_part_a_worker_from_its_port() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let begin_and_leave = async |call: &mut (dyn Future<Output = ()> + Unpin)| {
+            let answered = poll_fn(|context| Poll::Ready(Pin::new(&mut *call).poll(context)));
+            assert!(answered.await.is_pending());
+        };
+        let ada = name("ada");
+        begin_and_leave(&mut Box::pin(async {
+            let _ = coordinator
+                .register_worker(new_worker("ada"), Door::Socket)
+                .await;
+        }))
+        .await;
+        let (id, port) = loop {
+            if let [worker] = &coordinator.store.workers().await.unwrap()[..]
+                && coordinator.has_open_port(worker.id)
+            {
+                break (worker.id, worker.port);
+            }
+            yield_now().await;
+        };
+        begin_and_leave(&mut Box::pin(async {
+            let _ = coordinator.remove_worker(&ada, Door::Socket).await;
+        }))
+        .await;
+        while coordinator.has_open_port(id)
+            || TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .await
+                .is_ok()
+        {
+            yield_now().await;
+        }
+        assert_eq!(standings(coordinator).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_worker_nobody_named_gets_the_lowest_free_number() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let register = async |worker| {
+            let registered = coordinator.register_worker(worker, Door::Socket).await;
+            registered.unwrap().name.to_string()
+        };
+        assert_eq!(register(new_worker("research-2")).await, "research-2");
+        assert_eq!(register(unnamed()).await, "research-1");
+        assert_eq!(register(unnamed()).await, "research-3");
+        let first = name("research-1");
+        coordinator
+            .remove_worker(&first, Door::Socket)
+            .await
+            .unwrap();
+        assert_eq!(register(unnamed()).await, "research-1");
+    }
+
+    #[tokio::test]
+    async fn a_removed_worker_leaves_its_name_and_its_port_free_and_its_record_kept() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let ada = name("ada");
+        let register = async || {
+            coordinator
+                .register_worker(new_worker("ada"), Door::Socket)
+                .await
+                .unwrap()
+        };
+        let first = register().await;
+        let connected = TcpStream::connect((Ipv4Addr::LOCALHOST, first.port));
+        let mut connected = connected.await.unwrap();
+
+        coordinator.remove_worker(&ada, Door::Socket).await.unwrap();
+        TcpListener::bind((Ipv4Addr::LOCALHOST, first.port)).unwrap();
+        let mut left = Vec::new();
+        let _ = connected.read_to_end(&mut left).await;
+        assert_eq!(standings(coordinator).await, []);
+        assert!(coordinator.remove_worker(&ada, Door::Socket).await.is_err());
+
+        let second = register().await;
+        assert_ne!(first.token.as_str(), second.token.as_str());
+        coordinator
+            .confirm_worker(&ada, Door::Socket)
+            .await
+            .unwrap();
+        let live = [("ada".to_owned(), WorkerStanding::Live)];
+        assert_eq!(standings(coordinator).await, live);
+        let refused = coordinator.remove_worker(&ada, Door::Socket).await;
+        assert!(matches!(refused, Err(ChangeError::WorkerIsLive(_))));
+        assert_eq!(standings(coordinator).await, live);
+
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM workers")
+            .fetch_one(coordinator.store.pool())
+            .await
+            .unwrap();
+        assert_eq!(kept, 2);
+        let served = served.restart(async || {}).await;
+        assert_eq!(standings(&served.coordinator).await, live);
     }
 }

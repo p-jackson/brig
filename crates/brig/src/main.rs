@@ -1,6 +1,7 @@
 mod attachment;
 mod batch;
 mod board;
+mod claude_settings;
 mod client;
 mod coordinator;
 mod embedded;
@@ -9,9 +10,11 @@ mod output;
 mod project;
 mod refusal;
 mod repo;
+mod sbx;
 mod skill;
 mod status;
 mod task;
+mod worker;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -57,6 +60,8 @@ enum Command {
     Status(Output),
     #[command(subcommand, about = "Add, end and read Tasks")]
     Task(TaskCommand),
+    #[command(subcommand, about = "Make Workers")]
+    Worker(WorkerCommand),
 }
 
 #[derive(Subcommand)]
@@ -161,6 +166,12 @@ enum TaskCommand {
     },
 }
 
+#[derive(Subcommand)]
+enum WorkerCommand {
+    #[command(about = "Make a Worker with no Repository, in a new Sandbox of its own")]
+    Add(worker::Add),
+}
+
 #[derive(Args)]
 struct Output {
     #[arg(long, help = "Print JSON")]
@@ -212,6 +223,7 @@ fn run(command: Command) -> Result<()> {
             TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),
             TaskCommand::History { id, output } => history::show_task(&paths, id, output.json),
         },
+        Command::Worker(WorkerCommand::Add(worker)) => worker::add(&paths, worker),
     }
 }
 

@@ -1,4 +1,3 @@
-use std::env;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -7,8 +6,7 @@ use brig_testkit::{BrigHome, Signal, one_live_worker};
 use snapbox::str;
 
 use crate::board::{get, sign_in};
-
-const BUILT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/release/brig");
+use crate::built_program;
 
 fn unpacked(home: &BrigHome) -> io::Result<Vec<PathBuf>> {
     let mut directories = Vec::new();
@@ -34,8 +32,7 @@ fn addresses(page: &str) -> Vec<&str> {
 fn the_one_brig_copied_alone_has_everything_it_needs() {
     let elsewhere = tempfile::tempdir().unwrap();
     let program = elsewhere.path().join("brig");
-    let built = env::var_os("BRIG_BUILT").unwrap_or_else(|| BUILT.into());
-    fs::copy(built, &program).unwrap();
+    fs::copy(built_program(), &program).unwrap();
     let home = BrigHome::new(program).unwrap();
 
     let coordinator = home.start_coordinator().unwrap();

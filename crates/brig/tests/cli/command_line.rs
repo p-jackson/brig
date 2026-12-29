@@ -116,3 +116,17 @@ fn bad_usage_exits_2() {
         home.brig(arguments).assert().code(2).stdout_eq("");
     }
 }
+
+#[test]
+fn bad_usage_of_worker_exits_2() {
+    let home = new_home().unwrap();
+    for arguments in [
+        &["worker"][..],
+        &["worker", "add", "ada"],
+        &["worker", "add", "--name"],
+        &["worker", "add", "--repo", "web"],
+        &["worker", "adopt", "ada"],
+    ] {
+        home.brig(arguments).assert().code(2).stdout_eq("");
+    }
+}

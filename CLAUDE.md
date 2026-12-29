@@ -16,7 +16,7 @@ After changing a `query!` or a migration, run `cargo xtask prepare` and commit w
 
 `brig coordinator run`, and so most of the CLI tests, needs the board's assets beside the binary. `cargo xtask ci` puts them there. To run without it, run `cargo xtask assets` first, and again after changing a file in `crates/brig-board/assets/`.
 
-`cargo xtask build` makes the one `brig` that carries its assets, the kits and `brig-worker`, in `target/release/brig`. The ignored test in `crates/brig/tests/cli/one_file.rs` runs that file, and `cargo xtask ci` builds it first.
+`cargo xtask build` makes the one `brig` that carries its assets, the kits and `brig-worker`, in `target/release/brig`. The ignored tests in `crates/brig/tests/cli/` run that file, because `brig worker add` refuses in a build that carries no `brig-worker`. `cargo xtask ci` builds it first. To run them alone, run `cargo xtask build` first, and again after changing `brig`, `brig-worker` or a kit.
 
 What decodes, checks or renders something a Worker sent has a fuzz target in `fuzz/`: a file in `fuzz_targets/`, its `[[bin]]` in `fuzz/Cargo.toml` and a corpus in `corpus/<target>/`, which is a few named seeds and not what a run discovered. `cargo xtask ci` runs each for 60 seconds, and `cargo xtask fuzz --seconds <n>` for as long as you like. An input that crashed a target joins its corpus with the fix.
 

@@ -14,6 +14,17 @@ service HostService {
   rpc RenameProject(RenameProjectRequest) returns (RenameProjectResponse);
   // Lists every Project, by name.
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  // Registers a Worker as pending, with a token and a port of its own. The port
+  // opens at once. ALREADY_EXISTS when the name is taken, and RESOURCE_EXHAUSTED
+  // when no port is free.
+  rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
+  // Makes a pending Worker live. Confirming it again changes nothing. NOT_FOUND
+  // when there is no such Worker.
+  rpc ConfirmWorker(ConfirmWorkerRequest) returns (ConfirmWorkerResponse);
+  // Removes a pending Worker: its token is worth nothing from then on, and its
+  // port and its name are free again. NOT_FOUND when there is no such Worker, and
+  // FAILED_PRECONDITION when it is live.
+  rpc RemoveWorker(RemoveWorkerRequest) returns (RemoveWorkerResponse);
   // Registers a Repository, after the check that CheckRepository makes.
   // ALREADY_EXISTS when the name is taken, FAILED_PRECONDITION when the check
   // refuses the checkout, and INVALID_ARGUMENT when the setup script is missing
@@ -106,6 +117,47 @@ message Project {
   // The name, which no other Project has.
   string name = 1;
 }
+
+// The Worker to register. It has no Repository.
+message RegisterWorkerRequest {
+  // 1 to 48 bytes of lower-case letters, digits and `-`, starting with a letter.
+  // Absent, it is `research-` and the lowest number no other Worker has.
+  optional string name = 1;
+  // The version of the `brig-worker` its Sandbox is made with: 1 to 48 bytes of
+  // printable ASCII without spaces.
+  string brig_worker_version = 2;
+  // The hash of the `brig-worker` kit its Sandbox is made with: 64 lower-case hex
+  // digits.
+  string kit_hash = 3;
+}
+
+// The Worker was registered, and is pending.
+message RegisterWorkerResponse {
+  // The name it got.
+  string name = 1;
+  // The token it shows with every call. It is given here and never again.
+  string token = 2;
+  // Its port on 127.0.0.1.
+  uint32 port = 3;
+}
+
+// The Worker to make live.
+message ConfirmWorkerRequest {
+  // Its name.
+  string name = 1;
+}
+
+// The Worker is live.
+message ConfirmWorkerResponse {}
+
+// The Worker to remove.
+message RemoveWorkerRequest {
+  // Its name.
+  string name = 1;
+}
+
+// The Worker was removed.
+message RemoveWorkerResponse {}
 
 // The Repository to register. Every text is one line of 1 to 4,096 bytes.
 message AddRepositoryRequest {
@@ -440,6 +492,12 @@ message HostSideChange {
     TaskReleased task_released = 7;
     // A Repository was registered.
     RepositoryAdded repository_added = 8;
+    // A Worker was registered.
+    WorkerRegistered worker_registered = 9;
+    // A Worker was made live.
+    WorkerConfirmed worker_confirmed = 10;
+    // A Worker was removed.
+    WorkerRemoved worker_removed = 11;
   }
 }
 
@@ -608,4 +666,22 @@ message TaskReleased {
   string worker = 2;
   // Why, when a reason was given.
   optional string reason = 3;
+}
+
+// A Worker was registered, and was pending from then on.
+message WorkerRegistered {
+  // The name it got.
+  string name = 1;
+}
+
+// A Worker was made live.
+message WorkerConfirmed {
+  // Its name.
+  string name = 1;
+}
+
+// A Worker was removed.
+message WorkerRemoved {
+  // The name it had.
+  string name = 1;
 }

@@ -244,6 +244,7 @@ mod tests {
     use tokio::time::{Instant, pause, resume, timeout};
 
     use super::*;
+    use crate::Door;
     use crate::refusals::tests::counts;
     use crate::server::tests::{Served, new_worker};
 
@@ -265,7 +266,10 @@ mod tests {
     impl Doors {
         async fn open(clock: Clock) -> Self {
             let served = Served::new(clock).await;
-            let registered = served.coordinator.register_worker(new_worker("ada")).await;
+            let registered = served
+                .coordinator
+                .register_worker(new_worker("ada"), Door::Socket)
+                .await;
             let port = registered.unwrap().port;
             Self { served, port }
         }

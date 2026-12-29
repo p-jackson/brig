@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::io::Write;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -27,6 +28,7 @@ fn answers_with_the_scripted_output_and_status() {
         stdout: b"out\n\xff".to_vec(),
         stderr: b"err\n".to_vec(),
         status: 7,
+        ..Answer::default()
     };
     stand_in.expect(["ls", "--json"], &answer).unwrap();
 
@@ -88,6 +90,47 @@ fn records_the_environment_a_program_between_gave_it() {
     assert_eq!(environment[OsStr::new("TOKEN")], "a=b");
     assert_eq!(environment[OsStr::new("KEPT")], "");
     assert!(!environment.contains_key(OsStr::new("SSH_AUTH_SOCK")));
+}
+
+#[test]
+fn answers_with_a_variable_the_sandbox_was_created_with() {
+    let stand_in = SbxStandIn::new().unwrap();
+    let answer = Answer {
+        variable_of_create: "TOKEN".into(),
+        ..Answer::default()
+    };
+    stand_in.expect(["create"], &Answer::default()).unwrap();
+    stand_in.expect(["exec"], &answer).unwrap();
+    let mut create = command("sbx", &stand_in);
+    create.arg("create").env("TOKEN", "c0ffee");
+    assert!(create.status().unwrap().success());
+    let mut exec = command("sbx", &stand_in);
+    let said = exec.args(["exec", "w1", "printenv", "TOKEN"]).output();
+    assert_eq!(said.unwrap().stdout, b"c0ffee\n");
+}
+
+#[test]
+fn records_the_input_of_a_command_that_passes_it_on() {
+    let stand_in = SbxStandIn::new().unwrap();
+    for _ in 0..3 {
+        stand_in.expect(["exec"], &Answer::default()).unwrap();
+    }
+    for arguments in [
+        &["exec", "-i", "w1", "cat"][..],
+        &["exec", "--interactive", "w1", "cat"],
+        &["exec", "w1", "grep", "-i", "a"],
+    ] {
+        let mut child = command("sbx", &stand_in)
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(b"in\n\xff");
+        assert!(child.wait().unwrap().success());
+    }
+    let inputs: Vec<_> = stand_in.calls().unwrap();
+    let inputs: Vec<_> = inputs.iter().map(|call| &call.input[..]).collect();
+    assert_eq!(inputs, [&b"in\n\xff"[..], b"in\n\xff", b""]);
 }
 
 #[test]
@@ -196,6 +239,7 @@ fn keeps_the_scripted_status_when_its_output_is_not_read() {
         stdout: vec![b'x'; 1 << 20],
         stderr: b"err".to_vec(),
         status: 3,
+        ..Answer::default()
     };
     stand_in.expect(["ls"], &answer).unwrap();
 
