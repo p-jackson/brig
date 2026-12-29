@@ -6,7 +6,7 @@ Research for [issue 01](../issues/01-sbx-mechanics.md). Date: 2026-12-27.
 
 Every claim carries a tag:
 
-- **[help]** stated by `sbx … --help` on the installed binary (`/home/philip/.docker/sbx/bin/sbx`, `v0.57.0 9d19048e`, released 2026-12-16). The command is named.
+- **[help]** stated by `sbx … --help` on the installed binary (`~/.docker/sbx/bin/sbx`, `v0.57.0 9d19048e`, released 2026-12-16). The command is named.
 - **[run]** observed by running a read-only command on this machine (the command is named).
 - **[doc]** stated in the official Docker docs (URL given).
 - **[spec]** stated in the official kit specification repo `docker/sandbox-kit-spec`, tag `v3.0.0-m.13` (the tag the Docker docs cite).

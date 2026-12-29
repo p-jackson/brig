@@ -1,6 +1,6 @@
 # Trial limits: what the ten trial tickets left untested, and the facts they fixed
 
-Source: `/home/philip/dev/orchestrator/.scratch/v1-spec/issues/`. Line numbers `(L..)` are lines of the named ticket file. "Plan" means the trial plan under `## Comments`. Quotes are the tickets' words with bold markers dropped and markdown links reduced to their link text. Where a ticket is silent on something (for example it names no OS), the bullet says so and cites the lines where it would have been stated.
+Source: [`issues/`](../issues). Line numbers `(L..)` are lines of the named ticket file. "Plan" means the trial plan under `## Comments`. Quotes are the tickets' words with bold markers dropped and markdown links reduced to their link text. Where a ticket is silent on something (for example it names no OS), the bullet says so and cites the lines where it would have been stated.
 
 Platform summary, from the tickets' own words:
 
@@ -16,7 +16,7 @@ Platform summary, from the tickets' own words:
 ### Left untested
 
 - Run once, on 2026-12-27, against sbx v0.57.0, with two throwaway Sandboxes: `trial-a` (claude, clone mode, a local kit, created with an SSH agent in the environment) and `trial-b` (plain claude, no workspace, no kit, no SSH agent) as the control. No Claude Code version is stated. (L26)
-- No OS is named and macOS is not mentioned, in the run line or under "Not tested". What the ticket says of the host: no Docker, no keychain, 31 GB RAM, 12 CPUs. (L26, L35, L55, L83-85, L91)
+- No OS is named and macOS is not mentioned, in the run line or under "Not tested". What the ticket says of the host: no Docker, 31 GB RAM, 12 CPUs. (L26, L35, L55, L83-85, L91)
 - "Claude Code itself was never started in either Sandbox." (L26)
 - "Whether Claude Code loads the skill was not tested": only the symlink in `~/.claude/skills/` was seen. (L31, L85)
 - `host-port@1` "was dropped from the kit after creation failed", so the mapped host port capability was never seen working; the plan's request to `127.0.0.1:47774` through a `host-port@1` mapping had no mapping to test. (L32, L89, L103)
@@ -29,7 +29,7 @@ Platform summary, from the tickets' own words:
 - The `gh pr create` transport was read from the `gh` source on `trunk`, not run ("No Sandbox needed"). "Not read: the HTTP method in the `api` client (POST is assumed, as for any GraphQL call), and the reviewer and Projects helpers." (L70, L108, L120, L126)
 - "how a Sandbox behaves with an interactive Claude session attached, as opposed to `sbx exec`" was not tested; every lifetime figure comes from `sbx exec`. (L75, L85)
 - The longest running command seen holding a Sandbox up was "a 70-second `exec`". (L75)
-- The `github` secret was sourced from `gh auth token` (scopes `gist, read:org, repo`), not from a token limited to one repository. (L68, L96)
+- The `github` secret was sourced from `gh auth token` (scope `repo`), not from a token limited to one repository. (L68, L96)
 - Stand-ins: "a shell script standing in for the Worker binary"; a throwaway git repo with two commits and a fake `origin`; a dummy `-e TRIAL_TOKEN`; a custom secret with a dummy value; a small HTTP listener on `127.0.0.1` ports 47771 to 47774 in place of any host service. (L95-96)
 - Both Sandboxes were created at `--memory 2g --cpus 2`. (L96)
 
@@ -62,7 +62,7 @@ Platform summary, from the tickets' own words:
 - The clone survives a stop and start. (L63)
 - A stored `github` secret reaches a plain claude Sandbox with no extra mixin. `GH_TOKEN` inside is always the placeholder `gho_sbxproxymanaged…`; with no secret stored `gh` gets 401. (L67)
 - A `github` secret set with `--sandbox trial-b` worked at once in `trial-b` and still failed in `trial-a`. (L67)
-- The token `gh auth token` supplies carries `gist, read:org, repo`: "full access to every repository the Operator can reach". (L68)
+- The token `gh auth token` supplies has the `repo` scope: "full access to every repository the Operator can reach". (L68)
 - SSH agent forwarding needs `SSH_AUTH_SOCK` set when the Sandbox is created: `trial-a` listed the agent's key and reached `ssh.github.com:443`; port 22 is closed; `trial-b`, created without it, had no agent. (L69)
 - `gh pr create` opens the pull request with a GraphQL `createPullRequest` mutation at `https://api.github.com/graphql`, not the REST route, so "a path rule cannot block it" and "a deny on `/graphql` would stop nearly everything else `gh` does". (L70, L120-126)
 - A Sandbox stops about 30 seconds after its last `sbx exec` ends (and that soon after `sbx create`). A command still running keeps it up, and fetches worked throughout. (L75)

@@ -4,7 +4,7 @@ Research for ticket [02-herdr-remote-agents](../issues/02-herdr-remote-agents.md
 
 ## Sources and how to read the citations
 
-- **BIN**: the installed binary `/home/philip/.local/bin/herdr` (`herdr --version` prints `herdr 0.9.5`; `herdr status` reports client and server both 0.9.5, protocol 22, socket `/home/philip/.config/herdr/herdr.sock`). Citations name the exact command.
+- **BIN**: the installed binary `~/.local/bin/herdr` (`herdr --version` prints `herdr 0.9.5`; `herdr status` reports client and server both 0.9.5, protocol 22, socket `~/.config/herdr/herdr.sock`). Citations name the exact command.
 - **SCHEMA**: output of `herdr api schema --json` (protocol 22, `schema_version` 1).
 - **DOCS**: the official docs at the release tag, `https://raw.githubusercontent.com/herdrdev/herdr/v0.9.5/docs/next/website/src/content/docs/<page>.mdx` (rendered at `https://herdr.dev/docs/<page>/`). Cited as `DOCS <page>:<line>`.
 - **SRC**: the official repository `https://github.com/herdrdev/herdr` at tag `v0.9.5` (commit `2ecf19a9`). Cited as `SRC <path>:<line>`; browse at `https://github.com/herdrdev/herdr/blob/v0.9.5/<path>#L<line>`.
@@ -33,9 +33,9 @@ There is no way to put an agent in the herdr agents list without a pane: every a
 "When an integration also reports state, Herdr uses those reports instead of reading the screen." (DOCS `agents:64`)
 
 **What the Claude Code integration installs and sends.** [V]
-- `herdr integration status` here: `claude: current (v11) (/home/philip/.claude/hooks/herdr-agent-state.sh)`.
+- `herdr integration status` here: `claude: current (v11) (~/.claude/hooks/herdr-agent-state.sh)`.
 - `~/.claude/settings.json` has one hook: `SessionStart`, matcher `^(startup|resume|clear|compact|fork)$`, command `bash '.../herdr-agent-state.sh' session`.
-- The script exits unless `HERDR_ENV=1`, `HERDR_SOCKET_PATH` and `HERDR_PANE_ID` are set, ignores subagents, then sends one newline-delimited JSON request to the unix socket: method `pane.report_agent_session`, params `pane_id`, `source: "herdr:claude"`, `agent: "claude"`, `seq`, `agent_session_id`, optional `agent_session_path`, `session_start_source` (file `/home/philip/.claude/hooks/herdr-agent-state.sh`).
+- The script exits unless `HERDR_ENV=1`, `HERDR_SOCKET_PATH` and `HERDR_PANE_ID` are set, ignores subagents, then sends one newline-delimited JSON request to the unix socket: method `pane.report_agent_session`, params `pane_id`, `source: "herdr:claude"`, `agent: "claude"`, `seq`, `agent_session_id`, optional `agent_session_path`, `session_start_source` (file `~/.claude/hooks/herdr-agent-state.sh`).
 - It reports **session identity only** (used to resume the conversation after a herdr restart). It does not report state. DOCS `integrations:112`: "Claude Code state comes from Herdr's screen manifest detection."
 - Live confirmation that Claude state is screen-derived: `herdr agent explain w4:p7` printed `rule: osc_title_working (region=osc_title ...)`, manifest `remote:.../agent-detection/remote/claude.toml 2026.10.11.1`, i.e. state came from the terminal title glyph and screen rules (BIN).
 - Only Pi, OMP, Kimi, OpenCode, Kilo and MastraCode integrations report state themselves (DOCS `integrations:62`).
@@ -119,7 +119,7 @@ Socket equivalents: `pane.report_agent`, `pane.report_agent_session`, `pane.rele
 - Background connections never answer prompts or install anything (DOCS `connecting-machines:96`).
 
 **Does it fit a Sandbox?** Plausibly yes, at a real cost. [I, partly 3P]
-- `sbx` (v0.57.0 is installed here at `/home/philip/.docker/sbx/bin/sbx`) has an experimental `sbx setup ssh` that writes SSH config so `ssh <name>.sbx` "connects with no prompts"; no client key, authentication is the sbx daemon's local socket (`sbx setup ssh --help`). [V that the command exists; not run]
+- `sbx` (v0.57.0 is installed here at `~/.docker/sbx/bin/sbx`) has an experimental `sbx setup ssh` that writes SSH config so `ssh <name>.sbx` "connects with no prompts"; no client key, authentication is the sbx daemon's local socket (`sbx setup ssh --help`). [V that the command exists; not run]
 - A third-party plugin, `https://github.com/dvdksn/sbx-herdr` ("Herdr integration for Docker Sandboxes", requires herdr 0.9.3+), does exactly this: its manager "calls Herdr's native machine setup for `<sandbox>.sbx`, using the `default` session. Herdr handles installation and approval prompts." (its `README.md`). [3P, not run]
 - Cost and consequences [I]: the Worker must be started **as a pane of the herdr server inside the Sandbox** (e.g. `herdr --machine <label> pane run ...`), not by `sbx run`/`sbx exec` directly; herdr must be installed in each Sandbox (image or first-connect install, which needs an interactive approval and possibly network egress to herdr.dev); each Sandbox adds a machine row and a persistent SSH bridge; Claude state would come from herdr's normal screen detection inside the Sandbox, with no host-side relay. The trust direction is acceptable: the host connects out to the Sandbox, and the Sandbox is never given the host socket. The host UI does render untrusted terminal output, as any pane would.
 - Known rough edges with saved machines: ISSUE #5634 (open: SSH probes trip OpenSSH 10 `PerSourcePenalties`), ISSUE #4291 (open: bridge restarts a server that was explicitly stopped). [3P titles only]

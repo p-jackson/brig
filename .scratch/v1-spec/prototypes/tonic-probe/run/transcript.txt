@@ -14,15 +14,15 @@ next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"wo
 
 ### A3 (check 2) host service over the unix socket, no token
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
 list-tasks: OK tasks=task-0001[claimed],task-0002[ready] elapsed_ms=0.7
 [exit 0]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token next-task
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc --no-token next-task
 next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"worker-7\"" elapsed_ms=0.5
 [exit 0]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token echo-canon
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc --no-token echo-canon
 echo-canon: OK echoed equal=true elapsed_ms=0.3
 [exit 0]
 
@@ -103,15 +103,15 @@ $ bin/client-musl http://127.0.0.1:47901 trial-token-abc raw /brig.worker.v1.Wor
 raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=0.6
 [exit 1]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22030a0178
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22030a0178
 raw /probe.v1.ProbeService/Echo 22030a0178: OK response bytes (hex) 22030a0178 elapsed_ms=0.6
 [exit 0]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
 raw /probe.v1.ProbeService/Echo 22050a01787801: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=0.8
 [exit 1]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
 raw /probe.v1.ProbeService/Echo 400152016c: FAILED code=InvalidArgument message="message is not in canonical form (unknown field?)" elapsed_ms=0.3
 [exit 1]
 
@@ -275,7 +275,7 @@ $ bin/client-musl http://127.0.0.1:47901 trial-token-abc next-task
 next-task: FAILED code=Unavailable message="connect failed: tonic::transport::Error(Transport, ConnectError(ConnectError(\"tcp connect error\", 127.0.0.1:47901, Os { code: 111, kind: ConnectionRefused, message: \"Connection refused\" })))" elapsed_ms=0.3
 [exit 1]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
 list-tasks: FAILED code=Unavailable message="connect failed: tonic::transport::Error(Transport, ConnectError(ConnectError(Os { code: 111, kind: ConnectionRefused, message: \"Connection refused\" })))" elapsed_ms=0.1
 [exit 1]
 in-flight TCP call:  await-decision --hold 5: OK decided=false held_seconds=5 elapsed_ms=5002.0 [exit 0]
@@ -288,7 +288,7 @@ server exit status: 0
   socket_read at close, connections that uploaded: n=86 min=933153 median=1049367 max=1049386
 
 ------------------- server log, phase A (run/server-A.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29335
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29335
     0.402 [worker c1] connection accepted
     0.402 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
     0.403 [worker c1] connection closed, socket_read=221
@@ -686,7 +686,7 @@ list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token
 [exit 1]
 
 ------------------- server log, phase B (run/server-B.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=interceptor strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29658
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=interceptor strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29658
     0.398 [worker c1] connection accepted
     0.399 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
     0.399 [worker c1] connection closed, socket_read=221
@@ -790,7 +790,7 @@ list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token
 [exit 1]
 
 ------------------- server log, phase B2 (run/server-B2.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=interceptor-layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29709
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=interceptor-layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29709
     0.401 [worker c1] connection accepted
     0.401 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
     0.402 [worker c1] connection closed, socket_read=221
@@ -877,11 +877,11 @@ raw /brig.worker.v1.WorkerService/NextTask 0a08776f726b65722d377801: OK response
 [exit 0]
 Echo returns what the server decoded: the request below has unknown field 15 inside the nested message
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 22050a01787801
 raw /probe.v1.ProbeService/Echo 22050a01787801: OK response bytes (hex) 22030a0178 elapsed_ms=0.7
 [exit 0]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc raw /probe.v1.ProbeService/Echo 400152016c
 raw /probe.v1.ProbeService/Echo 400152016c: OK response bytes (hex) 52016c4001 elapsed_ms=0.8
 [exit 0]
 
@@ -890,7 +890,7 @@ raw /brig.worker.v1.WorkerService/NextTask 0affffff: FAILED code=Internal messag
 [exit 1]
 
 ------------------- server log, phase C (run/server-C.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=false cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29762
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=false cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29762
     0.401 [worker c1] connection accepted
     0.402 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=17 socket_read_so_far=223 0.1ms
     0.403 [worker c1] connection closed, socket_read=223
@@ -936,7 +936,7 @@ add-attachment --size 3000000: FAILED code=OutOfRange message="Error, decoded me
 [exit 1]
 
 ------------------- server log, phase D (run/server-D.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=split timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29781
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=split timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29781
     0.401 [worker c1] connection accepted
     0.402 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=15 socket_read_so_far=221 0.1ms
     0.402 [worker c1] connection closed, socket_read=221
@@ -971,7 +971,7 @@ await-decision --hold 2: OK decided=false held_seconds=2 elapsed_ms=2002.0
 [exit 0]
 
 ------------------- server log, phase E (run/server-E.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=Some("3") keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29801
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=Some("3") keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29801
     0.399 [worker c1] connection accepted
     0.400 await-decision holding 5s, grpc-timeout header None
     3.405 [worker c1] connection closed, socket_read=226
@@ -999,7 +999,7 @@ await-decision --hold 5: FAILED code=Cancelled message="Timeout expired" elapsed
 [exit 1]
 
 ------------------- server log, phase E2 (run/server-E2.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29891
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=29891
     0.399 [worker c1] connection accepted
     0.400 await-decision holding 5s, grpc-timeout header Some("2000000u")
     2.401 [worker c1] connection closed, socket_read=244
@@ -1048,7 +1048,7 @@ $ nghttp -nv http://127.0.0.1:47901/
 [  0.004] send GOAWAY frame <length=8, flags=0x00, stream_id=0>
 
 ------------------- server log, phase G (run/server-G.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=Some("8") max-local-resets=None window=None max-conns=Some("2") accept-http1=false pid=29958
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=Some("8") max-local-resets=None window=None max-conns=Some("2") accept-http1=false pid=29958
     0.399 [worker c1] connection accepted
     0.400 await-decision holding 4s, grpc-timeout header None
     0.400 [worker c2] connection accepted
@@ -1090,7 +1090,7 @@ next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"wo
 [exit 0]
 
 ------------------- server log, phase H (run/server-H.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=true pid=30036
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=true pid=30036
     0.413 [worker c1] connection accepted
     0.413 [worker c1] HTTP/1.1 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=present -> http=200 grpc-status=13 body_polled=0 socket_read_so_far=207 0.0ms
     0.413 [worker c1] connection closed, socket_read=207
@@ -1107,15 +1107,15 @@ next-task: OK task_id="task-0001" title_len=32 title="first task for worker \"wo
 =================== server phase I: env [] worker=127.0.0.1:47901
 ### I (check 13) bin/server-router: built with tonic's router feature (axum); tonic Routes on both listeners
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc --no-token list-tasks
 list-tasks: OK tasks=task-0001[claimed],task-0002[ready] elapsed_ms=0.7
 [exit 0]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token echo-canon
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc --no-token echo-canon
 echo-canon: OK echoed equal=true elapsed_ms=0.9
 [exit 0]
 
-$ bin/client-musl unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock trial-token-abc --no-token raw /brig.nope.v1.Nope/Nothing 00
+$ bin/client-musl unix:/home/operator/tonic-probe/run/host.sock trial-token-abc --no-token raw /brig.nope.v1.Nope/Nothing 00
 raw /brig.nope.v1.Nope/Nothing 00: FAILED code=Unimplemented message="" elapsed_ms=0.8
 [exit 1]
 
@@ -1132,7 +1132,7 @@ list-tasks: FAILED code=Unauthenticated message="missing or invalid bearer token
 [exit 1]
 
 ------------------- server log, phase I (run/server-I.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=tonic Routes/axum auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30076
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=tonic Routes/axum auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30076
     0.401 [host-unix c1] connection accepted
     0.401 [host-unix c1] HTTP/2.0 /brig.host.v1.HostService/ListTasks content-type="application/grpc" authorization=none -> http=200 grpc-status=(trailers) body_polled=5 socket_read_so_far=181 0.1ms
     0.402 [host-unix c1] connection closed, socket_read=181
@@ -1170,7 +1170,7 @@ list-tasks: FAILED code=Unimplemented message="" elapsed_ms=0.8
 [exit 1]
 
 ------------------- server log, phase I2 (run/server-I2.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=tonic Routes/axum auth=interceptor strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30097
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=tonic Routes/axum auth=interceptor strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30097
     0.399 [worker c1] connection accepted
     0.400 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/NextTask content-type="application/grpc" authorization=none -> http=200 grpc-status=16 body_polled=0 socket_read_so_far=160 0.0ms
     0.400 [worker c1] connection closed, socket_read=202
@@ -1203,7 +1203,7 @@ add-attachment --size 20000000: FAILED code=OutOfRange message="Error, decoded m
 [exit 1]
 
 ------------------- server log, phase W (run/server-W.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=Some("65535") max-conns=None accept-http1=false pid=30115
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=Some("65535") max-conns=None accept-http1=false pid=30115
     0.397 [worker c1] connection accepted
     0.413 [worker c1] HTTP/2.0 /brig.worker.v1.WorkerService/AddAttachment content-type="application/grpc" authorization=present -> http=200 grpc-status=(trailers) body_polled=1048592 socket_read_so_far=1049377 10.2ms
     0.414 [worker c1] connection closed, socket_read=1049377
@@ -1230,7 +1230,7 @@ read timed out with the connection still open
 [exit 0]
 
 ------------------- server log, phase J (run/server-J.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30134
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30134
     0.433 [worker c1] connection accepted
     3.468 [worker c1] connection closed, socket_read=33033
     3.471 signal received, shutting down gracefully
@@ -1250,7 +1250,7 @@ server closed the connection
 [exit 0]
 
 ------------------- server log, phase J2 (run/server-J2.log)
-    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=Some("1024") window=None max-conns=None accept-http1=false pid=30203
+    0.000 listening worker=127.0.0.1:47901 (WorkerService) host=unix:/home/operator/tonic-probe/run/host.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=Some("1024") window=None max-conns=None accept-http1=false pid=30203
     0.433 [worker c1] connection accepted
     0.443 [worker c1] connection closed, socket_read=16398
     0.447 signal received, shutting down gracefully
@@ -1281,7 +1281,7 @@ port 47903 silent: still open after 60 s
 port 47903 handshake: closed by the server after 25.0 s
 
 ------------------- server log, phase F, default (run/server-F-default.log)
-    0.000 listening worker=127.0.0.1:47902 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host-f.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30220
+    0.000 listening worker=127.0.0.1:47902 (WorkerService) host=unix:/home/operator/tonic-probe/run/host-f.sock (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=None max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30220
     0.400 [worker c1] connection accepted
     0.401 await-decision holding 120s, grpc-timeout header None
     0.401 [host-unix c2] connection accepted
@@ -1309,7 +1309,7 @@ port 47903 handshake: closed by the server after 25.0 s
   120.724 stopped; socket file still exists: true
 
 ------------------- server log, phase F, keepalive (run/server-F-keepalive.log)
-    0.000 listening worker=127.0.0.1:47903 (WorkerService) host=unix:/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/run/host-f.sock.k (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=Some("5") max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30221
+    0.000 listening worker=127.0.0.1:47903 (WorkerService) host=unix:/home/operator/tonic-probe/run/host-f.sock.k (HostService+ProbeService+WorkerService) routing=hand-written split auth=layer strict=true cap=service timeout=None keepalive=Some("5") max-streams=None max-local-resets=None window=None max-conns=None accept-http1=false pid=30221
     0.400 [worker c1] connection accepted
     0.400 [worker c2] connection accepted
     0.400 await-decision holding 120s, grpc-timeout header None

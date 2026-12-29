@@ -66,7 +66,7 @@ Settled with the Operator over three rounds. `GLOSSARY.md`: the Ticket entry now
 ### Considered and dropped
 
 - Storing the Ticket's URL: the Operator prefers the identifier, and the two trackers' identifiers are easy to tell apart.
-- The Lead copying the Ticket into the description so the Task stands alone: the Operator does not want company Tickets copied wholesale into the database.
+- The Lead copying the Ticket into the description so the Task stands alone: the Operator does not want Tickets copied wholesale into the database.
 - The Worker reading the Ticket only once, at the plan Stage: no reason to limit it.
 - Always using a non-closing mention: one Task per Ticket is the common case, and closing on merge is how Ticket status gets updated.
 - A hard rule that the Coordinator never contacts a tracker: it has no need to in v1, and that is all.

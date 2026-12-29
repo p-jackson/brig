@@ -39,8 +39,8 @@ crates recompiled for -p probe-server: 7
     Compiling hyper-util v0.1.22
     Compiling tonic v0.14.11
     Compiling tonic-prost v0.14.11
-    Compiling brig-proto v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/brig-proto)
-    Compiling probe-server v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/probe-server)
+    Compiling brig-proto v0.0.0 (/home/operator/tonic-probe/brig-proto)
+    Compiling probe-server v0.0.0 (/home/operator/tonic-probe/probe-server)
     Finished `release` profile [optimized] target(s) in 13.40s
 crates recompiled for -p probe-client: 13
     Compiling tokio v1.55.1
@@ -54,8 +54,8 @@ crates recompiled for -p probe-client: 13
     Compiling hyper-timeout v0.5.2
     Compiling tonic v0.14.11
     Compiling tonic-prost v0.14.11
-    Compiling brig-proto v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/brig-proto)
-    Compiling probe-client v0.0.0 (/home/philip/.claude/jobs/bf0f98aa/tmp/tonic-probe/probe-client)
+    Compiling brig-proto v0.0.0 (/home/operator/tonic-probe/brig-proto)
+    Compiling probe-client v0.0.0 (/home/operator/tonic-probe/probe-client)
    2656312 bytes  ff7b55f598077acc  bin/server-from-workspace
    2620416 bytes  975bea1e6db873d6  bin/server-alone
    2504248 bytes  f7bbc712aac1335a  bin/client-from-workspace
