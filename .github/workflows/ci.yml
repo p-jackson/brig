@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   workflow_dispatch:
+  schedule:
+    - cron: "17 14 * * 6"
 
 permissions:
   contents: read
@@ -26,6 +28,23 @@ jobs:
       - run: rustup toolchain install
       - run: cargo xtask ci
 
+  scheduled:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools.rs', 'board-tests/package-lock.json') }}
+      - run: rustup toolchain install
+      - run: cargo xtask advisories
+      - run: cargo xtask fuzz --seconds 1800
+        if: ${{ !cancelled() }}
+
   macos:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
@@ -39,4 +58,4 @@ jobs:
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace
       - run: cargo xtask build
-      - run: cargo test --locked --workspace -- --ignored one_file::
+      - run: "cargo test --locked --workspace -- --ignored one_file::"

@@ -6,7 +6,7 @@ use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version, is_worker_cal
 use tonic::Status;
 use tonic::body::Body;
 use tonic::codegen::http::header::AUTHORIZATION;
-use tonic::codegen::http::{HeaderMap, Request, Response};
+use tonic::codegen::http::{HeaderValue, Request, Response};
 use tonic::codegen::{BoxFuture, Context, Poll, Service};
 
 #[derive(Clone)]
@@ -25,7 +25,11 @@ impl<S> Gate<S> {
 
     fn check(&self, request: &Request<Body>) -> Result<(), Status> {
         let headers = request.headers();
-        if !bearer_token(headers).is_some_and(|token| self.token_hash.matches(token)) {
+        let authorizations = headers.get_all(AUTHORIZATION).iter();
+        if !self
+            .token_hash
+            .admits(authorizations.map(HeaderValue::as_bytes))
+        {
             return Err(Status::unauthenticated(
                 "this port needs the token of the Worker it belongs to",
             ));
@@ -63,13 +67,4 @@ where
             Err(refusal) => Box::pin(ready(Ok(refusal.into_http()))),
         }
     }
-}
-
-fn bearer_token(headers: &HeaderMap) -> Option<&[u8]> {
-    let mut values = headers.get_all(AUTHORIZATION).iter();
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    value.as_bytes().strip_prefix(b"Bearer ")
 }
