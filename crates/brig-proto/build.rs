@@ -5,12 +5,25 @@ use std::{env, fs};
 use prost::Message;
 
 const FILES: [&str; 2] = ["brig/host/v1/host.proto", "brig/worker/v1/worker.proto"];
+const WORKER_PACKAGE: &str = "brig.worker.v1";
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=proto");
     let output = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?);
     let descriptors = protox::compile(FILES, ["proto"])?;
     fs::write(output.join("descriptors.bin"), descriptors.encode_to_vec())?;
+
+    let worker_calls: Vec<String> = descriptors
+        .file
+        .iter()
+        .filter(|file| file.package() == WORKER_PACKAGE)
+        .flat_map(|file| &file.service)
+        .flat_map(|service| {
+            let methods = service.method.iter();
+            methods.map(|method| format!("/{WORKER_PACKAGE}.{}/{}", service.name(), method.name()))
+        })
+        .collect();
+    fs::write(output.join("worker_calls.rs"), format!("&{worker_calls:?}"))?;
 
     tonic_prost_build::configure()
         .build_client(false)

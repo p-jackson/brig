@@ -1,4 +1,4 @@
-use tonic::metadata::MetadataMap;
+use tonic::codegen::http::HeaderMap;
 use tonic::{Request, Status};
 
 /// The version of the protocol this build speaks. It goes up on every change to the Worker half.
@@ -17,27 +17,26 @@ pub fn send_protocol_version(mut request: Request<()>) -> Result<Request<()>, St
 
 /// Whether a request names exactly one protocol version, and it is the one this build speaks.
 #[must_use]
-pub fn has_supported_protocol_version(metadata: &MetadataMap) -> bool {
-    let mut values = metadata.get_all(PROTOCOL_VERSION_HEADER).iter();
+pub fn has_supported_protocol_version(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(PROTOCOL_VERSION_HEADER).iter();
     values
         .next()
-        .is_some_and(|value| value.as_encoded_bytes() == PROTOCOL_VERSION.to_string().as_bytes())
+        .is_some_and(|value| value.as_bytes() == PROTOCOL_VERSION.to_string().as_bytes())
         && values.next().is_none()
 }
 
 #[cfg(test)]
 mod tests {
+    use tonic::codegen::http::HeaderValue;
+
     use super::*;
 
-    fn metadata(values: &[&'static str]) -> MetadataMap {
-        let mut metadata = MetadataMap::new();
+    fn headers(values: &[&'static str]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
         for value in values {
-            metadata.append(
-                PROTOCOL_VERSION_HEADER,
-                tonic::metadata::MetadataValue::from_static(value),
-            );
+            headers.append(PROTOCOL_VERSION_HEADER, HeaderValue::from_static(value));
         }
-        metadata
+        headers
     }
 
     #[test]
@@ -45,7 +44,7 @@ mod tests {
         let request = send_protocol_version(Request::new(())).unwrap();
         let value = request.metadata().get(PROTOCOL_VERSION_HEADER).unwrap();
         assert_eq!(value.to_str().unwrap(), PROTOCOL_VERSION.to_string());
-        assert!(has_supported_protocol_version(request.metadata()));
+        assert!(has_supported_protocol_version(request.metadata().as_ref()));
     }
 
     #[test]
@@ -62,7 +61,7 @@ mod tests {
             &["1", "2"],
         ] {
             assert!(
-                !has_supported_protocol_version(&metadata(values)),
+                !has_supported_protocol_version(&headers(values)),
                 "{values:?}"
             );
         }
