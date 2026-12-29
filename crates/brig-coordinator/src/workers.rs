@@ -26,6 +26,8 @@ pub struct NewWorker {
 /// What a Worker needs to reach the Coordinator. The token is shown here and never again.
 #[derive(Debug, Clone)]
 pub struct Registration {
+    /// The id the Coordinator knows the Worker by.
+    pub worker: i64,
     /// The token the Coordinator accepts on the Worker's port only.
     pub token: WorkerToken,
     /// The Worker's own port on `127.0.0.1`.
@@ -116,7 +118,11 @@ impl Coordinator {
             token_hash,
             listener,
         });
-        Ok(Registration { token, port })
+        Ok(Registration {
+            worker: id,
+            token,
+            port,
+        })
     }
 
     /// Makes a pending Worker live. Confirming it again changes nothing.

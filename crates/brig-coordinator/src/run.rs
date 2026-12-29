@@ -117,11 +117,13 @@ async fn run_on<B: Future<Output = ()>>(
         "the Coordinator is running"
     );
     let board = |stop| board(Arc::clone(&coordinator), board_listener, stop);
-    tokio::select! {
-        result = serve(Arc::clone(&coordinator), socket, worker_ports, board, stop) => result?,
+    let served = tokio::select! {
+        result = serve(Arc::clone(&coordinator), socket, worker_ports, board, stop) => result,
         never = coordinator.record_signs_of_life(run) => never,
-    }
-    Ok(())
+        never = coordinator.watch_for_silence() => never,
+    };
+    coordinator.record_wakes(run).await;
+    Ok(served?)
 }
 
 #[cfg(test)]
@@ -130,11 +132,11 @@ mod tests {
     use std::time::Duration;
 
     use jiff::Timestamp;
-    use tokio::sync::{oneshot, watch};
+    use tokio::sync::oneshot;
     use tokio::task::{JoinHandle, yield_now};
 
     use super::*;
-    use crate::store::tests::runs;
+    use crate::store::tests::{runs, wakes};
 
     const MINUTE: Duration = Duration::from_secs(60);
 
@@ -144,9 +146,9 @@ mod tests {
     }
 
     impl Running {
-        fn start(paths: &Paths, time: &watch::Sender<Timestamp>) -> Self {
+        fn start(paths: &Paths, clock: &Clock) -> Self {
             let (stop, stopped) = oneshot::channel();
-            let clock = Clock::set_by(time.subscribe());
+            let clock = clock.clone();
             let paths = paths.clone();
             let coordinator = tokio::spawn(async move {
                 run(&paths, clock, |_, _, stop| stop, async {
@@ -164,6 +166,13 @@ mod tests {
             }
         }
 
+        async fn until_woken(&self, paths: &Paths, expected: &[(i64, i64)]) {
+            while wakes(paths).await != expected {
+                assert!(!self.coordinator.is_finished());
+                yield_now().await;
+            }
+        }
+
         async fn stop(self) {
             self.stop.send(()).unwrap();
             self.coordinator.await.unwrap().unwrap();
@@ -175,21 +184,61 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::under(directory.path());
         fs::write(paths.config_file(), "board_port = \"os\"").unwrap();
-        let (time, _) = watch::channel(Timestamp::UNIX_EPOCH);
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
 
-        let first = Running::start(&paths, &time);
+        let first = Running::start(&paths, &clock);
         first.until(&paths, &[(0, 0)]).await;
-        time.send_modify(|now| *now += MINUTE);
+        time.pass(MINUTE);
         first.until(&paths, &[(0, 60_000)]).await;
-        time.send_modify(|now| *now += 20 * MINUTE);
+        time.pass(20 * MINUTE);
         first.until(&paths, &[(0, 1_260_000)]).await;
         first.stop().await;
 
-        time.send_modify(|now| *now += MINUTE);
-        let second = Running::start(&paths, &time);
+        time.pass(MINUTE);
+        let second = Running::start(&paths, &clock);
         let started_again = [(0, 1_260_000), (1_320_000, 1_320_000)];
         second.until(&paths, &started_again).await;
         second.stop().await;
         assert_eq!(runs(&paths).await, started_again);
+    }
+
+    #[tokio::test]
+    async fn each_wake_from_sleep_is_kept_with_its_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::under(directory.path());
+        fs::write(paths.config_file(), "board_port = \"os\"").unwrap();
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+
+        let first = Running::start(&paths, &clock);
+        first.until(&paths, &[(0, 0)]).await;
+        time.sleep(20 * MINUTE);
+        first.until(&paths, &[(0, 1_200_000)]).await;
+        first.until_woken(&paths, &[(1, 1_200_000)]).await;
+        time.pass(20 * MINUTE);
+        first.until(&paths, &[(0, 2_400_000)]).await;
+        first.stop().await;
+
+        time.sleep(MINUTE);
+        let second = Running::start(&paths, &clock);
+        let started_again = [(0, 2_400_000), (2_460_000, 2_460_000)];
+        second.until(&paths, &started_again).await;
+        time.sleep(MINUTE);
+        let woken = [(1, 1_200_000), (2, 2_520_000)];
+        second.until_woken(&paths, &woken).await;
+        second.stop().await;
+        assert_eq!(wakes(&paths).await, woken);
+    }
+
+    #[tokio::test]
+    async fn a_wake_just_before_the_stop_is_kept() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::under(directory.path());
+        fs::write(paths.config_file(), "board_port = \"os\"").unwrap();
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let running = Running::start(&paths, &clock);
+        running.until(&paths, &[(0, 0)]).await;
+        time.sleep(Duration::from_secs(30));
+        running.stop().await;
+        assert_eq!(wakes(&paths).await, [(1, 30_000)]);
     }
 }

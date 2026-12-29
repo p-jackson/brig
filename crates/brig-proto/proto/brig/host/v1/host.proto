@@ -225,6 +225,9 @@ message Claim {
   string worker = 1;
   // The Stage the Task is in.
   Stage stage = 2;
+  // Whether the Worker is silent: the Coordinator has not heard from it for the
+  // time its configuration sets.
+  bool is_worker_silent = 3;
 }
 
 // What a Task is expected to produce.

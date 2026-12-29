@@ -3,8 +3,11 @@ mod program;
 mod sbx;
 mod scenario;
 
-pub use home::{BrigHome, RunningCoordinator};
+pub use home::{BrigHome, CoordinatorWithSetClock, RunningCoordinator};
 pub use program::built_program;
 pub use rustix::process::Signal;
 pub use sbx::{Answer, Call, SbxStandIn, answer_sbx_call};
-pub use scenario::{LiveWorker, build_scenario, live_workers_with_no_repository, one_live_worker};
+pub use scenario::{
+    LiveWorker, build_scenario, live_workers_with_no_repository, one_live_worker,
+    worker_holding_a_task,
+};
