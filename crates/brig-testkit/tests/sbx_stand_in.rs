@@ -1,0 +1,222 @@
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::{env, thread};
+
+use brig_testkit::{Answer, SbxStandIn};
+
+fn command(program: &str, stand_in: &SbxStandIn) -> Command {
+    let mut command = Command::new(program);
+    command.envs(stand_in.environment());
+    command
+}
+
+fn printing(stdout: &str) -> Answer {
+    Answer {
+        stdout: stdout.into(),
+        ..Answer::default()
+    }
+}
+
+#[test]
+fn answers_with_the_scripted_output_and_status() {
+    let stand_in = SbxStandIn::new().unwrap();
+    let answer = Answer {
+        stdout: b"out\n\xff".to_vec(),
+        stderr: b"err\n".to_vec(),
+        status: 7,
+    };
+    stand_in.expect(["ls", "--json"], &answer).unwrap();
+
+    let output = command("sbx", &stand_in)
+        .args(["ls", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.stdout, answer.stdout);
+    assert_eq!(output.stderr, answer.stderr);
+    assert_eq!(output.status.code(), Some(7));
+}
+
+#[test]
+fn records_the_arguments_of_every_call_in_order() {
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["stop"], &Answer::default()).unwrap();
+    stand_in.expect(["exec"], &Answer::default()).unwrap();
+    let not_utf8 = OsString::from_vec(vec![b'a', 0xff]);
+
+    command("sbx", &stand_in)
+        .args(["exec", "", "two words\nand a line"])
+        .arg(&not_utf8)
+        .output()
+        .unwrap();
+    command("sbx", &stand_in).arg("stop").output().unwrap();
+
+    let calls = stand_in.calls().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0].arguments,
+        [
+            OsStr::new("exec"),
+            OsStr::new(""),
+            OsStr::new("two words\nand a line"),
+            &not_utf8
+        ]
+    );
+    assert_eq!(calls[1].arguments, ["stop"]);
+    assert!(calls.iter().all(|call| call.expected));
+}
+
+#[test]
+fn records_the_environment_a_program_between_gave_it() {
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["create"], &Answer::default()).unwrap();
+
+    let status = command("sh", &stand_in)
+        .args(["-c", "TOKEN=a=b env -u SSH_AUTH_SOCK sbx create -e TOKEN"])
+        .env("SSH_AUTH_SOCK", "/agent")
+        .env("KEPT", "")
+        .status()
+        .unwrap();
+
+    assert!(status.success());
+    let calls = stand_in.calls().unwrap();
+    let environment = &calls[0].environment;
+    assert_eq!(calls[0].arguments, ["create", "-e", "TOKEN"]);
+    assert_eq!(environment[OsStr::new("TOKEN")], "a=b");
+    assert_eq!(environment[OsStr::new("KEPT")], "");
+    assert!(!environment.contains_key(OsStr::new("SSH_AUTH_SOCK")));
+}
+
+#[test]
+fn gives_each_answer_once_to_the_first_call_it_fits() {
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &printing("first")).unwrap();
+    stand_in.expect(["ls"], &printing("second")).unwrap();
+    stand_in
+        .expect(["stop", "w1"], &printing("stopped"))
+        .unwrap();
+
+    let ask = |arguments: &[&str]| {
+        command("sbx", &stand_in)
+            .args(arguments)
+            .output()
+            .unwrap()
+            .stdout
+    };
+
+    assert_eq!(ask(&["stop", "w1"]), b"stopped");
+    assert_eq!(ask(&["ls"]), b"first");
+    assert_eq!(ask(&["ls", "--json"]), b"second");
+}
+
+#[test]
+fn calls_made_at_the_same_time_are_each_recorded_and_answered() {
+    let stand_in = SbxStandIn::new().unwrap();
+    for _ in 0..16 {
+        stand_in.expect(["ls"], &Answer::default()).unwrap();
+    }
+
+    let children: Vec<_> = (0..16)
+        .map(|_| command("sbx", &stand_in).arg("ls").spawn().unwrap())
+        .collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+
+    assert_eq!(stand_in.calls().unwrap().len(), 16);
+}
+
+#[test]
+fn an_unexpected_call_fails_the_test_and_is_named() {
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["rm", "w1"], &Answer::default()).unwrap();
+
+    let output = command("sbx", &stand_in)
+        .args(["rm", "w2"])
+        .output()
+        .unwrap();
+
+    let message = r#"unexpected call: sbx "rm" "w2""#;
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!("{message}\n")
+    );
+    assert!(!stand_in.calls().unwrap()[0].expected);
+    let failure = thread::spawn(move || drop(stand_in)).join().unwrap_err();
+    assert_eq!(failure.downcast_ref::<String>().unwrap(), message);
+}
+
+#[test]
+fn a_call_with_a_cleared_environment_is_still_recorded() {
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &Answer::default()).unwrap();
+    stand_in.expect(["stop"], &Answer::default()).unwrap();
+
+    let status = command("sh", &stand_in)
+        .args([
+            "-c",
+            r#"env -i PATH="$PATH" sbx ls && env -i "$(command -v sbx)" stop"#,
+        ])
+        .status()
+        .unwrap();
+
+    assert!(status.success());
+    let calls = stand_in.calls().unwrap();
+    assert_eq!(calls[0].arguments, ["ls"]);
+    assert_eq!(calls[1].arguments, ["stop"]);
+    assert!(calls[1].environment.is_empty());
+}
+
+#[test]
+fn the_most_specific_expectation_answers() {
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &printing("plain")).unwrap();
+    stand_in
+        .expect(["ls", "--json"], &printing("json"))
+        .unwrap();
+
+    let specific = command("sbx", &stand_in)
+        .args(["ls", "--json"])
+        .output()
+        .unwrap();
+    let general = command("sbx", &stand_in).arg("ls").output().unwrap();
+
+    assert_eq!(specific.stdout, b"json");
+    assert_eq!(general.stdout, b"plain");
+}
+
+#[test]
+fn keeps_the_scripted_status_when_its_output_is_not_read() {
+    let stand_in = SbxStandIn::new().unwrap();
+    let answer = Answer {
+        stdout: vec![b'x'; 1 << 20],
+        stderr: b"err".to_vec(),
+        status: 3,
+    };
+    stand_in.expect(["ls"], &answer).unwrap();
+
+    let mut child = command("sbx", &stand_in)
+        .arg("ls")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.stderr, b"err");
+}
+
+#[test]
+fn only_its_owner_can_read_what_it_records() {
+    let stand_in = SbxStandIn::new().unwrap();
+    let [(_, path)] = stand_in.environment();
+    let bin = env::split_paths(path).next().unwrap();
+    let root = bin.parent().map(Path::metadata).unwrap().unwrap();
+    assert_eq!(root.permissions().mode() & 0o777, 0o700);
+}
