@@ -1,4 +1,5 @@
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
@@ -6,18 +7,18 @@ use brig_proto::host::{GetStatusRequest, GetStatusResponse};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
 use tokio::net::UnixListener;
 use tokio::sync::oneshot;
-use tokio::time::sleep;
 use tokio_stream::wrappers::UnixListenerStream;
 use tokio_stream::{Stream, StreamExt};
 use tonic::transport::Server;
 use tonic::{Request, Response, Status, transport};
 
-use crate::status;
+use crate::Clock;
+use crate::coordinator::Coordinator;
 
 const TIME_TO_FINISH: Duration = Duration::from_secs(5);
 const PAUSE_AFTER_FAILED_ACCEPT: Duration = Duration::from_secs(1);
 
-struct Host;
+struct Host(Arc<Coordinator>);
 
 #[tonic::async_trait]
 impl HostService for Host {
@@ -25,23 +26,26 @@ impl HostService for Host {
         &self,
         _: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
-        let status = status();
+        let status = self.0.status();
         Ok(Response::new(GetStatusResponse {
             version: status.version.into(),
             commit: status.commit.into(),
             protocol_version: status.protocol_version,
+            uptime_ms: Some(status.uptime.as_millis().try_into().unwrap_or(u64::MAX)),
         }))
     }
 }
 
 pub async fn serve(
+    coordinator: Arc<Coordinator>,
     listener: UnixListener,
     stop: impl Future<Output = ()>,
 ) -> Result<(), transport::Error> {
+    let clock = coordinator.clock().clone();
     let (running, stopped) = oneshot::channel::<()>();
     let server = Server::builder().serve_with_incoming_shutdown(
-        HostServiceServer::with_interceptor(Host, check_protocol_version),
-        pause_after_failures(UnixListenerStream::new(listener)),
+        HostServiceServer::with_interceptor(Host(coordinator), check_protocol_version),
+        pause_after_failures(UnixListenerStream::new(listener), clock.clone()),
         async {
             let _ = stopped.await;
         },
@@ -50,7 +54,7 @@ pub async fn serve(
         stop.await;
         tracing::info!("the Coordinator is stopping");
         drop(running);
-        sleep(TIME_TO_FINISH).await;
+        clock.sleep(TIME_TO_FINISH).await;
     };
     tokio::select! {
         result = server => result,
@@ -63,13 +67,17 @@ pub async fn serve(
 
 fn pause_after_failures<C>(
     connections: impl Stream<Item = io::Result<C>>,
+    clock: Clock,
 ) -> impl Stream<Item = io::Result<C>> {
-    connections.then(|connection| async {
-        if let Err(error) = &connection {
-            tracing::warn!(%error, "could not accept a connection");
-            sleep(PAUSE_AFTER_FAILED_ACCEPT).await;
+    connections.then(move |connection| {
+        let clock = clock.clone();
+        async move {
+            if let Err(error) = &connection {
+                tracing::warn!(%error, "could not accept a connection");
+                clock.sleep(PAUSE_AFTER_FAILED_ACCEPT).await;
+            }
+            connection
         }
-        connection
     })
 }
 
@@ -85,14 +93,21 @@ fn check_protocol_version(request: Request<()>) -> Result<Request<()>, Status> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "these tests time the system clock's waits with tokio's paused time"
+)]
 mod tests {
+    use std::fs;
     use std::path::{Path, PathBuf};
 
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::{PROTOCOL_VERSION_HEADER, send_protocol_version};
+    use jiff::Timestamp;
     use prost::Message;
     use tempfile::TempDir;
     use tokio::net::UnixStream;
+    use tokio::sync::watch;
     use tokio::task::JoinHandle;
     use tokio::time::{Instant, pause, timeout};
     use tonic::Code;
@@ -102,6 +117,8 @@ mod tests {
     use tonic_prost::ProstCodec;
 
     use super::*;
+    use crate::Paths;
+    use crate::store::Store;
 
     struct Served {
         directory: TempDir,
@@ -110,11 +127,15 @@ mod tests {
     }
 
     impl Served {
-        fn new() -> Self {
+        async fn new(clock: Clock) -> Self {
             let directory = tempfile::tempdir().unwrap();
+            let paths = Paths::under(directory.path());
+            fs::create_dir(paths.data_directory()).unwrap();
+            let store = Store::open(&paths).await.unwrap();
+            let coordinator = Arc::new(Coordinator::start(store, clock).await.unwrap());
             let listener = UnixListener::bind(directory.path().join("s")).unwrap();
             let (stop, stopped) = oneshot::channel();
-            let server = tokio::spawn(serve(listener, async {
+            let server = tokio::spawn(serve(coordinator, listener, async {
                 let _ = stopped.await;
             }));
             Self {
@@ -139,7 +160,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_status_answers_with_this_build() {
-        let served = Served::new();
+        let served = Served::new(Clock::system()).await;
         let channel = channel(&served.socket()).await;
         let answer = HostServiceClient::with_interceptor(channel, send_protocol_version)
             .get_status(GetStatusRequest {})
@@ -152,8 +173,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_uptime_follows_the_injected_clock_and_is_never_less_than_nothing() {
+        let (time, clock) = watch::channel(Timestamp::constant(1_000, 0));
+        let served = Served::new(Clock::set_by(clock)).await;
+        let channel = channel(&served.socket()).await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        for (second, uptime_ms) in [(1_000, 0), (2_200, 1_200_000), (900, 0)] {
+            time.send(Timestamp::constant(second, 0)).unwrap();
+            let answer = client.get_status(GetStatusRequest {}).await.unwrap();
+            assert_eq!(answer.into_inner().uptime_ms, Some(uptime_ms));
+        }
+    }
+
+    #[tokio::test]
     async fn another_protocol_version_is_told_to_restart_the_coordinator() {
-        let served = Served::new();
+        let served = Served::new(Clock::system()).await;
         let channel = channel(&served.socket()).await;
         for version in [None, Some(PROTOCOL_VERSION + 1)] {
             let mut request = Request::new(GetStatusRequest {});
@@ -195,7 +229,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_field_is_refused_after_the_version_is_checked() {
-        let served = Served::new();
+        let served = Served::new(Clock::system()).await;
         let channel = channel(&served.socket()).await;
         let refusal = send_unknown_field(channel.clone(), PROTOCOL_VERSION).await;
         assert_eq!(refusal.code(), Code::InvalidArgument);
@@ -208,14 +242,16 @@ mod tests {
         let failure = || Err(io::Error::other("no file descriptors left"));
         let results = tokio_stream::iter([Ok(1), failure(), failure(), Ok(2)]);
         let started = Instant::now();
-        let accepted: Vec<_> = pause_after_failures(results).collect().await;
+        let accepted: Vec<_> = pause_after_failures(results, Clock::system())
+            .collect()
+            .await;
         assert_eq!(started.elapsed(), PAUSE_AFTER_FAILED_ACCEPT * 2);
         assert_eq!(accepted.into_iter().flatten().collect::<Vec<_>>(), [1, 2]);
     }
 
     #[tokio::test]
     async fn a_silent_connection_is_dropped_when_the_time_to_finish_is_over() {
-        let served = Served::new();
+        let served = Served::new(Clock::system()).await;
         let _silent = UnixStream::connect(served.socket()).await.unwrap();
         let channel = channel(&served.socket()).await;
         HostServiceClient::with_interceptor(channel, send_protocol_version)

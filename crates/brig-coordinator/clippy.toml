@@ -1,0 +1,18 @@
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+    { path = "jiff::Timestamp::now", reason = "the Coordinator reads time from its Clock" },
+    { path = "std::time::Instant::now", reason = "the Coordinator reads time from its Clock" },
+    { path = "std::time::SystemTime::now", reason = "the Coordinator reads time from its Clock" },
+    { path = "tokio::time::Instant::now", reason = "the Coordinator reads time from its Clock" },
+    { path = "tokio::time::interval", reason = "the Coordinator reads time from its Clock" },
+    { path = "tokio::time::interval_at", reason = "the Coordinator reads time from its Clock" },
+    { path = "tokio::time::sleep", reason = "the Coordinator reads time from its Clock" },
+    { path = "tokio::time::sleep_until", reason = "the Coordinator reads time from its Clock" },
+    { path = "tokio::time::timeout", reason = "the Coordinator reads time from its Clock" },
+    { path = "tokio::time::timeout_at", reason = "the Coordinator reads time from its Clock" },
+]

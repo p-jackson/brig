@@ -20,4 +20,7 @@ message GetStatusResponse {
   string commit = 2;
   // The protocol version the Coordinator speaks.
   uint32 protocol_version = 3;
+  // How long the Coordinator has been up, in milliseconds. Absent from a
+  // Coordinator built before this field was.
+  optional uint64 uptime_ms = 4;
 }

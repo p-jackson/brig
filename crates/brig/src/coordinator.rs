@@ -1,7 +1,7 @@
 use std::io::{self, IsTerminal};
 
 use anyhow::Result;
-use brig_coordinator::Paths;
+use brig_coordinator::{Clock, Paths};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -20,6 +20,6 @@ pub fn run(paths: &Paths) -> Result<()> {
                 _ = terminate.recv() => {}
             }
         };
-        Ok(brig_coordinator::run(paths, stop).await?)
+        Ok(brig_coordinator::run(paths, Clock::system(), stop).await?)
     })
 }

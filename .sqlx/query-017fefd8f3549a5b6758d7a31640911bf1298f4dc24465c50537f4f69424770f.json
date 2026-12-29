@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO coordinator_runs (started_at_ms, last_alive_at_ms) VALUES (?1, ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "017fefd8f3549a5b6758d7a31640911bf1298f4dc24465c50537f4f69424770f"
+}

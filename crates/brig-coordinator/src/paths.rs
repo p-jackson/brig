@@ -54,6 +54,15 @@ impl Paths {
         self.data_directory.join("coordinator.sock")
     }
 
+    pub(crate) fn database(&self) -> PathBuf {
+        self.data_directory.join("brig.db")
+    }
+
+    pub(crate) fn database_before(&self, migration: i64) -> PathBuf {
+        self.data_directory
+            .join(format!("brig-before-{migration:04}.db"))
+    }
+
     pub(crate) fn lock_file(&self) -> PathBuf {
         self.data_directory.join("coordinator.lock")
     }

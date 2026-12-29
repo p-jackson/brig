@@ -12,6 +12,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 `cargo xtask ci` runs every check the repository has. It must pass before work is finished. The first run builds its own tools into `.tools/`.
 
+After changing a `query!` or a migration, run `cargo xtask prepare` and commit what it writes to `.sqlx/`. A migration that has been committed is never edited: add another one.
+
 ## No comments
 
 Hand-written Rust and TypeScript in this repository carries no comments, tests and build scripts included. SQL, TOML and shell follow the same rule by convention.

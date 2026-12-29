@@ -2,6 +2,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=migrations");
     let commit = git(&["rev-parse", "--short=12", "HEAD"]);
     if let (Some(_), Some(log)) = (&commit, git(&["rev-parse", "--git-path", "logs/HEAD"])) {
         println!("cargo::rerun-if-changed={log}");
