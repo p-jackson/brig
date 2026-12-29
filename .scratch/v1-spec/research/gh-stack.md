@@ -189,7 +189,7 @@ The stack itself can only be written through REST: "The GraphQL API is read-only
 - The endpoint page itself (https://docs.github.com/en/rest/pulls/stacks) showed no per-endpoint token section in the extract returned. **[not found]** there; the permission tables above are the source.
 - Pushing branches over HTTPS needs **Contents: write**, plus Workflows: write if a pushed commit changes a workflow file. **[inferred]** from GitHub's general token model; [issue 01](../issues/01-sbx-mechanics.md) reached the same reading.
 - So, on paper: **a fine-grained token limited to the one Repository with Contents: write and Pull requests: write covers `gh stack submit` and `gh stack link`.** Metadata: read comes with any fine-grained token. **[inferred]**. That the GraphQL `createPullRequest` mutation accepts such a token was not confirmed from a GitHub page in this research, and nothing was run. **[not found]**
-- A classic token with `repo` works. The token `gh` holds on this machine has `gist, read:org, repo`. **[inferred]** for "works"; scopes **[api]** response header of the public `GET` above, matching [issue 15](../issues/15-sbx-trial.md).
+- A classic token with `repo` works. The token `gh` holds on this machine has it. **[inferred]** for "works"; scopes **[api]** response header of the public `GET` above, matching [issue 15](../issues/15-sbx-trial.md).
 - Merging a stack uses a separate asynchronous endpoint, `PUT /repos/{o}/{r}/pulls/{n}/merge-async`, listed under **Contents: write**. A Worker never needs it, but note that Contents: write alone is what merging requires. **[doc]** permissions page above; **[repo]** `docs/src/content/docs/reference/merge-api.md`
 
 ### What this means for the "nothing is opened until the Verdict" rule

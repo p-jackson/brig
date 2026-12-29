@@ -31,7 +31,7 @@
 .claude/remote-settings.json
 .claude/remote-settings.json.synced-at
 .claude/sessions
-.claude/sessions/517.d3e472ee5935cad8ee71e86238c5c2526508d5b433c1257bed9fd4c8dc099776.key
+.claude/sessions/517.<hex>.key
 .claude/sessions/517.json
 .claude/settings.json
 .claude/skills

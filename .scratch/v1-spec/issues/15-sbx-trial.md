@@ -52,7 +52,7 @@ Run on 2026-12-27 against sbx v0.57.0 with two throwaway Sandboxes: `trial-a` (c
   - injection happens only on requests that go through the HTTP proxy. A request that bypasses it arrives carrying the placeholder;
   - the swap is made only in the named header, not in other headers or the URL, and on every `localhost` port the Sandbox may reach, not only the one intended;
   - for a Sandbox that already exists, the `--env` variable is not set inside, even after a stop and start. The Worker has to be given the placeholder some other way. Whether a secret stored before creation sets the variable was not tested.
-- This host has no keychain, so sbx stores secrets "on disk, protected by file permissions".
+- On a host with no keychain, sbx stores secrets "on disk, protected by file permissions".
 
 **The clone**
 
@@ -65,7 +65,7 @@ Run on 2026-12-27 against sbx v0.57.0 with two throwaway Sandboxes: `trial-a` (c
 **GitHub**
 
 - A stored `github` secret does reach a plain claude Sandbox; no extra mixin is needed. `GH_TOKEN` inside is always the placeholder `gho_sbxproxymanaged…`. With no secret stored, `gh` gets 401. After `sbx secret set github --sandbox trial-b`, `gh api user` worked at once in `trial-b` and still failed in `trial-a`.
-- The token `gh auth token` supplies carries `gist, read:org, repo`: full access to every repository the Operator can reach.
+- The token `gh auth token` supplies has the `repo` scope: full access to every repository the Operator can reach.
 - **SSH agent forwarding works end to end.** Created with `SSH_AUTH_SOCK` set, `trial-a` listed the agent's key and reached `ssh.github.com:443`, where GitHub answered "Permission denied (publickey)" for the unregistered throwaway key. A key GitHub knows would therefore authenticate and push, with no token stored. Port 22 is closed. `trial-b`, created without `SSH_AUTH_SOCK`, had no agent.
 - `gh pr create` uses the GraphQL endpoint (see the second comment below), so a path rule cannot block it.
 - No push and no PR were attempted.
@@ -88,7 +88,7 @@ Claude Code loading the bundled skill; a real push over SSH or HTTPS; a custom s
 
 ### 2026-12-27: trial plan (approved by the Operator and run; `host-port@1` was dropped from the kit after creation failed)
 
-Host state read before planning (nothing changed): sbx v0.57.0, no Sandboxes, no stored secrets, default policy (`balanced`: 196 allow rules, default deny), `secret.allowPlaintextHTTP=none`, `ssh.agentForwardingEnabled=true`. No Docker on the host, so a kit build will create the `sbx-kit-builder` Sandbox. This session's shell has no `SSH_AUTH_SOCK`. `gh` is logged in with git over SSH. 31 GB RAM, 12 CPUs.
+Host state read before planning (nothing changed): sbx v0.57.0, no Sandboxes, no stored secrets, default policy (`balanced`: 196 allow rules, default deny), `secret.allowPlaintextHTTP=none`, `ssh.agentForwardingEnabled=true`. No Docker on the host, so a kit build will create the `sbx-kit-builder` Sandbox. This session's shell has no `SSH_AUTH_SOCK`. 31 GB RAM, 12 CPUs.
 
 **What gets created**
 

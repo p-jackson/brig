@@ -1554,7 +1554,7 @@ Each crate depends only on the ones above it.
 ### CI
 
 - **One command.** `cargo xtask ci` runs everything, on the Operator's machine and inside a Sandbox, so Brig's own Workers can run it as their checks.
-- **Hosting.** A private GitHub repository. An Actions workflow calls the same command on Linux x86_64 for every push.
+- **Hosting.** A public GitHub repository. An Actions workflow calls the same command on Linux x86_64 for every push, and for every pull request from a fork. A fork's run has a read-only token and no secrets, so the workflow uses `pull_request` and never `pull_request_target`.
 - **What it runs.** Format and lints, the comment check, `cargo-deny`, the sqlx offline-data check, the `brig-worker` and asset builds, the one-file build and a test of the file it makes, unit and CLI tests under `cargo-nextest`, Playwright, 60 seconds of each fuzz target, and the `brig-worker` dependency check.
 - **A scheduled job** fuzzes for longer and re-checks advisories.
 - **No coverage gate** in v1.
