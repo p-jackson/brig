@@ -58,11 +58,15 @@ impl BrigHome {
         &self,
         arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
     ) -> snapbox::cmd::Command {
-        snapbox::cmd::Command::new(&self.program)
-            .with_assert(self.assert.clone())
+        self.command(&self.program)
             .env("BRIG_HOME", &self.root)
-            .timeout(PATIENCE)
             .args(arguments)
+    }
+
+    pub fn command(&self, program: impl AsRef<OsStr>) -> snapbox::cmd::Command {
+        snapbox::cmd::Command::new(program.as_ref())
+            .with_assert(self.assert.clone())
+            .timeout(PATIENCE)
     }
 
     pub fn start_coordinator(&self) -> Result<RunningCoordinator> {

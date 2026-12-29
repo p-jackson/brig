@@ -6,12 +6,13 @@ use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 use std::{env, iter, path, thread};
 
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use anyhow::{Context, Result};
 use tempfile::TempDir;
+
+use crate::program::built_program;
 
 const PROGRAM: &str = "sbx-stand-in";
 
@@ -44,7 +45,7 @@ impl SbxStandIn {
         }
         File::create(root.join("lock"))?;
         let bin = root.join("bin");
-        symlink(program()?, bin.join("sbx"))?;
+        symlink(built_program("brig-testkit", PROGRAM)?, bin.join("sbx"))?;
         let inherited = env::var_os("PATH");
         let path =
             env::join_paths(iter::once(bin).chain(inherited.iter().flat_map(env::split_paths)))?;
@@ -167,33 +168,6 @@ fn record_and_claim(root: &Path, arguments: &[OsString]) -> Result<Option<Answer
     File::create_new(entry.join("claimed"))?;
     File::create_new(call.join("expected"))?;
     Ok(Some(answer))
-}
-
-fn program() -> Result<PathBuf> {
-    let beside_the_test = env::current_exe()?
-        .ancestors()
-        .map(|directory| directory.join(PROGRAM))
-        .find(|program| program.is_file());
-    beside_the_test.map_or_else(build_program, Ok)
-}
-
-fn build_program() -> Result<PathBuf> {
-    let output = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["build", "--quiet", "--locked", "--message-format", "json"])
-        .args(["--package", "brig-testkit", "--bin", PROGRAM])
-        .stderr(Stdio::inherit())
-        .output()
-        .context("could not start cargo to build the sbx stand-in")?;
-    ensure!(
-        output.status.success(),
-        "cargo could not build the sbx stand-in"
-    );
-    String::from_utf8(output.stdout)?
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find_map(|message| message.get("executable")?.as_str().map(PathBuf::from))
-        .context("cargo did not say where it built the sbx stand-in")
 }
 
 fn unexpected_message(arguments: &[OsString]) -> String {

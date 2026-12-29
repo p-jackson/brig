@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tonic::transport;
 
 use crate::coordinator::Coordinator;
-use crate::host_service::serve;
+use crate::server::serve;
 use crate::socket::SocketHold;
 use crate::store::Store;
 use crate::{Clock, Config, ConfigError, Paths, SocketError, StoreError, VERSION_AND_COMMIT};
@@ -34,15 +34,39 @@ pub async fn run(
     clock: Clock,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
+    hold_and_open(paths, async |config, hold, store| {
+        run_on(store, hold, paths, &config, clock, stop).await
+    })
+    .await?;
+    tracing::info!("the Coordinator has stopped");
+    Ok(())
+}
+
+/// Hands `act` a Coordinator that serves nobody, on a data directory no other Coordinator holds.
+///
+/// It is how a test reaches a state through the same functions the services call.
+pub async fn with_coordinator<T>(
+    paths: &Paths,
+    clock: Clock,
+    act: impl AsyncFnOnce(&Coordinator) -> T,
+) -> Result<T, RunError> {
+    hold_and_open(paths, async |config, _, store| {
+        let (coordinator, _) = Coordinator::start(store, clock, config.worker_ports).await?;
+        Ok(act(&coordinator).await)
+    })
+    .await
+}
+
+async fn hold_and_open<T>(
+    paths: &Paths,
+    act: impl AsyncFnOnce(Config, &SocketHold, Store) -> Result<T, RunError>,
+) -> Result<T, RunError> {
     let config = Config::read(paths.config_file())?;
     let hold = SocketHold::take(paths)?;
     let store = Store::open(paths).await?;
-    let result = run_on(store.clone(), &hold, paths, &config, clock, stop).await;
+    let result = act(config, &hold, store.clone()).await;
     store.close().await;
-    result?;
-    drop(hold);
-    tracing::info!("the Coordinator has stopped");
-    Ok(())
+    result
 }
 
 async fn run_on(
@@ -53,8 +77,11 @@ async fn run_on(
     clock: Clock,
     stop: impl Future<Output = ()>,
 ) -> Result<(), RunError> {
-    let listener = hold.listen()?;
-    let coordinator = Arc::new(Coordinator::start(store, clock).await?);
+    let (coordinator, worker_ports) =
+        Coordinator::start(store, clock, config.worker_ports.clone()).await?;
+    let coordinator = Arc::new(coordinator);
+    let socket = hold.listen()?;
+    let run = coordinator.record_start().await?;
     tracing::info!(
         version = VERSION_AND_COMMIT,
         socket = %paths.socket().display(),
@@ -62,8 +89,8 @@ async fn run_on(
         "the Coordinator is running"
     );
     tokio::select! {
-        result = serve(Arc::clone(&coordinator), listener, stop) => result?,
-        never = coordinator.record_signs_of_life() => never,
+        result = serve(Arc::clone(&coordinator), socket, worker_ports, stop) => result?,
+        never = coordinator.record_signs_of_life(run) => never,
     }
     Ok(())
 }

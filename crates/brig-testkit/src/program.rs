@@ -1,0 +1,30 @@
+use std::env;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+
+pub fn built_program(package: &str, name: &str) -> Result<PathBuf> {
+    let beside_the_test = env::current_exe()?
+        .ancestors()
+        .map(|directory| directory.join(name))
+        .find(|program| program.is_file());
+    beside_the_test.map_or_else(|| build(package, name), Ok)
+}
+
+fn build(package: &str, name: &str) -> Result<PathBuf> {
+    let output = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["build", "--quiet", "--locked", "--message-format", "json"])
+        .args(["--package", package, "--bin", name])
+        .stderr(Stdio::inherit())
+        .output()
+        .with_context(|| format!("could not start cargo to build {name}"))?;
+    ensure!(output.status.success(), "cargo could not build {name}");
+    String::from_utf8(output.stdout)?
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|message| message.get("executable")?.as_str().map(PathBuf::from))
+        .with_context(|| format!("cargo did not say where it built {name}"))
+}

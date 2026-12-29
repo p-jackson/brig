@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE workers SET confirmed_at_ms = coalesce(confirmed_at_ms, ?) WHERE name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7d4980e8037d133b92baab706c8db23c1ea0789d4e8788c7852144f06b7d8b1c"
+}

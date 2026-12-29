@@ -1,11 +1,13 @@
 //! The messages that cross between the Coordinator, the host CLI and a Worker, and the strict codec that reads them.
 
+mod calls;
 mod strict;
 mod version;
 
 #[cfg(test)]
 mod schema_rules;
 
+pub use calls::is_worker_call;
 pub use strict::{StrictCodec, StrictDecodeError, StrictDecoder, decode_strict};
 pub use version::{
     PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, has_supported_protocol_version,

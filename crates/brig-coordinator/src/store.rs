@@ -2,12 +2,13 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use brig_domain::TokenHash;
 use jiff::Timestamp;
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode};
 use sqlx::{SqlitePool, query};
 
-use crate::Paths;
+use crate::{NewWorker, Paths};
 
 /// Why the Coordinator could not use its database.
 #[derive(Debug, thiserror::Error)]
@@ -39,6 +40,9 @@ pub enum StoreError {
         /// Which migration failed, and why.
         source: MigrateError,
     },
+    /// The database could not be read.
+    #[error("could not read the database")]
+    Read(#[source] sqlx::Error),
     /// The database refused a write.
     #[error("could not write to the database")]
     Write(#[from] sqlx::Error),
@@ -50,6 +54,16 @@ const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
+}
+
+pub struct StoredWorker {
+    pub name: String,
+    pub repository_name: Option<String>,
+    pub token_hash: TokenHash,
+    pub port: u16,
+    pub brig_worker_version: String,
+    pub kit_hash: String,
+    pub is_confirmed: bool,
 }
 
 impl Store {
@@ -145,6 +159,65 @@ impl Store {
         Ok(())
     }
 
+    pub async fn add_pending_worker(
+        &self,
+        worker: &NewWorker,
+        token_hash: &TokenHash,
+        port: u16,
+    ) -> Result<bool, StoreError> {
+        let token_hash = &token_hash.as_bytes()[..];
+        let inserted = query!(
+            "INSERT INTO workers
+                 (name, repository_name, token_hash, port, brig_worker_version, kit_hash)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (name) DO NOTHING",
+            worker.name,
+            worker.repository_name,
+            token_hash,
+            port,
+            worker.brig_worker_version,
+            worker.kit_hash
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(inserted.rows_affected() > 0)
+    }
+
+    pub async fn confirm_worker(&self, name: &str, at: Timestamp) -> Result<bool, StoreError> {
+        let at = at.as_millisecond();
+        let updated = query!(
+            "UPDATE workers SET confirmed_at_ms = coalesce(confirmed_at_ms, ?) WHERE name = ?",
+            at,
+            name
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(updated.rows_affected() > 0)
+    }
+
+    pub async fn workers(&self) -> Result<Vec<StoredWorker>, StoreError> {
+        let rows = query!(
+            r#"SELECT name, repository_name, token_hash AS "token_hash: [u8; 32]",
+                   port AS "port: u16", brig_worker_version, kit_hash, confirmed_at_ms
+               FROM workers ORDER BY name"#
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::Read)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| StoredWorker {
+                name: row.name,
+                repository_name: row.repository_name,
+                token_hash: TokenHash::from_bytes(row.token_hash),
+                port: row.port,
+                brig_worker_version: row.brig_worker_version,
+                kit_hash: row.kit_hash,
+                is_confirmed: row.confirmed_at_ms.is_some(),
+            })
+            .collect())
+    }
+
     pub async fn close(&self) {
         self.pool.close().await;
     }
@@ -211,10 +284,19 @@ pub mod tests {
         Timestamp::from_millisecond(millisecond).unwrap()
     }
 
-    fn with_another(version: i64, sql: &'static str) -> Migrator {
+    fn next_version() -> i64 {
+        1 + MIGRATIONS.iter().map(|known| known.version).max().unwrap()
+    }
+
+    fn copy_before_the_next(paths: &Paths) -> String {
+        let copy = paths.database_before(next_version());
+        copy.file_name().unwrap().to_str().unwrap().to_owned()
+    }
+
+    fn with_another(sql: &'static str) -> Migrator {
         let mut migrations: Vec<_> = MIGRATIONS.iter().cloned().collect();
         migrations.push(Migration::new(
-            version,
+            next_version(),
             Cow::Borrowed("another"),
             MigrationType::Simple,
             sql.into_sql_str(),
@@ -282,14 +364,14 @@ pub mod tests {
         let (_directory, paths) = home();
         let store = Store::open(&paths).await.unwrap();
         store.record_start(at(5)).await.unwrap();
-        let next = with_another(2, "DELETE FROM coordinator_runs");
+        let next = with_another("DELETE FROM coordinator_runs");
         let migrated = Store::open_and_migrate(&paths, &next).await.unwrap();
         store.close().await;
         migrated.close().await;
         assert_eq!(runs(&paths).await, []);
-        assert_eq!(files(&paths), ["brig-before-0002.db", "brig.db"]);
+        assert_eq!(files(&paths), [&copy_before_the_next(&paths), "brig.db"]);
 
-        fs::copy(paths.database_before(2), paths.database()).unwrap();
+        fs::copy(paths.database_before(next_version()), paths.database()).unwrap();
         let restored = Store::open(&paths).await.unwrap();
         restored.close().await;
         assert_eq!(runs(&paths).await, [(5, 5)]);
@@ -301,14 +383,14 @@ pub mod tests {
         let store = Store::open(&paths).await.unwrap();
         store.record_start(at(5)).await.unwrap();
         store.close().await;
-        let broken = with_another(2, "DELETE FROM coordinator_runs; SELECT * FROM nowhere");
+        let broken = with_another("DELETE FROM coordinator_runs; SELECT * FROM nowhere");
         for _ in 0..2 {
             let refused = Store::open_and_migrate(&paths, &broken).await;
             assert!(matches!(refused, Err(StoreError::Migrate { .. })));
-            assert_eq!(files(&paths), ["brig-before-0002.db", "brig.db"]);
+            assert_eq!(files(&paths), [&copy_before_the_next(&paths), "brig.db"]);
             assert_eq!(runs(&paths).await, [(5, 5)]);
         }
-        let mended = with_another(2, "DELETE FROM coordinator_runs");
+        let mended = with_another("DELETE FROM coordinator_runs");
         let migrated = Store::open_and_migrate(&paths, &mended).await.unwrap();
         migrated.close().await;
         assert_eq!(runs(&paths).await, []);
@@ -317,12 +399,11 @@ pub mod tests {
     #[tokio::test]
     async fn a_database_from_a_newer_brig_is_refused_and_not_copied() {
         let (_directory, paths) = home();
-        let newer = with_another(2, "CREATE TABLE later (id INTEGER PRIMARY KEY) STRICT");
+        let newer = with_another("CREATE TABLE later (id INTEGER PRIMARY KEY) STRICT");
         let store = Store::open_and_migrate(&paths, &newer).await.unwrap();
         store.close().await;
         let refused = Store::open(&paths).await;
         assert!(matches!(refused, Err(StoreError::Newer(_))));
-        assert!(!paths.database_before(1).exists());
-        assert!(!paths.database_before(2).exists());
+        assert_eq!(files(&paths), ["brig.db"]);
     }
 }
