@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use anyhow::{Context, Result};
@@ -16,22 +16,46 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use serde::Serialize;
 
 use crate::attachment::Attachment;
+use crate::batch;
 use crate::client::call;
 use crate::output::print_json;
 
 pub const UNKNOWN: &str = "unknown";
 
 #[derive(Args)]
+#[group(skip)]
 pub struct Add {
-    #[arg(long, value_name = "NAME", help = "The Project it belongs to")]
+    #[arg(long, value_name = "PATH", conflicts_with = "OneTask")]
+    #[arg(help = "Add every Task of a TOML file, or of stdin when it is `-`, or none")]
+    file: Option<PathBuf>,
+    #[command(flatten)]
+    task: Option<OneTask>,
+}
+
+#[derive(Args)]
+struct OneTask {
+    #[arg(
+        long,
+        value_name = "NAME",
+        required = false,
+        required_unless_present = "file"
+    )]
+    #[arg(help = "The Project it belongs to")]
     project: String,
-    #[arg(long, value_parser = one_of::<TaskKind>(TaskKind::WORDS))]
+    #[arg(long, required = false, required_unless_present = "file")]
+    #[arg(value_parser = one_of::<TaskKind>(TaskKind::WORDS))]
     #[arg(help = "What it is expected to produce")]
     kind: TaskKind,
     #[arg(long, value_name = "NAME")]
     #[arg(help = "The Repository it must be worked in, which a pull request always needs")]
     repo: Option<String>,
-    #[arg(long, value_name = "TEXT", help = "One line of at most 200 bytes")]
+    #[arg(
+        long,
+        value_name = "TEXT",
+        required = false,
+        required_unless_present = "file"
+    )]
+    #[arg(help = "One line of at most 200 bytes")]
     title: String,
     #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
     #[arg(value_parser = parse_description)]
@@ -97,6 +121,18 @@ where
     T: FromStr<Err = NotAWord> + Clone + Send + Sync + 'static,
 {
     PossibleValuesParser::new(words).try_map(|word| word.parse())
+}
+
+#[derive(Serialize)]
+struct AddReport {
+    tasks: Vec<Added>,
+}
+
+#[derive(Serialize)]
+struct Added {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    id: i64,
 }
 
 #[derive(Serialize)]
@@ -167,35 +203,64 @@ struct Dependency {
     state: &'static str,
 }
 
-pub fn add(paths: &Paths, task: Add) -> Result<()> {
-    let description = match task.description_file {
-        None => task.description,
-        Some(path) => Some(
-            fs::read_to_string(&path)
-                .with_context(|| format!("could not read the description {}", path.display()))?,
-        ),
+pub fn read_description(path: &Path) -> Result<String> {
+    fs::read_to_string(path)
+        .with_context(|| format!("could not read the description {}", path.display()))
+}
+
+impl OneTask {
+    fn into_new_task(self) -> Result<NewTask> {
+        let description = match self.description_file {
+            None => self.description,
+            Some(path) => Some(read_description(&path)?),
+        };
+        Ok(NewTask {
+            project: self.project,
+            kind: host::TaskKind::from(self.kind).into(),
+            repository: self.repo,
+            title: self.title,
+            description,
+            ticket: self.ticket,
+            is_part_of_ticket: self.part_of,
+            minimum_risk: self
+                .min_risk
+                .map(|level| host::RiskLevel::from(level).into()),
+            priority: self
+                .priority
+                .map(|priority| host::Priority::from(priority).into()),
+            depends_on: self.depends_on,
+            ..Default::default()
+        })
+    }
+}
+
+pub fn add(paths: &Paths, add: Add, json: bool) -> Result<()> {
+    let mut tasks = match &add.file {
+        Some(file) => batch::read(file)?,
+        None => Vec::new(),
     };
-    let task = NewTask {
-        project: task.project,
-        kind: host::TaskKind::from(task.kind).into(),
-        repository: task.repo,
-        title: task.title,
-        description,
-        ticket: task.ticket,
-        is_part_of_ticket: task.part_of,
-        minimum_risk: task
-            .min_risk
-            .map(|level| host::RiskLevel::from(level).into()),
-        priority: task
-            .priority
-            .map(|priority| host::Priority::from(priority).into()),
-        depends_on: task.depends_on,
-    };
-    let request = AddTasksRequest { tasks: vec![task] };
+    if let Some(task) = add.task {
+        tasks.push(task.into_new_task()?);
+    }
+    let keys: Vec<_> = tasks.iter().map(|task| task.key.clone()).collect();
+    let request = AddTasksRequest { tasks };
     let answer = call(paths, async |client| client.add_tasks(request).await)?;
+    let tasks: Vec<_> = keys
+        .into_iter()
+        .zip(answer.ids)
+        .map(|(key, id)| Added { key, id })
+        .collect();
+    if json {
+        return print_json(&AddReport { tasks });
+    }
+    let key_width = widest(tasks.iter().filter_map(|task| task.key.as_ref()));
+    let id_width = widest(tasks.iter().map(|task| task.id.to_string()));
     let mut stdout = io::stdout().lock();
-    for id in answer.ids {
-        writeln!(stdout, "{id}")?;
+    for Added { key, id } in tasks {
+        match key {
+            Some(key) => writeln!(stdout, "{key:<key_width$}  {id:>id_width$}")?,
+            None => writeln!(stdout, "{id}")?,
+        }
     }
     Ok(())
 }

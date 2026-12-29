@@ -1,4 +1,4 @@
-use brig_domain::{AttachmentId, ProjectName, RepositoryName, TaskId, TaskState};
+use brig_domain::{AttachmentId, ProjectName, RepositoryName, TaskId, TaskKey, TaskState};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -152,9 +152,30 @@ pub enum ChangeError {
         /// Where it stands.
         state: TaskState,
     },
+    /// One of the Tasks of a call was refused.
+    #[error("Task `{key}`: {reason}")]
+    InTask {
+        /// What the call named it by.
+        key: TaskKey,
+        /// Why it was refused.
+        reason: Box<ChangeError>,
+    },
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+impl ChangeError {
+    pub(crate) fn in_task(self, key: Option<&TaskKey>) -> Self {
+        match (self, key) {
+            (Self::Store(error), _) => Self::Store(error),
+            (reason, None) => reason,
+            (reason, Some(key)) => Self::InTask {
+                key: key.clone(),
+                reason: reason.into(),
+            },
+        }
+    }
 }
 
 impl From<sqlx::Error> for ChangeError {

@@ -114,9 +114,16 @@ message NewTask {
   optional RiskLevel minimum_risk = 8;
   // Absent, it is normal.
   optional Priority priority = 9;
-  // The ids of the Tasks it depends on: at most 50, each there already and in
-  // the same Project.
+  // The ids of the Tasks it depends on that are there already, each in the same
+  // Project. Together with depends_on_keys at most 50.
   repeated int64 depends_on = 10;
+  // What the other Tasks of this call know it by, of the same shape as a
+  // Project's name. No two have the same one, and it is not kept. Required when
+  // the call adds more than one Task. A refusal names the Task by it.
+  optional string key = 11;
+  // The keys of the Tasks of this call that it depends on, each in the same
+  // Project. A cycle is refused.
+  repeated string depends_on_keys = 12;
 }
 
 // The Tasks were added.

@@ -1,4 +1,5 @@
 mod attachment;
+mod batch;
 mod client;
 mod coordinator;
 mod embedded;
@@ -17,9 +18,11 @@ use brig_coordinator::{Paths, VERSION_AND_COMMIT};
 use clap::{Args, Parser, Subcommand};
 use jiff::civil::Date;
 
+use crate::batch::BadBatch;
 use crate::client::CallError;
 
 const FAILED: u8 = 1;
+const BAD_USAGE: u8 = 2;
 const NOT_REACHABLE: u8 = 3;
 
 #[derive(Parser)]
@@ -76,8 +79,13 @@ enum SkillCommand {
 
 #[derive(Subcommand)]
 enum TaskCommand {
-    #[command(about = "Add a Task and print its id")]
-    Add(task::Add),
+    #[command(about = "Add a Task, or a batch of them, and print each id")]
+    Add {
+        #[command(flatten)]
+        tasks: task::Add,
+        #[command(flatten)]
+        output: Output,
+    },
     #[command(about = "End a Task for good, also when a Worker holds it")]
     Cancel {
         id: i64,
@@ -152,7 +160,7 @@ fn run(command: Command) -> Result<()> {
         Command::Skill(SkillCommand::Install) => skill::install(),
         Command::Status(output) => status::show(&paths, output.json),
         Command::Task(command) => match command {
-            TaskCommand::Add(task) => task::add(&paths, task),
+            TaskCommand::Add { tasks, output } => task::add(&paths, tasks, output.json),
             TaskCommand::Cancel { id, reason } => task::cancel(&paths, id, reason),
             TaskCommand::Release { id, reason } => task::release(&paths, id, reason),
             TaskCommand::List { filter, output } => task::list(&paths, filter, output.json),
@@ -164,6 +172,9 @@ fn run(command: Command) -> Result<()> {
 }
 
 fn exit_code(error: &anyhow::Error) -> u8 {
+    if error.is::<BadBatch>() {
+        return BAD_USAGE;
+    }
     match error.downcast_ref() {
         Some(CallError::NotRunning | CallError::NotReachable(_)) => NOT_REACHABLE,
         Some(CallError::Refused(_) | CallError::TooLong(_)) | None => FAILED,

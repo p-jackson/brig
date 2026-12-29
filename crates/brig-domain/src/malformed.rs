@@ -1,8 +1,8 @@
 use brig_proto::worker::{Refusal, RefusalReason};
 
-use crate::NotAName;
 use crate::reason::LONGEST_REASON;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
+use crate::{NotAName, TaskKey};
 
 /// Why a message from the wire could not be converted into domain types.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -66,6 +66,38 @@ pub enum Malformed {
     /// The reason for a cancel or a release is not one.
     #[error("`reason` is not a reason: a reason is text of 1 to {LONGEST_REASON} bytes")]
     Reason,
+    /// One of several Tasks of a call has no key.
+    #[error("`key` is missing: each of several Tasks needs one")]
+    NoKey,
+    /// Two Tasks of a call have one key.
+    #[error("`key` is that of another Task of the call too")]
+    KeyTaken,
+    /// A Task depends on a key that no Task of its call has.
+    #[error("`depends_on_keys` names `{0}`, which is the key of no Task of the call")]
+    UnknownKey(TaskKey),
+    /// A Task depends on one of its call that is in another Project.
+    #[error("`depends_on_keys` names `{0}`, which is in another Project")]
+    KeyInAnotherProject(TaskKey),
+    /// Tasks of a call depend on each other in a circle. Each key depends on the next, and the last
+    /// on the first.
+    #[error("`depends_on_keys` makes a cycle: {}", around(.0))]
+    DependencyCycle(Vec<TaskKey>),
+    /// One of the Tasks of a call is refused.
+    #[error("Task `{key}`: {reason}")]
+    InTask {
+        /// Its key.
+        key: TaskKey,
+        /// Why it is refused.
+        reason: Box<Malformed>,
+    },
+    /// One of the Tasks of a call is refused, and it has no key to name it by.
+    #[error("entry {position} of the call: {reason}")]
+    InTaskAt {
+        /// Its place in the call. The first is 1.
+        position: usize,
+        /// Why it is refused.
+        reason: Box<Malformed>,
+    },
     /// A document has nothing in it.
     #[error("`text` is blank")]
     BlankText,
@@ -85,7 +117,26 @@ pub enum Malformed {
     CommitNotTaken,
 }
 
+fn around(keys: &[TaskKey]) -> String {
+    let keys: Vec<_> = keys
+        .iter()
+        .chain(keys.first())
+        .map(TaskKey::to_string)
+        .collect();
+    keys.join(", ")
+}
+
 impl Malformed {
+    pub(crate) fn in_task(self, key: Option<&TaskKey>) -> Self {
+        match key {
+            None => self,
+            Some(key) => Self::InTask {
+                key: key.clone(),
+                reason: self.into(),
+            },
+        }
+    }
+
     /// The field that failed, as the message calls it.
     #[must_use]
     pub fn field(&self) -> &'static str {
@@ -100,6 +151,11 @@ impl Malformed {
             Self::PartOfNoTicket => "is_part_of_ticket",
             Self::NoRepository => "repository",
             Self::Reason => "reason",
+            Self::NoKey | Self::KeyTaken => "key",
+            Self::UnknownKey(_) | Self::KeyInAnotherProject(_) | Self::DependencyCycle(_) => {
+                "depends_on_keys"
+            }
+            Self::InTask { reason, .. } | Self::InTaskAt { reason, .. } => reason.field(),
             Self::BlankText | Self::TextTooLong { .. } | Self::ControlCharacter => "text",
             Self::CommitNotTaken => "commit",
         }
@@ -124,7 +180,13 @@ mod tests {
 
     #[test]
     fn the_message_names_the_field_that_failed() {
+        let key: TaskKey = "a".parse().unwrap();
         for malformed in [
+            Malformed::NoKey,
+            Malformed::KeyTaken,
+            Malformed::UnknownKey(key.clone()),
+            Malformed::KeyInAnotherProject(key.clone()),
+            Malformed::DependencyCycle(vec![key]),
             Malformed::Title,
             Malformed::Description,
             Malformed::NothingDescribed,

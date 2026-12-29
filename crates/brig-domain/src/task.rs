@@ -2,15 +2,14 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::RangeInclusive;
 
-use brig_proto::host::{self, AddTasksRequest, ListTasksRequest};
+use brig_proto::host::{self, ListTasksRequest};
 
 use crate::ticket::is_ticket;
 use crate::words::words;
-use crate::{Malformed, ProjectName, RepositoryName};
+use crate::{Malformed, ProjectName, RepositoryName, TaskKey};
 
 pub const LONGEST_TITLE: usize = 200;
 pub const LONGEST_DESCRIPTION: usize = 64 * 1024;
-const MOST_TASKS_AT_ONCE: usize = 200;
 const MOST_DEPENDENCIES: usize = 50;
 
 /// The number of a Task, which no other Task has in any Project.
@@ -122,6 +121,8 @@ impl TaskState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NewTask {
+    /// What the other Tasks of its call know it by.
+    pub key: Option<TaskKey>,
     /// The Project it belongs to.
     pub project: ProjectName,
     /// What it is expected to produce.
@@ -140,8 +141,10 @@ pub struct NewTask {
     pub minimum_risk: Option<RiskLevel>,
     /// How soon it is handed out.
     pub priority: Priority,
-    /// The Tasks it depends on.
+    /// The Tasks it depends on that are there already.
     pub depends_on: BTreeSet<TaskId>,
+    /// The keys of the Tasks of its call that it depends on.
+    pub depends_on_keys: BTreeSet<TaskKey>,
 }
 
 impl TryFrom<host::NewTask> for NewTask {
@@ -149,6 +152,11 @@ impl TryFrom<host::NewTask> for NewTask {
 
     fn try_from(sent: host::NewTask) -> Result<Self, Malformed> {
         let unspecified = |field| Malformed::Unspecified { field };
+        let key = sent
+            .key
+            .as_deref()
+            .map(|key| TaskKey::from_field("key", key))
+            .transpose()?;
         let kind = TaskKind::from_wire(sent.kind()).ok_or(unspecified("kind"))?;
         let priority = match sent.priority {
             None => Priority::default(),
@@ -181,8 +189,15 @@ impl TryFrom<host::NewTask> for NewTask {
             _ => {}
         }
         let depends_on: BTreeSet<TaskId> = sent.depends_on.into_iter().map(TaskId).collect();
-        check_count("depends_on", 0..=MOST_DEPENDENCIES, depends_on.len())?;
+        let depends_on_keys = sent
+            .depends_on_keys
+            .iter()
+            .map(|key| TaskKey::from_field("depends_on_keys", key))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let dependencies = depends_on.len() + depends_on_keys.len();
+        check_count("depends_on", 0..=MOST_DEPENDENCIES, dependencies)?;
         Ok(Self {
+            key,
             project,
             kind,
             repository,
@@ -193,6 +208,7 @@ impl TryFrom<host::NewTask> for NewTask {
             minimum_risk,
             priority,
             depends_on,
+            depends_on_keys,
         })
     }
 }
@@ -205,27 +221,7 @@ fn is_description(text: &str) -> bool {
     text.len() <= LONGEST_DESCRIPTION && !text.trim().is_empty()
 }
 
-/// The Tasks of one call, which are added all or not at all.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct NewTasks {
-    /// The Tasks: at least one.
-    pub tasks: Vec<NewTask>,
-}
-
-impl TryFrom<AddTasksRequest> for NewTasks {
-    type Error = Malformed;
-
-    fn try_from(request: AddTasksRequest) -> Result<Self, Malformed> {
-        check_count("tasks", 1..=MOST_TASKS_AT_ONCE, request.tasks.len())?;
-        let tasks = request.tasks.into_iter().map(NewTask::try_from);
-        Ok(Self {
-            tasks: tasks.collect::<Result<_, _>>()?,
-        })
-    }
-}
-
-fn check_count(
+pub fn check_count(
     field: &'static str,
     allowed: RangeInclusive<usize>,
     found: usize,
@@ -295,6 +291,7 @@ mod tests {
         assert_eq!(
             NewTask::try_from(sent()).unwrap(),
             NewTask {
+                key: None,
                 project: "web".parse().unwrap(),
                 kind: TaskKind::Report,
                 repository: None,
@@ -305,6 +302,7 @@ mod tests {
                 minimum_risk: None,
                 priority: Priority::Normal,
                 depends_on: BTreeSet::new(),
+                depends_on_keys: BTreeSet::new(),
             }
         );
     }
@@ -419,30 +417,12 @@ mod tests {
         };
         let refused = refusal(|task| task.project = String::new());
         assert_eq!(refused, not_a_name("project"));
+        let refused = refusal(|task| task.key = Some("1".into()));
+        assert_eq!(refused, not_a_name("key"));
+        let refused = refusal(|task| task.depends_on_keys = vec!["1".into()]);
+        assert_eq!(refused, not_a_name("depends_on_keys"));
         let refused = refusal(|task| task.repository = Some("a/b".into()));
         assert_eq!(refused, not_a_name("repository"));
-    }
-
-    #[test]
-    fn one_call_adds_1_to_200_tasks() {
-        let of = |count| {
-            let tasks = vec![sent(); count];
-            NewTasks::try_from(AddTasksRequest { tasks })
-        };
-        for count in [1, 200] {
-            assert_eq!(of(count).unwrap().tasks.len(), count);
-        }
-        for found in [0, 201] {
-            assert_eq!(
-                of(found),
-                Err(Malformed::Count {
-                    field: "tasks",
-                    least: 1,
-                    most: 200,
-                    found,
-                })
-            );
-        }
     }
 
     #[test]
