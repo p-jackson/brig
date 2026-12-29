@@ -16,6 +16,8 @@ After changing a `query!` or a migration, run `cargo xtask prepare` and commit w
 
 `brig coordinator run`, and so most of the CLI tests, needs the board's assets beside the binary. `cargo xtask ci` puts them there. To run without it, run `cargo xtask assets` first, and again after changing a file in `crates/brig-board/assets/`.
 
+`cargo xtask build` makes the one `brig` that carries its assets, the kits and `brig-worker`, in `target/release/brig`. The ignored test in `crates/brig/tests/cli/one_file.rs` runs that file, and `cargo xtask ci` builds it first.
+
 ## Pull requests
 
 When a pull request adds or changes UI, its description includes screenshots of every state it adds or changes, in light and dark. Take them from the running program and upload them with `gh pr create --attach` or `gh pr edit --attach`; don't commit them.

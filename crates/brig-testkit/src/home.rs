@@ -65,6 +65,7 @@ impl BrigHome {
     ) -> snapbox::cmd::Command {
         self.command(&self.program)
             .env("BRIG_HOME", &self.root)
+            .env("HOME", &self.root)
             .args(arguments)
     }
 

@@ -37,6 +37,8 @@ fn bad_usage_exits_2() {
         &["project", "rename", "web"],
         &["project", "remove", "web"],
         &["project", "archive", "web"],
+        &["skill"],
+        &["skill", "remove"],
     ] {
         home.brig(arguments).assert().code(2).stdout_eq("");
     }

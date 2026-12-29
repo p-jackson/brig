@@ -3,7 +3,9 @@ mod command_line;
 mod configuration;
 mod coordinator;
 mod history;
+mod one_file;
 mod project;
+mod skill;
 mod status;
 
 use anyhow::Result;

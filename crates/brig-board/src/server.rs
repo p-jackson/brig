@@ -1,4 +1,5 @@
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 use brig_coordinator::{BoardListener, Coordinator, Stop};
@@ -19,6 +20,11 @@ impl Board {
     /// a page that names it would fail.
     pub fn load() -> io::Result<Self> {
         Self::with(AssetBundle::load()?)
+    }
+
+    /// Loads the assets from `directory`, and refuses the same bundles as [`load`](Self::load).
+    pub fn load_from(directory: &Path) -> io::Result<Self> {
+        Self::with(AssetBundle::load_dir(directory)?)
     }
 
     fn with(assets: AssetBundle) -> io::Result<Self> {
@@ -51,7 +57,6 @@ fn router(coordinator: Arc<Coordinator>) -> RouterBuilder {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::time::Duration;
     use std::{env, fs};
 
