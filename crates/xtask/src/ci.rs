@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::comments;
+use crate::offline_queries;
 use crate::process::{cargo, run};
 use crate::tools::Tools;
 use crate::worker_dependencies;
@@ -14,6 +15,7 @@ pub fn run_checks(root: &Path) -> Result<()> {
     })?;
     step("comment", || comments::check(root))?;
     step("spelling", || run(&mut tools.typos()))?;
+    step("offline queries", || offline_queries::check(root, &tools))?;
     step("lints", || {
         run(cargo(root)
             .args(["clippy", "--locked", "--workspace", "--all-targets"])

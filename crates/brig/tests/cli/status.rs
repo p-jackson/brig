@@ -14,6 +14,23 @@ use crate::new_home;
 
 struct Refuses;
 
+struct WithoutUptime;
+
+#[tonic::async_trait]
+impl HostService for WithoutUptime {
+    async fn get_status(
+        &self,
+        _: Request<GetStatusRequest>,
+    ) -> Result<Response<GetStatusResponse>, Status> {
+        Ok(Response::new(GetStatusResponse {
+            version: "0.0.9".into(),
+            commit: "an-older-commit".into(),
+            protocol_version: 1,
+            uptime_ms: None,
+        }))
+    }
+}
+
 #[tonic::async_trait]
 impl HostService for Refuses {
     async fn get_status(
@@ -34,6 +51,7 @@ fn a_running_coordinator_is_shown() {
         .stdout_eq(str![[r#"
 Version: [VERSION] ([COMMIT])
 Protocol version: 1
+Up for: [..]s
 
 "#]])
         .stderr_eq("");
@@ -51,7 +69,8 @@ fn json_holds_the_same() {
   "reachable": true,
   "version": "[VERSION]",
   "commit": "[COMMIT]",
-  "protocol_version": 1
+  "protocol_version": 1,
+  "uptime_ms": [..]
 }
 
 "#]])
@@ -149,4 +168,26 @@ fn a_refusal_exits_1() {
 error: the Coordinator refused: restart the Coordinator
 
 "#]]);
+}
+
+#[test]
+fn a_coordinator_that_does_not_say_its_uptime_is_shown_without_one() {
+    let home = new_home().unwrap();
+    std::fs::create_dir(home.paths().data_directory()).unwrap();
+    let runtime = Runtime::new().unwrap();
+    let _context = runtime.enter();
+    let listener = tokio::net::UnixListener::bind(home.paths().socket()).unwrap();
+    runtime.spawn(Server::builder().serve_with_incoming(
+        HostServiceServer::new(WithoutUptime),
+        UnixListenerStream::new(listener),
+    ));
+    home.brig(["status"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+Version: 0.0.9 (an-older-commit)
+Protocol version: 1
+
+"#]])
+        .stderr_eq("");
 }

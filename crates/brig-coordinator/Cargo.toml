@@ -10,7 +10,9 @@ publish.workspace = true
 [dependencies]
 brig-domain.workspace = true
 brig-proto.workspace = true
+jiff.workspace = true
 serde.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tokio-stream.workspace = true

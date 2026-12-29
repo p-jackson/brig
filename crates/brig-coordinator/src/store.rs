@@ -1,0 +1,328 @@
+use std::fs::{self, File};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+use sqlx::migrate::{Migrate, MigrateError, Migrator};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode};
+use sqlx::{SqlitePool, query};
+
+use crate::Paths;
+
+/// Why the Coordinator could not use its database.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// The database could not be opened, or made when it was not there.
+    #[error("could not open the database {}", path.display())]
+    Open {
+        /// The database file.
+        path: PathBuf,
+        /// What the attempt ended in.
+        source: sqlx::Error,
+    },
+    /// The database holds a migration this build does not know.
+    #[error("the database {} was last used by a newer Brig", .0.display())]
+    Newer(PathBuf),
+    /// The database could not be copied aside, so it was not migrated.
+    #[error("could not copy the database aside to {}", path.display())]
+    Copy {
+        /// The copy.
+        path: PathBuf,
+        /// What the attempt ended in.
+        source: io::Error,
+    },
+    /// A migration failed. The ones before it stay applied.
+    #[error("could not migrate the database {}", path.display())]
+    Migrate {
+        /// The database file.
+        path: PathBuf,
+        /// Which migration failed, and why.
+        source: MigrateError,
+    },
+    /// The database refused a write.
+    #[error("could not write to the database")]
+    Write(#[from] sqlx::Error),
+}
+
+static MIGRATIONS: Migrator = sqlx::migrate!();
+const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
+
+#[derive(Clone)]
+pub struct Store {
+    pool: SqlitePool,
+}
+
+impl Store {
+    pub async fn open(paths: &Paths) -> Result<Self, StoreError> {
+        Self::open_and_migrate(paths, &MIGRATIONS).await
+    }
+
+    async fn open_and_migrate(paths: &Paths, migrations: &Migrator) -> Result<Self, StoreError> {
+        let path = paths.database();
+        let is_new = !path.exists();
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(true);
+        let pool = SqlitePool::connect_with(options)
+            .await
+            .map_err(|source| StoreError::Open { path, source })?;
+        let store = Self { pool };
+        match store.migrate(paths, migrations, is_new).await {
+            Ok(()) => Ok(store),
+            Err(error) => {
+                store.close().await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn migrate(
+        &self,
+        paths: &Paths,
+        migrations: &Migrator,
+        is_new: bool,
+    ) -> Result<(), StoreError> {
+        let path = paths.database();
+        let could_not_migrate = |source| StoreError::Migrate {
+            path: path.clone(),
+            source,
+        };
+        let mut connection = self.pool.acquire().await.map_err(|source| {
+            let path = path.clone();
+            StoreError::Open { path, source }
+        })?;
+        let applied = applied_versions(&mut connection)
+            .await
+            .map_err(could_not_migrate)?;
+        if applied
+            .iter()
+            .any(|&version| !migrations.version_exists(version))
+        {
+            return Err(StoreError::Newer(path));
+        }
+        let first_to_apply = migrations
+            .iter()
+            .map(|migration| migration.version)
+            .find(|version| !applied.contains(version));
+        if let Some(version) = first_to_apply
+            && !is_new
+        {
+            let copy = paths.database_before(version);
+            copy_aside(&mut connection, &copy)
+                .await
+                .map_err(|source| StoreError::Copy {
+                    path: copy.clone(),
+                    source,
+                })?;
+            tracing::info!(copy = %copy.display(), "copied the database aside before migrating it");
+        }
+        drop(connection);
+        migrations.run(&self.pool).await.map_err(could_not_migrate)
+    }
+
+    pub async fn record_start(&self, at: Timestamp) -> Result<i64, StoreError> {
+        let at = at.as_millisecond();
+        let inserted = query!(
+            "INSERT INTO coordinator_runs (started_at_ms, last_alive_at_ms) VALUES (?1, ?1)",
+            at
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(inserted.last_insert_rowid())
+    }
+
+    pub async fn record_alive(&self, run: i64, at: Timestamp) -> Result<(), StoreError> {
+        let at = at.as_millisecond();
+        query!(
+            "UPDATE coordinator_runs SET last_alive_at_ms = max(last_alive_at_ms, ?1) WHERE id = ?2",
+            at,
+            run
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+async fn applied_versions(connection: &mut SqliteConnection) -> Result<Vec<i64>, MigrateError> {
+    connection.ensure_migrations_table(MIGRATIONS_TABLE).await?;
+    let applied = connection.list_applied_migrations(MIGRATIONS_TABLE).await?;
+    Ok(applied
+        .into_iter()
+        .map(|migration| migration.version)
+        .collect())
+}
+
+async fn copy_aside(connection: &mut SqliteConnection, copy: &Path) -> io::Result<()> {
+    let unfinished = copy.with_extension("unfinished");
+    match fs::remove_file(&unfinished) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let target = unfinished
+        .to_str()
+        .ok_or_else(|| io::Error::other("the path is not UTF-8"))?;
+    query!("VACUUM INTO ?1", target)
+        .execute(connection)
+        .await
+        .map_err(io::Error::other)?;
+    File::open(&unfinished)?.sync_all()?;
+    fs::rename(&unfinished, copy)?;
+    copy.parent()
+        .map_or(Ok(()), |directory| File::open(directory)?.sync_all())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::borrow::Cow;
+
+    use sqlx::migrate::{Migration, MigrationType};
+    use sqlx::{Connection, SqlSafeStr, query_as, query_scalar};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    pub async fn runs(paths: &Paths) -> Vec<(i64, i64)> {
+        let options = SqliteConnectOptions::new().filename(paths.database());
+        let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
+        let runs =
+            query_as("SELECT started_at_ms, last_alive_at_ms FROM coordinator_runs ORDER BY id")
+                .fetch_all(&mut connection)
+                .await
+                .unwrap();
+        connection.close().await.unwrap();
+        runs
+    }
+
+    fn home() -> (TempDir, Paths) {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::under(directory.path());
+        fs::create_dir(paths.data_directory()).unwrap();
+        (directory, paths)
+    }
+
+    fn at(millisecond: i64) -> Timestamp {
+        Timestamp::from_millisecond(millisecond).unwrap()
+    }
+
+    fn with_another(version: i64, sql: &'static str) -> Migrator {
+        let mut migrations: Vec<_> = MIGRATIONS.iter().cloned().collect();
+        migrations.push(Migration::new(
+            version,
+            Cow::Borrowed("another"),
+            MigrationType::Simple,
+            sql.into_sql_str(),
+            false,
+        ));
+        Migrator::with_migrations(migrations)
+    }
+
+    fn files(paths: &Paths) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(paths.data_directory())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn it_writes_ahead_checks_foreign_keys_and_has_strict_tables_only() {
+        let (_directory, paths) = home();
+        let store = Store::open(&paths).await.unwrap();
+        let mode: String = query_scalar("PRAGMA journal_mode")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(mode, "wal");
+        let foreign_keys: bool = query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert!(foreign_keys);
+        let not_strict: Vec<String> = query_scalar(
+            "SELECT name FROM pragma_table_list
+             WHERE schema = 'main' AND NOT strict
+             AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
+        )
+        .fetch_all(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(not_strict, Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn the_last_alive_time_never_goes_back() {
+        let (_directory, paths) = home();
+        let store = Store::open(&paths).await.unwrap();
+        let run = store.record_start(at(5)).await.unwrap();
+        for (alive_at, recorded) in [(3, 5), (9, 9), (7, 9)] {
+            store.record_alive(run, at(alive_at)).await.unwrap();
+            assert_eq!(runs(&paths).await, [(5, recorded)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_with_nothing_to_migrate_copies_nothing() {
+        let (_directory, paths) = home();
+        for _ in 0..2 {
+            Store::open(&paths).await.unwrap().close().await;
+            assert_eq!(files(&paths), ["brig.db"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_database_is_copied_aside_before_a_migration() {
+        let (_directory, paths) = home();
+        let store = Store::open(&paths).await.unwrap();
+        store.record_start(at(5)).await.unwrap();
+        let next = with_another(2, "DELETE FROM coordinator_runs");
+        let migrated = Store::open_and_migrate(&paths, &next).await.unwrap();
+        store.close().await;
+        migrated.close().await;
+        assert_eq!(runs(&paths).await, []);
+        assert_eq!(files(&paths), ["brig-before-0002.db", "brig.db"]);
+
+        fs::copy(paths.database_before(2), paths.database()).unwrap();
+        let restored = Store::open(&paths).await.unwrap();
+        restored.close().await;
+        assert_eq!(runs(&paths).await, [(5, 5)]);
+    }
+
+    #[tokio::test]
+    async fn a_migration_that_fails_changes_nothing_and_can_be_tried_again() {
+        let (_directory, paths) = home();
+        let store = Store::open(&paths).await.unwrap();
+        store.record_start(at(5)).await.unwrap();
+        store.close().await;
+        let broken = with_another(2, "DELETE FROM coordinator_runs; SELECT * FROM nowhere");
+        for _ in 0..2 {
+            let refused = Store::open_and_migrate(&paths, &broken).await;
+            assert!(matches!(refused, Err(StoreError::Migrate { .. })));
+            assert_eq!(files(&paths), ["brig-before-0002.db", "brig.db"]);
+            assert_eq!(runs(&paths).await, [(5, 5)]);
+        }
+        let mended = with_another(2, "DELETE FROM coordinator_runs");
+        let migrated = Store::open_and_migrate(&paths, &mended).await.unwrap();
+        migrated.close().await;
+        assert_eq!(runs(&paths).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_database_from_a_newer_brig_is_refused_and_not_copied() {
+        let (_directory, paths) = home();
+        let newer = with_another(2, "CREATE TABLE later (id INTEGER PRIMARY KEY) STRICT");
+        let store = Store::open_and_migrate(&paths, &newer).await.unwrap();
+        store.close().await;
+        let refused = Store::open(&paths).await;
+        assert!(matches!(refused, Err(StoreError::Newer(_))));
+        assert!(!paths.database_before(1).exists());
+        assert!(!paths.database_before(2).exists());
+    }
+}

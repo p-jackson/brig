@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 /// The version of Brig this build is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -17,14 +19,6 @@ pub struct Status {
     pub commit: &'static str,
     /// The protocol version the Coordinator speaks.
     pub protocol_version: u32,
-}
-
-/// Says which Coordinator is running and how it is.
-#[must_use]
-pub fn status() -> Status {
-    Status {
-        version: VERSION,
-        commit: COMMIT,
-        protocol_version: brig_proto::PROTOCOL_VERSION,
-    }
+    /// How long the Coordinator has been up.
+    pub uptime: Duration,
 }
