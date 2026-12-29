@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package brig.worker.v1;
+
+// What a Worker may ask of the Coordinator. Served on the Worker's own port, to
+// a caller that is not trusted.
+service WorkerService {
+  // Says which Worker the caller is. It changes nothing, and it is the only call
+  // a pending Worker is answered.
+  rpc Hello(HelloRequest) returns (HelloResponse);
+}
+
+// Carries nothing: the port and its token already say who is calling.
+message HelloRequest {}
+
+// The Worker as the Coordinator knows it.
+message HelloResponse {
+  // The Worker's name.
+  string worker_name = 1;
+  // The name of the Worker's Repository. Absent for a Worker made for none.
+  optional string repository_name = 2;
+}

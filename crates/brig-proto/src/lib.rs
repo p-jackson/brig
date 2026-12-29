@@ -1,1 +1,39 @@
 //! The messages that cross between the Coordinator, the host CLI and a Worker, and the strict codec that reads them.
+
+mod strict;
+mod version;
+
+#[cfg(test)]
+mod schema_rules;
+
+pub use strict::{StrictCodec, StrictDecodeError, StrictDecoder, decode_strict};
+pub use version::{
+    PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, has_supported_protocol_version,
+    send_protocol_version,
+};
+
+/// The host half, `brig.host.v1`.
+#[expect(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::default_trait_access,
+    clippy::doc_markdown,
+    reason = "tonic generates this code"
+)]
+pub mod host {
+    include!(concat!(env!("OUT_DIR"), "/brig.host.v1.rs"));
+    include!(concat!(env!("OUT_DIR"), "/clients/brig.host.v1.rs"));
+}
+
+/// The Worker half, `brig.worker.v1`.
+#[expect(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    clippy::default_trait_access,
+    clippy::doc_markdown,
+    reason = "tonic generates this code"
+)]
+pub mod worker {
+    include!(concat!(env!("OUT_DIR"), "/brig.worker.v1.rs"));
+    include!(concat!(env!("OUT_DIR"), "/clients/brig.worker.v1.rs"));
+}
