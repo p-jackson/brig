@@ -55,4 +55,4 @@ That runs every check the project has: formatting, lints, spelling, dependency c
 
 ## Licence
 
-Brig is free software under the [GNU General Public License](LICENSE), version 2 or, at your option, any later version.
+Brig is free software under the [GNU General Public License, version 3](LICENSE).

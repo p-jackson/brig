@@ -23,8 +23,8 @@
 
 ### 2026-12-29: built
 
-- **The repository is public and under GPL-2.0-or-later**, on the Operator's word. The spec's "A private GitHub repository" ([CI](../../v1-spec/spec.md#ci)) is out of date.
-- **The licence allow list** holds Apache-2.0, MIT and Unicode-3.0, which is all the present tree needs. A new entry has to be compatible with the GPL. A dependency that is Apache-2.0 only, as prost is, makes the built program GPL version 3 or later in effect, because Apache-2.0 is not compatible with version 2.
+- **The repository is under GPL-3.0-only**, on the Operator's word. Version 2 was set aside because prost is under Apache-2.0 only, which is compatible with version 3 and not with version 2.
+- **The licence allow list** holds Apache-2.0, MIT and Unicode-3.0, which is all the present tree needs. A new entry has to be compatible with GPL version 3.
 - **Tools.** `cargo xtask ci` builds `cargo-deny`, `cargo-nextest` and `typos` at exact versions into `.tools/`, which git ignores. A later tool joins the list in `crates/xtask/src/tools.rs`.
 - **`--locked`** is on every Cargo command that takes it. `cargo fmt` and `typos` do not.
 - **Stub crates** name a dependency with `use brig_domain as _;`, so that the unused dependency lint accepts it before there is code. The line goes when the crate uses the dependency for real.
