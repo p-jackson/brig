@@ -20,7 +20,8 @@ impl Store {
         let mut transaction = self.begin_change().await?;
         let mut projects = Vec::with_capacity(tasks.tasks.len());
         for task in &tasks.tasks {
-            projects.push(project_to_add_to(&mut transaction, task).await?);
+            let project = project_to_add_to(&mut transaction, task).await;
+            projects.push(project.map_err(|error| error.in_task(task.key.as_ref()))?);
         }
         let mut ids = Vec::with_capacity(tasks.tasks.len());
         for (task, project) in tasks.tasks.iter().zip(projects) {
@@ -32,6 +33,16 @@ impl Store {
             };
             record_change(&mut transaction, at, door, change).await?;
             ids.push(id);
+        }
+        for (task, &id) in tasks.tasks.iter().zip(&ids) {
+            let of_this_call = tasks.tasks.iter().zip(&ids).filter(|(other, _)| {
+                let key = other.key.as_ref();
+                key.is_some_and(|key| task.depends_on_keys.contains(key))
+            });
+            let dependencies = of_this_call.map(|(_, id)| id).chain(&task.depends_on);
+            for &dependency in dependencies {
+                insert_dependency(&mut transaction, id, dependency).await?;
+            }
         }
         transaction.commit().await?;
         Ok(ids)
@@ -140,16 +151,22 @@ async fn insert(
     .execute(&mut *connection)
     .await?
     .last_insert_rowid();
-    for dependency in &task.depends_on {
-        query!(
-            "INSERT INTO task_dependencies (task_id, dependency_id) VALUES (?1, ?2)",
-            id,
-            dependency.0
-        )
-        .execute(&mut *connection)
-        .await?;
-    }
     Ok(TaskId(id))
+}
+
+async fn insert_dependency(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+    dependency: TaskId,
+) -> Result<(), sqlx::Error> {
+    query!(
+        "INSERT INTO task_dependencies (task_id, dependency_id) VALUES (?1, ?2)",
+        task.0,
+        dependency.0
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 pub async fn has_task(executor: impl SqliteExecutor<'_>, id: TaskId) -> Result<bool, sqlx::Error> {
