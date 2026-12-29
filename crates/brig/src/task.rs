@@ -7,7 +7,10 @@ use anyhow::{Context, Result};
 use brig_coordinator::Paths;
 use brig_domain::{NotAWord, Priority, RiskLevel, Stage, TaskKind, TaskState};
 use brig_proto::host;
-use brig_proto::host::{AddTasksRequest, GetTaskRequest, ListTasksRequest, NewTask};
+use brig_proto::host::{
+    AddTasksRequest, CancelTaskRequest, GetTaskRequest, ListTasksRequest, NewTask,
+    ReleaseTaskRequest,
+};
 use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use serde::Serialize;
@@ -93,14 +96,24 @@ pub struct Filter {
 }
 
 fn parse_description(text: &str) -> Result<String, &'static str> {
-    let is_a_flag = text
-        .strip_prefix('-')
-        .is_some_and(|rest| !rest.starts_with(char::is_whitespace));
-    if is_a_flag {
+    if looks_like_a_flag(text) {
         Err("it looks like a flag: use `--description-file` for text that starts like this")
     } else {
         Ok(text.to_owned())
     }
+}
+
+pub fn parse_reason(text: &str) -> Result<String, &'static str> {
+    if looks_like_a_flag(text) {
+        Err("it looks like a flag: put a space after the hyphen it starts with")
+    } else {
+        Ok(text.to_owned())
+    }
+}
+
+fn looks_like_a_flag(text: &str) -> bool {
+    text.strip_prefix('-')
+        .is_some_and(|rest| !rest.starts_with(char::is_whitespace))
 }
 
 fn one_of<T>(words: &'static [&'static str]) -> impl TypedValueParser<Value = T>
@@ -141,6 +154,7 @@ struct Summary {
     priority: &'static str,
     depends_on: Vec<i64>,
     state: &'static str,
+    cancelled_dependencies: Vec<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     holder: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,8 +169,22 @@ impl Summary {
             (Some(holder), Some(stage)) => {
                 format!("{} by {holder}, {stage}{}", self.state, self.silent_mark())
             }
-            _ => self.state.into(),
+            _ => self.state_and_why(),
         }
+    }
+
+    fn state_and_why(&self) -> String {
+        let cancelled = &self.cancelled_dependencies;
+        if self.state != TaskState::Blocked.as_str() || cancelled.is_empty() {
+            return self.state.into();
+        }
+        let tasks = if cancelled.len() == 1 {
+            "Task"
+        } else {
+            "Tasks"
+        };
+        let ids: Vec<_> = cancelled.iter().map(ToString::to_string).collect();
+        format!("{} by cancelled {tasks} {}", self.state, ids.join(", "))
     }
 
     fn silent_mark(&self) -> &'static str {
@@ -172,6 +200,8 @@ impl Summary {
 struct Task {
     #[serde(flatten)]
     summary: Summary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     dependencies: Vec<Dependency>,
@@ -247,6 +277,18 @@ pub fn add(paths: &Paths, add: Add, json: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn cancel(paths: &Paths, id: i64, reason: Option<String>) -> Result<()> {
+    let request = CancelTaskRequest { id, reason };
+    call(paths, async |client| client.cancel_task(request).await)?;
+    Ok(())
+}
+
+pub fn release(paths: &Paths, id: i64, reason: Option<String>) -> Result<()> {
+    let request = ReleaseTaskRequest { id, reason };
+    call(paths, async |client| client.release_task(request).await)?;
+    Ok(())
+}
+
 pub fn list(paths: &Paths, filter: Filter, json: bool) -> Result<()> {
     let request = ListTasksRequest {
         project: filter.project,
@@ -283,6 +325,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let answer = call(paths, async |client| client.get_task(request).await)?;
     let task = Task {
         summary: answer.summary.unwrap_or_default().into(),
+        cancel_reason: answer.cancel_reason,
         description: answer.description,
         dependencies: answer.dependencies.into_iter().map(Into::into).collect(),
         attachments: answer.attachments.into_iter().map(Into::into).collect(),
@@ -293,7 +336,10 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let summary = task.summary;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "Task {}: {}", summary.id, summary.title)?;
-    writeln!(stdout, "State: {}", summary.state)?;
+    writeln!(stdout, "State: {}", summary.state_and_why())?;
+    if let Some(reason) = task.cancel_reason {
+        writeln!(stdout, "Reason: {}", reason.trim_end())?;
+    }
     if let Some(holder) = &summary.holder {
         writeln!(stdout, "Worker: {holder}{}", summary.silent_mark())?;
     }
@@ -364,6 +410,7 @@ impl From<host::TaskSummary> for Summary {
             title: task.title,
             ticket: task.ticket,
             depends_on: task.depends_on,
+            cancelled_dependencies: task.cancelled_dependencies,
         }
     }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT moves.kind, move_attachments.attachment_id\n         FROM moves JOIN move_attachments ON move_attachments.move_id = moves.id\n         WHERE moves.claim_id =\n             (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n         ORDER BY moves.id DESC LIMIT 1",
+  "query": "SELECT moves.kind, move_attachments.attachment_id\n         FROM moves JOIN move_attachments ON move_attachments.move_id = moves.id\n             JOIN claims ON claims.id = moves.claim_id\n         WHERE claims.id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n             AND claims.lost_as IS NULL\n         ORDER BY moves.id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "09b86d11deab8c0d6d82be981a7965d95e3497f92f86746efdc17f402d81674d"
+  "hash": "aa3e3a6675a16f3d2868f03cb39c5f94e3030ff9ad27719e37ea4f03cd5f5df6"
 }

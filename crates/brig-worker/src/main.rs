@@ -17,12 +17,13 @@ use clap::{Parser, Subcommand};
 use tokio::runtime::Builder;
 
 use crate::attachment::Label;
-use crate::client::{CallError, UsageError};
+use crate::client::{CallError, NoLongerHeld, UsageError};
 use crate::tasks::print_accepted_next;
 
 const FAILED: u8 = 1;
 const BAD_USAGE: u8 = 2;
 const NOT_REACHABLE: u8 = 3;
+const NO_LONGER_HELD: u8 = 4;
 
 #[derive(Parser)]
 #[command(name = "brig-worker", version)]
@@ -95,6 +96,8 @@ fn main() -> ExitCode {
                 let mut stdout = io::stdout().lock();
                 let _ = writeln!(stdout, "{refusal}");
                 let _ = print_accepted_next(&mut stdout, accepted_next);
+            } else if let Some(lost) = error.downcast_ref::<NoLongerHeld>() {
+                let _ = writeln!(io::stdout(), "{lost}");
             } else {
                 let _ = writeln!(io::stderr(), "error: {}", format!("{error:#}").trim_end());
             }
@@ -127,6 +130,9 @@ fn run(command: &Command) -> Result<()> {
 fn exit_code(error: &anyhow::Error) -> u8 {
     if error.is::<UsageError>() {
         return BAD_USAGE;
+    }
+    if error.is::<NoLongerHeld>() {
+        return NO_LONGER_HELD;
     }
     match error.downcast_ref() {
         Some(

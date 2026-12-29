@@ -27,7 +27,7 @@ mod workers;
 pub use attachments::Attachment;
 pub use board_listener::BoardListener;
 pub use changes::{Change, ChangeError, Door, HostSideChange, ReadError, Unknown};
-pub use claims::{NextTask, WorkerCallError};
+pub use claims::{ClaimEnd, LostTask, NextTask, WorkerCallError};
 pub use clock::{Clock, ClockHands};
 pub use config::{BoardPort, Config, ConfigError, WorkerPorts};
 pub use coordinator::Coordinator;

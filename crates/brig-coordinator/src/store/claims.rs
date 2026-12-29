@@ -9,7 +9,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::may_read_attachments;
 use super::tasks::{summaries, task};
-use crate::claims::{NextTask, WorkerCallError};
+use crate::claims::{ClaimEnd, LostTask, NextTask, Standing, WorkerCallError};
 use crate::silence::{Holder, Silence};
 use crate::{StoreError, Task, TaskSummary};
 
@@ -17,12 +17,14 @@ pub struct Call {
     pub transaction: SqliteTransaction<'static>,
     worker: i64,
     pub held: Option<Held>,
+    lost: Option<LostTask>,
 }
 
 pub struct Held {
     pub claim: i64,
     pub task: TaskId,
     project: i64,
+    title: String,
     pub is_start_confirmed: bool,
 }
 
@@ -75,7 +77,7 @@ impl Store {
         task: TaskId,
         at: Timestamp,
     ) -> Result<(), WorkerCallError> {
-        let mut call = self.begin_call(worker, at).await?;
+        let mut call = self.begin_call_about(task, worker, at).await?;
         let held = holding(call.held.as_ref(), task)?;
         let at = at.as_millisecond();
         query!(
@@ -90,23 +92,14 @@ impl Store {
         Ok(())
     }
 
-    pub async fn check_in(
-        &self,
-        worker: i64,
-        at: Timestamp,
-    ) -> Result<Option<(TaskId, String)>, WorkerCallError> {
-        let mut call = self.begin_call(worker, at).await?;
-        let held = match &call.held {
-            None => None,
-            Some(held) => {
-                let title = query_scalar!("SELECT title FROM tasks WHERE id = ?1", held.task.0)
-                    .fetch_one(&mut *call.transaction)
-                    .await?;
-                Some((held.task, title))
-            }
-        };
+    pub async fn check_in(&self, worker: i64, at: Timestamp) -> Result<Standing, WorkerCallError> {
+        let call = self.begin_call(worker, at).await?;
         call.transaction.commit().await?;
-        Ok(held)
+        Ok(match (call.held, call.lost) {
+            (Some(Held { task, title, .. }), _) => Standing::Holds { id: task, title },
+            (None, Some(lost)) => Standing::Lost(lost),
+            (None, None) => Standing::HoldsNothing,
+        })
     }
 
     pub async fn tasks_in_held_project(
@@ -127,7 +120,7 @@ impl Store {
         id: TaskId,
         silence: &Silence<'_>,
     ) -> Result<(Task, bool), WorkerCallError> {
-        let mut call = self.begin_call(worker, silence.now).await?;
+        let mut call = self.begin_call_about(id, worker, silence.now).await?;
         let held = call.held.as_ref().ok_or(RefusalReason::NoTaskHeld)?;
         let is_in_the_project = query_scalar!(
             r#"SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND project_id = ?2)
@@ -173,26 +166,56 @@ impl Store {
         if !check_in(&mut transaction, worker, at).await? {
             return Err(RefusalReason::WorkerPending.into());
         }
-        let held = query!(
-            r#"SELECT claims.id AS "id!", claims.task_id, tasks.project_id,
-                   claims.start_confirmed_at_ms IS NOT NULL AS "is_start_confirmed!: bool"
+        let latest = query!(
+            r#"SELECT claims.id AS "id!", claims.task_id, tasks.project_id, tasks.title,
+                   claims.start_confirmed_at_ms IS NOT NULL AS "is_start_confirmed!: bool",
+                   claims.ended_at_ms IS NULL AS "is_open!: bool",
+                   claims.lost_as AS "lost_as: ClaimEnd"
                FROM claims JOIN tasks ON tasks.id = claims.task_id
-               WHERE claims.worker_id = ?1 AND claims.ended_at_ms IS NULL"#,
+               WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1"#,
             worker
         )
         .fetch_optional(&mut *transaction)
         .await
         .map_err(StoreError::Read)?;
+        let (mut held, mut lost) = (None, None);
+        if let Some(row) = latest {
+            let (task, title) = (TaskId(row.task_id), row.title);
+            if row.is_open {
+                held = Some(Held {
+                    claim: row.id,
+                    task,
+                    project: row.project_id,
+                    title,
+                    is_start_confirmed: row.is_start_confirmed,
+                });
+            } else if let Some(end) = row.lost_as {
+                let id = task;
+                lost = Some(LostTask { id, title, end });
+            }
+        }
         Ok(Call {
             transaction,
             worker,
-            held: held.map(|row| Held {
-                claim: row.id,
-                task: TaskId(row.task_id),
-                project: row.project_id,
-                is_start_confirmed: row.is_start_confirmed,
-            }),
+            held,
+            lost,
         })
+    }
+
+    pub async fn begin_call_about(
+        &self,
+        task: TaskId,
+        worker: i64,
+        at: Timestamp,
+    ) -> Result<Call, WorkerCallError> {
+        let mut call = self.begin_call(worker, at).await?;
+        match call.lost.take_if(|lost| lost.id == task) {
+            None => Ok(call),
+            Some(lost) => {
+                call.transaction.commit().await?;
+                Err(WorkerCallError::NoLongerHeld(lost))
+            }
+        }
     }
 }
 
@@ -237,6 +260,24 @@ async fn claim(
         task.0,
         at,
         worker
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn end_claim(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+    lost_as: Option<ClaimEnd>,
+    at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    let at = at.as_millisecond();
+    query!(
+        "UPDATE claims SET ended_at_ms = ?1, lost_as = ?2 WHERE task_id = ?3 AND ended_at_ms IS NULL",
+        at,
+        lost_as,
+        task.0
     )
     .execute(connection)
     .await?;
