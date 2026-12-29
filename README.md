@@ -63,12 +63,6 @@ Then run `brig coordinator run` in a terminal on your desktop and leave it runni
 - [`.scratch/v1-spec/spec.md`](.scratch/v1-spec/spec.md) is the full design for the first version. It's long and detailed.
 - [`.scratch/v1-build/issues/`](.scratch/v1-build/issues) is the to-do list for building it.
 
-## Contributing
-
-Brig isn't ready for contributions yet. The design is still being built for the first time and changes from day to day, so pull requests are likely to be closed unread. Bug reports and questions are welcome as [issues](https://github.com/p-jackson/brig/issues).
-
-If you've found a security problem, please don't open an issue. [`SECURITY.md`](SECURITY.md) says how to report it privately.
-
 ## Licence
 
 Brig is free software under the [GNU General Public License, version 3](LICENSE).

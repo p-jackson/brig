@@ -30,7 +30,7 @@ An agent does the check, the clean-up and the workflow. The Operator decides wha
 
 - [x] CI runs for a pull request from a fork, through `pull_request` and never `pull_request_target`, with a read-only token and no secrets. A push to a branch of this repository still runs the checks once, not twice.
 - [x] A `SECURITY.md` says how to report a vulnerability privately.
-- [x] The README says whether contributions are welcome yet.
+- [x] The README says nothing about contributions, by the Operator's decision: the repository is open on principle, and not because others are expected to use it or add to it.
 - [x] The spec's CI section says the repository is public.
 - [x] `cargo xtask ci` passes.
 
@@ -79,10 +79,10 @@ An agent does the check, the clean-up and the workflow. The Operator decides wha
 **For the Operator to decide**
 
 - The email address on the commits. A change affects new commits only.
-- The README says that contributions are not welcome yet, but issues are. That is a guess.
-- `brig-gh-trial` and its token were left for the Operator to delete. The repository still exists.
-- The [gRPC trial](../../v1-spec/issues/28-grpc-trial.md) and `tonic-probe` show that tonic 0.14.11 turns off a limit on stream resets that its documentation says is on. A search of its tracker found no report. Report it before or after publishing, or not at all.
+- The [gRPC trial](../../v1-spec/issues/28-grpc-trial.md) and `tonic-probe` show that tonic 0.14.11 turns off a limit on stream resets that its documentation says is on. A search of its tracker found no report. The Operator has since dealt with this.
 - What the files say of the Operator's habits and Claude account: the plan's name, the empty `attribution` setting, how many skills and artifacts there are, and the ids of the trials' Sessions and requests. None of it gives access to anything.
+
+**The throwaway repository** `brig-gh-trial` and its token, which the trial left for the Operator to delete, are dealt with.
 
 **Branches.** The 11 branches on GitHub besides `main` were each the head of a merged pull request. They are deleted, with the Operator's agreement.
 
