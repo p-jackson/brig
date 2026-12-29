@@ -30,7 +30,7 @@ pub use attachments::Attachment;
 pub use board_listener::BoardListener;
 pub use board_sessions::{BOARD_SIGN_IN_PATH, OpenBoardError, RedeemBoardLinkError};
 pub use changes::{Change, ChangeError, Door, HostSideChange, ReadError, Unknown};
-pub use claims::{NextTask, WorkerCallError};
+pub use claims::{ClaimEnd, LostTask, NextTask, WorkerCallError};
 pub use clock::{Clock, ClockHands};
 pub use command_line::{CommandError, CommandLine};
 pub use config::{BoardPort, Config, ConfigError, WorkerPorts};

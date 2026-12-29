@@ -184,7 +184,10 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
-    use crate::claims::tests::{add, execute, hand_in_a_report, live, next, served_as, start};
+    use crate::claims::WorkerCallError;
+    use crate::claims::tests::{
+        add, execute, hand_in_a_report, live, next, release, served_as, start,
+    };
     use crate::server::tests::Served;
     use crate::{ClockHands, Config, Updates};
 
@@ -330,6 +333,21 @@ mod tests {
         watched.time.pass(MINUTE);
         watched.told().await;
         assert_eq!(watched.silent().await, Vec::<bool>::new());
+    }
+
+    #[tokio::test]
+    async fn a_worker_told_that_it_no_longer_holds_its_task_was_heard() {
+        let watched = Watched::new(15).await;
+        let coordinator = &watched.served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(start(coordinator, ada).await, task);
+        watched.time.pass(15 * MINUTE);
+        release(coordinator, task).await.unwrap();
+        assert!(coordinator.silence().is_silent(ada));
+        let told = coordinator.confirm_start(ada, TaskId(task)).await;
+        assert!(matches!(told, Err(WorkerCallError::NoLongerHeld(_))));
+        assert!(!coordinator.silence().is_silent(ada));
     }
 
     #[tokio::test]

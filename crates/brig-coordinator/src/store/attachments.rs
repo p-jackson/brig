@@ -40,7 +40,7 @@ impl Store {
         most: u32,
         at: Timestamp,
     ) -> Result<AttachmentId, WorkerCallError> {
-        let mut call = self.begin_call(worker, at).await?;
+        let mut call = self.begin_call_about(attachment.task, worker, at).await?;
         let claim = holding(call.held.as_ref(), attachment.task)?.claim;
         let label = attachment.label.as_str();
         let text_hash = &attachment.text_hash()[..];

@@ -49,7 +49,7 @@ enum Command {
     Skill(SkillCommand),
     #[command(about = "Show how the Coordinator is")]
     Status(Output),
-    #[command(subcommand, about = "Add and read Tasks")]
+    #[command(subcommand, about = "Add, end and read Tasks")]
     Task(TaskCommand),
 }
 
@@ -97,6 +97,20 @@ enum TaskCommand {
         tasks: task::Add,
         #[command(flatten)]
         output: Output,
+    },
+    #[command(about = "End a Task for good, also when a Worker holds it")]
+    Cancel {
+        id: i64,
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        #[arg(value_parser = task::parse_reason, help = "Why, kept on the record")]
+        reason: Option<String>,
+    },
+    #[command(about = "Take a claimed Task from its Worker, so that it can be claimed again")]
+    Release {
+        id: i64,
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        #[arg(value_parser = task::parse_reason, help = "Why, kept on the record")]
+        reason: Option<String>,
     },
     #[command(about = "List the Tasks and where each stands")]
     List {
@@ -163,6 +177,8 @@ fn run(command: Command) -> Result<()> {
         Command::Status(output) => status::show(&paths, output.json),
         Command::Task(command) => match command {
             TaskCommand::Add { tasks, output } => task::add(&paths, tasks, output.json),
+            TaskCommand::Cancel { id, reason } => task::cancel(&paths, id, reason),
+            TaskCommand::Release { id, reason } => task::release(&paths, id, reason),
             TaskCommand::List { filter, output } => task::list(&paths, filter, output.json),
             TaskCommand::Show { id, output } => task::show(&paths, id, output.json),
             TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),

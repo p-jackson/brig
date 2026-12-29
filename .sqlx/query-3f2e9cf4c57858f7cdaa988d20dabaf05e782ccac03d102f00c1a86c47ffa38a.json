@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claims SET ended_at_ms = ?1, lost_as = ?2 WHERE task_id = ?3 AND ended_at_ms IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "3f2e9cf4c57858f7cdaa988d20dabaf05e782ccac03d102f00c1a86c47ffa38a"
+}
