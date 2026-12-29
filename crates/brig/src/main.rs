@@ -6,6 +6,7 @@ mod output;
 mod project;
 mod skill;
 mod status;
+mod task;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -38,6 +39,8 @@ enum Command {
     Skill(SkillCommand),
     #[command(about = "Show how the Coordinator is")]
     Status(Output),
+    #[command(subcommand, about = "Add and read Tasks")]
+    Task(TaskCommand),
 }
 
 #[derive(Subcommand)]
@@ -68,6 +71,31 @@ enum ProjectCommand {
 enum SkillCommand {
     #[command(about = "Write the Lead's skills to ~/.claude/skills, over what is there")]
     Install,
+}
+
+#[derive(Subcommand)]
+enum TaskCommand {
+    #[command(about = "Add a Task and print its id")]
+    Add(task::Add),
+    #[command(about = "List the Tasks and where each stands")]
+    List {
+        #[command(flatten)]
+        filter: task::Filter,
+        #[command(flatten)]
+        output: Output,
+    },
+    #[command(about = "Show one Task in full")]
+    Show {
+        id: i64,
+        #[command(flatten)]
+        output: Output,
+    },
+    #[command(about = "Show what the host side changed about one Task")]
+    History {
+        id: i64,
+        #[command(flatten)]
+        output: Output,
+    },
 }
 
 #[derive(Args)]
@@ -102,6 +130,12 @@ fn run(command: Command) -> Result<()> {
         },
         Command::Skill(SkillCommand::Install) => skill::install(),
         Command::Status(output) => status::show(&paths, output.json),
+        Command::Task(command) => match command {
+            TaskCommand::Add(task) => task::add(&paths, task),
+            TaskCommand::List { filter, output } => task::list(&paths, filter, output.json),
+            TaskCommand::Show { id, output } => task::show(&paths, id, output.json),
+            TaskCommand::History { id, output } => history::show_task(&paths, id, output.json),
+        },
     }
 }
 

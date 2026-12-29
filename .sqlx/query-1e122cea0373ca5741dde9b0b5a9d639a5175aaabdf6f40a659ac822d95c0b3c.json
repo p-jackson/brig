@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO host_side_changes (at_ms, door, change, task_id) VALUES (?1, ?2, ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "1e122cea0373ca5741dde9b0b5a9d639a5175aaabdf6f40a659ac822d95c0b3c"
+}

@@ -1,0 +1,267 @@
+use brig_domain::{NewTask, NewTasks, RiskLevel, TaskFilter, TaskId, TaskState};
+use jiff::Timestamp;
+use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
+use sqlx::types::Json;
+use sqlx::{query, query_scalar};
+
+use super::Store;
+use super::changes::record_change;
+use super::projects::project_id;
+use crate::{Change, ChangeError, Door, ReadError, Task, TaskSummary, Unknown};
+
+impl Store {
+    pub async fn add_tasks(
+        &self,
+        tasks: &NewTasks,
+        at: Timestamp,
+        door: Door,
+    ) -> Result<Vec<TaskId>, ChangeError> {
+        let mut transaction = self.begin_change().await?;
+        let mut projects = Vec::with_capacity(tasks.tasks.len());
+        for task in &tasks.tasks {
+            projects.push(project_to_add_to(&mut transaction, task).await?);
+        }
+        let mut ids = Vec::with_capacity(tasks.tasks.len());
+        for (task, project) in tasks.tasks.iter().zip(projects) {
+            let id = insert(&mut transaction, task, project).await?;
+            let change = Change::TaskAdded {
+                task_id: id.0,
+                project: task.project.to_string(),
+                title: task.title.clone(),
+            };
+            record_change(&mut transaction, at, door, change).await?;
+            ids.push(id);
+        }
+        transaction.commit().await?;
+        Ok(ids)
+    }
+
+    pub async fn tasks(&self, filter: &TaskFilter) -> Result<Vec<TaskSummary>, ReadError> {
+        let mut transaction = self.pool.begin().await?;
+        let project = match &filter.project {
+            None => None,
+            Some(name) => Some(
+                project_id(&mut transaction, name)
+                    .await?
+                    .ok_or_else(|| Unknown::Project(name.clone()))?,
+            ),
+        };
+        let mut tasks = summaries(&mut transaction, project, None).await?;
+        tasks.retain(|task| filter.state.is_none_or(|state| state == task.state));
+        Ok(tasks)
+    }
+
+    pub async fn task(&self, id: TaskId) -> Result<Task, ReadError> {
+        let mut transaction = self.pool.begin().await?;
+        let description = query_scalar!("SELECT description FROM tasks WHERE id = ?1", id.0)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .ok_or(Unknown::Task(id))?;
+        let mut dependencies = summaries(&mut transaction, None, Some(id)).await?;
+        let summary = dependencies
+            .extract_if(.., |task| task.id == id)
+            .next()
+            .ok_or(Unknown::Task(id))?;
+        Ok(Task {
+            summary,
+            description,
+            dependencies,
+        })
+    }
+}
+
+async fn project_to_add_to(
+    connection: &mut SqliteConnection,
+    task: &NewTask,
+) -> Result<i64, ChangeError> {
+    let project = project_id(connection, &task.project)
+        .await?
+        .ok_or_else(|| Unknown::Project(task.project.clone()))?;
+    if let Some(repository) = &task.repository {
+        return Err(Unknown::Repository(repository.clone()).into());
+    }
+    for &dependency in &task.depends_on {
+        let its_project = query_scalar!("SELECT project_id FROM tasks WHERE id = ?1", dependency.0)
+            .fetch_optional(&mut *connection)
+            .await?
+            .ok_or(Unknown::Task(dependency))?;
+        if its_project != project {
+            return Err(ChangeError::DependencyInAnotherProject {
+                dependency,
+                project: task.project.clone(),
+            });
+        }
+    }
+    Ok(project)
+}
+
+async fn insert(
+    connection: &mut SqliteConnection,
+    task: &NewTask,
+    project: i64,
+) -> Result<TaskId, sqlx::Error> {
+    let kind = task.kind.as_str();
+    let minimum_risk = task.minimum_risk.map(RiskLevel::as_str);
+    let priority = task.priority.as_str();
+    let id = query!(
+        "INSERT INTO tasks
+             (project_id, kind, title, description, ticket, is_part_of_ticket, minimum_risk,
+              priority)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        project,
+        kind,
+        task.title,
+        task.description,
+        task.ticket,
+        task.is_part_of_ticket,
+        minimum_risk,
+        priority
+    )
+    .execute(&mut *connection)
+    .await?
+    .last_insert_rowid();
+    for dependency in &task.depends_on {
+        query!(
+            "INSERT INTO task_dependencies (task_id, dependency_id) VALUES (?1, ?2)",
+            id,
+            dependency.0
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(TaskId(id))
+}
+
+pub async fn has_task(executor: impl SqliteExecutor<'_>, id: TaskId) -> Result<bool, sqlx::Error> {
+    query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1) AS "exists!: bool""#,
+        id.0
+    )
+    .fetch_one(executor)
+    .await
+}
+
+async fn summaries(
+    connection: &mut SqliteConnection,
+    project: Option<i64>,
+    task_and_its_dependencies: Option<TaskId>,
+) -> Result<Vec<TaskSummary>, sqlx::Error> {
+    let task = task_and_its_dependencies.map(|id| id.0);
+    query!(
+        r#"SELECT tasks.id AS "id!", projects.name AS project, tasks.kind, tasks.title,
+               tasks.ticket, tasks.is_part_of_ticket AS "is_part_of_ticket: bool",
+               tasks.minimum_risk, tasks.priority,
+               tasks.completed_at_ms IS NOT NULL AS "is_complete!: bool",
+               (SELECT json_group_array(dependency_id ORDER BY dependency_id)
+                FROM task_dependencies WHERE task_id = tasks.id) AS "depends_on!: Json<Vec<i64>>",
+               EXISTS (SELECT 1 FROM task_dependencies
+                       JOIN tasks AS dependencies ON dependencies.id = dependency_id
+                       WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)
+                   AS "has_incomplete_dependency!: bool"
+           FROM tasks JOIN projects ON projects.id = tasks.project_id
+           WHERE (?1 IS NULL OR tasks.project_id = ?1)
+               AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN
+                   (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))
+           ORDER BY tasks.id"#,
+        project,
+        task
+    )
+    .try_map(|row| {
+        let undecodable = |error| sqlx::Error::Decode(Box::new(error));
+        Ok(TaskSummary {
+            id: TaskId(row.id),
+            project: row.project,
+            kind: row.kind.parse().map_err(undecodable)?,
+            title: row.title,
+            ticket: row.ticket,
+            is_part_of_ticket: row.is_part_of_ticket,
+            minimum_risk: row
+                .minimum_risk
+                .map(|level| level.parse().map_err(undecodable))
+                .transpose()?,
+            priority: row.priority.parse().map_err(undecodable)?,
+            depends_on: row.depends_on.0.into_iter().map(TaskId).collect(),
+            state: TaskState::of(row.is_complete, row.has_incomplete_dependency),
+        })
+    })
+    .fetch_all(connection)
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use brig_proto::host::{self, AddTasksRequest};
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::Paths;
+
+    async fn store_with_a_project() -> (TempDir, Store) {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::under(directory.path());
+        fs::create_dir(paths.data_directory()).unwrap();
+        let store = Store::open(&paths).await.unwrap();
+        let web = "web".parse().unwrap();
+        store
+            .create_project(&web, Timestamp::UNIX_EPOCH, Door::Socket)
+            .await
+            .unwrap();
+        (directory, store)
+    }
+
+    async fn add(store: &Store, depends_on: &[i64]) -> i64 {
+        let request = AddTasksRequest {
+            tasks: vec![host::NewTask {
+                project: "web".into(),
+                kind: host::TaskKind::Report.into(),
+                title: "Look".into(),
+                ticket: Some("ENG-1".into()),
+                depends_on: depends_on.into(),
+                ..Default::default()
+            }],
+        };
+        let tasks = request.try_into().unwrap();
+        let added = store.add_tasks(&tasks, Timestamp::UNIX_EPOCH, Door::Socket);
+        added.await.unwrap()[0].0
+    }
+
+    async fn states(store: &Store) -> Vec<TaskState> {
+        let tasks = store.tasks(&TaskFilter::default()).await.unwrap();
+        tasks.into_iter().map(|task| task.state).collect()
+    }
+
+    #[tokio::test]
+    async fn a_task_is_blocked_until_every_dependency_is_complete() {
+        use TaskState::{Blocked, Complete, Ready};
+        let (_directory, store) = store_with_a_project().await;
+        let first = add(&store, &[]).await;
+        let second = add(&store, &[]).await;
+        let third = add(&store, &[second, first]).await;
+        add(&store, &[third]).await;
+        assert_eq!(states(&store).await, [Ready, Ready, Blocked, Blocked]);
+        for (id, expected) in [
+            (first, [Complete, Ready, Blocked, Blocked]),
+            (second, [Complete, Complete, Ready, Blocked]),
+        ] {
+            sqlx::query("UPDATE tasks SET completed_at_ms = 1 WHERE id = ?1")
+                .bind(id)
+                .execute(&store.pool)
+                .await
+                .unwrap();
+            assert_eq!(states(&store).await, expected);
+        }
+        let third = store.task(TaskId(third)).await.unwrap();
+        assert_eq!(third.summary.state, Ready);
+        assert_eq!(third.summary.depends_on, [TaskId(first), TaskId(second)]);
+        let dependencies = third
+            .dependencies
+            .iter()
+            .map(|task| (task.id.0, task.state));
+        assert_eq!(
+            dependencies.collect::<Vec<_>>(),
+            [(first, Complete), (second, Complete)]
+        );
+    }
+}

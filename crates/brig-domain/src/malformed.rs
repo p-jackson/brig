@@ -1,4 +1,5 @@
 use crate::NotAName;
+use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 
 /// Why a message from the wire could not be converted into domain types.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -17,4 +18,46 @@ pub enum Malformed {
         /// The field, as the message calls it.
         field: &'static str,
     },
+    /// A field that should hold one of a fixed list holds none of them.
+    #[error("`{field}` is missing or not one this Coordinator knows")]
+    Unspecified {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// A list is empty that should not be, or is too long.
+    #[error("`{field}` holds {least} to {most} entries and not {found}")]
+    Count {
+        /// The field, as the message calls it.
+        field: &'static str,
+        /// The fewest it may hold.
+        least: usize,
+        /// The most it may hold.
+        most: usize,
+        /// How many it holds.
+        found: usize,
+    },
+    /// The title is not one.
+    #[error("`title` is not a title: a title is one line of 1 to {LONGEST_TITLE} bytes")]
+    Title,
+    /// The description is not one.
+    #[error(
+        "`description` is not a description: a description is text of 1 to {LONGEST_DESCRIPTION} \
+         bytes"
+    )]
+    Description,
+    /// Nothing says what the Task is about.
+    #[error("`description` is missing: a Task with no Ticket needs one")]
+    NothingDescribed,
+    /// The Ticket identifier has neither of the two shapes.
+    #[error(
+        "`ticket` is not a Ticket identifier: write `ENG-123` for Linear or `owner/repo#12` for \
+         GitHub"
+    )]
+    Ticket,
+    /// The Task is marked as part of a Ticket and has none.
+    #[error("`is_part_of_ticket` is set and there is no `ticket`")]
+    PartOfNoTicket,
+    /// A pull-request Task names no Repository.
+    #[error("`repository` is missing: a pull-request Task names the one it is worked in")]
+    NoRepository,
 }
