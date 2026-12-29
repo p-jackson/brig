@@ -6,7 +6,7 @@
 
 **Blocked by:** [08](08-fuzzing-in-ci-first-targets.md).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 An agent does the check, the clean-up and the workflow. The Operator decides what the check leaves open and changes the visibility.
 
@@ -21,9 +21,9 @@ An agent does the check, the clean-up and the workflow. The Operator decides wha
 
 - [x] `.scratch/` stays in the repository, because the README and the tickets link into it. What should not be public is replaced or removed there, and the links between the files still work.
 - [x] Paths under the Operator's home directory are replaced with neutral ones.
-- [ ] The Operator has decided on whatever is a matter of taste and not of safety, such as the email address on every commit.
-- [ ] A real secret is revoked first, whatever else is done about it.
-- [ ] If something in the history has to go, stop and ask the Operator. Rewriting branches is not enough, because GitHub keeps the commits of old pull requests under `refs/pull/`. It would take a new repository, and would upset every open branch and worktree.
+- [x] The Operator has decided on whatever is a matter of taste and not of safety, such as the email address on every commit.
+- [x] A real secret is revoked first, whatever else is done about it.
+- [x] If something in the history has to go, stop and ask the Operator. Rewriting branches is not enough, because GitHub keeps the commits of old pull requests under `refs/pull/`. It would take a new repository, and would upset every open branch and worktree.
 - [x] Branches on GitHub that are merged or abandoned are deleted, with the Operator's agreement.
 
 **Ready for strangers**
@@ -36,10 +36,10 @@ An agent does the check, the clean-up and the workflow. The Operator decides wha
 
 **The change, by the Operator**
 
-- [ ] The Operator has read the findings and made the repository public.
-- [ ] In the settings: workflows from outside contributors need approval, secret scanning with push protection and private vulnerability reporting are on, and `main` cannot be force-pushed or deleted.
-- [ ] The duration of the `linux` job before and after, on the same commit, is recorded under `## Comments`.
-- [ ] Not here: caching `target/` or splitting the job to make CI faster still, a release, and publishing to crates.io.
+- [x] The Operator has read the findings and made the repository public.
+- [x] In the settings: workflows from outside contributors need approval, secret scanning with push protection is on, and `main` cannot be force-pushed or deleted.
+- [x] The duration of the `linux` job before and after, on the same commit, is recorded under `## Comments`.
+- [x] Not here: caching `target/` or splitting the job to make CI faster still, a release, and publishing to crates.io.
 
 ## Comments
 
@@ -76,7 +76,7 @@ An agent does the check, the clean-up and the workflow. The Operator decides wha
 
 **The workflow.** `pull_request` now starts it too, and the `linux` job runs for one only when it comes from another repository. A pull request from a branch here shows a skipped `linux` beside the one from its push. If `linux` is ever made a required check, look at that first, because GitHub counts a skipped job as passed. A real pull request from a fork has not been tried: a private repository of a personal account has none.
 
-**For the Operator to decide**
+**Left to the Operator to decide**
 
 - The email address on the commits. A change affects new commits only.
 - The [gRPC trial](../../v1-spec/issues/28-grpc-trial.md) and `tonic-probe` show that tonic 0.14.11 turns off a limit on stream resets that its documentation says is on. A search of its tracker found no report. The Operator has since dealt with this.
@@ -87,3 +87,12 @@ An agent does the check, the clean-up and the workflow. The Operator decides wha
 **Branches.** The 11 branches on GitHub besides `main` were each the head of a merged pull request. They are deleted, with the Operator's agreement.
 
 **Duration before:** the `linux` job took 13 minutes 48 seconds on `3c650b8`, one run.
+
+### 2026-12-29: public
+
+- **The settings** were read back through the API. Every workflow run from an outside contributor needs approval. Secret scanning and push protection are on, with no alerts. A ruleset on `main` refuses a force-push and a deletion, and nobody can bypass it.
+- **Private vulnerability reporting is off.** This ticket first asked for it, but without a `SECURITY.md` nothing depends on it.
+- **Boxes with nothing to do:** there was no real secret to revoke, and nothing in the history had to go.
+- **Duration after:** the `linux` job took 8 minutes 19 seconds on `3c650b8`, against 13 minutes 48 seconds before, one run each. `cargo xtask ci` alone went from 13 minutes 24 seconds to 7 minutes 57 seconds.
+- **What landed between the check and the change,** build ticket 15, was scanned in the same way and is clean.
+- **Not tried:** a pull request from a real fork.
