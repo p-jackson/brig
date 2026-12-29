@@ -1,6 +1,7 @@
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::NotAName;
+use crate::reason::LONGEST_REASON;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 
 /// Why a message from the wire could not be converted into domain types.
@@ -62,6 +63,9 @@ pub enum Malformed {
     /// A pull-request Task names no Repository.
     #[error("`repository` is missing: a pull-request Task names the one it is worked in")]
     NoRepository,
+    /// The reason for a cancel or a release is not one.
+    #[error("`reason` is not a reason: a reason is text of 1 to {LONGEST_REASON} bytes")]
+    Reason,
     /// A document has nothing in it.
     #[error("`text` is blank")]
     BlankText,
@@ -95,6 +99,7 @@ impl Malformed {
             Self::Ticket => "ticket",
             Self::PartOfNoTicket => "is_part_of_ticket",
             Self::NoRepository => "repository",
+            Self::Reason => "reason",
             Self::BlankText | Self::TextTooLong { .. } | Self::ControlCharacter => "text",
             Self::CommitNotTaken => "commit",
         }
@@ -126,6 +131,7 @@ mod tests {
             Malformed::Ticket,
             Malformed::PartOfNoTicket,
             Malformed::NoRepository,
+            Malformed::Reason,
             Malformed::BlankText,
             Malformed::TextTooLong { most: 1, found: 2 },
             Malformed::ControlCharacter,

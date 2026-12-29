@@ -18,6 +18,13 @@ service HostService {
   // Project, a Repository or a dependency that does not exist, and
   // INVALID_ARGUMENT when a dependency is in another Project.
   rpc AddTasks(AddTasksRequest) returns (AddTasksResponse);
+  // Ends a Task for good, and the Claim on it when there is one. NOT_FOUND when
+  // there is no such Task, and FAILED_PRECONDITION when it is complete or
+  // cancelled.
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse);
+  // Ends the Claim on a Task, so that it can be claimed again. NOT_FOUND when
+  // there is no such Task, and FAILED_PRECONDITION when no Worker holds it.
+  rpc ReleaseTask(ReleaseTaskRequest) returns (ReleaseTaskResponse);
   // Lists Tasks, oldest first. NOT_FOUND when there is no such Project.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   // Reads one Task in full. NOT_FOUND when there is no such Task.
@@ -118,6 +125,28 @@ message AddTasksResponse {
   repeated int64 ids = 1;
 }
 
+// The Task to cancel.
+message CancelTaskRequest {
+  // Its id.
+  int64 id = 1;
+  // Why, in 1 to 2,000 bytes of text.
+  optional string reason = 2;
+}
+
+// The Task was cancelled.
+message CancelTaskResponse {}
+
+// The Task to release.
+message ReleaseTaskRequest {
+  // Its id.
+  int64 id = 1;
+  // Why, in 1 to 2,000 bytes of text.
+  optional string reason = 2;
+}
+
+// The Task was released.
+message ReleaseTaskResponse {}
+
 // Which Tasks to list.
 message ListTasksRequest {
   // Leaves out the Tasks of every other Project.
@@ -148,6 +177,8 @@ message GetTaskResponse {
   repeated TaskSummary dependencies = 3;
   // Its Attachments, oldest first.
   repeated Attachment attachments = 4;
+  // Why it was cancelled, when it was and a reason was given.
+  optional string cancel_reason = 5;
 }
 
 // The Attachment to read.
@@ -210,6 +241,9 @@ message TaskSummary {
   TaskState state = 10;
   // The hold a Worker has on it. Absent when none has.
   optional Claim claim = 11;
+  // The ids of the Tasks it depends on that were cancelled, oldest first. While
+  // there are any it stays blocked.
+  repeated int64 cancelled_dependencies = 12;
 }
 
 // A Worker's hold on a Task.
@@ -266,6 +300,8 @@ enum TaskState {
   TASK_STATE_COMPLETE = 3;
   // A Worker holds it.
   TASK_STATE_CLAIMED = 4;
+  // The host side ended it for good.
+  TASK_STATE_CANCELLED = 5;
 }
 
 // A step in a Worker's progress through a claimed Task.
@@ -307,6 +343,10 @@ message HostSideChange {
     ProjectRenamed project_renamed = 4;
     // A Task was added.
     TaskAdded task_added = 5;
+    // A Task was cancelled.
+    TaskCancelled task_cancelled = 6;
+    // A Task was released.
+    TaskReleased task_released = 7;
   }
 }
 
@@ -342,4 +382,24 @@ message TaskAdded {
   string project = 2;
   // The title it was given.
   string title = 3;
+}
+
+// A Task was cancelled.
+message TaskCancelled {
+  // Its id.
+  int64 task_id = 1;
+  // The name of the Worker that held it. Absent when none did.
+  optional string worker = 2;
+  // Why, when a reason was given.
+  optional string reason = 3;
+}
+
+// A Task was released.
+message TaskReleased {
+  // Its id.
+  int64 task_id = 1;
+  // The name of the Worker that held it.
+  string worker = 2;
+  // Why, when a reason was given.
+  optional string reason = 3;
 }

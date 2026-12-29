@@ -1,4 +1,7 @@
-use brig_domain::{Move, NewTask, NewTasks, RiskLevel, Stage, TaskFilter, TaskId, TaskState};
+use brig_domain::{
+    Move, NewTask, NewTasks, RiskLevel, Stage, TaskAndReason, TaskEnd, TaskFilter, TaskId,
+    TaskState,
+};
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
 use sqlx::types::Json;
@@ -7,7 +10,9 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
+use super::claims::end_claim;
 use super::projects::project_id;
+use crate::claims::ClaimEnd;
 use crate::{Change, ChangeError, Claim, Dependency, Door, ReadError, Task, TaskSummary, Unknown};
 
 impl Store {
@@ -35,6 +40,62 @@ impl Store {
         }
         transaction.commit().await?;
         Ok(ids)
+    }
+
+    pub async fn cancel_task(
+        &self,
+        cancel: &TaskAndReason,
+        at: Timestamp,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let (id, reason) = (cancel.task, &cancel.reason);
+        let mut transaction = self.begin_change().await?;
+        let task = summary(&mut transaction, id).await?;
+        if let state @ (TaskState::Complete | TaskState::Cancelled) = task.state {
+            return Err(ChangeError::TaskEnded { task: id, state });
+        }
+        end_claim(&mut transaction, id, Some(ClaimEnd::Cancelled), at).await?;
+        let at_ms = at.as_millisecond();
+        query!(
+            "UPDATE tasks SET cancelled_at_ms = ?1, cancel_reason = ?2 WHERE id = ?3",
+            at_ms,
+            reason,
+            id.0
+        )
+        .execute(&mut *transaction)
+        .await?;
+        let change = Change::TaskCancelled {
+            task_id: id.0,
+            worker: task.claim.map(|claim| claim.worker),
+            reason: reason.clone(),
+        };
+        record_change(&mut transaction, at, door, change).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn release_task(
+        &self,
+        release: &TaskAndReason,
+        at: Timestamp,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let (id, reason) = (release.task, &release.reason);
+        let mut transaction = self.begin_change().await?;
+        let task = summary(&mut transaction, id).await?;
+        let Some(claim) = task.claim else {
+            let state = task.state;
+            return Err(ChangeError::TaskNotClaimed { task: id, state });
+        };
+        end_claim(&mut transaction, id, Some(ClaimEnd::Released), at).await?;
+        let change = Change::TaskReleased {
+            task_id: id.0,
+            worker: claim.worker,
+            reason: reason.clone(),
+        };
+        record_change(&mut transaction, at, door, change).await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     pub async fn tasks(&self, filter: &TaskFilter) -> Result<Vec<TaskSummary>, ReadError> {
@@ -67,9 +128,12 @@ pub async fn task(
     let Some(summary) = tasks.extract_if(.., |task| task.id == id).next() else {
         return Ok(None);
     };
-    let description = query_scalar!("SELECT description FROM tasks WHERE id = ?1", id.0)
-        .fetch_one(&mut *connection)
-        .await?;
+    let texts = query!(
+        "SELECT description, cancel_reason FROM tasks WHERE id = ?1",
+        id.0
+    )
+    .fetch_one(&mut *connection)
+    .await?;
     let attachments = of_task_and_reports_of_its_dependencies(connection, id).await?;
     let (attachments, mut reports): (Vec<_>, Vec<_>) = attachments
         .into_iter()
@@ -84,10 +148,20 @@ pub async fn task(
         .collect();
     Ok(Some(Task {
         summary,
-        description,
+        description: texts.description,
         dependencies,
         attachments,
+        cancel_reason: texts.cancel_reason,
     }))
+}
+
+async fn summary(
+    connection: &mut SqliteConnection,
+    id: TaskId,
+) -> Result<TaskSummary, ChangeError> {
+    let tasks = summaries(connection, None, Some(id)).await?;
+    let task = tasks.into_iter().find(|task| task.id == id);
+    Ok(task.ok_or(Unknown::Task(id))?)
 }
 
 async fn project_to_add_to(
@@ -172,12 +246,17 @@ pub async fn summaries(
                tasks.ticket, tasks.is_part_of_ticket AS "is_part_of_ticket: bool",
                tasks.minimum_risk, tasks.priority,
                tasks.completed_at_ms IS NOT NULL AS "is_complete!: bool",
+               tasks.cancelled_at_ms IS NOT NULL AS "is_cancelled!: bool",
                (SELECT json_group_array(dependency_id ORDER BY dependency_id)
                 FROM task_dependencies WHERE task_id = tasks.id) AS "depends_on!: Json<Vec<i64>>",
                EXISTS (SELECT 1 FROM task_dependencies
                        JOIN tasks AS dependencies ON dependencies.id = dependency_id
                        WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)
                    AS "has_incomplete_dependency!: bool",
+               (SELECT json_group_array(dependency_id ORDER BY dependency_id)
+                FROM task_dependencies JOIN tasks AS dependencies ON dependencies.id = dependency_id
+                WHERE task_id = tasks.id AND dependencies.cancelled_at_ms IS NOT NULL)
+                   AS "cancelled_dependencies!: Json<Vec<i64>>",
                workers.name AS "holder?",
                (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)
                    AS "last_move?"
@@ -195,6 +274,11 @@ pub async fn summaries(
         let undecodable = |error| sqlx::Error::Decode(Box::new(error));
         let last_move = row.last_move.map(|kind| kind.parse::<Move>());
         let stage = Stage::after(last_move.transpose().map_err(undecodable)?);
+        let end = if row.is_complete {
+            Some(TaskEnd::Complete)
+        } else {
+            row.is_cancelled.then_some(TaskEnd::Cancelled)
+        };
         Ok(TaskSummary {
             id: TaskId(row.id),
             project: row.project,
@@ -208,15 +292,17 @@ pub async fn summaries(
                 .transpose()?,
             priority: row.priority.parse().map_err(undecodable)?,
             depends_on: row.depends_on.0.into_iter().map(TaskId).collect(),
-            state: TaskState::of(
-                row.is_complete,
-                row.holder.is_some(),
-                row.has_incomplete_dependency,
-            ),
+            state: TaskState::of(end, row.holder.is_some(), row.has_incomplete_dependency),
             claim: row
                 .holder
                 .zip(stage)
                 .map(|(worker, stage)| Claim { worker, stage }),
+            cancelled_dependencies: row
+                .cancelled_dependencies
+                .0
+                .into_iter()
+                .map(TaskId)
+                .collect(),
         })
     })
     .fetch_all(connection)

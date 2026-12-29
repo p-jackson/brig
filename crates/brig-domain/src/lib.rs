@@ -7,6 +7,7 @@ mod malformed;
 mod moves;
 mod name;
 mod project;
+mod reason;
 mod repository;
 mod stage;
 mod task;
@@ -21,8 +22,11 @@ pub use malformed::Malformed;
 pub use moves::{Move, NewMove};
 pub use name::NotAName;
 pub use project::{ProjectName, ProjectRename};
+pub use reason::TaskAndReason;
 pub use repository::RepositoryName;
 pub use stage::Stage;
-pub use task::{NewTask, NewTasks, Priority, RiskLevel, TaskFilter, TaskId, TaskKind, TaskState};
+pub use task::{
+    NewTask, NewTasks, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState,
+};
 pub use words::NotAWord;
 pub use worker_token::{TokenHash, WorkerToken};

@@ -7,7 +7,7 @@ use brig_proto::Mark;
 use brig_proto::worker::{AddAttachmentRequest, AttachmentLabel, GetAttachmentRequest};
 use clap::ValueEnum;
 
-use crate::client::{Coordinator, UsageError};
+use crate::client::{Coordinator, UsageError, still_held};
 use crate::tasks::label_in_words;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -38,6 +38,7 @@ pub async fn add(task_id: i64, label: Label, file: &Path) -> Result<()> {
     let answer = Coordinator::from_environment()?
         .upload(async |client| client.add_attachment(request.clone()).await)
         .await?;
+    still_held(answer.no_longer_held)?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
     writeln!(stdout, "Attachment: {}", answer.attachment_id)?;

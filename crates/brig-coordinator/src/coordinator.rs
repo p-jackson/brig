@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::time::Duration;
 
-use brig_domain::{HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskFilter, TaskId};
+use brig_domain::{
+    HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskAndReason, TaskFilter, TaskId,
+};
 use jiff::Timestamp;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -90,6 +92,21 @@ impl Coordinator {
         door: Door,
     ) -> Result<Vec<TaskId>, ChangeError> {
         self.store.add_tasks(tasks, self.clock.now(), door).await
+    }
+
+    /// Ends a Task for good, and the Claim on it when there is one, and records it.
+    pub async fn cancel_task(&self, cancel: &TaskAndReason, door: Door) -> Result<(), ChangeError> {
+        self.store.cancel_task(cancel, self.clock.now(), door).await
+    }
+
+    /// Ends the Claim on a Task, so that it can be claimed again, and records it.
+    pub async fn release_task(
+        &self,
+        release: &TaskAndReason,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let at = self.clock.now();
+        self.store.release_task(release, at, door).await
     }
 
     /// The Tasks a filter leaves, oldest first.

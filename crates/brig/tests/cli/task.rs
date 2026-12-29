@@ -91,7 +91,8 @@ fn the_list_shows_where_each_task_stands() {
       "is_part_of_ticket": false,
       "priority": "normal",
       "depends_on": [],
-      "state": "ready"
+      "state": "ready",
+      "cancelled_dependencies": []
     },
     {
       "id": 3,
@@ -105,7 +106,8 @@ fn the_list_shows_where_each_task_stands() {
       "depends_on": [
         1
       ],
-      "state": "blocked"
+      "state": "blocked",
+      "cancelled_dependencies": []
     }
   ]
 }
@@ -155,6 +157,7 @@ Depends on:
     1
   ],
   "state": "blocked",
+  "cancelled_dependencies": [],
   "description": "- Which is faster?/n- Why?/n",
   "dependencies": [
     {
@@ -286,6 +289,124 @@ error: the Coordinator refused: there is no Attachment 1
         .stdout_eq("")
         .stderr_eq(str![[r#"
 error: the Coordinator refused: there is no Project named `wbe`
+
+"#]]);
+}
+
+#[test]
+fn a_cancelled_task_is_shown_with_its_reason_and_by_what_it_blocks() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    let brig = |arguments: &[&str]| home.brig(arguments).assert().stderr_eq("").code(0);
+    let reason = "We use none\nof them";
+    brig(&["task", "cancel", "1", "--reason", reason]).stdout_eq("");
+    brig(&["task", "cancel", "2"]).stdout_eq("");
+    brig(&["task", "list"]).stdout_eq(str![[r#"
+1  cancelled                    web  Look into caching
+2  cancelled                    api  List the endpoints
+3  blocked by cancelled Task 1  web  Compare the two
+
+"#]]);
+    brig(&["task", "list", "--state", "cancelled", "--project", "web"]).stdout_eq(str![[r#"
+1  cancelled  web  Look into caching
+
+"#]]);
+    brig(&["task", "show", "1"]).stdout_eq(str![[r#"
+Task 1: Look into caching
+State: cancelled
+Reason: We use none
+of them
+Project: web
+...
+"#]]);
+    brig(&["task", "show", "1", "--json"]).stdout_eq(str![[r#"
+{
+...
+  "state": "cancelled",
+  "cancelled_dependencies": [],
+  "cancel_reason": "We use none/nof them",
+...
+}
+
+"#]]);
+    brig(&["task", "show", "3"]).stdout_eq(str![[r#"
+Task 3: Compare the two
+State: blocked by cancelled Task 1
+...
+Depends on:
+  1  cancelled  Look into caching
+...
+"#]]);
+    brig(&["task", "history", "1"]).stdout_eq(str![[r#"
+[..]  socket  added Task 1 to Project web: Look into caching
+[..]  socket  cancelled Task 1: We use none of them
+
+"#]]);
+    brig(&["task", "history", "2", "--json"]).stdout_eq(str![[r#"
+{
+  "changes": [
+    {
+      "at_ms": [..],
+      "door": "socket",
+      "kind": "task_added",
+      "task_id": 2,
+      "project": "api",
+      "title": "List the endpoints"
+    },
+    {
+      "at_ms": [..],
+      "door": "socket",
+      "kind": "task_cancelled",
+      "task_id": 2
+    }
+  ]
+}
+
+"#]]);
+    for (command, expected) in [
+        ("cancel", "Task 1 is cancelled already, and that is final"),
+        (
+            "release",
+            "Task 1 is cancelled, and only a claimed Task can be released",
+        ),
+    ] {
+        home.brig(["task", command, "1"])
+            .assert()
+            .code(1)
+            .stdout_eq("")
+            .stderr_eq(format!("error: the Coordinator refused: {expected}\n"));
+    }
+}
+
+#[test]
+fn a_reason_may_start_with_a_bullet_and_is_never_a_flag() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    for command in ["cancel", "release"] {
+        home.brig(["task", command, "1", "--reason", "--json"])
+            .assert()
+            .code(2)
+            .stdout_eq("")
+            .stderr_eq(str![[r#"
+error: invalid value '--json' for '--reason <TEXT>': it looks like a flag: put a space after the hyphen it starts with
+...
+"#]]);
+    }
+    home.brig(["task", "release", "1", "--reason", "- Start over"])
+        .assert()
+        .code(1)
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: Task 1 is ready, and only a claimed Task can be released
+
+"#]]);
+    home.brig(["task", "cancel", "1", "--reason", "- A duplicate of 2"])
+        .assert()
+        .code(0)
+        .stderr_eq("");
+    home.brig(["task", "history", "1"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+[..]  socket  added Task 1 to Project web: Look into caching
+[..]  socket  cancelled Task 1: - A duplicate of 2
 
 "#]]);
 }

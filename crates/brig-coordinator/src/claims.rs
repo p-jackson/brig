@@ -9,8 +9,30 @@ pub struct NextTask {
     pub is_newly_claimed: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[sqlx(rename_all = "snake_case")]
+pub enum ClaimEnd {
+    Cancelled,
+    Released,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostTask {
+    pub id: TaskId,
+    pub title: String,
+    pub end: ClaimEnd,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    Holds { id: TaskId, title: String },
+    Lost(LostTask),
+    HoldsNothing,
+}
+
 #[derive(Debug)]
 pub enum WorkerCallError {
+    NoLongerHeld(LostTask),
     Refused(Refusal),
     Store(StoreError),
 }
@@ -57,10 +79,7 @@ impl Coordinator {
         self.store.confirm_start(worker, task, at).await
     }
 
-    pub(crate) async fn check_in(
-        &self,
-        worker: i64,
-    ) -> Result<Option<(TaskId, String)>, WorkerCallError> {
+    pub(crate) async fn check_in(&self, worker: i64) -> Result<Standing, WorkerCallError> {
         self.store.check_in(worker, self.clock.now()).await
     }
 
@@ -94,8 +113,12 @@ impl Coordinator {
 pub mod tests {
     use std::sync::Arc;
 
-    use brig_domain::{AttachmentId, AttachmentLabel, Move, Stage, TaskFilter, TaskState};
-    use brig_proto::host::{self, AddTasksRequest, Priority};
+    use brig_domain::{
+        AttachmentId, AttachmentLabel, HistoryFilter, Move, Stage, TaskFilter, TaskState,
+    };
+    use brig_proto::host::{
+        self, AddTasksRequest, CancelTaskRequest, Priority, ReleaseTaskRequest,
+    };
     use brig_proto::worker;
     use jiff::Timestamp;
     use tokio::sync::watch;
@@ -103,7 +126,7 @@ pub mod tests {
     use super::*;
     use crate::attachments::tests::attach;
     use crate::server::tests::{Served, new_worker};
-    use crate::{Claim, Clock, Config, Door};
+    use crate::{Change, ChangeError, Claim, Clock, Config, Door};
 
     pub async fn served(clock: Clock) -> Served {
         served_as(clock, Config::default()).await
@@ -202,8 +225,51 @@ pub mod tests {
         attachments
     }
 
-    async fn release_everything(coordinator: &Coordinator) {
-        execute(coordinator, "UPDATE claims SET ended_at_ms = 1").await;
+    pub async fn release(coordinator: &Coordinator, id: i64) -> Result<(), ChangeError> {
+        let reason = Some("Start over".into());
+        let release = ReleaseTaskRequest { id, reason }.try_into().unwrap();
+        coordinator.release_task(&release, Door::Socket).await
+    }
+
+    async fn cancel(coordinator: &Coordinator, id: i64) -> Result<(), ChangeError> {
+        let reason = Some("Not needed".into());
+        let cancel = CancelTaskRequest { id, reason }.try_into().unwrap();
+        coordinator.cancel_task(&cancel, Door::Board).await
+    }
+
+    fn lost_task(id: i64, end: ClaimEnd) -> LostTask {
+        let (id, title) = (TaskId(id), "Look".into());
+        LostTask { id, title, end }
+    }
+
+    fn lost<T>(result: Result<T, WorkerCallError>) -> LostTask {
+        match result.err().unwrap() {
+            WorkerCallError::NoLongerHeld(lost) => lost,
+            error => panic!("{error:?}"),
+        }
+    }
+
+    async fn everything_that_names_a_task(
+        coordinator: &Coordinator,
+        worker: i64,
+        task: i64,
+        attachment: i64,
+    ) -> [Result<(), WorkerCallError>; 5] {
+        let id = TaskId(task);
+        let read = coordinator.task_in_held_project(worker, id).await;
+        let plan = AttachmentLabel::Plan;
+        let added = attach(coordinator, worker, task, plan, "More").await;
+        [
+            coordinator.confirm_start(worker, id).await,
+            read.map(|_| ()),
+            added.map(|_| ()),
+            coordinator
+                .make_move(worker, made(Move::Plan, task, attachment))
+                .await,
+            coordinator
+                .make_move(worker, made(Move::Report, task, attachment))
+                .await,
+        ]
     }
 
     async fn moves(coordinator: &Coordinator) -> Vec<(i64, String, i64, i64)> {
@@ -228,14 +294,14 @@ pub mod tests {
                 assert_eq!(refusal.reason().kind(), brig_proto::RefusalKind::OutOfOrder);
                 (refusal.reason(), refusal.accepted_next().collect())
             }
-            WorkerCallError::Store(error) => panic!("{error}"),
+            error => panic!("{error:?}"),
         }
     }
 
     pub fn reason<T>(result: Result<T, WorkerCallError>) -> RefusalReason {
         match result.err().unwrap() {
             WorkerCallError::Refused(refusal) => refusal.reason(),
-            WorkerCallError::Store(error) => panic!("{error}"),
+            error => panic!("{error:?}"),
         }
     }
 
@@ -404,7 +470,8 @@ pub mod tests {
         reason(coordinator.tasks_in_held_project(ada).await);
         assert_eq!(check_ins(coordinator).await, [Some(2), None]);
         at(4);
-        assert_eq!(coordinator.check_in(ada).await.unwrap(), None);
+        let nothing = coordinator.check_in(ada).await.unwrap();
+        assert_eq!(nothing, Standing::HoldsNothing);
         assert_eq!(check_ins(coordinator).await, [Some(4), None]);
         at(5);
         next(coordinator, ada).await.unwrap();
@@ -423,7 +490,8 @@ pub mod tests {
         assert_eq!(check_ins(coordinator).await, [Some(8), None]);
         at(10);
         let held = coordinator.check_in(ada).await.unwrap();
-        assert_eq!(held, Some((id, "Look".into())));
+        let title = "Look".into();
+        assert_eq!(held, Standing::Holds { id, title });
         assert_eq!(check_ins(coordinator).await, [Some(10), None]);
         at(11);
         let plan = attach(coordinator, ada, id.0, AttachmentLabel::Plan, "x").await;
@@ -476,7 +544,8 @@ pub mod tests {
             (TaskState::Complete, None)
         );
         assert_eq!(standing(coordinator, second).await.0, TaskState::Ready);
-        assert_eq!(coordinator.check_in(ada).await.unwrap(), None);
+        let nothing = coordinator.check_in(ada).await.unwrap();
+        assert_eq!(nothing, Standing::HoldsNothing);
         assert_eq!(
             moves(coordinator).await,
             [
@@ -544,7 +613,7 @@ pub mod tests {
         assert_eq!(start(coordinator, ada).await, second);
         let earlier = attach(coordinator, ada, second, AttachmentLabel::Plan, "1").await;
         let earlier = earlier.unwrap();
-        release_everything(coordinator).await;
+        release(coordinator, second).await.unwrap();
         assert_eq!(start(coordinator, ada).await, second);
         let report = attach(coordinator, ada, second, AttachmentLabel::Report, "1").await;
         let report = report.unwrap();
@@ -606,5 +675,231 @@ pub mod tests {
         assert_eq!(reason(refused), RefusalReason::NotAllowed);
         assert_eq!(moves(coordinator).await.len(), 2);
         assert_eq!(standing(coordinator, second).await.1, Some(Stage::Plan));
+    }
+
+    #[tokio::test]
+    async fn a_released_task_starts_over_and_keeps_what_the_earlier_claim_left() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(start(coordinator, ada).await, task);
+        let earlier = attach(coordinator, ada, task, AttachmentLabel::Plan, "How").await;
+        let earlier = earlier.unwrap();
+        let plan = made(Move::Plan, task, earlier);
+        coordinator.make_move(ada, plan).await.unwrap();
+
+        release(coordinator, task).await.unwrap();
+        assert_eq!(standing(coordinator, task).await, (TaskState::Ready, None));
+        assert_eq!(moves(coordinator).await.len(), 1);
+
+        assert_eq!(next(coordinator, ada).await, Some((task, true)));
+        let start_over = (TaskState::Claimed, Some(Stage::Plan));
+        assert_eq!(standing(coordinator, task).await, start_over);
+        let confirmed = coordinator.confirm_start(ada, TaskId(task)).await;
+        confirmed.unwrap();
+        let refused = coordinator.make_move(ada, plan).await;
+        let expected = RefusalReason::AttachmentOfAnotherClaim;
+        assert_eq!(reason(refused), expected);
+
+        release(coordinator, task).await.unwrap();
+        let grace = live(coordinator, "grace").await;
+        assert_eq!(start(coordinator, grace).await, task);
+        let read = coordinator.attachment_for_worker(grace, AttachmentId(earlier));
+        let (attachment, text) = read.await.unwrap();
+        assert_eq!((attachment.worker.as_str(), text.as_str()), ("ada", "How"));
+        hand_in_a_report(coordinator, grace, task).await;
+        let complete = (TaskState::Complete, None);
+        assert_eq!(standing(coordinator, task).await, complete);
+        assert_eq!(moves(coordinator).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_task_is_never_claimed_and_blocks_what_depends_on_it() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let claimed = add(coordinator, "web", Priority::High, &[]).await;
+        let ready = add(coordinator, "web", Priority::High, &[]).await;
+        let dependent = add(coordinator, "web", Priority::High, &[claimed, ready]).await;
+        let other = add(coordinator, "web", Priority::Low, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(start(coordinator, ada).await, claimed);
+        for id in [claimed, ready] {
+            cancel(coordinator, id).await.unwrap();
+            let task = coordinator.task(TaskId(id)).await.unwrap();
+            assert_eq!(task.summary.state, TaskState::Cancelled);
+            assert_eq!(task.summary.claim, None);
+            assert_eq!(task.cancel_reason.as_deref(), Some("Not needed"));
+        }
+        let blocked = coordinator.task(TaskId(dependent)).await.unwrap().summary;
+        assert_eq!(blocked.state, TaskState::Blocked);
+        let cancelled = [TaskId(claimed), TaskId(ready)];
+        assert_eq!(blocked.cancelled_dependencies, cancelled);
+
+        assert_eq!(start(coordinator, ada).await, other);
+        let grace = live(coordinator, "grace").await;
+        assert_eq!(next(coordinator, grace).await, None);
+        cancel(coordinator, dependent).await.unwrap();
+        let state = standing(coordinator, dependent).await.0;
+        assert_eq!(state, TaskState::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn only_a_task_that_has_not_ended_is_cancelled_and_only_a_claimed_one_released() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let complete = add(coordinator, "web", Priority::High, &[]).await;
+        let cancelled = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ready = add(coordinator, "web", Priority::Normal, &[]).await;
+        let blocked = add(coordinator, "web", Priority::Normal, &[ready]).await;
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(start(coordinator, ada).await, complete);
+        hand_in_a_report(coordinator, ada, complete).await;
+        cancel(coordinator, cancelled).await.unwrap();
+        let recorded = coordinator.history(&HistoryFilter::default()).await;
+        let recorded = recorded.unwrap();
+
+        for (id, expected) in [
+            (complete, TaskState::Complete),
+            (cancelled, TaskState::Cancelled),
+        ] {
+            match cancel(coordinator, id).await.unwrap_err() {
+                ChangeError::TaskEnded { task, state } => {
+                    assert_eq!((task, state), (TaskId(id), expected));
+                }
+                error => panic!("{error}"),
+            }
+        }
+        for (id, expected) in [
+            (complete, TaskState::Complete),
+            (cancelled, TaskState::Cancelled),
+            (ready, TaskState::Ready),
+            (blocked, TaskState::Blocked),
+        ] {
+            match release(coordinator, id).await.unwrap_err() {
+                ChangeError::TaskNotClaimed { task, state } => {
+                    assert_eq!((task, state), (TaskId(id), expected));
+                }
+                error => panic!("{error}"),
+            }
+            assert_eq!(standing(coordinator, id).await.0, expected);
+        }
+        let after = coordinator.history(&HistoryFilter::default()).await;
+        assert_eq!(after.unwrap(), recorded);
+    }
+
+    #[tokio::test]
+    async fn cancel_and_release_are_recorded_with_their_door_the_worker_and_the_reason() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task_id = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        for _ in 0..2 {
+            start(coordinator, ada).await;
+            release(coordinator, task_id).await.unwrap();
+        }
+        cancel(coordinator, task_id).await.unwrap();
+        let other = add(coordinator, "web", Priority::Normal, &[]).await;
+        start(coordinator, ada).await;
+        cancel(coordinator, other).await.unwrap();
+
+        let released = Change::TaskReleased {
+            task_id,
+            worker: "ada".into(),
+            reason: Some("Start over".into()),
+        };
+        let cancelled = |task_id, worker: Option<&str>| Change::TaskCancelled {
+            task_id,
+            worker: worker.map(Into::into),
+            reason: Some("Not needed".into()),
+        };
+        for (id, expected) in [
+            (
+                task_id,
+                vec![
+                    (Door::Socket, released.clone()),
+                    (Door::Socket, released),
+                    (Door::Board, cancelled(task_id, None)),
+                ],
+            ),
+            (other, vec![(Door::Board, cancelled(other, Some("ada")))]),
+        ] {
+            let filter = HistoryFilter {
+                task: Some(TaskId(id)),
+                ..HistoryFilter::default()
+            };
+            let changes = coordinator.history(&filter).await.unwrap();
+            let changes = changes.into_iter().skip(1);
+            let changes: Vec<_> = changes.map(|entry| (entry.door, entry.change)).collect();
+            assert_eq!(changes, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_about_a_task_that_was_taken_back_is_told_so_and_is_a_check_in() {
+        let (time, clock) = watch::channel(Timestamp::constant(1, 0));
+        let served = served(Clock::set_by(clock)).await;
+        let coordinator = &served.coordinator;
+        let ada = live(coordinator, "ada").await;
+        let mut second = 1;
+        for end in [ClaimEnd::Released, ClaimEnd::Cancelled] {
+            let task = add(coordinator, "web", Priority::High, &[]).await;
+            assert_eq!(start(coordinator, ada).await, task);
+            let plan = attach(coordinator, ada, task, AttachmentLabel::Plan, "How").await;
+            let plan = plan.unwrap();
+            let accepted = coordinator.make_move(ada, made(Move::Plan, task, plan));
+            accepted.await.unwrap();
+            match end {
+                ClaimEnd::Released => release(coordinator, task).await.unwrap(),
+                ClaimEnd::Cancelled => cancel(coordinator, task).await.unwrap(),
+            }
+            let before = coordinator.task(TaskId(task)).await.unwrap();
+
+            second += 1;
+            time.send(Timestamp::constant(second, 0)).unwrap();
+            for told in everything_that_names_a_task(coordinator, ada, task, plan).await {
+                assert_eq!(lost(told), lost_task(task, end));
+            }
+            assert_eq!(check_ins(coordinator).await, [Some(second)]);
+            let standing = coordinator.check_in(ada).await.unwrap();
+            assert_eq!(standing, Standing::Lost(lost_task(task, end)));
+            let after = coordinator.task(TaskId(task)).await.unwrap();
+            assert_eq!(after, before);
+
+            for told in everything_that_names_a_task(coordinator, ada, 99, plan).await {
+                assert_eq!(reason(told), RefusalReason::NoTaskHeld);
+            }
+            if end == ClaimEnd::Released {
+                cancel(coordinator, task).await.unwrap();
+                let standing = coordinator.check_in(ada).await.unwrap();
+                assert_eq!(standing, Standing::Lost(lost_task(task, end)));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_task_of_the_latest_claim_is_no_longer_held() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let first = add(coordinator, "api", Priority::High, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(start(coordinator, ada).await, first);
+        let plan = attach(coordinator, ada, first, AttachmentLabel::Plan, "How").await;
+        let plan = plan.unwrap();
+        let accepted = coordinator.make_move(ada, made(Move::Plan, first, plan));
+        accepted.await.unwrap();
+        cancel(coordinator, first).await.unwrap();
+
+        let second = add(coordinator, "web", Priority::Normal, &[]).await;
+        assert_eq!(start(coordinator, ada).await, second);
+        for told in everything_that_names_a_task(coordinator, ada, first, plan).await {
+            assert_eq!(reason(told), RefusalReason::NotAllowed);
+        }
+        hand_in_a_report(coordinator, ada, second).await;
+        let nothing = coordinator.check_in(ada).await.unwrap();
+        assert_eq!(nothing, Standing::HoldsNothing);
+        for told in everything_that_names_a_task(coordinator, ada, first, plan).await {
+            assert_eq!(reason(told), RefusalReason::NoTaskHeld);
+        }
     }
 }

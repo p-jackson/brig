@@ -1,0 +1,88 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, tasks.project_id, tasks.title,\n                   claims.start_confirmed_at_ms IS NOT NULL AS \"is_start_confirmed!: bool\",\n                   claims.ended_at_ms IS NULL AS \"is_open!: bool\",\n                   claims.lost_as AS \"lost_as: ClaimEnd\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id\n               WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "project_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "is_start_confirmed!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "is_open!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "lost_as: ClaimEnd",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "lost_as"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "df084c8682d666d9480d29dd354891686b6359d5cdb0ea3c4b41839a0e663b3a"
+}

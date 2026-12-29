@@ -27,6 +27,9 @@ pub struct TaskSummary {
     pub state: TaskState,
     /// The hold a Worker has on it, when one has.
     pub claim: Option<Claim>,
+    /// The Tasks it depends on that were cancelled, oldest first. While there are any it stays
+    /// blocked.
+    pub cancelled_dependencies: Vec<TaskId>,
 }
 
 /// A Worker's hold on a Task.
@@ -49,6 +52,8 @@ pub struct Task {
     pub dependencies: Vec<Dependency>,
     /// Its Attachments, oldest first. Empty for a Worker that may not read them.
     pub attachments: Vec<Attachment>,
+    /// Why it was cancelled, when it was and a reason was given.
+    pub cancel_reason: Option<String>,
 }
 
 /// A Task that another depends on, with what it produced.

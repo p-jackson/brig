@@ -83,6 +83,8 @@ pub enum TaskState {
     Claimed,
     /// It produced what it was expected to.
     Complete,
+    /// The host side ended it for good.
+    Cancelled,
 }
 
 words!(TaskState {
@@ -90,20 +92,28 @@ words!(TaskState {
     Ready = "ready",
     Claimed = "claimed",
     Complete = "complete",
+    Cancelled = "cancelled",
 });
+
+/// How a Task ended, which is final.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskEnd {
+    /// It produced what it was expected to.
+    Complete,
+    /// The host side ended it.
+    Cancelled,
+}
 
 impl TaskState {
     /// Works the state out. Nothing else does, so every door shows the same one.
     #[must_use]
-    pub fn of(is_complete: bool, is_claimed: bool, has_incomplete_dependency: bool) -> Self {
-        if is_complete {
-            Self::Complete
-        } else if is_claimed {
-            Self::Claimed
-        } else if has_incomplete_dependency {
-            Self::Blocked
-        } else {
-            Self::Ready
+    pub fn of(end: Option<TaskEnd>, is_claimed: bool, has_incomplete_dependency: bool) -> Self {
+        match end {
+            Some(TaskEnd::Complete) => Self::Complete,
+            Some(TaskEnd::Cancelled) => Self::Cancelled,
+            None if is_claimed => Self::Claimed,
+            None if has_incomplete_dependency => Self::Blocked,
+            None => Self::Ready,
         }
     }
 }
@@ -437,10 +447,16 @@ mod tests {
 
     #[test]
     fn a_task_is_blocked_only_while_a_dependency_is_not_complete() {
-        assert_eq!(TaskState::of(false, false, true), TaskState::Blocked);
-        assert_eq!(TaskState::of(false, false, false), TaskState::Ready);
-        assert_eq!(TaskState::of(false, true, false), TaskState::Claimed);
-        assert_eq!(TaskState::of(true, false, false), TaskState::Complete);
+        assert_eq!(TaskState::of(None, false, true), TaskState::Blocked);
+        assert_eq!(TaskState::of(None, false, false), TaskState::Ready);
+        assert_eq!(TaskState::of(None, true, false), TaskState::Claimed);
+        for (end, expected) in [
+            (TaskEnd::Complete, TaskState::Complete),
+            (TaskEnd::Cancelled, TaskState::Cancelled),
+        ] {
+            assert_eq!(TaskState::of(Some(end), false, false), expected);
+            assert_eq!(TaskState::of(Some(end), false, true), expected);
+        }
     }
 
     #[test]
