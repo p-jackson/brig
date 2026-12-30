@@ -20,10 +20,12 @@ impl WorkerName {
         &self.0
     }
 
-    /// The name a Worker with no Repository gets when nobody chose one.
+    /// The name a Worker gets when nobody chose one. None when its Repository's name is too long to
+    /// be followed by the number.
     #[must_use]
-    pub fn for_research(number: u32) -> Self {
-        Self(format!("research-{number}"))
+    pub fn by_number(repository: Option<&RepositoryName>, number: u32) -> Option<Self> {
+        let first = repository.map_or("research", RepositoryName::as_str);
+        format!("{first}-{number}").parse().ok()
     }
 
     fn from_field(field: &'static str, value: &str) -> Result<Self, Malformed> {
@@ -99,6 +101,7 @@ impl TryFrom<RegisterWorkerRequest> for NewWorker {
             name,
             brig_worker_version,
             kit_hash,
+            repository,
         } = request;
         let is_version = (1..=LONGEST_VERSION).contains(&brig_worker_version.len())
             && brig_worker_version
@@ -118,7 +121,9 @@ impl TryFrom<RegisterWorkerRequest> for NewWorker {
             name: name
                 .map(|name| WorkerName::from_field("name", &name))
                 .transpose()?,
-            repository: None,
+            repository: repository
+                .map(|name| RepositoryName::from_field("repository", &name))
+                .transpose()?,
             brig_worker_version,
             kit_hash,
         })
@@ -134,6 +139,7 @@ mod tests {
             name: Some("ada".into()),
             brig_worker_version: "0.1.0".into(),
             kit_hash: "0f".repeat(32),
+            repository: Some("web".into()),
         }
     }
 
@@ -141,19 +147,28 @@ mod tests {
     fn a_name_may_be_left_to_the_coordinator() {
         let worker = NewWorker::try_from(request()).unwrap();
         assert_eq!(worker.name.unwrap().as_str(), "ada");
-        let unnamed = RegisterWorkerRequest {
+        assert_eq!(worker.repository.unwrap().as_str(), "web");
+        let least = RegisterWorkerRequest {
             name: None,
+            repository: None,
             ..request()
         };
-        assert_eq!(NewWorker::try_from(unnamed).unwrap().name, None);
+        let least = NewWorker::try_from(least).unwrap();
+        assert_eq!((least.name, least.repository), (None, None));
     }
 
     #[test]
     fn a_name_given_by_number_is_a_name() {
-        for number in [1, u32::MAX] {
-            let name = WorkerName::for_research(number);
-            assert_eq!(name.as_str().parse(), Ok(name));
-        }
+        let name = |repository: Option<&str>, number| {
+            let repository = repository.map(|name| name.parse().unwrap());
+            WorkerName::by_number(repository.as_ref(), number).map(|name| name.to_string())
+        };
+        assert_eq!(name(None, 1).unwrap(), "research-1");
+        assert_eq!(name(None, u32::MAX).unwrap(), "research-4294967295");
+        assert_eq!(name(Some("web"), 12).unwrap(), "web-12");
+        let long = "a".repeat(46);
+        assert_eq!(name(Some(&long), 9).unwrap(), format!("{long}-9"));
+        assert_eq!(name(Some(&long), 10), None);
     }
 
     #[test]
@@ -164,6 +179,12 @@ mod tests {
             refused(RegisterWorkerRequest { name, ..request() }).field(),
             "name"
         );
+        let repository = Some("Web".into());
+        let request_for_web = RegisterWorkerRequest {
+            repository,
+            ..request()
+        };
+        assert_eq!(refused(request_for_web).field(), "repository");
         for version in ["", "0.1 0", "0.1\n", "é", &"1".repeat(49)] {
             let brig_worker_version = version.into();
             let request = RegisterWorkerRequest {

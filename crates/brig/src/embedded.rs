@@ -13,13 +13,15 @@ struct File {
     contents: &'static [u8],
 }
 
-const KIT: &str = "kits/brig-worker";
+const BRIG_WORKER_KIT: &str = "kits/brig-worker";
+const GH_STACK_KIT: &str = "kits/gh-stack";
 
 pub struct Unpacked(PathBuf);
 
-pub struct Kit {
-    pub path: PathBuf,
-    pub hash: String,
+pub struct Kits {
+    pub brig_worker: PathBuf,
+    pub brig_worker_hash: String,
+    pub gh_stack: PathBuf,
 }
 
 impl Unpacked {
@@ -34,12 +36,14 @@ pub fn unpack(data_directory: &Path) -> io::Result<Option<Unpacked>> {
         .transpose()
 }
 
-pub fn brig_worker_kit(data_directory: &Path) -> io::Result<Option<Kit>> {
+pub fn kits(data_directory: &Path) -> io::Result<Option<Kits>> {
     EMBEDDED
         .map(|files| {
-            Ok(Kit {
-                path: unpack_files(files, data_directory)?.join(KIT),
-                hash: kit_hash(files),
+            let directory = unpack_files(files, data_directory)?;
+            Ok(Kits {
+                brig_worker: directory.join(BRIG_WORKER_KIT),
+                brig_worker_hash: brig_worker_hash(files),
+                gh_stack: directory.join(GH_STACK_KIT),
             })
         })
         .transpose()
@@ -83,9 +87,9 @@ fn content_hash(files: &[File]) -> String {
     hash_of(files.iter().map(|file| (file.path, file)))
 }
 
-fn kit_hash(files: &[File]) -> String {
+fn brig_worker_hash(files: &[File]) -> String {
     hash_of(files.iter().filter_map(|file| {
-        let path = file.path.strip_prefix(KIT)?.strip_prefix('/')?;
+        let path = file.path.strip_prefix(BRIG_WORKER_KIT)?.strip_prefix('/')?;
         Some((path, file))
     }))
 }
@@ -212,9 +216,10 @@ mod tests {
             path: "kits/brig-worker-2/bin/brig-worker",
             ..PROGRAM
         };
-        let hash = kit_hash(&[program(b"program")]);
-        assert_eq!(kit_hash(&[STYLE, program(b"program"), another_kit]), hash);
-        assert_ne!(kit_hash(&[program(b"another")]), hash);
+        let hash = brig_worker_hash(&[program(b"program")]);
+        let more = [STYLE, program(b"program"), another_kit];
+        assert_eq!(brig_worker_hash(&more), hash);
+        assert_ne!(brig_worker_hash(&[program(b"another")]), hash);
         let below_the_kit = File {
             path: "bin/brig-worker",
             ..program(b"program")
@@ -231,6 +236,27 @@ mod tests {
             format!("provides: [\"brig-worker@{version}\"]"),
         ] {
             assert!(kit.lines().any(|found| found == line), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_gh_stack_kit_names_one_release_everywhere() {
+        let manifest = include_str!("../kits/gh-stack/manifest.yml");
+        let tag = manifest.lines().find_map(|line| line.strip_prefix("tag: "));
+        let version = tag.unwrap().strip_prefix('v').unwrap();
+        let kit = include_str!("../kits/gh-stack/gh-stack.yaml");
+        for line in [
+            format!("version: \"{version}\""),
+            format!("provides: [\"gh-stack@{version}\"]"),
+        ] {
+            assert!(kit.lines().any(|found| found == line), "{line}");
+        }
+        let dockerfile = include_str!("../kits/gh-stack/gh-stack.dockerfile");
+        let releases = "https://github.com/github/gh-stack/releases/download";
+        assert_eq!(dockerfile.matches(releases).count(), 2);
+        for architecture in ["amd64", "arm64"] {
+            let program = format!("{releases}/v{version}/linux-{architecture} ");
+            assert!(dockerfile.contains(&program), "{program}");
         }
     }
 }

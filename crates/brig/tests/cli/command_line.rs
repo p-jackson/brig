@@ -177,7 +177,7 @@ fn bad_usage_of_worker_exits_2() {
         &["worker"][..],
         &["worker", "add", "ada"],
         &["worker", "add", "--name"],
-        &["worker", "add", "--repo", "web"],
+        &["worker", "add", "--repo"],
         &["worker", "adopt", "ada"],
     ] {
         home.brig(arguments).assert().code(2).stdout_eq("");

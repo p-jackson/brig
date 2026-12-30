@@ -1,0 +1,7 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: gh stack
+description: The pinned release of GitHub's gh stack extension, where gh keeps extensions.
+version: "0.3.0"
+provides: ["gh-stack@0.3.0"]

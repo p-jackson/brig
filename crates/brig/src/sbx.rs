@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -9,6 +9,7 @@ use brig_coordinator::git_in;
 use serde::Deserialize;
 use serde_json::Value;
 
+pub const SSH_AGENT: &str = "SSH_AUTH_SOCK";
 const PROGRAM: &str = "sbx";
 const TESTED_VERSION: &str = "v0.57.0";
 
@@ -85,11 +86,12 @@ impl Sandbox {
         written.context("could not send all of it to `git update-ref`")
     }
 
-    pub fn create<'a>(
+    pub fn create(
         &self,
-        kits: impl IntoIterator<Item = &'a OsStr>,
+        kits: &[OsString],
         variables: &[(&str, &str)],
         secret: (&str, &str),
+        checkout: Option<&str>,
     ) -> Result<()> {
         let mut command = sbx(["create", "claude", "--name", &self.name, "--skills", "off"]);
         for kit in kits {
@@ -100,6 +102,9 @@ impl Sandbox {
         }
         let (name, value) = secret;
         command.args(["--env", name]).env(name, value);
+        if let Some(checkout) = checkout {
+            command.args(["--clone", checkout]);
+        }
         let status = command
             .stdout(io::stderr())
             .status()
@@ -114,6 +119,12 @@ impl Sandbox {
     pub fn allow_network(&self, resource: &str) -> Result<()> {
         let words = ["policy", "allow", "network", "--sandbox"];
         answer_of(sbx(words).args([&self.name, resource]))?;
+        Ok(())
+    }
+
+    pub fn set_github_token(&self, command: &str) -> Result<()> {
+        let words = ["secret", "set", "github", "--sandbox"];
+        answer_of(sbx(words).args([&self.name, "--command", command]))?;
         Ok(())
     }
 
@@ -187,7 +198,7 @@ fn version_in(answer: &str) -> Option<&str> {
 
 fn sbx<'a>(words: impl IntoIterator<Item = &'a str>) -> Command {
     let mut command = Command::new(PROGRAM);
-    command.args(words).env_remove("SSH_AUTH_SOCK");
+    command.args(words).env_remove(SSH_AGENT);
     command
 }
 

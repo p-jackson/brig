@@ -328,6 +328,27 @@ impl From<sqlx::Error> for ReadError {
     }
 }
 
+/// Why a setup script may not be used.
+#[derive(Debug, thiserror::Error)]
+pub enum SetupScriptError {
+    /// It is not there.
+    #[error("could not find the setup script {script}: {reason}")]
+    NotFound {
+        /// The script.
+        script: String,
+        /// What the attempt ended in.
+        reason: io::Error,
+    },
+    /// It is where a Worker could read it.
+    #[error("the setup script {script} is inside the checkout {checkout}: keep it outside")]
+    InCheckout {
+        /// The script.
+        script: String,
+        /// The checkout, of any Repository.
+        checkout: String,
+    },
+}
+
 /// Why a host-side change was not made. Nothing is recorded then.
 #[derive(Debug, thiserror::Error)]
 pub enum ChangeError {
@@ -343,22 +364,9 @@ pub enum ChangeError {
     /// No Sandbox may be made from the checkout.
     #[error(transparent)]
     Checkout(#[from] CheckoutError),
-    /// The setup script is not there.
-    #[error("could not find the setup script {script}: {reason}")]
-    NoSetupScript {
-        /// The script.
-        script: String,
-        /// What the attempt ended in.
-        reason: io::Error,
-    },
-    /// The setup script is where a Worker could read it.
-    #[error("the setup script {script} is inside the checkout {checkout}: keep it outside")]
-    SetupScriptInCheckout {
-        /// The script.
-        script: String,
-        /// The checkout, of any Repository.
-        checkout: String,
-    },
+    /// The setup script may not be used.
+    #[error(transparent)]
+    SetupScript(#[from] SetupScriptError),
     /// The checkout has another Repository's setup script in it.
     #[error("the setup script {script} of the Repository `{repository}` is inside the checkout")]
     CheckoutHoldsSetupScript {
@@ -499,6 +507,12 @@ pub enum ChangeError {
     /// A Worker has this name already.
     #[error("there is already a Worker named `{0}`")]
     WorkerNameTaken(WorkerName),
+    /// No name was chosen for a Worker, and its Repository's name is too long to be followed by a
+    /// number.
+    #[error(
+        "the name `{0}` is too long to make a Worker's name of: choose the Worker's name yourself"
+    )]
+    NoWorkerNameLeft(String),
     /// The Worker to remove holds a Task, and its removal was not forced.
     #[error(
         "the Worker `{worker}` holds Task {task}, and work in its clone that is not pushed is lost \

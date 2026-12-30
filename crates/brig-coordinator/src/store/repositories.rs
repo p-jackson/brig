@@ -13,7 +13,9 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::changes::record_change;
 use crate::checkout::Checkout;
-use crate::{Change, ChangeError, Door, EditedRepository, Repository, StoreError, Unknown};
+use crate::{
+    Change, ChangeError, Door, EditedRepository, Repository, SetupScriptError, StoreError, Unknown,
+};
 
 const MOST_LINKS: u32 = 40;
 
@@ -383,23 +385,8 @@ fn refuse_a_script_in_a_checkout(
     registered: &[Repository],
 ) -> Result<(), ChangeError> {
     if let Some(script) = new_script {
-        let route = Route::to(script);
-        if let Some(reason) = route.failure {
-            return Err(ChangeError::NoSetupScript {
-                script: script.into(),
-                reason,
-            });
-        }
         let checkouts = registered.iter().map(|each| each.path.as_str());
-        if let Some(checkout) = checkouts
-            .chain(new_checkout)
-            .find(|checkout| is_inside(&route.places, checkout))
-        {
-            return Err(ChangeError::SetupScriptInCheckout {
-                script: script.into(),
-                checkout: checkout.into(),
-            });
-        }
+        check_setup_script(script, checkouts.chain(new_checkout))?;
     }
     let Some(checkout) = new_checkout else {
         return Ok(());
@@ -415,6 +402,26 @@ fn refuse_a_script_in_a_checkout(
         }
     }
     Ok(())
+}
+
+pub fn check_setup_script<'a>(
+    script: &str,
+    mut checkouts: impl Iterator<Item = &'a str>,
+) -> Result<(), SetupScriptError> {
+    let route = Route::to(script);
+    if let Some(reason) = route.failure {
+        return Err(SetupScriptError::NotFound {
+            script: script.into(),
+            reason,
+        });
+    }
+    match checkouts.find(|checkout| is_inside(&route.places, checkout)) {
+        None => Ok(()),
+        Some(checkout) => Err(SetupScriptError::InCheckout {
+            script: script.into(),
+            checkout: checkout.into(),
+        }),
+    }
 }
 
 fn is_inside(places: &[PathBuf], checkout: &str) -> bool {

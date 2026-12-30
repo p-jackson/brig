@@ -3,7 +3,8 @@ use std::path::Path;
 use brig_domain::{GitHubRepository, NewRepository, RepositoryEdit, RepositoryName, WatchedPaths};
 
 use crate::checkout::{self, CheckoutError};
-use crate::{ChangeError, Coordinator, Door, StoreError, Unknown};
+use crate::store::check_setup_script;
+use crate::{ChangeError, Coordinator, Door, SetupScriptError, StoreError, Unknown};
 
 /// A git repository registered under a short name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,9 @@ pub enum CheckRepositoryError {
     /// No Sandbox may be made from its checkout.
     #[error(transparent)]
     Checkout(#[from] CheckoutError),
+    /// Its setup script may not be used.
+    #[error(transparent)]
+    SetupScript(#[from] SetupScriptError),
     /// The path it was registered with leads to another place by now.
     #[error("the checkout has moved: {registered} now leads to {now}")]
     Moved {
@@ -106,28 +110,34 @@ impl Coordinator {
         self.store.repositories().await
     }
 
-    /// Checks that a Sandbox may be made from a Repository's checkout, as at registration.
+    /// Checks that a Sandbox may be made from a Repository's checkout and its setup script run for
+    /// it, as at registration.
     pub async fn check_repository(
         &self,
         name: &RepositoryName,
     ) -> Result<(), CheckRepositoryError> {
         let repositories = self.store.repositories().await?;
         let registered = repositories
-            .into_iter()
+            .iter()
             .find(|repository| repository.name == name.as_str())
             .ok_or_else(|| Unknown::Repository(name.clone()))?;
         let checkout = checkout::check(Path::new(&registered.path)).await?;
         if checkout.path != registered.path {
             return Err(CheckRepositoryError::Moved {
-                registered: registered.path,
+                registered: registered.path.clone(),
                 now: checkout.path,
             });
         }
-        let (now, registered) = (checkout.github, registered.github);
-        if now == registered {
-            Ok(())
-        } else {
-            Err(CheckRepositoryError::OriginMoved { now, registered })
+        if checkout.github != registered.github {
+            return Err(CheckRepositoryError::OriginMoved {
+                now: checkout.github,
+                registered: registered.github.clone(),
+            });
         }
+        if let Some(script) = &registered.setup_script {
+            let checkouts = repositories.iter().map(|repository| &*repository.path);
+            check_setup_script(script, checkouts)?;
+        }
+        Ok(())
     }
 }

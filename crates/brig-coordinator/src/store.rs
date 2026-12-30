@@ -23,6 +23,7 @@ use sqlx::{SqlitePool, query};
 
 use crate::Paths;
 
+pub use repositories::check_setup_script;
 pub use workers::StoredWorker;
 
 /// Why the Coordinator could not use its database.

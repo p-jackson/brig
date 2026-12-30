@@ -15,6 +15,7 @@ mod task;
 mod task_repository;
 mod watched_path;
 mod worker;
+mod worker_repository;
 
 use std::env;
 use std::path::PathBuf;
