@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT task_id, dependency_id, repositories.name AS repository\n             FROM task_dependencies\n                 JOIN tasks ON tasks.id = dependency_id\n                 JOIN repositories ON repositories.id = tasks.repository_id\n             WHERE task_id IN (SELECT value FROM json_each(?1)) AND tasks.kind = 'pull-request'\n             ORDER BY dependency_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_dependencies",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "dependency_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "task_dependencies",
+            "name": "dependency_id"
+          }
+        }
+      },
+      {
+        "name": "repository",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "edd95e8bd7e2aa70313bed1d80d0e7f9b1f566c699729e912b620ea0e0b6f43d"
+}

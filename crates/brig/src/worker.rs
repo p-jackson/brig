@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::claude_settings::{self, Additions};
 use crate::client::{CallError, call};
 use crate::embedded::{self, Kit};
+use crate::output::warn;
 use crate::sbx::{Sandbox, warn_of_another_version};
 
 const NOT_CREATED: &str = "creating the Sandbox failed";
@@ -210,10 +211,6 @@ fn remove_sandbox(sandbox: &Sandbox) {
             "could not remove the Sandbox {name}: remove it with `sbx rm --force {name}`: {error:#}"
         ));
     }
-}
-
-fn warn(message: &str) {
-    let _ = writeln!(io::stderr(), "warning: {message}");
 }
 
 impl FromTheHost {

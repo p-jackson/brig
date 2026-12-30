@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT tasks.id AS \"id!\", projects.name AS project, tasks.kind, tasks.title,\n               tasks.ticket, tasks.is_part_of_ticket AS \"is_part_of_ticket: bool\",\n               tasks.minimum_risk, tasks.priority,\n               tasks.completed_at_ms IS NOT NULL AS \"is_complete!: bool\",\n               tasks.cancelled_at_ms IS NOT NULL AS \"is_cancelled!: bool\",\n               (SELECT json_group_array(dependency_id ORDER BY dependency_id)\n                FROM task_dependencies WHERE task_id = tasks.id) AS \"depends_on!: Json<Vec<i64>>\",\n               EXISTS (SELECT 1 FROM task_dependencies\n                       JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                       WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)\n                   AS \"has_incomplete_dependency!: bool\",\n               (SELECT json_group_array(dependency_id ORDER BY dependency_id)\n                FROM task_dependencies JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                WHERE task_id = tasks.id AND dependencies.cancelled_at_ms IS NOT NULL)\n                   AS \"cancelled_dependencies!: Json<Vec<i64>>\",\n               workers.name AS \"holder?\", workers.id AS \"holder_id?\",\n               (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)\n                   AS \"last_move?\",\n               EXISTS (SELECT 1 FROM stuck_reasons\n                       WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                   AS \"is_stuck!: bool\"\n           FROM tasks JOIN projects ON projects.id = tasks.project_id\n               LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE (?1 IS NULL OR tasks.project_id = ?1)\n               AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN\n                   (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))\n           ORDER BY tasks.id",
+  "query": "SELECT tasks.id AS \"id!\", projects.name AS project, tasks.kind,\n               repositories.name AS \"repository?\", tasks.title,\n               tasks.ticket, tasks.is_part_of_ticket AS \"is_part_of_ticket: bool\",\n               tasks.minimum_risk, tasks.priority,\n               tasks.completed_at_ms IS NOT NULL AS \"is_complete!: bool\",\n               tasks.cancelled_at_ms IS NOT NULL AS \"is_cancelled!: bool\",\n               (SELECT json_group_array(dependency_id ORDER BY dependency_id)\n                FROM task_dependencies WHERE task_id = tasks.id) AS \"depends_on!: Json<Vec<i64>>\",\n               EXISTS (SELECT 1 FROM task_dependencies\n                       JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                       WHERE task_id = tasks.id AND dependencies.completed_at_ms IS NULL)\n                   AS \"has_incomplete_dependency!: bool\",\n               (SELECT json_group_array(dependency_id ORDER BY dependency_id)\n                FROM task_dependencies JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                WHERE task_id = tasks.id AND dependencies.cancelled_at_ms IS NOT NULL)\n                   AS \"cancelled_dependencies!: Json<Vec<i64>>\",\n               workers.name AS \"holder?\", workers.id AS \"holder_id?\",\n               (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)\n                   AS \"last_move?\",\n               EXISTS (SELECT 1 FROM stuck_reasons\n                       WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                   AS \"is_stuck!: bool\"\n           FROM tasks JOIN projects ON projects.id = tasks.project_id\n               LEFT JOIN repositories ON repositories.id = tasks.repository_id\n               LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE (?1 IS NULL OR tasks.project_id = ?1)\n               AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN\n                   (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))\n           ORDER BY tasks.id",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,19 @@
         }
       },
       {
-        "name": "title",
+        "name": "repository?",
         "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "ticket",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +71,7 @@
       },
       {
         "name": "is_part_of_ticket: bool",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "minimum_risk",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "priority",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,37 +104,37 @@
       },
       {
         "name": "is_complete!: bool",
-        "ordinal": 8,
-        "type_info": "Null",
-        "origin": "Expression"
-      },
-      {
-        "name": "is_cancelled!: bool",
         "ordinal": 9,
         "type_info": "Null",
         "origin": "Expression"
       },
       {
-        "name": "depends_on!: Json<Vec<i64>>",
+        "name": "is_cancelled!: bool",
         "ordinal": 10,
         "type_info": "Null",
         "origin": "Expression"
       },
       {
-        "name": "has_incomplete_dependency!: bool",
+        "name": "depends_on!: Json<Vec<i64>>",
         "ordinal": 11,
         "type_info": "Null",
         "origin": "Expression"
       },
       {
-        "name": "cancelled_dependencies!: Json<Vec<i64>>",
+        "name": "has_incomplete_dependency!: bool",
         "ordinal": 12,
         "type_info": "Null",
         "origin": "Expression"
       },
       {
-        "name": "holder?",
+        "name": "cancelled_dependencies!: Json<Vec<i64>>",
         "ordinal": 13,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "holder?",
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -134,7 +145,7 @@
       },
       {
         "name": "holder_id?",
-        "ordinal": 14,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -145,7 +156,7 @@
       },
       {
         "name": "last_move?",
-        "ordinal": 15,
+        "ordinal": 16,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -156,7 +167,7 @@
       },
       {
         "name": "is_stuck!: bool",
-        "ordinal": 16,
+        "ordinal": 17,
         "type_info": "Null",
         "origin": "Expression"
       }
@@ -166,6 +177,7 @@
     },
     "nullable": [
       null,
+      false,
       false,
       false,
       false,
@@ -184,5 +196,5 @@
       null
     ]
   },
-  "hash": "67799d118cab3a5ef34260fc7016383494d8188f5773a1e9314d9ed69338ab8d"
+  "hash": "5cd42d4548b37102ea4ddac116c9e2a9dc80e764c547ecbc2919844eac914b64"
 }

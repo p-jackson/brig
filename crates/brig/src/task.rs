@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::attachment::{Attachment, WorkersText, new_mark};
 use crate::batch;
 use crate::client::call;
-use crate::output::{local_time, print_json};
+use crate::output::{local_time, print_json, warn};
 
 pub const UNKNOWN: &str = "unknown";
 
@@ -222,6 +222,8 @@ struct Summary {
     id: i64,
     project: String,
     kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<String>,
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     ticket: Option<String>,
@@ -243,6 +245,10 @@ struct Summary {
 }
 
 impl Summary {
+    fn repository_or_none(&self) -> &str {
+        self.repository.as_deref().unwrap_or("-")
+    }
+
     fn standing(&self) -> String {
         match (&self.holder, self.stage) {
             (Some(holder), Some(stage)) => {
@@ -407,8 +413,24 @@ pub fn add(paths: &Paths, add: Add, json: bool) -> Result<()> {
         .map(|(key, id)| Added { key, id })
         .collect();
     if json {
-        return print_json(&AddReport { tasks });
+        print_json(&AddReport { tasks })?;
+    } else {
+        print_added(tasks)?;
     }
+    for found in answer.not_in_line {
+        let ids: Vec<_> = found.dependency_ids.iter().map(i64::to_string).collect();
+        warn(&format!(
+            "Task {} depends on the pull-request Tasks {} of the Repository {}, which are not in \
+             one line: its Worker cannot start while two of them are unmerged",
+            found.task_id,
+            ids.join(", "),
+            found.repository
+        ));
+    }
+    Ok(())
+}
+
+fn print_added(tasks: Vec<Added>) -> Result<()> {
     let key_width = widest(tasks.iter().filter_map(|task| task.key.as_ref()));
     let id_width = widest(tasks.iter().map(|task| task.id.to_string()));
     let mut stdout = io::stdout().lock();
@@ -467,15 +489,18 @@ pub fn list(paths: &Paths, filter: Filter, json: bool) -> Result<()> {
     let id_width = widest(tasks.iter().map(|task| task.id.to_string()));
     let standing_width = widest(tasks.iter().map(Summary::standing));
     let project_width = widest(tasks.iter().map(|task| &task.project));
+    let repository_width = widest(tasks.iter().map(Summary::repository_or_none));
     let mut stdout = io::stdout().lock();
     for task in tasks {
         let standing = task.standing();
+        let repository = task.repository_or_none();
         let Summary {
             id, project, title, ..
-        } = task;
+        } = &task;
         writeln!(
             stdout,
-            "{id:>id_width$}  {standing:<standing_width$}  {project:<project_width$}  {title}"
+            "{id:>id_width$}  {standing:<standing_width$}  {project:<project_width$}  \
+             {repository:<repository_width$}  {title}"
         )?;
     }
     Ok(())
@@ -511,6 +536,9 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     }
     writeln!(stdout, "Project: {}", summary.project)?;
     writeln!(stdout, "Kind: {}", summary.kind)?;
+    if let Some(repository) = summary.repository {
+        writeln!(stdout, "Repository: {repository}")?;
+    }
     writeln!(stdout, "Priority: {}", summary.priority)?;
     if let Some(level) = summary.minimum_risk {
         writeln!(stdout, "Minimum Risk Level: {level}")?;
@@ -580,6 +608,7 @@ impl From<host::TaskSummary> for Summary {
             is_stuck: task.claim.as_ref().map(|claim| claim.is_stuck),
             holder: task.claim.map(|claim| claim.worker),
             project: task.project,
+            repository: task.repository,
             title: task.title,
             ticket: task.ticket,
             depends_on: task.depends_on,

@@ -11,6 +11,7 @@ mod repo;
 mod skill;
 mod status;
 mod task;
+mod task_repository;
 mod worker;
 
 use std::env;

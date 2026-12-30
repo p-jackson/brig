@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use brig_domain::{
     AttachmentId, Malformed, Move, NewAttachment, NewMove, NewStuckReason, NewWait, Stage, TaskId,
+    TaskKind,
 };
 use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
@@ -205,7 +206,7 @@ impl WorkerService for Caller {
             Ok(()) => PlanResponse {
                 is_held_by_caller: true,
                 stage: on_the_wire(stage),
-                accepted_next: accepted_next(stage),
+                accepted_next: accepted_next(TaskKind::Report, stage),
                 no_longer_held: None,
             },
             Err(lost) => PlanResponse {
@@ -293,7 +294,7 @@ impl From<Task> for HeldTask {
         Self {
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
             stage: on_the_wire(stage),
-            accepted_next: accepted_next(stage),
+            accepted_next: accepted_next(task.summary.kind, stage),
             task: Some(worker::Task {
                 summary: Some(task.summary.into()),
                 description: task.description,
@@ -331,8 +332,8 @@ fn on_the_wire(stage: Option<Stage>) -> i32 {
     stage.map_or(worker::Stage::Unspecified, Into::into).into()
 }
 
-fn accepted_next(stage: Option<Stage>) -> Vec<i32> {
-    let moves: &[Move] = stage.map_or(&[], Stage::accepted_next);
+fn accepted_next(kind: TaskKind, stage: Option<Stage>) -> Vec<i32> {
+    let moves: &[Move] = stage.map_or(&[], |stage| stage.accepted_next(kind));
     moves
         .iter()
         .map(|&accepted| worker::Move::from(accepted).into())
@@ -364,6 +365,7 @@ impl From<TaskSummary> for worker::TaskSummary {
         Self {
             id: task.id.0,
             kind: worker::TaskKind::from(task.kind).into(),
+            repository: task.repository,
             title: task.title,
             ticket: task.ticket,
             is_part_of_ticket: task.is_part_of_ticket,
@@ -951,6 +953,55 @@ mod tests {
         let held = client.check_in(CheckInRequest {}).await.unwrap();
         let title = "Two".into();
         assert_eq!(held.into_inner().held, Some(TaskTitle { id: 3, title }));
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_told_the_repository_of_its_task() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        coordinator_with_tasks(&served).await;
+        let mut grace = new_worker("grace");
+        grace.repository = Some(register_repository(coordinator, "brig").await);
+        let grace = coordinator.register_worker(grace, Door::Socket).await;
+        let grace = grace.unwrap();
+        let confirmed = coordinator.confirm_worker(&grace.name, Door::Socket);
+        confirmed.await.unwrap();
+        let task = host::NewTask {
+            project: "web".into(),
+            kind: host::TaskKind::PullRequest.into(),
+            repository: Some("brig".into()),
+            title: "Build".into(),
+            description: Some("Build?".into()),
+            priority: Some(host::Priority::High.into()),
+            ..Default::default()
+        };
+        let tasks = AddTasksRequest { tasks: vec![task] }.try_into().unwrap();
+        coordinator.add_tasks(&tasks, Door::Socket).await.unwrap();
+
+        let mut client = client(&grace).await;
+        let build = worker::TaskSummary {
+            kind: worker::TaskKind::PullRequest.into(),
+            repository: Some("brig".into()),
+            priority: worker::Priority::High.into(),
+            state: worker::TaskState::Claimed.into(),
+            holder: Some("grace".into()),
+            ..summary(4, "Build")
+        };
+        let held = HeldTask {
+            task: Some(worker::Task {
+                summary: Some(build.clone()),
+                description: Some("Build?".into()),
+            }),
+            stage: worker::Stage::Plan.into(),
+            ..Default::default()
+        };
+        let next = client.next_task(NextTaskRequest {}).await.unwrap();
+        assert_eq!(next.into_inner().answer, Some(Answer::NewlyClaimed(held)));
+        let listed = client.list_project_tasks(ListProjectTasksRequest {}).await;
+        let listed = listed.unwrap().into_inner().tasks;
+        let repositories = listed.iter().map(|task| task.repository.as_deref());
+        assert_eq!(repositories.collect::<Vec<_>>(), [None, None, Some("brig")]);
+        assert_eq!(listed.last(), Some(&build));
     }
 
     #[tokio::test]

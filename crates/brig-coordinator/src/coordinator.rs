@@ -21,8 +21,8 @@ use crate::store::Store;
 use crate::waiting::Waits;
 use crate::worker_port::{OpenPort, WorkerPort};
 use crate::{
-    COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Project, ReadError, Status,
-    StoreError, Task, TaskSummary, Update, Updates, VERSION,
+    AddedTasks, COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Project, ReadError,
+    Status, StoreError, Task, TaskSummary, Update, Updates, VERSION,
 };
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
@@ -126,12 +126,8 @@ impl Coordinator {
         self.store.projects().await
     }
 
-    /// Adds Tasks, all or none, and records each. Answers with their ids, in the same order.
-    pub async fn add_tasks(
-        &self,
-        tasks: &NewTasks,
-        door: Door,
-    ) -> Result<Vec<TaskId>, ChangeError> {
+    /// Adds Tasks, all or none, and records each.
+    pub async fn add_tasks(&self, tasks: &NewTasks, door: Door) -> Result<AddedTasks, ChangeError> {
         self.store.add_tasks(tasks, self.clock.now(), door).await
     }
 

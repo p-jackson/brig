@@ -33,7 +33,7 @@ impl Store {
             return Err(refused_about_the_task(refused));
         }
         let stage = Stage::after(last.map(|last| last.kind));
-        let accepted_next = stage.map_or(&[][..], Stage::accepted_next);
+        let accepted_next = stage.map_or(&[][..], |stage| stage.accepted_next(held.kind));
         let refused = if !accepted_next.contains(&made.kind) {
             Some(RefusalReason::MoveOutOfOrder)
         } else if !is_of_claim(&mut call.transaction, attachment.id, held.claim).await? {

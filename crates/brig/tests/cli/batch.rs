@@ -191,7 +191,7 @@ error: the Coordinator refused: `tasks` holds 1 to 200 entries and not 201
     home.brig(["task", "list"])
         .assert()
         .code(0)
-        .stdout_eq("1  ready  web  Look\n");
+        .stdout_eq("1  ready  web  -  Look\n");
 }
 
 #[test]
@@ -203,7 +203,7 @@ error: stdin is not a batch of Tasks: TOML parse error at line 7, column 1
   |
 7 | part-of = true
   | ^^^^^^^
-unknown field `part-of`, expected one of `key`, `project`, `kind`, `title`, `description`, `description_file`, `ticket`, `part_of`, `min_risk`, `priority`, `depends_on`, `follow_up`
+unknown field `part-of`, expected one of `key`, `project`, `kind`, `repo`, `title`, `description`, `description_file`, `ticket`, `part_of`, `min_risk`, `priority`, `depends_on`, `follow_up`
 
 "#]]);
     bad(&entry("a", "priority = \"urgent\"")).stderr_eq(str![[r#"
@@ -236,7 +236,6 @@ error: Task `a`: it has both `description` and `description_file`
         "title = \"Look\"",
         "[[tasks]]\nkey = \"a\"",
         "[[task]]\nproject = \"web\"\nkind = \"report\"\ntitle = \"Look\"\nticket = \"ENG-1\"",
-        &entry("a", "repo = \"brig\""),
         &entry("a", "follow_up = \"b\""),
         &entry("a", "min_risk = \"none\""),
         &entry("a", "key = \"b\""),

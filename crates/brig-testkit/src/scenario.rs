@@ -27,6 +27,7 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
     match name {
         "empty" => empty(paths),
         "held-task" => held_task(paths),
+        "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),
         _ => bail!("there is no scenario named {name}"),
     }
 }
@@ -83,9 +84,6 @@ fn held_task(paths: &Paths) -> Result<()> {
 
 pub async fn worker_holding_a_task(coordinator: &Arc<Coordinator>) -> Result<LiveWorker> {
     let worker = live_worker(coordinator, "ada", None).await?;
-    coordinator
-        .create_project(&"web".parse()?, Door::Socket)
-        .await?;
     let task = NewTask {
         project: "web".into(),
         kind: TaskKind::Report.into(),
@@ -93,11 +91,36 @@ pub async fn worker_holding_a_task(coordinator: &Arc<Coordinator>) -> Result<Liv
         description: Some("- What is there?".into()),
         ..Default::default()
     };
+    hand_over(coordinator, &worker, task).await?;
+    Ok(worker)
+}
+
+pub fn worker_holding_a_pull_request_task(paths: &Paths) -> Result<LiveWorker> {
+    build(paths, async |coordinator| {
+        let repository = register_a_fixture(coordinator, paths, "brig").await?;
+        let task = NewTask {
+            project: "web".into(),
+            kind: TaskKind::PullRequest.into(),
+            repository: Some(repository.to_string()),
+            title: "Cache the answers".into(),
+            description: Some("- For a minute".into()),
+            ..Default::default()
+        };
+        let worker = live_worker(coordinator, "brig-1", Some(repository)).await?;
+        hand_over(coordinator, &worker, task).await?;
+        Ok(worker)
+    })
+}
+
+async fn hand_over(coordinator: &Coordinator, worker: &LiveWorker, task: NewTask) -> Result<()> {
+    coordinator
+        .create_project(&"web".parse()?, Door::Socket)
+        .await?;
     let tasks = AddTasksRequest { tasks: vec![task] }.try_into()?;
     coordinator.add_tasks(&tasks, Door::Socket).await?;
     let claimed = coordinator.next_task(worker.id).await?;
     claimed.context("the Worker was handed no Task")?;
-    Ok(worker)
+    Ok(())
 }
 
 fn build<T>(paths: &Paths, act: impl AsyncFnOnce(&Arc<Coordinator>) -> Result<T>) -> Result<T> {

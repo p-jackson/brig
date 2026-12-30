@@ -2,6 +2,28 @@ use brig_domain::{Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState};
 
 use crate::{Attachment, StuckReason};
 
+/// What came of adding Tasks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedTasks {
+    /// The id each Task got, in the order they were given.
+    pub ids: Vec<TaskId>,
+    /// What they depend on that their Workers may not be able to build on.
+    pub not_in_line: Vec<DependenciesNotInLine>,
+}
+
+/// Pull-request Tasks of one Repository that a new Task depends on, and that are not in one line.
+/// While two of them are unmerged there is no one branch to start from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependenciesNotInLine {
+    /// The new Task.
+    pub task: TaskId,
+    /// The name of the Repository.
+    pub repository: String,
+    /// Its dependencies there of which each has another that it does not depend on and that does
+    /// not depend on it, oldest first.
+    pub dependencies: Vec<TaskId>,
+}
+
 /// A Task without its description.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSummary {
@@ -11,6 +33,8 @@ pub struct TaskSummary {
     pub project: String,
     /// What it is expected to produce.
     pub kind: TaskKind,
+    /// The name of the Repository it must be worked in, which a pull-request Task always has.
+    pub repository: Option<String>,
     /// The title.
     pub title: String,
     /// The Ticket identifier, when it has one.

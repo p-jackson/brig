@@ -41,7 +41,8 @@ service HostService {
   // Project, a Repository, a dependency or a Follow-up that does not exist,
   // INVALID_ARGUMENT when a dependency is in another Project or a Follow-up is
   // another kind of Attachment, and FAILED_PRECONDITION when a Follow-up is
-  // dealt with already.
+  // dealt with already or a pull-request Task names a Repository whose `origin`
+  // is not on `github.com`.
   rpc AddTasks(AddTasksRequest) returns (AddTasksResponse);
   // Changes a Task that no Worker holds. Only the fields that are given change,
   // and the rules of AddTasks hold for the result. NOT_FOUND when there is no such
@@ -253,7 +254,7 @@ message NewTask {
   // What it is expected to produce.
   TaskKind kind = 2;
   // The name of the Repository it must be worked in. A pull-request Task always
-  // names one.
+  // names one, whose `origin` is on `github.com`.
   optional string repository = 3;
   // One line of 1 to 200 bytes.
   string title = 4;
@@ -286,6 +287,21 @@ message NewTask {
 message AddTasksResponse {
   // The id each Task got, in the order of the request.
   repeated int64 ids = 1;
+  // What the Tasks depend on that their Workers may not be able to build on.
+  repeated DependenciesNotInLine not_in_line = 2;
+}
+
+// Pull-request Tasks of one Repository that a new Task depends on, and that are
+// not in one line. While two of them are unmerged there is no one branch to
+// start from.
+message DependenciesNotInLine {
+  // The id of the new Task.
+  int64 task_id = 1;
+  // The name of the Repository.
+  string repository = 2;
+  // The ids of its dependencies there of which each has another that it does not
+  // depend on and that does not depend on it, oldest first. At least two.
+  repeated int64 dependency_ids = 3;
 }
 
 // The Task to edit, and what each field becomes. A field that is absent stays as
@@ -526,6 +542,9 @@ message TaskSummary {
   // The ids of the Tasks it depends on that were cancelled, oldest first. While
   // there are any it stays blocked.
   repeated int64 cancelled_dependencies = 12;
+  // The name of the Repository it must be worked in. Absent when it names none,
+  // which only a report Task may.
+  optional string repository = 13;
 }
 
 // A Worker's hold on a Task.

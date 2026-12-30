@@ -29,9 +29,10 @@ use tonic::{Code, Request, Response, Status};
 
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
-    Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door, Edited,
-    EditedTask, FollowUp, HostSideChange, OpenBoardError, Project, ReadError, RefusalRow,
-    RegisterWorkerError, Repository, StuckReason, Task, TaskSummary, Unknown,
+    AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
+    DependenciesNotInLine, Door, Edited, EditedTask, FollowUp, HostSideChange, OpenBoardError,
+    Project, ReadError, RefusalRow, RegisterWorkerError, Repository, StuckReason, Task,
+    TaskSummary, Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -172,9 +173,10 @@ impl HostService for Host {
     ) -> Result<Response<AddTasksResponse>, Status> {
         let tasks: NewTasks = checked(request)?;
         let added = self.0.add_tasks(&tasks, Door::Socket).await;
-        let ids = added.map_err(refused)?;
+        let AddedTasks { ids, not_in_line } = added.map_err(refused)?;
         Ok(Response::new(AddTasksResponse {
             ids: ids.into_iter().map(|id| id.0).collect(),
+            not_in_line: not_in_line.into_iter().map(Into::into).collect(),
         }))
     }
 
@@ -346,7 +348,7 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::SetupScriptInCheckout { .. } => Code::InvalidArgument,
         ChangeError::Checkout(_)
         | ChangeError::CheckoutHoldsSetupScript { .. }
-        | ChangeError::RepositoryNotTaken(_)
+        | ChangeError::RepositoryNotOnGitHub(_)
         | ChangeError::TaskClaimed(_)
         | ChangeError::FollowUpDealtWith(_)
         | ChangeError::TaskEnded { .. }
@@ -414,12 +416,23 @@ impl From<Repository> for host::Repository {
     }
 }
 
+impl From<DependenciesNotInLine> for host::DependenciesNotInLine {
+    fn from(found: DependenciesNotInLine) -> Self {
+        Self {
+            task_id: found.task.0,
+            repository: found.repository,
+            dependency_ids: found.dependencies.into_iter().map(|id| id.0).collect(),
+        }
+    }
+}
+
 impl From<TaskSummary> for host::TaskSummary {
     fn from(task: TaskSummary) -> Self {
         Self {
             id: task.id.0,
             project: task.project,
             kind: host::TaskKind::from(task.kind).into(),
+            repository: task.repository,
             title: task.title,
             ticket: task.ticket,
             is_part_of_ticket: task.is_part_of_ticket,

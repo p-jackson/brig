@@ -48,7 +48,8 @@ Accepted next: plan
 - What is there?
 
 "#]]);
-    brig(&["task", "list"]).stdout_eq("1  claimed by ada, plan, stuck  web  Look into caching\n");
+    brig(&["task", "list"])
+        .stdout_eq("1  claimed by ada, plan, stuck  web  -  Look into caching\n");
     brig(&["task", "list", "--json"]).stdout_eq(str![[r#"
 {
 ...
@@ -85,7 +86,7 @@ Said to be stuck:
     run_as(&home, &ada, &["resume", "--task", "1"])
         .code(0)
         .stdout_eq("accepted\nTask 1 is not stuck\n");
-    brig(&["task", "list"]).stdout_eq("1  claimed by ada, plan  web  Look into caching\n");
+    brig(&["task", "list"]).stdout_eq("1  claimed by ada, plan  web  -  Look into caching\n");
     brig(&["task", "show", "1", "--json"]).stdout_eq(str![[r#"
 {
 ...
