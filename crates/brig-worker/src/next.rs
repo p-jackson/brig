@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Error, Result};
 use brig_proto::worker::next_task_response::Answer;
 use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRequest};
 
@@ -19,12 +19,6 @@ pub async fn run() -> Result<()> {
     let worker = coordinator
         .call(async |client| client.hello(HelloRequest {}).await)
         .await?;
-    if let Some(repository) = worker.repository_name {
-        bail!(
-            "this Worker is made for the Repository {repository}, and this version of \
-             brig-worker cannot reset a clone: no Task was asked for"
-        );
-    }
     let _alone = sandbox.wait_to_be_alone()?;
     let next = coordinator
         .call(async |client| client.next_task(NextTaskRequest {}).await)
@@ -40,19 +34,16 @@ pub async fn run() -> Result<()> {
         }
         Answer::NewlyClaimed(mut held) => {
             let task_id = id(&held)?;
-            if let Err(failure) = sandbox.reset_without_a_clone() {
-                let reason = reason_of_a_failed_reset(&failure);
-                return Err(match say_stuck(&coordinator, task_id, &reason).await {
-                    Ok(()) => failure.context(format!(
-                        "the reset failed, so Task {task_id} was not started and is marked stuck"
-                    )),
-                    Err(untold) if untold.is::<NoLongerHeld>() => untold,
-                    Err(untold) => failure.context(format!(
-                        "could not say that this Worker is stuck: {untold:#}\n\
-                         the reset failed, so Task {task_id} was not started"
-                    )),
-                });
-            }
+            let reset = match worker.repository_name {
+                Some(_) => sandbox.reset_with_a_clone(),
+                None => sandbox.reset_without_a_clone(),
+            };
+            let start = match reset {
+                Ok(start) => start,
+                Err(failure) => {
+                    return Err(say_that_it_failed(&coordinator, task_id, failure).await);
+                }
+            };
             if held.is_stuck {
                 say_resumed(&coordinator, task_id).await?;
                 held.is_stuck = false;
@@ -61,20 +52,27 @@ pub async fn run() -> Result<()> {
                 .call(async |client| client.confirm_start(ConfirmStartRequest { task_id }).await)
                 .await?;
             still_held(confirmed.no_longer_held)?;
-            let directory = sandbox.working_directory();
-            print(
-                held,
-                &format!(
-                    "Newly claimed: the reset ran, and {} is empty",
-                    directory.display()
-                ),
-            )
+            print(held, &format!("Newly claimed: {start}"))
         }
         Answer::Resumed(held) => print(held, "Resumed: this Worker held the Task already"),
     }
 }
 
-fn reason_of_a_failed_reset(failure: &anyhow::Error) -> String {
+async fn say_that_it_failed(coordinator: &Coordinator, task_id: i64, failure: Error) -> Error {
+    let reason = reason_of_a_failed_reset(&failure);
+    match say_stuck(coordinator, task_id, &reason).await {
+        Ok(()) => failure.context(format!(
+            "the reset failed, so Task {task_id} was not started and is marked stuck"
+        )),
+        Err(untold) if untold.is::<NoLongerHeld>() => untold,
+        Err(untold) => failure.context(format!(
+            "could not say that this Worker is stuck: {untold:#}\n\
+             the reset failed, so Task {task_id} was not started"
+        )),
+    }
+}
+
+fn reason_of_a_failed_reset(failure: &Error) -> String {
     let mut reason = format!("The reset before the Task failed: {failure:#}")
         .replace(|character: char| character.is_control(), " ");
     reason.truncate(reason.floor_char_boundary(LONGEST_REASON));

@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::client::UsageError;
+use crate::clone;
 use crate::notes::NotesFile;
 
 const NAME: &str = "SANDBOX_NAME";
+const CLONE: &str = "WORKSPACE_DIR";
 
 pub struct Sandbox {
     home: PathBuf,
@@ -24,7 +26,7 @@ impl Sandbox {
         }
     }
 
-    pub fn working_directory(&self) -> PathBuf {
+    fn working_directory(&self) -> PathBuf {
         self.home.join("workspace")
     }
 
@@ -39,12 +41,22 @@ impl Sandbox {
         NotesFile::in_home(self.home.clone()).forget_the_lost_task()
     }
 
-    pub fn reset_without_a_clone(&self) -> Result<()> {
-        let could_not_delete = |path: &Path| format!("could not delete {}", path.display());
+    pub fn reset_with_a_clone(&self) -> Result<String> {
+        self.delete_memory()?;
+        let clone = env::var_os(CLONE)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .with_context(|| format!("{CLONE} does not say where the clone is"))?;
+        let branch = clone::reset(&clone)?;
+        Ok(format!(
+            "the clone was reset, and {} is at {branch} with no local branch",
+            clone.display()
+        ))
+    }
+
+    pub fn reset_without_a_clone(&self) -> Result<String> {
+        self.delete_memory()?;
         let directory = self.working_directory();
-        for path in self.memory_directories()? {
-            delete(&path).with_context(|| could_not_delete(&path))?;
-        }
         if !is_directory(&directory)? {
             delete(&directory).with_context(|| could_not_delete(&directory))?;
         }
@@ -52,6 +64,16 @@ impl Sandbox {
             .with_context(|| format!("could not make {}", directory.display()))?;
         let _ = let_owner_change(&directory);
         for path in entries(&directory)? {
+            delete(&path).with_context(|| could_not_delete(&path))?;
+        }
+        Ok(format!(
+            "the reset ran, and {} is empty",
+            directory.display()
+        ))
+    }
+
+    fn delete_memory(&self) -> Result<()> {
+        for path in self.memory_directories()? {
             delete(&path).with_context(|| could_not_delete(&path))?;
         }
         Ok(())
@@ -67,6 +89,10 @@ impl Sandbox {
     }
 }
 
+fn could_not_delete(path: &Path) -> String {
+    format!("could not delete {}", path.display())
+}
+
 pub fn home_directory() -> Option<PathBuf> {
     env::home_dir().filter(|home| home.is_absolute())
 }
@@ -77,7 +103,7 @@ pub fn lock_file(home: &Path) -> Result<(PathBuf, File)> {
     Ok((path, file))
 }
 
-fn entries(directory: &Path) -> Result<Vec<PathBuf>> {
+pub fn entries(directory: &Path) -> Result<Vec<PathBuf>> {
     let listed = match fs::read_dir(directory) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         listed => listed.and_then(|entries| {
@@ -89,7 +115,7 @@ fn entries(directory: &Path) -> Result<Vec<PathBuf>> {
     listed.with_context(|| format!("could not list {}", directory.display()))
 }
 
-fn is_directory(path: &Path) -> Result<bool> {
+pub fn is_directory(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Ok(metadata.is_dir()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
@@ -97,7 +123,7 @@ fn is_directory(path: &Path) -> Result<bool> {
     }
 }
 
-fn delete(path: &Path) -> io::Result<()> {
+pub fn delete(path: &Path) -> io::Result<()> {
     match delete_as_it_is(path) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => {
             if let Some(parent) = path.parent() {

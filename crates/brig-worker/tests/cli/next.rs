@@ -4,7 +4,11 @@ use std::path::PathBuf;
 use std::thread;
 
 use anyhow::{Context, Result};
-use brig_testkit::{BrigHome, live_workers_with_no_repository, one_live_worker};
+use brig_testkit::{
+    BrigHome, LiveWorker, RunningCoordinator, fixture_checkout, git,
+    live_workers_with_no_repository, one_live_worker,
+};
+use snapbox::cmd::Command;
 use snapbox::str;
 
 use crate::{add_report, brig_worker, new_home, run_as, start_with_a_project};
@@ -184,26 +188,205 @@ error: this is not a Sandbox, and the command deletes files that only a Sandbox 
     run_as(&home, ada, &["check-in"]).code(0).stdout_eq("");
 }
 
+struct AgentWithAClone {
+    home: BrigHome,
+    worker: LiveWorker,
+    clone: PathBuf,
+    _coordinator: RunningCoordinator,
+}
+
+impl AgentWithAClone {
+    fn new() -> Result<Self> {
+        let home = new_home()?;
+        let worker = one_live_worker(home.paths())?;
+        let coordinator = start_with_a_project(&home)?;
+        let clone = home.path().join("clone");
+        fixture_checkout(&home.path().join("origin"), "nowhere")?;
+        git(home.path(), ["clone", "--quiet", "origin", "clone"])?;
+        Ok(Self {
+            home,
+            worker,
+            clone,
+            _coordinator: coordinator,
+        })
+    }
+
+    fn next(&self) -> Command {
+        let url = format!("http://127.0.0.1:{}", self.worker.port);
+        brig_worker(&self.home, &url, &self.worker.token)
+            .env("WORKSPACE_DIR", &self.clone)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .arg("next")
+    }
+
+    fn works_and_leaves_it_all(&self) -> Result<()> {
+        let git = |arguments: &[&str]| git(&self.clone, arguments);
+        git(&["checkout", "--quiet", "-b", "feature"])?;
+        fs::write(self.clone.join("README.md"), "stashed")?;
+        git(&["stash"])?;
+        fs::write(self.clone.join("README.md"), "edited")?;
+        fs::write(self.clone.join("notes.md"), "untracked")?;
+        fs::write(self.clone.join(".env"), "ignored")?;
+        fs::write(self.clone.join(".git/gh-stack"), "{}")?;
+        Ok(())
+    }
+
+    fn what_is_left(&self) -> Result<String> {
+        let mut left = String::new();
+        for arguments in [
+            &["status", "--short", "--branch", "--ignored"][..],
+            &["for-each-ref", "--format=%(refname)"],
+        ] {
+            let output = self.home.command("git").current_dir(&self.clone);
+            let output = output.args(arguments).output()?;
+            left.push_str(&String::from_utf8(output.stdout)?);
+        }
+        if self.clone.join(".git/gh-stack").exists() {
+            left.push_str("gh-stack\n");
+        }
+        Ok(left)
+    }
+}
+
+const WORK: &str = "\
+## feature
+ M README.md
+?? notes.md
+!! .env
+refs/heads/feature
+refs/heads/main
+refs/remotes/origin/HEAD
+refs/remotes/origin/main
+refs/stash
+gh-stack
+";
+
+const NO_WORK: &str = "\
+## HEAD (no branch)
+!! .env
+refs/remotes/origin/HEAD
+refs/remotes/origin/main
+";
+
 #[test]
-fn a_worker_with_a_repository_claims_nothing_yet() {
-    let home = new_home().unwrap();
-    let worker = one_live_worker(home.paths()).unwrap();
-    let _coordinator = start_with_a_project(&home).unwrap();
-    add_report(&home, "Look into caching", &[]);
-    let agent = Agent::leaves_files_in(&home).unwrap();
-    let url = format!("http://127.0.0.1:{}", worker.port);
-    brig_worker(&home, &url, &worker.token)
-        .arg("next")
+fn a_newly_claimed_task_starts_from_a_clean_clone_and_a_resumed_one_does_not() {
+    let agent = AgentWithAClone::new().unwrap();
+    let home = &agent.home;
+    home.brig(["task", "add", "--project", "web", "--kind", "pull-request"])
+        .args(["--repo", "brig", "--title", "Cache the answers"])
+        .args(["--description", "- For a minute"])
+        .assert()
+        .code(0);
+    let carried = Agent::leaves_files_in(home).unwrap();
+    agent.works_and_leaves_it_all().unwrap();
+    assert_eq!(agent.what_is_left().unwrap(), WORK);
+    agent
+        .next()
+        .assert()
+        .code(0)
+        .stderr_eq("")
+        .stdout_eq(str![[r#"
+accepted
+Newly claimed: the clone was reset, and [HOME]/clone is at origin/main with no local branch
+Task 1: Cache the answers
+Kind: pull-request
+Repository: brig
+Priority: normal
+Stage: plan
+
+- For a minute
+
+"#]]);
+    assert_eq!(agent.what_is_left().unwrap(), NO_WORK);
+    assert_eq!(carried.what_is_left(), [true, false, true]);
+
+    let carried = Agent::leaves_files_in(home).unwrap();
+    agent.works_and_leaves_it_all().unwrap();
+    let origin = home.path().join("origin");
+    fs::rename(&origin, home.path().join("away")).unwrap();
+    agent
+        .next()
+        .assert()
+        .code(0)
+        .stderr_eq("")
+        .stdout_eq(str![[r#"
+accepted
+Resumed: this Worker held the Task already
+Task 1: Cache the answers
+...
+"#]]);
+    assert_eq!(
+        agent.what_is_left().unwrap(),
+        WORK.replace("refs/heads/main\n", "")
+    );
+    assert_eq!(carried.what_is_left(), [true, true, true]);
+}
+
+#[test]
+fn a_worker_with_a_repository_is_handed_its_report_tasks_and_those_that_name_none() {
+    let agent = AgentWithAClone::new().unwrap();
+    let home = &agent.home;
+    add_report(home, "Look into caching", &["--repo", "brig"]);
+    add_report(home, "Compare the two", &[]);
+    for (id, title) in [("1", "Look into caching"), ("2", "Compare the two")] {
+        agent
+            .next()
+            .assert()
+            .code(0)
+            .stderr_eq("")
+            .stdout_eq(format!(
+                "accepted\n\
+             Newly claimed: the clone was reset, and [HOME]/clone is at origin/main with no local \
+             branch\n\
+             Task {id}: {title}\n...\n"
+            ));
+        home.brig(["task", "cancel", id]).assert().code(0);
+    }
+}
+
+#[test]
+fn a_clone_that_cannot_be_reset_leaves_the_worker_stuck_until_it_can() {
+    let agent = AgentWithAClone::new().unwrap();
+    let home = &agent.home;
+    add_report(home, "Look into caching", &[]);
+    agent.works_and_leaves_it_all().unwrap();
+    let (origin, away) = (home.path().join("origin"), home.path().join("away"));
+    fs::rename(&origin, &away).unwrap();
+    agent.next().assert().code(1).stdout_eq("").stderr_eq(str![[r#"
+error: the reset failed, so Task 1 was not started and is marked stuck: `git fetch` ended with exit status: 128: fatal: '[HOME]/origin' does not appear to be a git repository
+...
+"#]]);
+    agent
+        .next()
+        .env_remove("WORKSPACE_DIR")
         .assert()
         .code(1)
         .stdout_eq("")
         .stderr_eq(str![[r#"
-error: this Worker is made for the Repository brig, and this version of brig-worker cannot reset a clone: no Task was asked for
+error: the reset failed, so Task 1 was not started and is marked stuck: WORKSPACE_DIR does not say where the clone is
 
 "#]]);
-    assert_eq!(agent.what_is_left(), [true, true, true]);
-    home.brig(["task", "list", "--state", "claimed"])
+    let shown = home.brig(["task", "show", "1"]).assert().code(0);
+    shown.stdout_eq(str![[r#"
+Task 1: Look into caching
+State: claimed, stuck
+...
+The reset before the Task failed: `git fetch` ended with exit status: 128: fatal: '[HOME]/origin' does not appear to be a git repository[..]
+...
+"#]]);
+    fs::rename(&away, &origin).unwrap();
+    agent
+        .next()
         .assert()
         .code(0)
-        .stdout_eq("");
+        .stderr_eq("")
+        .stdout_eq(str![[r#"
+accepted
+Newly claimed: the clone was reset, and [HOME]/clone is at origin/main with no local branch
+Task 1: Look into caching
+...
+"#]]);
+    assert_eq!(agent.what_is_left().unwrap(), NO_WORK);
+    let listed = home.brig(["task", "list"]).assert().code(0);
+    listed.stdout_eq("1  claimed by brig-1, plan  web  -  Look into caching\n");
 }
