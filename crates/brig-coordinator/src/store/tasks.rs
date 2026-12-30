@@ -11,13 +11,15 @@ use super::Store;
 use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::claims::end_claim;
+use super::follow_ups::{follow_up_to_add_from, mark};
 use super::projects::project_id;
 use super::repositories::repository_id;
 use super::stuck::stuck_reasons;
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
 use crate::{
-    Change, ChangeError, Claim, Dependency, Door, EditedTask, ReadError, Task, TaskSummary, Unknown,
+    Attachment, Change, ChangeError, Claim, Dependency, Door, EditedTask, ReadError, Task,
+    TaskSummary, Unknown,
 };
 
 impl Store {
@@ -28,13 +30,13 @@ impl Store {
         door: Door,
     ) -> Result<Vec<TaskId>, ChangeError> {
         let mut transaction = self.begin_change().await?;
-        let mut projects = Vec::with_capacity(tasks.tasks.len());
+        let mut origins = Vec::with_capacity(tasks.tasks.len());
         for task in &tasks.tasks {
-            let project = project_to_add_to(&mut transaction, task).await;
-            projects.push(project.map_err(|error| error.in_task(task.key.as_ref()))?);
+            let origin = project_and_follow_up(&mut transaction, task).await;
+            origins.push(origin.map_err(|error| error.in_task(task.key.as_ref()))?);
         }
         let mut ids = Vec::with_capacity(tasks.tasks.len());
-        for (task, project) in tasks.tasks.iter().zip(projects) {
+        for (task, (project, follow_up)) in tasks.tasks.iter().zip(origins) {
             let id = insert(&mut transaction, task, project).await?;
             let change = Change::TaskAdded {
                 task_id: id.0,
@@ -42,6 +44,9 @@ impl Store {
                 title: task.title.clone(),
             };
             record_change(&mut transaction, at, door, change).await?;
+            if let Some(follow_up) = follow_up {
+                mark(&mut transaction, &follow_up, Some(id), at, door).await?;
+            }
             ids.push(id);
         }
         for (task, &id) in tasks.tasks.iter().zip(&ids) {
@@ -250,6 +255,18 @@ async fn summary(
     let tasks = summaries(connection, silence, None, Some(id)).await?;
     let task = tasks.into_iter().find(|task| task.id == id);
     Ok(task.ok_or(Unknown::Task(id))?)
+}
+
+async fn project_and_follow_up(
+    connection: &mut SqliteConnection,
+    task: &NewTask,
+) -> Result<(i64, Option<Attachment>), ChangeError> {
+    let project = project_to_add_to(connection, task).await?;
+    let follow_up = match task.follow_up {
+        None => None,
+        Some(id) => Some(follow_up_to_add_from(connection, id).await?),
+    };
+    Ok((project, follow_up))
 }
 
 async fn project_to_add_to(

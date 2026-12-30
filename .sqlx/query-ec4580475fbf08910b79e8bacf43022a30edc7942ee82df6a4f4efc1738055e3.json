@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO follow_up_marks (attachment_id, became_task_id) VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ec4580475fbf08910b79e8bacf43022a30edc7942ee82df6a4f4efc1738055e3"
+}

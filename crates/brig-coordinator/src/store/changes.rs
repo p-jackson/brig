@@ -131,7 +131,10 @@ mod tests {
                  "minimum_risk":{"before":"medium","after":null},
                  "priority":{"before":"normal","after":"high"},
                  "depends_on":{"before":[2,3],"after":[]}}'),
-             (11, 'socket', '{"kind":"task_edited","task_id":1}')"#,
+             (11, 'socket', '{"kind":"task_edited","task_id":1}'),
+             (12, 'socket',
+              '{"kind":"follow_up_marked","follow_up_id":2,"task_id":1,"became_task_id":3}'),
+             (13, 'board', '{"kind":"follow_up_unmarked","follow_up_id":2,"task_id":1}')"#,
         )
         .execute(&store.pool)
         .await
@@ -170,6 +173,15 @@ mod tests {
             task_id: 1,
             ..EditedTask::default()
         };
+        let marked = Change::FollowUpMarked {
+            follow_up_id: 2,
+            task_id: 1,
+            became_task_id: Some(3),
+        };
+        let unmarked = Change::FollowUpUnmarked {
+            follow_up_id: 2,
+            task_id: 1,
+        };
         assert_eq!(
             store.history(&HistoryFilter::default()).await.unwrap(),
             [
@@ -192,6 +204,8 @@ mod tests {
                     Door::Socket,
                     Change::TaskEdited(edited_in_nothing_known.into())
                 ),
+                entry(12, Door::Socket, marked),
+                entry(13, Door::Board, unmarked),
             ]
         );
     }

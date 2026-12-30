@@ -38,8 +38,10 @@ service HostService {
   // Repository, and FAILED_PRECONDITION with what is wrong when the check fails.
   rpc CheckRepository(CheckRepositoryRequest) returns (CheckRepositoryResponse);
   // Adds one Task or many, all or nothing. NOT_FOUND when a Task names a
-  // Project, a Repository or a dependency that does not exist, and
-  // INVALID_ARGUMENT when a dependency is in another Project.
+  // Project, a Repository, a dependency or a Follow-up that does not exist,
+  // INVALID_ARGUMENT when a dependency is in another Project or a Follow-up is
+  // another kind of Attachment, and FAILED_PRECONDITION when a Follow-up is
+  // dealt with already.
   rpc AddTasks(AddTasksRequest) returns (AddTasksResponse);
   // Changes a Task that no Worker holds. Only the fields that are given change,
   // and the rules of AddTasks hold for the result. NOT_FOUND when there is no such
@@ -60,6 +62,13 @@ service HostService {
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
   // Reads one Attachment. NOT_FOUND when there is no such Attachment.
   rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse);
+  // Lists Follow-ups across Tasks, oldest first. NOT_FOUND when there is no such
+  // Project.
+  rpc ListFollowUps(ListFollowUpsRequest) returns (ListFollowUpsResponse);
+  // Marks a Follow-up as dealt with, or takes the mark away. One that stands so
+  // already is left as it is. NOT_FOUND when there is no such Attachment, and
+  // INVALID_ARGUMENT when it is not a Follow-up.
+  rpc MarkFollowUp(MarkFollowUpRequest) returns (MarkFollowUpResponse);
   // Reads the record of host-side changes, oldest first. NOT_FOUND when it is
   // asked for a Task there is not.
   rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
@@ -263,6 +272,9 @@ message NewTask {
   // The keys of the Tasks of this call that it depends on, each in the same
   // Project. A cycle is refused.
   repeated string depends_on_keys = 12;
+  // The id of the Follow-up it comes from, which is marked as dealt with in the
+  // same act. No other Task of the call names it. None of its text is copied.
+  optional int64 follow_up = 13;
 }
 
 // The Tasks were added.
@@ -419,7 +431,49 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_PLAN = 1;
   // What a report Task was made for.
   ATTACHMENT_LABEL_REPORT = 2;
+  // Further work the Worker noticed.
+  ATTACHMENT_LABEL_FOLLOW_UP = 3;
 }
+
+// Which Follow-ups to list.
+message ListFollowUpsRequest {
+  // Leaves out the Follow-ups on the Tasks of every other Project.
+  optional string project = 1;
+  // Whether to list the ones that are dealt with too.
+  bool includes_dealt_with = 2;
+}
+
+// The Follow-ups that were asked for.
+message ListFollowUpsResponse {
+  // The Follow-ups, oldest first.
+  repeated FollowUp follow_ups = 1;
+}
+
+// Further work a Worker noticed, without its text.
+message FollowUp {
+  // The id of the Attachment it is.
+  int64 id = 1;
+  // The id of the Task it is on.
+  int64 task_id = 2;
+  // The name of the Worker that wrote it.
+  string worker = 3;
+  // Whether it is marked as dealt with.
+  bool is_dealt_with = 4;
+  // The id of the Task that came of it. Absent when none did.
+  optional int64 became_task_id = 5;
+}
+
+// The Follow-up to mark.
+message MarkFollowUpRequest {
+  // The id of the Attachment it is.
+  int64 id = 1;
+  // Whether it is dealt with from now on. When it is not, which Task came of it
+  // is forgotten with the mark.
+  bool is_dealt_with = 2;
+}
+
+// The Follow-up stands as it was asked to.
+message MarkFollowUpResponse {}
 
 // A Task without its description.
 message TaskSummary {
@@ -566,6 +620,10 @@ message HostSideChange {
     WorkerRemoved worker_removed = 11;
     // A Task was edited.
     TaskEdited task_edited = 12;
+    // A Follow-up was marked as dealt with.
+    FollowUpMarked follow_up_marked = 13;
+    // The mark on a Follow-up was taken away.
+    FollowUpUnmarked follow_up_unmarked = 14;
   }
 }
 
@@ -812,4 +870,22 @@ message WorkerConfirmed {
 message WorkerRemoved {
   // The name it had.
   string name = 1;
+}
+
+// A Follow-up was marked as dealt with.
+message FollowUpMarked {
+  // The id of the Attachment it is.
+  int64 follow_up_id = 1;
+  // The id of the Task it is on.
+  int64 task_id = 2;
+  // The id of the Task that came of it. Absent when none did.
+  optional int64 became_task_id = 3;
+}
+
+// The mark on a Follow-up was taken away.
+message FollowUpUnmarked {
+  // The id of the Attachment it is.
+  int64 follow_up_id = 1;
+  // The id of the Task it is on.
+  int64 task_id = 2;
 }

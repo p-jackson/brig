@@ -5,6 +5,7 @@ mod claude_settings;
 mod client;
 mod coordinator;
 mod embedded;
+mod follow_up;
 mod history;
 mod output;
 mod project;
@@ -48,6 +49,12 @@ enum Command {
     },
     #[command(subcommand, about = "Run the Coordinator and read its record")]
     Coordinator(CoordinatorCommand),
+    #[command(
+        subcommand,
+        name = "follow-up",
+        about = "List the Follow-ups and mark them as dealt with"
+    )]
+    FollowUp(FollowUpCommand),
     #[command(subcommand, about = "Create, rename and list Projects")]
     Project(ProjectCommand),
     #[command(subcommand, about = "Read what the Coordinator refused the Workers")]
@@ -82,6 +89,21 @@ enum CoordinatorCommand {
         #[command(flatten)]
         output: Output,
     },
+}
+
+#[derive(Subcommand)]
+enum FollowUpCommand {
+    #[command(about = "List the Follow-ups that are not dealt with")]
+    List {
+        #[command(flatten)]
+        filter: follow_up::Filter,
+        #[command(flatten)]
+        output: Output,
+    },
+    #[command(about = "Mark a Follow-up as dealt with")]
+    Done { id: i64 },
+    #[command(about = "Take that mark away, and with it which Task came of the Follow-up")]
+    Undo { id: i64 },
 }
 
 #[derive(Subcommand)]
@@ -206,6 +228,13 @@ fn run(command: Command) -> Result<()> {
             CoordinatorCommand::History { since, output } => {
                 history::show(&paths, since, output.json)
             }
+        },
+        Command::FollowUp(command) => match command {
+            FollowUpCommand::List { filter, output } => {
+                follow_up::list(&paths, filter, output.json)
+            }
+            FollowUpCommand::Done { id } => follow_up::mark(&paths, id, true),
+            FollowUpCommand::Undo { id } => follow_up::mark(&paths, id, false),
         },
         Command::Project(command) => match command {
             ProjectCommand::Add { name } => project::add(&paths, name),

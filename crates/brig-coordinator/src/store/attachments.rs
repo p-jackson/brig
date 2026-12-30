@@ -139,7 +139,7 @@ pub async fn of_task_and_reports_of_its_dependencies(
     .await
 }
 
-async fn attachment(
+pub async fn attachment(
     connection: &mut SqliteConnection,
     id: AttachmentId,
 ) -> Result<Option<Attachment>, sqlx::Error> {

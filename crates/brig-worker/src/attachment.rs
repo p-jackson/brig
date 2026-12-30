@@ -14,6 +14,7 @@ use crate::tasks::label_in_words;
 pub enum Label {
     Plan,
     Report,
+    FollowUp,
 }
 
 impl From<Label> for AttachmentLabel {
@@ -21,6 +22,7 @@ impl From<Label> for AttachmentLabel {
         match label {
             Label::Plan => Self::Plan,
             Label::Report => Self::Report,
+            Label::FollowUp => Self::FollowUp,
         }
     }
 }

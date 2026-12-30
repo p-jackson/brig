@@ -47,6 +47,7 @@ struct Entry {
     priority: Option<Priority>,
     #[serde(default)]
     depends_on: Vec<Dependency>,
+    follow_up: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +123,7 @@ impl Entry {
             priority: self
                 .priority
                 .map(|priority| host::Priority::from(priority).into()),
+            follow_up: self.follow_up,
             ..Default::default()
         };
         for dependency in self.depends_on {

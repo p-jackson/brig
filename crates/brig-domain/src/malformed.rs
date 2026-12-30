@@ -5,7 +5,7 @@ use crate::reason::LONGEST_REASON;
 use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 use crate::worker::{KIT_HASH_DIGITS, LONGEST_VERSION};
-use crate::{NotAName, TaskId, TaskKey};
+use crate::{AttachmentId, NotAName, TaskId, TaskKey};
 
 /// Why a message from the wire could not be converted into domain types.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -100,6 +100,9 @@ pub enum Malformed {
     /// An edit both adds a dependency and removes it.
     #[error("`no_longer_depends_on` names Task {0}, and so does `depends_on`")]
     DependencyAddedAndRemoved(TaskId),
+    /// Two Tasks of a call come from one Follow-up.
+    #[error("`follow_up` names {0}, and so does another Task of the call")]
+    FollowUpTaken(AttachmentId),
     /// One of the Tasks of a call is refused.
     #[error("Task `{key}`: {reason}")]
     InTask {
@@ -199,6 +202,7 @@ impl Malformed {
                 "depends_on_keys"
             }
             Self::DependencyAddedAndRemoved(_) => "no_longer_depends_on",
+            Self::FollowUpTaken(_) => "follow_up",
             Self::InTask { reason, .. } | Self::InTaskAt { reason, .. } => reason.field(),
             Self::Hold => "hold_ms",
             Self::CommitNotTaken => "commit",
@@ -234,6 +238,7 @@ mod tests {
             Malformed::KeyInAnotherProject(key.clone()),
             Malformed::DependencyCycle(vec![key]),
             Malformed::DependencyAddedAndRemoved(TaskId(1)),
+            Malformed::FollowUpTaken(AttachmentId(1)),
             Malformed::Title,
             Malformed::Description,
             Malformed::NothingDescribed,

@@ -85,6 +85,9 @@ struct OneTask {
         help = "A Task that has to be complete first; repeatable"
     )]
     depends_on: Vec<i64>,
+    #[arg(long, value_name = "ID")]
+    #[arg(help = "The Follow-up it comes from, which is marked as dealt with")]
+    follow_up: Option<i64>,
 }
 
 #[derive(Args)]
@@ -373,6 +376,7 @@ impl OneTask {
                 .priority
                 .map(|priority| host::Priority::from(priority).into()),
             depends_on: self.depends_on,
+            follow_up: self.follow_up,
             ..Default::default()
         })
     }

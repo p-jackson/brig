@@ -203,7 +203,7 @@ error: stdin is not a batch of Tasks: TOML parse error at line 7, column 1
   |
 7 | part-of = true
   | ^^^^^^^
-unknown field `part-of`, expected one of `key`, `project`, `kind`, `title`, `description`, `description_file`, `ticket`, `part_of`, `min_risk`, `priority`, `depends_on`
+unknown field `part-of`, expected one of `key`, `project`, `kind`, `title`, `description`, `description_file`, `ticket`, `part_of`, `min_risk`, `priority`, `depends_on`, `follow_up`
 
 "#]]);
     bad(&entry("a", "priority = \"urgent\"")).stderr_eq(str![[r#"
@@ -237,7 +237,7 @@ error: Task `a`: it has both `description` and `description_file`
         "[[tasks]]\nkey = \"a\"",
         "[[task]]\nproject = \"web\"\nkind = \"report\"\ntitle = \"Look\"\nticket = \"ENG-1\"",
         &entry("a", "repo = \"brig\""),
-        &entry("a", "follow_up = 1"),
+        &entry("a", "follow_up = \"b\""),
         &entry("a", "min_risk = \"none\""),
         &entry("a", "key = \"b\""),
     ] {
@@ -279,6 +279,7 @@ fn a_file_goes_with_no_flag_that_describes_one_task() {
         &["--min-risk", "low"],
         &["--priority", "low"],
         &["--depends-on", "1"],
+        &["--follow-up", "1"],
     ] {
         home.brig(["task", "add", "--file", "-"])
             .args(flags)

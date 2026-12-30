@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::io;
 
 use brig_domain::{
-    AttachmentId, Malformed, Priority, ProjectName, RepositoryName, RiskLevel, TaskFields, TaskId,
-    TaskKey, TaskState, WorkerName,
+    AttachmentId, AttachmentLabel, Malformed, Priority, ProjectName, RepositoryName, RiskLevel,
+    TaskFields, TaskId, TaskKey, TaskState, WorkerName,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,22 @@ pub enum Change {
         worker: String,
         /// Why, when a reason was given.
         reason: Option<String>,
+    },
+    /// A Follow-up was marked as dealt with.
+    FollowUpMarked {
+        /// The id of the Attachment it is.
+        follow_up_id: i64,
+        /// The Task it is on.
+        task_id: i64,
+        /// The Task that came of it, when one did.
+        became_task_id: Option<i64>,
+    },
+    /// The mark on a Follow-up was taken away.
+    FollowUpUnmarked {
+        /// The id of the Attachment it is.
+        follow_up_id: i64,
+        /// The Task it is on.
+        task_id: i64,
     },
     /// A Worker was registered, and was pending from then on.
     WorkerRegistered {
@@ -167,7 +183,9 @@ impl Change {
             Self::TaskEdited(edited) => Some(edited.task_id),
             Self::TaskAdded { task_id, .. }
             | Self::TaskCancelled { task_id, .. }
-            | Self::TaskReleased { task_id, .. } => Some(*task_id),
+            | Self::TaskReleased { task_id, .. }
+            | Self::FollowUpMarked { task_id, .. }
+            | Self::FollowUpUnmarked { task_id, .. } => Some(*task_id),
         }
     }
 }
@@ -299,6 +317,17 @@ pub enum ChangeError {
         /// Where it stands.
         state: TaskState,
     },
+    /// An Attachment of another kind was named as a Follow-up.
+    #[error("Attachment {id} is a {} and not a Follow-up", label.as_str())]
+    NotAFollowUp {
+        /// The Attachment.
+        id: AttachmentId,
+        /// What it is.
+        label: AttachmentLabel,
+    },
+    /// A new Task was to come from a Follow-up that is dealt with.
+    #[error("Follow-up {0} is dealt with already: undo that to add a Task from it")]
+    FollowUpDealtWith(AttachmentId),
     /// One of the Tasks of a call was refused.
     #[error("Task `{key}`: {reason}")]
     InTask {

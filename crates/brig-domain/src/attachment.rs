@@ -1,11 +1,12 @@
 use std::fmt;
 
+use brig_proto::host::ListFollowUpsRequest;
 use brig_proto::worker::{self, AddAttachmentRequest};
 use sha2::{Digest, Sha256};
 
 use crate::text::plain_text;
 use crate::words::words;
-use crate::{Malformed, TaskId};
+use crate::{Malformed, ProjectName, TaskId};
 
 /// The number of an Attachment, which no other Attachment has on any Task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,11 +25,14 @@ pub enum AttachmentLabel {
     Plan,
     /// What a report Task was made for.
     Report,
+    /// Further work the Worker noticed.
+    FollowUp,
 }
 
 words!(AttachmentLabel {
     Plan = "plan",
     Report = "report",
+    FollowUp = "follow-up",
 });
 
 /// An Attachment a Worker adds. Only the checked conversion makes one.
@@ -52,6 +56,7 @@ impl NewAttachment {
             }
             worker::AttachmentLabel::Plan => AttachmentLabel::Plan,
             worker::AttachmentLabel::Report => AttachmentLabel::Report,
+            worker::AttachmentLabel::FollowUp => AttachmentLabel::FollowUp,
         };
         let text = plain_text("text", request.text, most_bytes)?;
         Ok(Self {
@@ -65,6 +70,30 @@ impl NewAttachment {
     #[must_use]
     pub fn text_hash(&self) -> [u8; 32] {
         Sha256::digest(&self.text).into()
+    }
+}
+
+/// Which Follow-ups to list. The default is every one that is not dealt with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FollowUpFilter {
+    /// Leaves out the Follow-ups on the Tasks of every other Project.
+    pub project: Option<ProjectName>,
+    /// Whether the ones that are dealt with are listed too.
+    pub includes_dealt_with: bool,
+}
+
+impl TryFrom<ListFollowUpsRequest> for FollowUpFilter {
+    type Error = Malformed;
+
+    fn try_from(request: ListFollowUpsRequest) -> Result<Self, Malformed> {
+        let project = request
+            .project
+            .map(|name| ProjectName::from_field("project", &name))
+            .transpose()?;
+        Ok(Self {
+            project,
+            includes_dealt_with: request.includes_dealt_with,
+        })
     }
 }
 

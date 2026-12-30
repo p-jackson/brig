@@ -2,9 +2,9 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, GitHubRepository, HistoryFilter, Malformed, NewRepository, NewTasks, NewWorker,
-    ProjectName, ProjectRename, RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter,
-    TaskId, WorkerName,
+    AttachmentId, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed, NewRepository,
+    NewTasks, NewWorker, ProjectName, ProjectRename, RepositoryName, RiskLevel, TaskAndReason,
+    TaskEdit, TaskFilter, TaskId, WorkerName,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -13,9 +13,10 @@ use brig_proto::host::{
     ConfirmWorkerRequest, ConfirmWorkerResponse, CreateProjectRequest, CreateProjectResponse,
     EditTaskRequest, EditTaskResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
     GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
-    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
-    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
-    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, OpenBoardRequest,
+    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListFollowUpsRequest,
+    ListFollowUpsResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
+    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
+    ListTasksResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
     OpenBoardResponse, RegisterWorkerRequest, RegisterWorkerResponse, ReleaseTaskRequest,
     ReleaseTaskResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
     RenameProjectResponse, host_side_change,
@@ -29,7 +30,7 @@ use tonic::{Code, Request, Response, Status};
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
     Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door, Edited,
-    EditedTask, HostSideChange, OpenBoardError, Project, ReadError, RefusalRow,
+    EditedTask, FollowUp, HostSideChange, OpenBoardError, Project, ReadError, RefusalRow,
     RegisterWorkerError, Repository, StuckReason, Task, TaskSummary, Unknown,
 };
 
@@ -239,6 +240,29 @@ impl HostService for Host {
         }))
     }
 
+    async fn list_follow_ups(
+        &self,
+        request: Request<ListFollowUpsRequest>,
+    ) -> Result<Response<ListFollowUpsResponse>, Status> {
+        let filter: FollowUpFilter = checked(request)?;
+        let follow_ups = self.0.follow_ups(&filter).await.map_err(unread)?;
+        Ok(Response::new(ListFollowUpsResponse {
+            follow_ups: follow_ups.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn mark_follow_up(
+        &self,
+        request: Request<MarkFollowUpRequest>,
+    ) -> Result<Response<MarkFollowUpResponse>, Status> {
+        let MarkFollowUpRequest { id, is_dealt_with } = request.into_inner();
+        self.0
+            .mark_follow_up(AttachmentId(id), is_dealt_with, Door::Socket)
+            .await
+            .map_err(refused)?;
+        Ok(Response::new(MarkFollowUpResponse {}))
+    }
+
     async fn get_history(
         &self,
         request: Request<GetHistoryRequest>,
@@ -303,12 +327,14 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::DependencyCycle { .. }
         | ChangeError::NotADependency { .. }
         | ChangeError::Malformed(_)
+        | ChangeError::NotAFollowUp { .. }
         | ChangeError::NoSetupScript { .. }
         | ChangeError::SetupScriptInCheckout { .. } => Code::InvalidArgument,
         ChangeError::Checkout(_)
         | ChangeError::CheckoutHoldsSetupScript { .. }
         | ChangeError::RepositoryNotTaken(_)
         | ChangeError::TaskClaimed(_)
+        | ChangeError::FollowUpDealtWith(_)
         | ChangeError::TaskEnded { .. }
         | ChangeError::TaskNotClaimed { .. }
         | ChangeError::WorkerIsLive(_) => Code::FailedPrecondition,
@@ -448,6 +474,18 @@ impl From<Attachment> for host::Attachment {
     }
 }
 
+impl From<FollowUp> for host::FollowUp {
+    fn from(follow_up: FollowUp) -> Self {
+        Self {
+            id: follow_up.id.0,
+            task_id: follow_up.task.0,
+            worker: follow_up.worker,
+            is_dealt_with: follow_up.is_dealt_with,
+            became_task_id: follow_up.became.map(|task| task.0),
+        }
+    }
+}
+
 impl From<RefusalRow> for host::RefusalRow {
     fn from(row: RefusalRow) -> Self {
         Self {
@@ -524,6 +562,22 @@ impl From<Change> for host_side_change::Change {
                 task_id,
                 worker,
                 reason,
+            }),
+            Change::FollowUpMarked {
+                follow_up_id,
+                task_id,
+                became_task_id,
+            } => Self::FollowUpMarked(host::FollowUpMarked {
+                follow_up_id,
+                task_id,
+                became_task_id,
+            }),
+            Change::FollowUpUnmarked {
+                follow_up_id,
+                task_id,
+            } => Self::FollowUpUnmarked(host::FollowUpUnmarked {
+                follow_up_id,
+                task_id,
             }),
         }
     }

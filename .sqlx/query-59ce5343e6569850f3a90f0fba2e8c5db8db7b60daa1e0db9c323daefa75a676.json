@@ -1,0 +1,69 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, workers.name AS worker,\n                   follow_up_marks.attachment_id IS NOT NULL AS \"is_dealt_with!: bool\",\n                   follow_up_marks.became_task_id\n               FROM attachments JOIN claims ON claims.id = attachments.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n                   JOIN tasks ON tasks.id = attachments.task_id\n                   LEFT JOIN follow_up_marks ON follow_up_marks.attachment_id = attachments.id\n               WHERE attachments.label = 'follow-up'\n                   AND (?1 IS NULL OR tasks.project_id = ?1)\n                   AND (?2 OR follow_up_marks.attachment_id IS NULL)\n               ORDER BY attachments.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "is_dealt_with!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "became_task_id",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "follow_up_marks",
+            "name": "became_task_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "59ce5343e6569850f3a90f0fba2e8c5db8db7b60daa1e0db9c323daefa75a676"
+}

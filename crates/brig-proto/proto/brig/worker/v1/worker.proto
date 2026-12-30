@@ -396,6 +396,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_PLAN = 1;
   // What a report Task was made for.
   ATTACHMENT_LABEL_REPORT = 2;
+  // Further work the Worker noticed. No Move names it.
+  ATTACHMENT_LABEL_FOLLOW_UP = 3;
 }
 
 // How soon a Task is handed out, compared with others.
