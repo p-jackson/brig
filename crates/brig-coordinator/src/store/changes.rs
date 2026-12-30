@@ -67,8 +67,44 @@ pub async fn record_change(
 mod tests {
     use std::fs;
 
+    use brig_domain::{Priority, RiskLevel};
+
     use super::*;
-    use crate::Paths;
+    use crate::{Edited, EditedTask, Paths};
+
+    fn edited_in_every_field() -> EditedTask {
+        EditedTask {
+            task_id: 1,
+            title: Some(Edited {
+                before: "Look".into(),
+                after: "Look again".into(),
+            }),
+            description: Some(Edited {
+                before: None,
+                after: Some("Why?".into()),
+            }),
+            ticket: Some(Edited {
+                before: Some("ENG-1".into()),
+                after: None,
+            }),
+            is_part_of_ticket: Some(Edited {
+                before: true,
+                after: false,
+            }),
+            minimum_risk: Some(Edited {
+                before: Some(RiskLevel::Medium),
+                after: None,
+            }),
+            priority: Some(Edited {
+                before: Priority::Normal,
+                after: Priority::High,
+            }),
+            depends_on: Some(Edited {
+                before: vec![2, 3],
+                after: vec![],
+            }),
+        }
+    }
 
     #[tokio::test]
     async fn what_was_recorded_once_can_be_read_for_good() {
@@ -86,7 +122,16 @@ mod tests {
              (6, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}'),
              (7, 'socket', '{"kind":"worker_registered","name":"ada"}'),
              (8, 'socket', '{"kind":"worker_confirmed","name":"ada"}'),
-             (9, 'socket', '{"kind":"worker_removed","name":"ada"}')"#,
+             (9, 'socket', '{"kind":"worker_removed","name":"ada"}'),
+             (10, 'board', '{"kind":"task_edited","task_id":1,
+                 "title":{"before":"Look","after":"Look again"},
+                 "description":{"before":null,"after":"Why?"},
+                 "ticket":{"before":"ENG-1","after":null},
+                 "is_part_of_ticket":{"before":true,"after":false},
+                 "minimum_risk":{"before":"medium","after":null},
+                 "priority":{"before":"normal","after":"high"},
+                 "depends_on":{"before":[2,3],"after":[]}}'),
+             (11, 'socket', '{"kind":"task_edited","task_id":1}')"#,
         )
         .execute(&store.pool)
         .await
@@ -121,6 +166,10 @@ mod tests {
             worker: None,
             reason: Some("No".into()),
         };
+        let edited_in_nothing_known = EditedTask {
+            task_id: 1,
+            ..EditedTask::default()
+        };
         assert_eq!(
             store.history(&HistoryFilter::default()).await.unwrap(),
             [
@@ -133,6 +182,16 @@ mod tests {
                 entry(7, Door::Socket, Change::WorkerRegistered { name: name() }),
                 entry(8, Door::Socket, Change::WorkerConfirmed { name: name() }),
                 entry(9, Door::Socket, Change::WorkerRemoved { name: name() }),
+                entry(
+                    10,
+                    Door::Board,
+                    Change::TaskEdited(edited_in_every_field().into())
+                ),
+                entry(
+                    11,
+                    Door::Socket,
+                    Change::TaskEdited(edited_in_nothing_known.into())
+                ),
             ]
         );
     }

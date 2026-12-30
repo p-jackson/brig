@@ -379,6 +379,208 @@ Depends on:
 }
 
 #[test]
+fn an_edit_changes_only_what_is_given_and_is_in_the_history() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    let brig = |arguments: &[&str]| home.brig(arguments).assert().stderr_eq("").code(0);
+    let edit = |more: &[&str]| {
+        let edited = home.brig(["task", "edit", "3"]).args(more).assert();
+        edited.stderr_eq("").stdout_eq("").code(0);
+    };
+    add_report(&home, &["--title", "Measure", "--ticket", "ENG-2"]).code(0);
+    edit(&["--title", "Compare all three", "--priority", "low"]);
+    edit(&["--depends-on", "4", "--no-depends-on", "1"]);
+    let file = home.path().join("which.md");
+    fs::write(&file, "- Which is smaller?\n").unwrap();
+    edit(&["--description-file", file.to_str().unwrap()]);
+    brig(&["task", "show", "3"]).stdout_eq(str![[r#"
+Task 3: Compare all three
+State: blocked
+Project: web
+Kind: report
+Priority: low
+Minimum Risk Level: high
+Ticket: part of owner/repo#12
+Depends on:
+  4  ready  Measure
+
+- Which is smaller?
+
+"#]]);
+    edit(&["--no-depends-on", "4", "--no-min-risk"]);
+    edit(&["--no-ticket", "--no-part-of"]);
+    edit(&["--ticket", "ENG-3", "--no-description"]);
+    edit(&["--ticket", "ENG-3"]);
+    brig(&["task", "show", "3"]).stdout_eq(str![[r#"
+Task 3: Compare all three
+State: ready
+Project: web
+Kind: report
+Priority: low
+Ticket: ENG-3
+
+"#]]);
+    brig(&["task", "history", "3"]).stdout_eq(str![[r#"
+[..]  socket  added Task 3 to Project web: Compare the two
+[..]  socket  edited Task 3
+  Title before: Compare the two
+  Title after: Compare all three
+  Priority before: high
+  Priority after: low
+[..]  socket  edited Task 3
+  Dependencies before: 1
+  Dependencies after: 4
+[..]  socket  edited Task 3
+  Description before:
+    - Which is faster?
+    - Why?
+  Description after: - Which is smaller?
+[..]  socket  edited Task 3
+  Minimum Risk Level before: high
+  Minimum Risk Level after: none
+  Dependencies before: 4
+  Dependencies after: none
+[..]  socket  edited Task 3
+  Ticket before: owner/repo#12
+  Ticket after: none
+  Part of its Ticket before: yes
+  Part of its Ticket after: no
+[..]  socket  edited Task 3
+  Ticket before: none
+  Ticket after: ENG-3
+  Description before: - Which is smaller?
+  Description after: none
+
+"#]]);
+}
+
+#[test]
+fn an_edit_is_in_the_history_as_json() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    home.brig(["task", "edit", "1", "--title", "Look again"])
+        .args(["--part-of", "--min-risk", "medium", "--priority", "high"])
+        .args(["--description", "- Which cache?"])
+        .assert()
+        .code(0);
+    home.brig(["task", "edit", "3", "--no-depends-on", "1"])
+        .assert()
+        .code(0);
+    let history = |id| {
+        home.brig(["task", "history", id, "--json"])
+            .assert()
+            .code(0)
+    };
+    history("1").stdout_eq(str![[r#"
+{
+  "changes": [
+    {
+      "at_ms": [..],
+      "door": "socket",
+      "kind": "task_added",
+      "task_id": 1,
+      "project": "web",
+      "title": "Look into caching"
+    },
+    {
+      "at_ms": [..],
+      "door": "socket",
+      "kind": "task_edited",
+      "task_id": 1,
+      "title": {
+        "before": "Look into caching",
+        "after": "Look again"
+      },
+      "description": {
+        "before": null,
+        "after": "- Which cache?"
+      },
+      "is_part_of_ticket": {
+        "before": false,
+        "after": true
+      },
+      "minimum_risk": {
+        "before": null,
+        "after": "medium"
+      },
+      "priority": {
+        "before": "normal",
+        "after": "high"
+      }
+    }
+  ]
+}
+
+"#]]);
+    history("3").stdout_eq(str![[r#"
+{
+  "changes": [
+    {
+      "at_ms": [..],
+      "door": "socket",
+      "kind": "task_added",
+      "task_id": 3,
+      "project": "web",
+      "title": "Compare the two"
+    },
+    {
+      "at_ms": [..],
+      "door": "socket",
+      "kind": "task_edited",
+      "task_id": 3,
+      "depends_on": {
+        "before": [
+          1
+        ],
+        "after": []
+      }
+    }
+  ]
+}
+
+"#]]);
+}
+
+#[test]
+fn an_edit_that_is_refused_says_why() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    home.brig(["task", "cancel", "2"]).assert().code(0);
+    for (arguments, expected) in [
+        (
+            ["1", "--depends-on", "3"],
+            "Task 1 cannot depend on Task 3: that makes a cycle",
+        ),
+        (
+            ["2", "--title", "Look"],
+            "Task 2 is cancelled already, and that is final",
+        ),
+        (["9", "--title", "Look"], "there is no Task 9"),
+        (
+            ["1", "--ticket", "#12"],
+            "`ticket` is not a Ticket identifier: write `ENG-123` for Linear or `owner/repo#12` \
+             for GitHub",
+        ),
+    ] {
+        home.brig(["task", "edit"])
+            .args(arguments)
+            .assert()
+            .code(1)
+            .stdout_eq("")
+            .stderr_eq(format!("error: the Coordinator refused: {expected}\n"));
+    }
+
+    let home = new_home().unwrap();
+    build_scenario("held-task", home.paths()).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    home.brig(["task", "edit", "1", "--title", "Look"])
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: Task 1 is claimed, and a claimed Task cannot be edited: release it first
+
+"#]]);
+}
+
+#[test]
 fn a_reason_may_start_with_a_bullet_and_is_never_a_flag() {
     let (home, _coordinator) = home_with_tasks().unwrap();
     for command in ["cancel", "release"] {

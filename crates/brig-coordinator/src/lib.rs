@@ -33,7 +33,9 @@ mod workers;
 pub use attachments::Attachment;
 pub use board_listener::BoardListener;
 pub use board_sessions::{BOARD_SIGN_IN_PATH, OpenBoardError, RedeemBoardLinkError};
-pub use changes::{Change, ChangeError, Door, HostSideChange, ReadError, Unknown};
+pub use changes::{
+    Change, ChangeError, Door, Edited, EditedTask, HostSideChange, ReadError, Unknown,
+};
 pub use checkout::{CheckoutError, Dirt};
 pub use claims::{ClaimEnd, LostTask, NextTask, WorkerCallError};
 pub use clock::{Clock, ClockHands};

@@ -3,6 +3,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use brig_proto::host::{self, ListTasksRequest};
+use serde::{Deserialize, Serialize};
 
 use crate::ticket::is_ticket;
 use crate::words::words;
@@ -37,7 +38,8 @@ words!(TaskKind {
 });
 
 /// How soon a Task is handed out, compared with others. The greatest is handed out first.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Priority {
     /// After every other.
     Low,
@@ -55,7 +57,8 @@ words!(Priority {
 });
 
 /// How much could go wrong with a Change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RiskLevel {
     /// Little.
     Low,
@@ -174,28 +177,25 @@ impl TryFrom<host::NewTask> for NewTask {
         if kind == TaskKind::PullRequest && repository.is_none() {
             return Err(Malformed::NoRepository);
         }
-        if !is_title(&sent.title) {
-            return Err(Malformed::Title);
+        check_title(&sent.title)?;
+        if let Some(text) = &sent.ticket {
+            check_ticket(text)?;
         }
-        if sent.ticket.as_deref().is_some_and(|text| !is_ticket(text)) {
-            return Err(Malformed::Ticket);
+        if let Some(text) = &sent.description {
+            check_description(text)?;
         }
-        if sent.is_part_of_ticket && sent.ticket.is_none() {
-            return Err(Malformed::PartOfNoTicket);
-        }
-        match &sent.description {
-            Some(text) if !is_description(text) => return Err(Malformed::Description),
-            None if sent.ticket.is_none() => return Err(Malformed::NothingDescribed),
-            _ => {}
-        }
+        check_ticket_and_description(
+            sent.ticket.is_some(),
+            sent.is_part_of_ticket,
+            sent.description.is_some(),
+        )?;
         let depends_on: BTreeSet<TaskId> = sent.depends_on.into_iter().map(TaskId).collect();
         let depends_on_keys = sent
             .depends_on_keys
             .iter()
             .map(|key| TaskKey::from_field("depends_on_keys", key))
             .collect::<Result<BTreeSet<_>, _>>()?;
-        let dependencies = depends_on.len() + depends_on_keys.len();
-        check_count("depends_on", 0..=MOST_DEPENDENCIES, dependencies)?;
+        check_dependency_count(depends_on.len() + depends_on_keys.len())?;
         Ok(Self {
             key,
             project,
@@ -213,12 +213,39 @@ impl TryFrom<host::NewTask> for NewTask {
     }
 }
 
-fn is_title(text: &str) -> bool {
-    text.len() <= LONGEST_TITLE && !text.trim().is_empty() && !text.contains(char::is_control)
+pub fn check_title(text: &str) -> Result<(), Malformed> {
+    let is_title =
+        text.len() <= LONGEST_TITLE && !text.trim().is_empty() && !text.contains(char::is_control);
+    is_title.then_some(()).ok_or(Malformed::Title)
 }
 
-fn is_description(text: &str) -> bool {
-    text.len() <= LONGEST_DESCRIPTION && !text.trim().is_empty()
+pub fn check_ticket(text: &str) -> Result<(), Malformed> {
+    is_ticket(text).then_some(()).ok_or(Malformed::Ticket)
+}
+
+pub fn check_description(text: &str) -> Result<(), Malformed> {
+    let is_description = text.len() <= LONGEST_DESCRIPTION && !text.trim().is_empty();
+    is_description.then_some(()).ok_or(Malformed::Description)
+}
+
+pub fn check_ticket_and_description(
+    has_ticket: bool,
+    is_part_of_ticket: bool,
+    has_description: bool,
+) -> Result<(), Malformed> {
+    if has_ticket {
+        Ok(())
+    } else if is_part_of_ticket {
+        Err(Malformed::PartOfNoTicket)
+    } else if has_description {
+        Ok(())
+    } else {
+        Err(Malformed::NothingDescribed)
+    }
+}
+
+pub fn check_dependency_count(found: usize) -> Result<(), Malformed> {
+    check_count("depends_on", 0..=MOST_DEPENDENCIES, found)
 }
 
 pub fn check_count(

@@ -2,10 +2,12 @@ use std::fs;
 
 use anyhow::Result;
 use brig_coordinator::{Clock, Coordinator, Door, with_coordinator};
-use brig_domain::ProjectRename;
+use brig_domain::{ProjectRename, TaskEdit};
+use brig_proto::host::edit_task_request::NewDescription;
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
-    GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated, host_side_change,
+    AddTasksRequest, EditTaskRequest, GetHistoryRequest, GetHistoryResponse, HostSideChange,
+    NewTask, ProjectCreated, TaskKind, host_side_change,
 };
 use brig_testkit::BrigHome;
 use snapbox::str;
@@ -24,7 +26,7 @@ impl HostService for WithALongRecord {
         &self,
         _: Request<GetHistoryRequest>,
     ) -> Result<Response<GetHistoryResponse>, Status> {
-        let name = "a".repeat(5 * 1024 * 1024);
+        let name = "a".repeat(65 * 1024 * 1024);
         let change = host_side_change::Change::ProjectCreated(ProjectCreated { name });
         Ok(Response::new(GetHistoryResponse {
             changes: vec![HostSideChange {
@@ -130,6 +132,47 @@ fn a_change_made_by_a_command_came_through_the_socket() {
 [..]  socket  created Project web
 
 "#]]);
+}
+
+#[test]
+fn many_edits_of_a_long_description_can_still_be_read() {
+    const EDITS: usize = 40;
+    let home = new_home().unwrap();
+    let act = async |coordinator: &Coordinator| {
+        coordinator
+            .create_project(&"web".parse()?, Door::Socket)
+            .await?;
+        let task = NewTask {
+            project: "web".into(),
+            kind: TaskKind::Report.into(),
+            title: "Look".into(),
+            ticket: Some("ENG-1".into()),
+            ..Default::default()
+        };
+        let tasks = AddTasksRequest { tasks: vec![task] }.try_into()?;
+        coordinator.add_tasks(&tasks, Door::Socket).await?;
+        for letter in ["a", "b"].into_iter().cycle().take(EDITS) {
+            let description = letter.repeat(64 * 1024);
+            let edit: TaskEdit = EditTaskRequest {
+                id: 1,
+                new_description: Some(NewDescription::Description(description)),
+                ..Default::default()
+            }
+            .try_into()?;
+            coordinator.edit_task(&edit, Door::Socket).await?;
+        }
+        anyhow::Ok(())
+    };
+    let done = with_coordinator(home.paths(), Clock::system(), async |coordinator| {
+        act(coordinator).await
+    });
+    Runtime::new().unwrap().block_on(done).unwrap().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    for arguments in [&["task", "history", "1"][..], &["coordinator", "history"]] {
+        let shown = home.brig(arguments).assert().code(0).stderr_eq("");
+        let shown = String::from_utf8_lossy(&shown.get_output().stdout).into_owned();
+        assert_eq!(shown.matches("edited Task 1").count(), EDITS);
+    }
 }
 
 #[test]

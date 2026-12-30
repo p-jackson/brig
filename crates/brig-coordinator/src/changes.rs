@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
 use std::io;
 
 use brig_domain::{
-    AttachmentId, ProjectName, RepositoryName, TaskId, TaskKey, TaskState, WorkerName,
+    AttachmentId, Malformed, Priority, ProjectName, RepositoryName, RiskLevel, TaskFields, TaskId,
+    TaskKey, TaskState, WorkerName,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -56,6 +58,8 @@ pub enum Change {
         /// The title it was given.
         title: String,
     },
+    /// A Task was edited.
+    TaskEdited(Box<EditedTask>),
     /// A Repository was registered.
     RepositoryAdded {
         /// The name it was given.
@@ -98,6 +102,59 @@ pub enum Change {
     },
 }
 
+/// What an edit of a Task did. A field that did not change is None.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditedTask {
+    /// Its id.
+    pub task_id: i64,
+    /// The title.
+    pub title: Option<Edited<String>>,
+    /// The description.
+    pub description: Option<Edited<Option<String>>>,
+    /// The Ticket identifier.
+    pub ticket: Option<Edited<Option<String>>>,
+    /// Whether it is only part of its Ticket.
+    pub is_part_of_ticket: Option<Edited<bool>>,
+    /// The least Risk Level any of its Changes may have.
+    pub minimum_risk: Option<Edited<Option<RiskLevel>>>,
+    /// How soon it is handed out.
+    pub priority: Option<Edited<Priority>>,
+    /// The Tasks it depends on, oldest first.
+    pub depends_on: Option<Edited<Vec<i64>>>,
+}
+
+/// A field before an edit and after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edited<T> {
+    /// What it was.
+    pub before: T,
+    /// What it became.
+    pub after: T,
+}
+
+impl<T: PartialEq> Edited<T> {
+    fn between(before: T, after: T) -> Option<Self> {
+        (before != after).then_some(Self { before, after })
+    }
+}
+
+impl EditedTask {
+    pub(crate) fn between(task: TaskId, before: TaskFields, after: TaskFields) -> Self {
+        let ids = |tasks: BTreeSet<TaskId>| tasks.into_iter().map(|id| id.0).collect();
+        Self {
+            task_id: task.0,
+            title: Edited::between(before.title, after.title),
+            description: Edited::between(before.description, after.description),
+            ticket: Edited::between(before.ticket, after.ticket),
+            is_part_of_ticket: Edited::between(before.is_part_of_ticket, after.is_part_of_ticket),
+            minimum_risk: Edited::between(before.minimum_risk, after.minimum_risk),
+            priority: Edited::between(before.priority, after.priority),
+            depends_on: Edited::between(ids(before.depends_on), ids(after.depends_on)),
+        }
+    }
+}
+
 impl Change {
     pub(crate) fn task_id(&self) -> Option<i64> {
         match self {
@@ -107,6 +164,7 @@ impl Change {
             | Self::WorkerRegistered { .. }
             | Self::WorkerConfirmed { .. }
             | Self::WorkerRemoved { .. } => None,
+            Self::TaskEdited(edited) => Some(edited.task_id),
             Self::TaskAdded { task_id, .. }
             | Self::TaskCancelled { task_id, .. }
             | Self::TaskReleased { task_id, .. } => Some(*task_id),
@@ -193,17 +251,39 @@ pub enum ChangeError {
     /// A new Task named a Repository, which no Task can yet.
     #[error("the Repository `{0}` is registered, and no Task can name one yet")]
     RepositoryNotTaken(RepositoryName),
-    /// A new Task was to depend on a Task of another Project.
+    /// A Task was to depend on one of another Project.
     #[error(
         "Task {dependency} is not in the Project `{project}`, so no Task there can depend on it"
     )]
     DependencyInAnotherProject {
         /// The Task it was to depend on.
         dependency: TaskId,
-        /// The Project of the new Task.
-        project: ProjectName,
+        /// The Project of the Task that was to depend on it.
+        project: String,
     },
-    /// A Task that has ended was to be cancelled.
+    /// A Task was to depend on one that depends on it, or on itself.
+    #[error("Task {task} cannot depend on Task {dependency}: that makes a cycle")]
+    DependencyCycle {
+        /// The Task.
+        task: TaskId,
+        /// The Task it was to depend on.
+        dependency: TaskId,
+    },
+    /// A Task was no longer to depend on one it does not depend on.
+    #[error("Task {task} does not depend on Task {dependency}")]
+    NotADependency {
+        /// The Task.
+        task: TaskId,
+        /// The Task it does not depend on.
+        dependency: TaskId,
+    },
+    /// The fields of a Task cannot be what an edit makes of them.
+    #[error(transparent)]
+    Malformed(#[from] Malformed),
+    /// A Task that a Worker holds was to be edited.
+    #[error("Task {0} is claimed, and a claimed Task cannot be edited: release it first")]
+    TaskClaimed(TaskId),
+    /// A Task that has ended was to be cancelled or edited.
     #[error("Task {task} is {} already, and that is final", state.as_str())]
     TaskEnded {
         /// The Task.

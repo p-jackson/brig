@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use brig_domain::{
-    HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskAndReason, TaskFilter, TaskId,
+    HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskAndReason, TaskEdit, TaskFilter,
+    TaskId,
 };
 use jiff::Timestamp;
 use tokio::sync::Notify;
@@ -129,6 +130,12 @@ impl Coordinator {
         door: Door,
     ) -> Result<Vec<TaskId>, ChangeError> {
         self.store.add_tasks(tasks, self.clock.now(), door).await
+    }
+
+    /// Edits a Task that no Worker holds, and records what changed. An edit that changes nothing is
+    /// not recorded.
+    pub async fn edit_task(&self, edit: &TaskEdit, door: Door) -> Result<(), ChangeError> {
+        self.store.edit_task(edit, &self.silence(), door).await
     }
 
     /// Ends a Task for good, and the Claim on it when there is one, and records it.

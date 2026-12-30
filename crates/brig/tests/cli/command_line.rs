@@ -118,6 +118,32 @@ fn bad_usage_exits_2() {
 }
 
 #[test]
+fn bad_usage_of_task_edit_exits_2() {
+    let home = new_home().unwrap();
+    for arguments in [
+        &["task", "edit"][..],
+        &["task", "edit", "1"],
+        &["task", "edit", "--title", "Look"],
+        &["task", "edit", "1", "--project", "web"],
+        &["task", "edit", "1", "--kind", "report"],
+        &["task", "edit", "1", "--ticket", "ENG-1", "--no-ticket"],
+        &["task", "edit", "1", "--part-of", "--no-part-of"],
+        &["task", "edit", "1", "--min-risk", "low", "--no-min-risk"],
+        &[
+            "task",
+            "edit",
+            "1",
+            "--description",
+            "Why?",
+            "--no-description",
+        ],
+        &["task", "edit", "1", "--description", "--part-of"],
+    ] {
+        home.brig(arguments).assert().code(2).stdout_eq("");
+    }
+}
+
+#[test]
 fn bad_usage_of_worker_exits_2() {
     let home = new_home().unwrap();
     for arguments in [

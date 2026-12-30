@@ -58,7 +58,7 @@ enum Command {
     Skill(SkillCommand),
     #[command(about = "Show how the Coordinator is")]
     Status(Output),
-    #[command(subcommand, about = "Add, end and read Tasks")]
+    #[command(subcommand, about = "Add, edit, end and read Tasks")]
     Task(TaskCommand),
     #[command(subcommand, about = "Make Workers")]
     Worker(WorkerCommand),
@@ -124,6 +124,12 @@ enum TaskCommand {
         tasks: task::Add,
         #[command(flatten)]
         output: Output,
+    },
+    #[command(about = "Change the given fields of a Task that no Worker holds")]
+    Edit {
+        id: i64,
+        #[command(flatten)]
+        edit: task::Edit,
     },
     #[command(about = "End a Task for good, also when a Worker holds it")]
     Cancel {
@@ -216,6 +222,7 @@ fn run(command: Command) -> Result<()> {
         Command::Status(output) => status::show(&paths, output.json),
         Command::Task(command) => match command {
             TaskCommand::Add { tasks, output } => task::add(&paths, tasks, output.json),
+            TaskCommand::Edit { id, edit } => task::edit(&paths, id, edit),
             TaskCommand::Cancel { id, reason } => task::cancel(&paths, id, reason),
             TaskCommand::Release { id, reason } => task::release(&paths, id, reason),
             TaskCommand::List { filter, output } => task::list(&paths, filter, output.json),

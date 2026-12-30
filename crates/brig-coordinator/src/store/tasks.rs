@@ -1,6 +1,6 @@
 use brig_domain::{
-    Move, NewTask, NewTasks, RiskLevel, Stage, TaskAndReason, TaskEnd, TaskFilter, TaskId,
-    TaskState,
+    Move, NewTask, NewTasks, RiskLevel, Stage, TaskAndReason, TaskEdit, TaskEnd, TaskFields,
+    TaskFilter, TaskId, TaskState,
 };
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
@@ -15,7 +15,9 @@ use super::projects::project_id;
 use super::repositories::repository_id;
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
-use crate::{Change, ChangeError, Claim, Dependency, Door, ReadError, Task, TaskSummary, Unknown};
+use crate::{
+    Change, ChangeError, Claim, Dependency, Door, EditedTask, ReadError, Task, TaskSummary, Unknown,
+};
 
 impl Store {
     pub async fn add_tasks(
@@ -53,6 +55,70 @@ impl Store {
         }
         transaction.commit().await?;
         Ok(ids)
+    }
+
+    pub async fn edit_task(
+        &self,
+        edit: &TaskEdit,
+        silence: &Silence<'_>,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let id = edit.task;
+        let mut transaction = self.begin_change().await?;
+        let task = task(&mut transaction, silence, id)
+            .await?
+            .ok_or(Unknown::Task(id))?;
+        match task.summary.state {
+            TaskState::Blocked | TaskState::Ready => {}
+            TaskState::Claimed => return Err(ChangeError::TaskClaimed(id)),
+            state @ (TaskState::Complete | TaskState::Cancelled) => {
+                return Err(ChangeError::TaskEnded { task: id, state });
+            }
+        }
+        let before = TaskFields {
+            title: task.summary.title,
+            description: task.description,
+            ticket: task.summary.ticket,
+            is_part_of_ticket: task.summary.is_part_of_ticket,
+            minimum_risk: task.summary.minimum_risk,
+            priority: task.summary.priority,
+            depends_on: task.summary.depends_on.into_iter().collect(),
+        };
+        let mut not_there = edit.no_longer_depends_on.difference(&before.depends_on);
+        if let Some(&dependency) = not_there.next() {
+            return Err(if has_task(&mut *transaction, dependency).await? {
+                let task = id;
+                ChangeError::NotADependency { task, dependency }
+            } else {
+                Unknown::Task(dependency).into()
+            });
+        }
+        let after = edit.after(&before)?;
+        if after == before {
+            return Ok(());
+        }
+        let project = query_scalar!("SELECT project_id FROM tasks WHERE id = ?1", id.0)
+            .fetch_one(&mut *transaction)
+            .await?;
+        for &dependency in after.depends_on.difference(&before.depends_on) {
+            let name = &task.summary.project;
+            check_project_of_dependency(&mut transaction, dependency, project, name).await?;
+            if depends_on(&mut transaction, dependency, id).await? {
+                let task = id;
+                return Err(ChangeError::DependencyCycle { task, dependency });
+            }
+        }
+        update(&mut transaction, id, &after).await?;
+        for &dependency in before.depends_on.difference(&after.depends_on) {
+            delete_dependency(&mut transaction, id, dependency).await?;
+        }
+        for &dependency in after.depends_on.difference(&before.depends_on) {
+            insert_dependency(&mut transaction, id, dependency).await?;
+        }
+        let change = Change::TaskEdited(EditedTask::between(id, before, after).into());
+        record_change(&mut transaction, silence.now, door, change).await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     pub async fn cancel_task(
@@ -197,18 +263,88 @@ async fn project_to_add_to(
         });
     }
     for &dependency in &task.depends_on {
-        let its_project = query_scalar!("SELECT project_id FROM tasks WHERE id = ?1", dependency.0)
-            .fetch_optional(&mut *connection)
-            .await?
-            .ok_or(Unknown::Task(dependency))?;
-        if its_project != project {
-            return Err(ChangeError::DependencyInAnotherProject {
-                dependency,
-                project: task.project.clone(),
-            });
-        }
+        let name = task.project.to_string();
+        check_project_of_dependency(connection, dependency, project, &name).await?;
     }
     Ok(project)
+}
+
+async fn check_project_of_dependency(
+    connection: &mut SqliteConnection,
+    dependency: TaskId,
+    project: i64,
+    project_name: &str,
+) -> Result<(), ChangeError> {
+    let its_project = query_scalar!("SELECT project_id FROM tasks WHERE id = ?1", dependency.0)
+        .fetch_optional(connection)
+        .await?
+        .ok_or(Unknown::Task(dependency))?;
+    if its_project == project {
+        return Ok(());
+    }
+    Err(ChangeError::DependencyInAnotherProject {
+        dependency,
+        project: project_name.into(),
+    })
+}
+
+async fn depends_on(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+    other: TaskId,
+) -> Result<bool, sqlx::Error> {
+    query_scalar!(
+        r#"WITH RECURSIVE needed (id) AS (
+               SELECT ?1
+               UNION
+               SELECT dependency_id FROM task_dependencies JOIN needed ON task_id = needed.id
+           )
+           SELECT EXISTS (SELECT 1 FROM needed WHERE id = ?2) AS "exists!: bool""#,
+        task.0,
+        other.0
+    )
+    .fetch_one(connection)
+    .await
+}
+
+async fn update(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+    fields: &TaskFields,
+) -> Result<(), sqlx::Error> {
+    let minimum_risk = fields.minimum_risk.map(RiskLevel::as_str);
+    let priority = fields.priority.as_str();
+    query!(
+        "UPDATE tasks
+         SET title = ?1, description = ?2, ticket = ?3, is_part_of_ticket = ?4,
+             minimum_risk = ?5, priority = ?6
+         WHERE id = ?7",
+        fields.title,
+        fields.description,
+        fields.ticket,
+        fields.is_part_of_ticket,
+        minimum_risk,
+        priority,
+        task.0
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+async fn delete_dependency(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+    dependency: TaskId,
+) -> Result<(), sqlx::Error> {
+    query!(
+        "DELETE FROM task_dependencies WHERE task_id = ?1 AND dependency_id = ?2",
+        task.0,
+        dependency.0
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 async fn insert(
