@@ -211,7 +211,8 @@ message RemoveWorkerRequest {
 
 // The Worker was removed.
 message RemoveWorkerResponse {
-  // The path of its Repository's checkout. Absent when it had no Repository.
+  // The path its Repository's checkout had when the Worker was made. Absent when it
+  // had no Repository.
   optional string checkout = 1;
   // Its id, for FreeWorkerName.
   int64 id = 2;

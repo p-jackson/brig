@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT workers.id AS \"id!\", confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\",\n               workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n               claims.task_id AS \"task_id?\", repositories.path AS \"checkout?\"\n           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL\n           WHERE workers.name = ?1 AND name_freed_at_ms IS NULL",
+  "query": "SELECT workers.id AS \"id!\", confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\",\n               workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n               claims.task_id AS \"task_id?\", checkout\n           FROM workers\n               LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL\n           WHERE workers.name = ?1 AND name_freed_at_ms IS NULL",
   "describe": {
     "columns": [
       {
@@ -38,13 +38,13 @@
         }
       },
       {
-        "name": "checkout?",
+        "name": "checkout",
         "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "repositories",
-            "name": "path"
+            "table": "workers",
+            "name": "checkout"
           }
         }
       }
@@ -60,5 +60,5 @@
       true
     ]
   },
-  "hash": "13bfe6d245a9ee8ba6840bb00c5f5165e7ef6999349903a6722c776a27b9b391"
+  "hash": "d8b7c6f31c412585411dace74f7af0f51e97382d3c1bbd393c34a85ed7c310c4"
 }

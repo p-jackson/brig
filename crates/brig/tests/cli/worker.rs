@@ -10,8 +10,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use brig_coordinator::{Clock, with_coordinator};
 use brig_testkit::{
-    Answer, BrigHome, Call, LiveWorker, SbxStandIn, git, live_workers_with_no_repository,
-    one_live_worker, one_pending_worker, worker_holding_a_task,
+    Answer, BrigHome, Call, LiveWorker, SbxStandIn, fixture_checkout, git,
+    live_workers_with_no_repository, one_live_worker, one_pending_worker, worker_holding_a_task,
 };
 use serde_json::{Value, json};
 use snapbox::cmd::{Command, OutputAssert};
@@ -955,6 +955,28 @@ error: the Coordinator refused: the Repository `brig` is still used by Worker br
     assert!(git(&checkout, ["show-ref", "--verify", "--quiet", left]).is_err());
     worker(&home, &stand_in, &["list"]).code(0).stdout_eq("");
     remove_repository().code(0).stdout_eq("").stderr_eq("");
+}
+
+#[test]
+fn a_worker_is_cleaned_up_in_the_checkout_it_was_made_from() {
+    let home = new_home().unwrap();
+    one_live_worker(home.paths()).unwrap();
+    let checkout = home.path().join("checkouts/brig");
+    let left = "refs/sandboxes/brig-brig-1/main";
+    git(&checkout, ["update-ref", left, "HEAD"]).unwrap();
+    let moved = home.path().join("moved");
+    fixture_checkout(&moved, "https://github.com/p-jackson/brig.git").unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    home.brig(["repo", "edit", "brig", "--path"])
+        .arg(&moved)
+        .assert()
+        .code(0);
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in, "brig-brig-1").unwrap();
+    worker(&home, &stand_in, &["remove", "brig-1"])
+        .code(0)
+        .stderr_eq("");
+    assert!(git(&checkout, ["show-ref", "--verify", "--quiet", left]).is_err());
 }
 
 #[test]
