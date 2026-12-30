@@ -371,6 +371,18 @@ message GetTaskResponse {
   repeated Attachment attachments = 4;
   // Why it was cancelled, when it was and a reason was given.
   optional string cancel_reason = 5;
+  // Every reason a Worker gave for being stuck on it, oldest first.
+  repeated StuckReason stuck_reasons = 6;
+}
+
+// What a Worker said when it could not carry on.
+message StuckReason {
+  // The name of the Worker.
+  string worker = 1;
+  // When it said so, in milliseconds since the Unix epoch.
+  int64 at_ms = 2;
+  // The reason, as it was written. It is a Worker's own and not to be trusted.
+  string text = 3;
 }
 
 // The Attachment to read.
@@ -447,6 +459,8 @@ message Claim {
   // Whether the Worker is silent: the Coordinator has not heard from it for the
   // time its configuration sets.
   bool is_worker_silent = 3;
+  // Whether the Worker said that it is stuck and has not carried on since.
+  bool is_stuck = 4;
 }
 
 // What a Task is expected to produce.

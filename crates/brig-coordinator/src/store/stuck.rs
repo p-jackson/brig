@@ -1,0 +1,139 @@
+use brig_domain::{NewStuckReason, TaskId};
+use brig_proto::worker::RefusalReason;
+use jiff::Timestamp;
+use sqlx::sqlite::SqliteConnection;
+use sqlx::{query, query_scalar};
+
+use super::Store;
+use super::claims::holding;
+use crate::StuckReason;
+use crate::claims::{ClaimEnd, LostTask, WorkerCallError};
+use crate::waiting::Waited;
+
+const MOST_REASONS_OF_A_CLAIM: i64 = 100;
+
+impl Store {
+    pub async fn say_stuck(
+        &self,
+        worker: i64,
+        stuck: &NewStuckReason,
+        at: Timestamp,
+    ) -> Result<(), WorkerCallError> {
+        let mut call = self.begin_call_about(stuck.task, worker, at).await?;
+        let claim = holding(call.held.as_ref(), stuck.task)?.claim;
+        let last = query_scalar!(
+            "SELECT text FROM stuck_reasons WHERE claim_id = ?1 AND ended_at_ms IS NULL
+             ORDER BY id DESC LIMIT 1",
+            claim
+        )
+        .fetch_optional(&mut *call.transaction)
+        .await?;
+        if last.as_ref() != Some(&stuck.text) {
+            let count = query_scalar!(
+                "SELECT count(*) FROM stuck_reasons WHERE claim_id = ?1",
+                claim
+            )
+            .fetch_one(&mut *call.transaction)
+            .await?;
+            if count >= MOST_REASONS_OF_A_CLAIM {
+                let refused = WorkerCallError::from(RefusalReason::TooManyStuckReasons);
+                return Err(refused.about(stuck.task));
+            }
+            let at = at.as_millisecond();
+            query!(
+                "INSERT INTO stuck_reasons (claim_id, text, said_at_ms) VALUES (?1, ?2, ?3)",
+                claim,
+                stuck.text,
+                at
+            )
+            .execute(&mut *call.transaction)
+            .await?;
+        }
+        call.transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn resume(
+        &self,
+        worker: i64,
+        task: TaskId,
+        at: Timestamp,
+    ) -> Result<(), WorkerCallError> {
+        let mut call = self.begin_call_about(task, worker, at).await?;
+        let claim = holding(call.held.as_ref(), task)?.claim;
+        end_being_stuck(&mut call.transaction, claim, at).await?;
+        call.transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn waiting_claim(
+        &self,
+        worker: i64,
+        task: TaskId,
+        at: Timestamp,
+    ) -> Result<Option<i64>, WorkerCallError> {
+        let call = self.begin_call_about(task, worker, at).await?;
+        let held = holding(call.held.as_ref(), task)?;
+        let waiting = held.is_stuck.then_some(held.claim);
+        call.transaction.commit().await?;
+        Ok(waiting)
+    }
+
+    pub async fn end_of_wait(&self, claim: i64) -> Result<Option<Waited>, WorkerCallError> {
+        let claim = query!(
+            r#"SELECT claims.task_id, tasks.title, claims.lost_as AS "lost_as: ClaimEnd",
+                   claims.ended_at_ms IS NULL AND EXISTS
+                       (SELECT 1 FROM stuck_reasons
+                        WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
+                       AS "is_waiting!: bool"
+               FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1"#,
+            claim
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if let Some(end) = claim.lost_as {
+            let (id, title) = (TaskId(claim.task_id), claim.title);
+            return Err(WorkerCallError::NoLongerHeld(LostTask { id, title, end }));
+        }
+        Ok((!claim.is_waiting).then_some(Waited::NotWaiting))
+    }
+}
+
+pub async fn end_being_stuck(
+    connection: &mut SqliteConnection,
+    claim: i64,
+    at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    let at = at.as_millisecond();
+    query!(
+        "UPDATE stuck_reasons SET ended_at_ms = ?1 WHERE claim_id = ?2 AND ended_at_ms IS NULL",
+        at,
+        claim
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn stuck_reasons(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+) -> Result<Vec<StuckReason>, sqlx::Error> {
+    query!(
+        "SELECT workers.name AS worker, stuck_reasons.text, stuck_reasons.said_at_ms
+         FROM stuck_reasons JOIN claims ON claims.id = stuck_reasons.claim_id
+             JOIN workers ON workers.id = claims.worker_id
+         WHERE claims.task_id = ?1 ORDER BY stuck_reasons.id",
+        task.0
+    )
+    .try_map(|row| {
+        Ok(StuckReason {
+            worker: row.worker,
+            at: Timestamp::from_millisecond(row.said_at_ms)
+                .map_err(|error| sqlx::Error::Decode(error.into()))?,
+            text: row.text,
+        })
+    })
+    .fetch_all(connection)
+    .await
+}

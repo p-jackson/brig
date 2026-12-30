@@ -1,3 +1,4 @@
+use brig_proto::LONGEST_HOLD;
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::reason::LONGEST_REASON;
@@ -115,20 +116,31 @@ pub enum Malformed {
         /// Why it is refused.
         reason: Box<Malformed>,
     },
-    /// A document has nothing in it.
-    #[error("`text` is blank")]
-    BlankText,
-    /// A document is over its cap.
-    #[error("`text` is too long: it holds {found} bytes and may hold {most}")]
+    /// A Worker's text has nothing in it.
+    #[error("`{field}` is blank")]
+    BlankText {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// A Worker's text is over its cap.
+    #[error("`{field}` is too long: it holds {found} bytes and may hold {most}")]
     TextTooLong {
+        /// The field, as the message calls it.
+        field: &'static str,
         /// The most bytes it may hold.
         most: u32,
         /// How many it holds.
         found: usize,
     },
-    /// A document is not plain text.
-    #[error("`text` has a control character other than newline and tab")]
-    ControlCharacter,
+    /// A Worker's text is not plain text.
+    #[error("`{field}` has a control character other than newline and tab")]
+    ControlCharacter {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// A `Wait` is to be held for no time or for too long.
+    #[error("`hold_ms` is not a time to hold a call for: it is 1 to {}", LONGEST_HOLD.as_millis())]
+    Hold,
     /// A report Move carries a commit from a Worker the Coordinator takes none from.
     #[error("`commit` is set and no commit is taken from this Worker")]
     CommitNotTaken,
@@ -172,7 +184,10 @@ impl Malformed {
             | Self::Line { field }
             | Self::NotAbsolute { field }
             | Self::Unspecified { field }
-            | Self::Count { field, .. } => field,
+            | Self::Count { field, .. }
+            | Self::BlankText { field }
+            | Self::TextTooLong { field, .. }
+            | Self::ControlCharacter { field } => field,
             Self::Title => "title",
             Self::Description | Self::NothingDescribed => "description",
             Self::Ticket => "ticket",
@@ -185,7 +200,7 @@ impl Malformed {
             }
             Self::DependencyAddedAndRemoved(_) => "no_longer_depends_on",
             Self::InTask { reason, .. } | Self::InTaskAt { reason, .. } => reason.field(),
-            Self::BlankText | Self::TextTooLong { .. } | Self::ControlCharacter => "text",
+            Self::Hold => "hold_ms",
             Self::CommitNotTaken => "commit",
             Self::BrigWorkerVersion => "brig_worker_version",
             Self::KitHash => "kit_hash",
@@ -197,7 +212,7 @@ impl From<&Malformed> for Refusal {
     fn from(malformed: &Malformed) -> Self {
         let reason = match malformed {
             Malformed::TextTooLong { .. } => RefusalReason::TextTooLong,
-            Malformed::ControlCharacter => RefusalReason::ControlCharacter,
+            Malformed::ControlCharacter { .. } => RefusalReason::ControlCharacter,
             Malformed::CommitNotTaken => RefusalReason::CommitNotTaken,
             _ => RefusalReason::Field,
         };
@@ -226,9 +241,14 @@ mod tests {
             Malformed::PartOfNoTicket,
             Malformed::NoRepository,
             Malformed::Reason,
-            Malformed::BlankText,
-            Malformed::TextTooLong { most: 1, found: 2 },
-            Malformed::ControlCharacter,
+            Malformed::BlankText { field: "text" },
+            Malformed::TextTooLong {
+                field: "text",
+                most: 1,
+                found: 2,
+            },
+            Malformed::ControlCharacter { field: "text" },
+            Malformed::Hold,
             Malformed::CommitNotTaken,
             Malformed::BrigWorkerVersion,
             Malformed::KitHash,

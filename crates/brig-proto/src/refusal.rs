@@ -102,7 +102,7 @@ impl RefusalReason {
             | Self::ControlCharacter
             | Self::CommitNotTaken => RefusalKind::Malformed,
             Self::NotAllowed => RefusalKind::NotAllowed,
-            Self::TooManyAttachments => RefusalKind::Count,
+            Self::TooManyAttachments | Self::TooManyStuckReasons => RefusalKind::Count,
             Self::NoTaskHeld
             | Self::WorkerPending
             | Self::StartNotConfirmed
@@ -239,6 +239,9 @@ impl fmt::Display for Refusal {
             }
             RefusalReason::AttachmentUsed => "an earlier Move named the Attachment already",
             RefusalReason::TooManyCalls => "this Worker makes calls faster than it may",
+            RefusalReason::TooManyStuckReasons => {
+                "this Worker has given as many reasons for being stuck on the Task as it may"
+            }
         })?;
         if let Some(field) = &self.field {
             write!(formatter, ": `{field}`")?;
@@ -262,7 +265,8 @@ mod tests {
 
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
-        assert_eq!(every_reason().last(), Some(RefusalReason::TooManyCalls));
+        let last = every_reason().last();
+        assert_eq!(last, Some(RefusalReason::TooManyStuckReasons));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));

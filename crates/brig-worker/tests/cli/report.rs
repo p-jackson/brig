@@ -254,7 +254,8 @@ Attachments:
       "label": "report",
       "worker": "ada"
     }
-  ]
+  ],
+  "stuck_reasons": []
 }
 
 "#]]);

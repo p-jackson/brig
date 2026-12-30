@@ -90,7 +90,7 @@ Accepted next: plan
 }
 
 #[test]
-fn a_reset_that_failed_runs_again() {
+fn a_reset_that_failed_leaves_the_worker_stuck_until_it_runs_again() {
     let home = new_home().unwrap();
     let ada = &live_workers_with_no_repository(home.paths(), &["ada"]).unwrap()[0];
     let _coordinator = start_with_a_project(&home).unwrap();
@@ -106,18 +106,38 @@ fn a_reset_that_failed_runs_again() {
             .code(1)
             .stdout_eq("")
             .stderr_eq(str![[r#"
-error: the reset failed, so the Task was not started: could not list [HOME]/agent/.claude/projects: Permission denied (os error 13)
+error: the reset failed, so Task 1 was not started and is marked stuck: could not list [HOME]/agent/.claude/projects: Permission denied (os error 13)
 
 "#]]);
     }
+    let shown = home.brig(["task", "show", "1"]).assert().code(0);
+    shown.stdout_eq(str![[r#"
+Task 1: Look into caching
+State: claimed, stuck
+...
+Said to be stuck:
+[..]
+--- begin text by Worker ada, [..] ---
+The reset before the Task failed: could not list [HOME]/agent/.claude/projects: Permission denied (os error 13)
+--- end text by Worker ada, [..] ---
+
+- What is there?
+
+"#]]);
     fs::set_permissions(locked, fs::Permissions::from_mode(0o700)).unwrap();
     run_as(&home, ada, &["next"]).code(0).stdout_eq(str![[r#"
 accepted
 Newly claimed: the reset ran, and [HOME]/agent/workspace is empty
 Task 1: Look into caching
+Kind: report
+Priority: normal
+Stage: plan
+Accepted next: plan
 ...
 "#]]);
     assert_eq!(agent.what_is_left(), [false, false, true]);
+    let listed = home.brig(["task", "list"]).assert().code(0);
+    listed.stdout_eq("1  claimed by ada, plan  web  Look into caching\n");
 }
 
 #[test]

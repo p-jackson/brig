@@ -26,6 +26,7 @@ pub struct Held {
     project: i64,
     title: String,
     pub is_start_confirmed: bool,
+    pub is_stuck: bool,
 }
 
 pub fn holding(held: Option<&Held>, task: TaskId) -> Result<&Held, RefusalReason> {
@@ -170,7 +171,10 @@ impl Store {
             r#"SELECT claims.id AS "id!", claims.task_id, tasks.project_id, tasks.title,
                    claims.start_confirmed_at_ms IS NOT NULL AS "is_start_confirmed!: bool",
                    claims.ended_at_ms IS NULL AS "is_open!: bool",
-                   claims.lost_as AS "lost_as: ClaimEnd"
+                   claims.lost_as AS "lost_as: ClaimEnd",
+                   EXISTS (SELECT 1 FROM stuck_reasons
+                           WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
+                       AS "is_stuck!: bool"
                FROM claims JOIN tasks ON tasks.id = claims.task_id
                WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1"#,
             worker
@@ -188,6 +192,7 @@ impl Store {
                     project: row.project_id,
                     title,
                     is_start_confirmed: row.is_start_confirmed,
+                    is_stuck: row.is_stuck,
                 });
             } else if let Some(end) = row.lost_as {
                 let id = task;

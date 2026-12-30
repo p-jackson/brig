@@ -21,6 +21,17 @@ service WorkerService {
   rpc ConfirmStart(ConfirmStartRequest) returns (ConfirmStartResponse);
   // Lets the Coordinator hear from a Worker that has nothing else to say.
   rpc CheckIn(CheckInRequest) returns (CheckInResponse);
+  // Waits until something changes for the Task the caller holds, and answers at
+  // once when that Task is not waiting for anything. A second Wait on the same
+  // Task ends the first. UNAVAILABLE when the Coordinator stops meanwhile.
+  rpc Wait(WaitRequest) returns (WaitResponse);
+  // Says that the caller cannot carry on with the Task it holds, whether or not
+  // it has confirmed its start. Saying the same again while it lasts keeps
+  // nothing more. RESOURCE_EXHAUSTED when the Claim has as many reasons as it may.
+  rpc Stuck(StuckRequest) returns (StuckResponse);
+  // Says that the caller carries on, which ends being stuck. So does its next
+  // accepted Move. It changes nothing when the Task is not stuck.
+  rpc Resume(ResumeRequest) returns (ResumeResponse);
   // Lists every Task in the Project of the Task the caller holds.
   rpc ListProjectTasks(ListProjectTasksRequest) returns (ListProjectTasksResponse);
   // Reads one Task of that Project in full. PERMISSION_DENIED for any other,
@@ -88,6 +99,8 @@ message HeldTask {
   Stage stage = 3;
   // The Moves the Coordinator would accept next, once the start is confirmed.
   repeated Move accepted_next = 4;
+  // Whether the caller said that it is stuck and has not carried on since.
+  bool is_stuck = 5;
 }
 
 // A Task that another depends on, with what it produced.
@@ -151,6 +164,68 @@ enum ClaimEnd {
   CLAIM_END_CANCELLED = 1;
   // The Task was released, so that it can be claimed again.
   CLAIM_END_RELEASED = 2;
+}
+
+// The Task to wait on.
+message WaitRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // How long to hold the call while nothing changes, in milliseconds: at least 1
+  // and at most 540,000, which is 9 minutes.
+  uint32 hold_ms = 2;
+}
+
+// The wait is over.
+message WaitResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // Why the wait is over, when the caller holds the Task.
+  WaitEnd end = 2;
+  // Set when the host side ended the caller's Claim on the Task, before the call
+  // or during it.
+  optional LostTask no_longer_held = 3;
+}
+
+// Why a wait is over.
+enum WaitEnd {
+  // No end. Sent only with no_longer_held.
+  WAIT_END_UNSPECIFIED = 0;
+  // Nothing changed while the call was held, or a newer Wait ended it. The same
+  // call can be made again.
+  WAIT_END_NOTHING_YET = 1;
+  // The Task is not waiting for anything.
+  WAIT_END_NOT_WAITING = 2;
+}
+
+// The Task the caller cannot carry on with, and why.
+message StuckRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // What the caller needs, for the Operator to read. It is not blank, has no
+  // control character but newline and tab, and is at most 2,000 bytes.
+  string reason = 2;
+}
+
+// The Task is marked stuck.
+message StuckResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 2;
+}
+
+// The Task the caller carries on with.
+message ResumeRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+}
+
+// The Task is not stuck.
+message ResumeResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 2;
 }
 
 // Carries nothing: the Task the caller holds says which Project.
@@ -447,4 +522,6 @@ enum RefusalReason {
   REFUSAL_REASON_ATTACHMENT_USED = 20;
   // The caller makes calls faster than it may.
   REFUSAL_REASON_TOO_MANY_CALLS = 21;
+  // The Claim has as many stuck reasons as it may.
+  REFUSAL_REASON_TOO_MANY_STUCK_REASONS = 22;
 }

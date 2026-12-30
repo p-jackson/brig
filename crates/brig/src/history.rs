@@ -10,13 +10,12 @@ use brig_proto::host::{
     ProjectRenamed, RepositoryAdded, TaskAdded, TaskCancelled, TaskEdited, TaskReleased, TextEdit,
     WorkerConfirmed, WorkerRegistered, WorkerRemoved,
 };
-use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
 use crate::client::{CallError, call};
-use crate::output::print_json;
+use crate::output::{local_time, print_json};
 use crate::task::UNKNOWN;
 
 const NONE: &str = "none";
@@ -153,7 +152,6 @@ fn print(answer: GetHistoryResponse, json: bool) -> Result<()> {
     if json {
         return print_json(&report);
     }
-    let time_zone = TimeZone::system();
     let mut stdout = io::stdout().lock();
     for Entry {
         at_ms,
@@ -161,8 +159,7 @@ fn print(answer: GetHistoryResponse, json: bool) -> Result<()> {
         change,
     } in report.changes
     {
-        let at = Timestamp::from_millisecond(at_ms)?.to_zoned_datetime(time_zone.clone());
-        let at = at.strftime("%Y-%m-%d %H:%M:%S");
+        let at = local_time(at_ms)?;
         writeln!(stdout, "{at}  {door:<6}  {change}")?;
     }
     Ok(())

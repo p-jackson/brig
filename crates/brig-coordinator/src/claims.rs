@@ -165,13 +165,16 @@ impl Coordinator {
     ) -> Result<(), WorkerCallError> {
         let at = self.clock.now();
         self.answer(worker, self.store.make_move(worker, made, at))
-            .await
+            .await?;
+        self.waits.look_again();
+        Ok(())
     }
 }
 
 #[cfg(test)]
 pub mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use brig_domain::{
         AttachmentId, AttachmentLabel, HistoryFilter, Move, Stage, TaskFilter, TaskState,
@@ -185,7 +188,10 @@ pub mod tests {
     use super::*;
     use crate::attachments::tests::attach;
     use crate::server::tests::{Served, new_worker};
+    use crate::waiting::tests::{say_stuck, wait};
     use crate::{Change, ChangeError, Claim, Clock, Config, Door, Edited, EditedTask};
+
+    const MOMENT: Duration = Duration::from_millis(1);
 
     pub async fn served(clock: Clock) -> Served {
         served_as(clock, Config::default()).await
@@ -265,7 +271,7 @@ pub mod tests {
         task
     }
 
-    fn made(kind: Move, task: i64, attachment: i64) -> NewMove {
+    pub fn made(kind: Move, task: i64, attachment: i64) -> NewMove {
         NewMove {
             task: TaskId(task),
             kind,
@@ -294,18 +300,18 @@ pub mod tests {
         coordinator.release_task(&release, Door::Socket).await
     }
 
-    async fn cancel(coordinator: &Coordinator, id: i64) -> Result<(), ChangeError> {
+    pub async fn cancel(coordinator: &Coordinator, id: i64) -> Result<(), ChangeError> {
         let reason = Some("Not needed".into());
         let cancel = CancelTaskRequest { id, reason }.try_into().unwrap();
         coordinator.cancel_task(&cancel, Door::Board).await
     }
 
-    fn lost_task(id: i64, end: ClaimEnd) -> LostTask {
+    pub fn lost_task(id: i64, end: ClaimEnd) -> LostTask {
         let (id, title) = (TaskId(id), "Look".into());
         LostTask { id, title, end }
     }
 
-    fn lost<T>(result: Result<T, WorkerCallError>) -> LostTask {
+    pub fn lost<T>(result: Result<T, WorkerCallError>) -> LostTask {
         match result.err().unwrap() {
             WorkerCallError::NoLongerHeld(lost) => lost,
             error => panic!("{error:?}"),
@@ -317,7 +323,7 @@ pub mod tests {
         worker: i64,
         task: i64,
         attachment: i64,
-    ) -> [Result<(), WorkerCallError>; 5] {
+    ) -> [Result<(), WorkerCallError>; 8] {
         let id = TaskId(task);
         let read = coordinator.task_in_held_project(worker, id).await;
         let plan = AttachmentLabel::Plan;
@@ -332,6 +338,9 @@ pub mod tests {
             coordinator
                 .make_move(worker, made(Move::Report, task, attachment))
                 .await,
+            say_stuck(coordinator, worker, task, "What for?").await,
+            coordinator.resume(worker, id).await,
+            wait(coordinator, worker, task, MOMENT).await.map(|_| ()),
         ]
     }
 
@@ -437,6 +446,7 @@ pub mod tests {
             worker: "ada".into(),
             stage: Stage::Plan,
             is_worker_silent: false,
+            is_stuck: false,
         };
         assert_eq!(task.claim, Some(claim));
     }
@@ -501,6 +511,9 @@ pub mod tests {
             reason(coordinator.task_in_held_project(ada, id).await),
             reason(coordinator.make_move(ada, made(Move::Plan, id.0, 1)).await),
             reason(attach(coordinator, ada, id.0, AttachmentLabel::Plan, "x").await),
+            reason(say_stuck(coordinator, ada, id.0, "x").await),
+            reason(coordinator.resume(ada, id).await),
+            reason(wait(coordinator, ada, id.0, MOMENT).await),
             reason(
                 coordinator
                     .attachment_for_worker(ada, AttachmentId(1))
@@ -574,6 +587,15 @@ pub mod tests {
             accepted.await.unwrap();
             assert_eq!(check_ins(coordinator).await, [Some(second), None]);
         }
+        at(15);
+        say_stuck(coordinator, ada, id.0, "x").await.unwrap();
+        assert_eq!(check_ins(coordinator).await, [Some(15), None]);
+        at(16);
+        coordinator.resume(ada, id).await.unwrap();
+        assert_eq!(check_ins(coordinator).await, [Some(16), None]);
+        at(17);
+        wait(coordinator, ada, id.0, MOMENT).await.unwrap();
+        assert_eq!(check_ins(coordinator).await, [Some(17), None]);
     }
 
     #[tokio::test]

@@ -30,7 +30,7 @@ use crate::gate::{Check, Gate, check_grpc};
 use crate::{
     Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door, Edited,
     EditedTask, HostSideChange, OpenBoardError, Project, ReadError, RefusalRow,
-    RegisterWorkerError, Repository, Task, TaskSummary, Unknown,
+    RegisterWorkerError, Repository, StuckReason, Task, TaskSummary, Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -405,6 +405,7 @@ impl From<Claim> for host::Claim {
             worker: claim.worker,
             stage: host::Stage::from(claim.stage).into(),
             is_worker_silent: claim.is_worker_silent,
+            is_stuck: claim.is_stuck,
         }
     }
 }
@@ -421,6 +422,17 @@ impl From<Task> for GetTaskResponse {
                 .collect(),
             attachments: task.attachments.into_iter().map(Into::into).collect(),
             cancel_reason: task.cancel_reason,
+            stuck_reasons: task.stuck_reasons.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<StuckReason> for host::StuckReason {
+    fn from(reason: StuckReason) -> Self {
+        Self {
+            worker: reason.worker,
+            at_ms: reason.at.as_millisecond(),
+            text: reason.text,
         }
     }
 }

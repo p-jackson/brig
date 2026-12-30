@@ -6,6 +6,7 @@ mod moves;
 mod projects;
 mod refusals;
 mod repositories;
+mod stuck;
 mod tasks;
 mod workers;
 
