@@ -2,24 +2,25 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed, NewGuidance,
-    NewRepository, NewTasks, NewWorker, ProjectName, ProjectRename, RepositoryName, RiskLevel,
-    TaskAndReason, TaskEdit, TaskFilter, TaskId, WorkerName,
+    AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
+    NewGuidance, NewRepository, NewTasks, NewWorker, ProjectName, ProjectRename, RepositoryEdit,
+    RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter, TaskId, WorkerName,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
     self, AddGuidanceRequest, AddGuidanceResponse, AddRepositoryRequest, AddRepositoryResponse,
     AddTasksRequest, AddTasksResponse, CancelTaskRequest, CancelTaskResponse,
     CheckRepositoryRequest, CheckRepositoryResponse, ConfirmWorkerRequest, ConfirmWorkerResponse,
-    CreateProjectRequest, CreateProjectResponse, EditTaskRequest, EditTaskResponse,
-    EndBoardSessionsRequest, EndBoardSessionsResponse, GetAttachmentRequest, GetAttachmentResponse,
-    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
-    GetTaskResponse, ListFollowUpsRequest, ListFollowUpsResponse, ListProjectsRequest,
-    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
-    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, MarkFollowUpRequest,
-    MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse, RegisterWorkerRequest,
-    RegisterWorkerResponse, ReleaseTaskRequest, ReleaseTaskResponse, RemoveWorkerRequest,
-    RemoveWorkerResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
+    CreateProjectRequest, CreateProjectResponse, EditRepositoryRequest, EditRepositoryResponse,
+    EditTaskRequest, EditTaskResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
+    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
+    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListFollowUpsRequest,
+    ListFollowUpsResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
+    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
+    ListTasksResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
+    OpenBoardResponse, RegisterWorkerRequest, RegisterWorkerResponse, ReleaseTaskRequest,
+    ReleaseTaskResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
+    RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -135,6 +136,16 @@ impl HostService for Host {
             .await
             .map_err(refused)?;
         Ok(Response::new(AddRepositoryResponse {}))
+    }
+
+    async fn edit_repository(
+        &self,
+        request: Request<EditRepositoryRequest>,
+    ) -> Result<Response<EditRepositoryResponse>, Status> {
+        let edit: RepositoryEdit = checked(request)?;
+        let edited = self.0.edit_repository(&edit, Door::Socket).await;
+        edited.map_err(refused)?;
+        Ok(Response::new(EditRepositoryResponse {}))
     }
 
     async fn list_repositories(
@@ -335,9 +346,10 @@ fn refused(error: ChangeError) -> Status {
 
 fn code_of(error: &ChangeError) -> Code {
     match error {
-        ChangeError::Unknown(_) => Code::NotFound,
+        ChangeError::Unknown(_) | ChangeError::NoWatchedPath { .. } => Code::NotFound,
         ChangeError::ProjectNameTaken(_)
         | ChangeError::RepositoryNameTaken(_)
+        | ChangeError::WatchedPathTaken { .. }
         | ChangeError::WorkerNameTaken(_) => Code::AlreadyExists,
         ChangeError::DependencyInAnotherProject { .. }
         | ChangeError::DependencyCycle { .. }
@@ -354,6 +366,7 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::TaskEnded { .. }
         | ChangeError::TaskNotClaimed { .. }
         | ChangeError::WorkerIsLive(_) => Code::FailedPrecondition,
+        ChangeError::TooManyWatchedPaths(_) => Code::ResourceExhausted,
         ChangeError::InTask { reason, .. } => code_of(reason),
         ChangeError::Store(_) => Code::Internal,
     }
@@ -403,6 +416,18 @@ impl From<Project> for host::Project {
 
 impl From<Repository> for host::Repository {
     fn from(repository: Repository) -> Self {
+        let paths = repository.watched_paths;
+        let default_watched_paths = DefaultWatchedPath::all()
+            .map(|default| host::DefaultWatchedPath {
+                pattern: default.pattern.into(),
+                label: default.label.into(),
+                is_on: paths.is_on(default),
+            })
+            .collect();
+        let watched_paths = paths.own.into_iter().map(|path| host::WatchedPath {
+            pattern: path.pattern,
+            label: path.label,
+        });
         Self {
             name: repository.name,
             path: repository.path,
@@ -412,6 +437,8 @@ impl From<Repository> for host::Repository {
             github: repository
                 .github
                 .map(|GitHubRepository { owner, name }| host::GitHubRepository { owner, name }),
+            watched_paths: watched_paths.collect(),
+            default_watched_paths,
         }
     }
 }
@@ -572,6 +599,38 @@ impl From<Change> for host_side_change::Change {
             Change::RepositoryAdded { name, path } => {
                 Self::RepositoryAdded(host::RepositoryAdded { name, path })
             }
+            Change::WatchedPathAdded {
+                repository,
+                pattern,
+                label,
+            } => Self::WatchedPathAdded(host::WatchedPathAdded {
+                repository,
+                pattern,
+                label,
+            }),
+            Change::WatchedPathRemoved {
+                repository,
+                pattern,
+                label,
+            } => Self::WatchedPathRemoved(host::WatchedPathRemoved {
+                repository,
+                pattern,
+                label,
+            }),
+            Change::DefaultWatchedPathSwitchedOff {
+                repository,
+                pattern,
+            } => Self::DefaultWatchedPathSwitchedOff(host::DefaultWatchedPathSwitchedOff {
+                repository,
+                pattern,
+            }),
+            Change::DefaultWatchedPathSwitchedOn {
+                repository,
+                pattern,
+            } => Self::DefaultWatchedPathSwitchedOn(host::DefaultWatchedPathSwitchedOn {
+                repository,
+                pattern,
+            }),
             Change::TaskCancelled {
                 task_id,
                 worker,
@@ -673,6 +732,7 @@ fn check(request: &http::Request<Body>) -> Result<(), Status> {
 #[cfg(test)]
 mod tests {
     use brig_proto::host::Nothing;
+    use brig_proto::host::edit_repository_request::WatchedPathEdit;
     use brig_proto::host::edit_task_request::NewDescription;
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::{PROTOCOL_VERSION_HEADER, send_protocol_version};
@@ -684,7 +744,7 @@ mod tests {
     use tonic_prost::ProstCodec;
 
     use super::*;
-    use crate::server::tests::Served;
+    use crate::server::tests::{Served, register_repository};
     use crate::{Clock, Config};
 
     #[tokio::test]
@@ -712,6 +772,36 @@ mod tests {
             let answer = client.get_status(GetStatusRequest {}).await.unwrap();
             assert_eq!(answer.into_inner().uptime_ms, Some(uptime_ms));
         }
+    }
+
+    #[tokio::test]
+    async fn a_repository_has_at_most_200_watched_paths_of_its_own() {
+        let served = Served::new(Clock::system()).await;
+        register_repository(&served.coordinator, "brig").await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let edit = |edit| EditRepositoryRequest {
+            name: "brig".into(),
+            watched_path_edit: Some(edit),
+        };
+        let add = |number: i32| {
+            edit(WatchedPathEdit::Add(host::WatchedPath {
+                pattern: format!("{number}/**"),
+                label: "Mine".into(),
+            }))
+        };
+        for number in 1..=200 {
+            client.edit_repository(add(number)).await.unwrap();
+        }
+        let refusal = client.edit_repository(add(201)).await.unwrap_err();
+        assert_eq!(refusal.code(), Code::ResourceExhausted);
+        let taken = client.edit_repository(add(200)).await.unwrap_err();
+        assert_eq!(taken.code(), Code::AlreadyExists);
+        let remove = || edit(WatchedPathEdit::Remove("1/**".into()));
+        client.edit_repository(remove()).await.unwrap();
+        let gone = client.edit_repository(remove()).await.unwrap_err();
+        assert_eq!(gone.code(), Code::NotFound);
+        client.edit_repository(add(201)).await.unwrap();
     }
 
     #[tokio::test]

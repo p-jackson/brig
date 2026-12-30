@@ -94,7 +94,42 @@ mod tests {
              (12, 'socket',
               '{"kind":"follow_up_marked","follow_up_id":2,"task_id":1,"became_task_id":3}'),
              (13, 'board', '{"kind":"follow_up_unmarked","follow_up_id":2,"task_id":1}'),
-             (14, 'socket', '{"kind":"guidance_added","task_id":1,"attachment_id":2}')"#;
+             (14, 'socket', '{"kind":"guidance_added","task_id":1,"attachment_id":2}'),
+             (15, 'socket', '{"kind":"watched_path_added","repository":"brig",
+                 "pattern":"docs/**","label":"Rules"}'),
+             (16, 'socket', '{"kind":"watched_path_removed","repository":"brig",
+                 "pattern":"docs/**","label":"Rules"}'),
+             (17, 'socket', '{"kind":"default_watched_path_switched_off","repository":"brig",
+                 "pattern":"Procfile"}'),
+             (18, 'socket', '{"kind":"default_watched_path_switched_on","repository":"brig",
+                 "pattern":"Procfile"}')"#;
+
+    fn watched_path_changes() -> [Change; 4] {
+        let repository = || "brig".to_owned();
+        let own = || ("docs/**".to_owned(), "Rules".to_owned());
+        let default = || "Procfile".to_owned();
+        let ((pattern, label), (removed, its_label)) = (own(), own());
+        [
+            Change::WatchedPathAdded {
+                repository: repository(),
+                pattern,
+                label,
+            },
+            Change::WatchedPathRemoved {
+                repository: repository(),
+                pattern: removed,
+                label: its_label,
+            },
+            Change::DefaultWatchedPathSwitchedOff {
+                repository: repository(),
+                pattern: default(),
+            },
+            Change::DefaultWatchedPathSwitchedOn {
+                repository: repository(),
+                pattern: default(),
+            },
+        ]
+    }
 
     fn edited_in_every_field() -> EditedTask {
         EditedTask {
@@ -187,6 +222,7 @@ mod tests {
             follow_up_id: 2,
             task_id: 1,
         };
+        let [path_added, path_removed, switched_off, switched_on] = watched_path_changes();
         assert_eq!(
             store.history(&HistoryFilter::default()).await.unwrap(),
             [
@@ -212,6 +248,10 @@ mod tests {
                 entry(12, Door::Socket, marked),
                 entry(13, Door::Board, unmarked),
                 entry(14, Door::Socket, guided),
+                entry(15, Door::Socket, path_added),
+                entry(16, Door::Socket, path_removed),
+                entry(17, Door::Socket, switched_off),
+                entry(18, Door::Socket, switched_on),
             ]
         );
     }

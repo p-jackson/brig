@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use brig_domain::{GitHubRepository, NewRepository, RepositoryName};
+use brig_domain::{GitHubRepository, NewRepository, RepositoryEdit, RepositoryName, WatchedPaths};
 
 use crate::checkout::{self, CheckoutError};
 use crate::{ChangeError, Coordinator, Door, StoreError, Unknown};
@@ -20,6 +20,8 @@ pub struct Repository {
     pub github_token_command: Option<String>,
     /// Where its `origin` was at registration, when that was on `github.com`.
     pub github: Option<GitHubRepository>,
+    /// Its Watched Paths.
+    pub watched_paths: WatchedPaths,
 }
 
 /// Why a Repository did not pass its check.
@@ -69,6 +71,17 @@ impl Coordinator {
         let checkout = checkout::check(Path::new(&repository.path)).await?;
         self.store
             .add_repository(repository, &checkout, self.clock.now(), door)
+            .await
+    }
+
+    /// Edits a Repository and records what changed. An edit that changes nothing is not recorded.
+    pub async fn edit_repository(
+        &self,
+        edit: &RepositoryEdit,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        self.store
+            .edit_repository(edit, self.clock.now(), door)
             .await
     }
 

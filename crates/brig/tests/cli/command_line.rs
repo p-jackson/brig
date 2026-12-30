@@ -169,3 +169,20 @@ fn bad_usage_of_worker_exits_2() {
         home.brig(arguments).assert().code(2).stdout_eq("");
     }
 }
+
+#[test]
+fn bad_usage_of_watched_path_exits_2() {
+    let home = new_home().unwrap();
+    for arguments in [
+        &["watched-path"][..],
+        &["watched-path", "add", "brig", "docs/**"],
+        &["watched-path", "add", "brig", "--label", "Rules"],
+        &["watched-path", "remove", "brig"],
+        &["watched-path", "off", "brig"],
+        &["watched-path", "on", "Procfile"],
+        &["watched-path", "list"],
+        &["watched-path", "edit", "brig", "docs/**"],
+    ] {
+        home.brig(arguments).assert().code(2).stdout_eq("");
+    }
+}
