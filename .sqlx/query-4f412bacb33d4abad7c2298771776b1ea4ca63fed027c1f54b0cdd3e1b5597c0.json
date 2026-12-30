@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name FROM workers WHERE removed_at_ms IS NULL",
+  "query": "SELECT name FROM workers WHERE name_freed_at_ms IS NULL",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "e2a5d50c4a22c60b756bb69a81747a2a59cbaa6033eac5de863c8fa6925b1327"
+  "hash": "4f412bacb33d4abad7c2298771776b1ea4ca63fed027c1f54b0cdd3e1b5597c0"
 }

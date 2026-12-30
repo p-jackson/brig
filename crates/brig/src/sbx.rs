@@ -1,14 +1,37 @@
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use anyhow::{Context, Result, bail};
+use brig_coordinator::git_in;
+use serde::Deserialize;
+use serde_json::Value;
 
 const PROGRAM: &str = "sbx";
 const TESTED_VERSION: &str = "v0.57.0";
 
 pub struct Sandbox {
     name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Missing,
+    Unknown,
+    Is(String),
+}
+
+pub struct Listing(BTreeMap<String, State>);
+
+#[derive(Deserialize)]
+struct Listed {
+    name: String,
+    #[serde(default)]
+    status: Value,
+    #[serde(default)]
+    state: Value,
 }
 
 impl Sandbox {
@@ -25,6 +48,41 @@ impl Sandbox {
     pub fn exists(&self) -> Result<bool> {
         let listed = answer_of(&mut sbx(["ls", "--quiet"]))?;
         Ok(listed.lines().any(|name| name.trim() == self.name))
+    }
+
+    pub fn state(&self, listing: Option<&Listing>) -> State {
+        match listing {
+            None => State::Unknown,
+            Some(Listing(sandboxes)) => {
+                sandboxes.get(&self.name).cloned().unwrap_or(State::Missing)
+            }
+        }
+    }
+
+    pub fn delete_leftover_refs(&self, checkout: &Path) -> Result<()> {
+        if !checkout.try_exists()? {
+            return Ok(());
+        }
+        let refs = format!("refs/sandboxes/{}/", self.name);
+        let mut command = git_in(checkout);
+        let found = command
+            .args(["for-each-ref", "--format=delete %(refname)", &refs])
+            .output()
+            .context("could not start `git`")?;
+        if !found.status.success() {
+            bail!("{}", first_line(&found.stderr))
+        }
+        if found.stdout.is_empty() {
+            return Ok(());
+        }
+        let mut command = git_in(checkout);
+        command.args(["update-ref", "--no-deref", "--stdin"]);
+        let (deleted, written) =
+            given(&mut command, &found.stdout).context("could not start `git`")?;
+        if !deleted.status.success() {
+            bail!("{}", first_line(&deleted.stderr))
+        }
+        written.context("could not send all of it to `git update-ref`")
     }
 
     pub fn create<'a>(
@@ -65,18 +123,9 @@ impl Sandbox {
 
     pub fn run_with_input(&self, words: &[&str], input: &[u8]) -> Result<()> {
         let mut command = sbx(["exec", "--interactive", &self.name]);
-        let mut child = command
-            .args(words)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("could not start `sbx`")?;
-        let written = child
-            .stdin
-            .take()
-            .map_or(Ok(()), |mut stdin| stdin.write_all(input));
-        checked(&command, &child.wait_with_output()?)?;
+        let (output, written) =
+            given(command.args(words), input).context("could not start `sbx`")?;
+        checked(&command, &output)?;
         written.context("could not send all of it to `sbx exec`")
     }
 
@@ -88,6 +137,30 @@ impl Sandbox {
     pub fn remove(&self) -> Result<()> {
         answer_of(&mut sbx(["rm", "--force", &self.name]))?;
         Ok(())
+    }
+}
+
+impl Listing {
+    pub fn read() -> Result<Self> {
+        Self::parse(&answer_of(&mut sbx(["ls", "--json"]))?)
+            .context("could not understand what `sbx ls --json` printed")
+    }
+
+    fn parse(answer: &str) -> serde_json::Result<Self> {
+        let sandboxes: Vec<Listed> = serde_json::from_str(answer)?;
+        let sandboxes = sandboxes.into_iter().map(
+            |Listed {
+                 name,
+                 status,
+                 state,
+             }| {
+                let word = [status, state]
+                    .into_iter()
+                    .find_map(|value| value.as_str().map(ToOwned::to_owned));
+                (name, word.map_or(State::Unknown, State::Is))
+            },
+        );
+        Ok(Self(sandboxes.collect()))
     }
 }
 
@@ -118,6 +191,24 @@ fn sbx<'a>(words: impl IntoIterator<Item = &'a str>) -> Command {
     command
 }
 
+fn first_line(said: &[u8]) -> String {
+    let said = String::from_utf8_lossy(said);
+    said.trim().lines().next().unwrap_or_default().to_owned()
+}
+
+fn given(command: &mut Command, input: &[u8]) -> io::Result<(Output, io::Result<()>)> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let written = child
+        .stdin
+        .take()
+        .map_or(Ok(()), |mut stdin| stdin.write_all(input));
+    Ok((child.wait_with_output()?, written))
+}
+
 fn answer_of(command: &mut Command) -> Result<String> {
     let output = command.output().context("could not start `sbx`")?;
     checked(command, &output)?;
@@ -145,6 +236,30 @@ fn checked(command: &Command, output: &Output) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sandbox_is_missing_only_when_the_listing_does_not_name_it() {
+        let listing = Listing::parse(
+            r#"[{ "name": "brig-ada", "status": "running", "ports": [] },
+                { "name": "brig-grace", "state": "stopped" },
+                { "name": "brig-mary", "status": { "phase": 1 } },
+                { "name": "brig-joan" }]"#,
+        )
+        .unwrap();
+        let is = |word: &str| State::Is(word.into());
+        for (worker, state) in [
+            ("ada", is("running")),
+            ("grace", is("stopped")),
+            ("mary", State::Unknown),
+            ("joan", State::Unknown),
+            ("ad", State::Missing),
+        ] {
+            let sandbox = Sandbox::of_worker(worker);
+            assert_eq!(sandbox.state(Some(&listing)), state, "{worker}");
+            assert_eq!(sandbox.state(None), State::Unknown);
+        }
+        assert!(Listing::parse("No sandboxes found").is_err());
+    }
 
     #[test]
     fn the_version_is_the_word_that_looks_like_one() {

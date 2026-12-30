@@ -1,16 +1,22 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
-use brig_testkit::{Answer, BrigHome, Call, SbxStandIn};
+use brig_coordinator::{Clock, with_coordinator};
+use brig_testkit::{
+    Answer, BrigHome, Call, LiveWorker, SbxStandIn, git, live_workers_with_no_repository,
+    one_live_worker, one_pending_worker, worker_holding_a_task,
+};
 use serde_json::{Value, json};
-use snapbox::cmd::Command;
+use snapbox::cmd::{Command, OutputAssert};
 use snapbox::str;
+use tokio::runtime::Runtime;
 
 use crate::{built_program, new_home};
 
@@ -521,10 +527,40 @@ fn a_confirmation_whose_answer_is_lost_is_asked_for_again() {
 
 #[test]
 #[ignore = "needs `cargo xtask build`"]
-fn the_sandbox_of_a_worker_that_may_be_live_is_kept() {
+fn a_worker_whose_confirmation_is_never_answered_is_removed_with_its_sandbox() {
     let home = built_home().unwrap();
     let _coordinator = home.start_coordinator().unwrap();
     let fates = &[Fate::Answered, Fate::AnswerLost, Fate::AnswerLost];
+    relay_calls(&home, fates).unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_steps(&stand_in, &STEPS).unwrap();
+    stand_in
+        .expect(["ls"], &saying("brig-research-1\n"))
+        .unwrap();
+    stand_in
+        .expect(["rm", "--force", "brig-research-1"], &Answer::default())
+        .unwrap();
+    worker_add(&home, &stand_in, &[]).assert().code(3).stderr_eq(
+        "error: could not make the Worker research-1: confirming the Worker failed: could not reach the Coordinator: [..]\n",
+    );
+    assert!(is(stand_in.calls().unwrap().last().unwrap(), "rm"));
+    assert_history(
+        &home,
+        "[..]  socket  registered Worker research-1\n[..]  socket  confirmed Worker research-1\n[..]  socket  removed Worker research-1\n",
+    );
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn the_sandbox_of_a_worker_that_may_be_live_is_kept() {
+    let home = built_home().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let fates = &[
+        Fate::Answered,
+        Fate::AnswerLost,
+        Fate::AnswerLost,
+        Fate::Lost,
+    ];
     relay_calls(&home, fates).unwrap();
     let stand_in = SbxStandIn::new().unwrap();
     expect_steps(&stand_in, &STEPS).unwrap();
@@ -533,7 +569,7 @@ fn the_sandbox_of_a_worker_that_may_be_live_is_kept() {
         .code(3)
         .stdout_eq("")
         .stderr_eq(str![[r#"
-warning: the Worker research-1 may still be registered, because it could not be removed: the Coordinator refused: [..]
+warning: the Worker research-1 may still be registered, because it could not be removed: could not reach the Coordinator
 warning: the Sandbox brig-research-1 is left as it is, because the Worker may be live
 error: could not make the Worker research-1: confirming the Worker failed: could not reach the Coordinator: [..]
 
@@ -641,4 +677,290 @@ fn what_the_host_cannot_give_is_found_before_a_worker_is_registered() {
         "error: git has no `user.email` to give the Worker: set it with `git config --global user.email <value>`\n",
     );
     assert_history(&home, "");
+}
+
+fn worker(home: &BrigHome, stand_in: &SbxStandIn, arguments: &[&str]) -> OutputAssert {
+    home.brig(["worker"])
+        .args(arguments)
+        .envs(stand_in.environment())
+        .env("GIT_DIR", "/nowhere")
+        .env("TZ", "UTC")
+        .assert()
+}
+
+fn expect_removal(stand_in: &SbxStandIn, sandbox: &str) -> Result<()> {
+    stand_in.expect(["ls", "--quiet"], &saying(&format!("{sandbox}\n")))?;
+    stand_in.expect(["rm", "--force", sandbox], &Answer::default())
+}
+
+fn home_with_a_held_task() -> Result<(BrigHome, LiveWorker)> {
+    let home = new_home()?;
+    let held = Runtime::new()?.block_on(with_coordinator(
+        home.paths(),
+        Clock::system(),
+        async |coordinator| worker_holding_a_task(coordinator).await,
+    ))??;
+    Ok((home, held))
+}
+
+#[test]
+fn no_workers_are_listed_without_asking_sbx() {
+    let home = new_home().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    worker(&home, &stand_in, &["list"])
+        .code(0)
+        .stdout_eq("")
+        .stderr_eq("");
+    worker(&home, &stand_in, &["list", "--json"])
+        .code(0)
+        .stdout_eq("{\n  \"workers\": []\n}\n");
+    assert!(stand_in.calls().unwrap().is_empty());
+}
+
+#[test]
+fn workers_are_listed_with_what_they_hold_and_the_state_of_their_sandboxes() {
+    let (home, ada) = home_with_a_held_task().unwrap();
+    let grace = one_pending_worker(home.paths(), "grace").unwrap();
+    let _taken = TcpListener::bind(("127.0.0.1", ada.port)).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    let listing = r#"[{ "name": "brig-ada", "status": "running" }]"#;
+    for _ in 0..2 {
+        stand_in.expect(["ls", "--json"], &saying(listing)).unwrap();
+    }
+    worker(&home, &stand_in, &["list"])
+        .code(0)
+        .stdout_eq(format!(
+            "\
+ada
+  Standing: port {} taken
+  Repository: none
+  Task: 1
+  Last check-in: [..]
+  Listening: no
+  Pane: no pane
+  Sandbox: brig-ada, running
+  brig-worker: [VERSION]
+  Kit hash: {hash}
+grace
+  Standing: unfinished
+  Repository: none
+  Task: none
+  Last check-in: never
+  Listening: no
+  Pane: no pane
+  Sandbox: brig-grace, missing
+  brig-worker: [VERSION]
+  Kit hash: {hash}
+",
+            ada.port,
+            hash = "0".repeat(64),
+        ))
+        .stderr_eq("");
+    let output = worker(&home, &stand_in, &["list", "--json"]).code(0);
+    let mut listed: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    let last_check_in = listed["workers"][0]["last_check_in_at_ms"].take();
+    assert!(last_check_in.is_i64());
+    let expected = json!({ "workers": [
+        {
+            "name": "ada",
+            "standing": "port_taken",
+            "port": ada.port,
+            "task_id": 1,
+            "is_silent": false,
+            "last_check_in_at_ms": null,
+            "is_listening": false,
+            "pane": "no_pane",
+            "sandbox": { "name": "brig-ada", "state": "running" },
+            "brig_worker_version": "0.1.0",
+            "kit_hash": "0".repeat(64),
+        },
+        {
+            "name": "grace",
+            "standing": "pending",
+            "port": grace.port,
+            "is_silent": false,
+            "is_listening": false,
+            "pane": "no_pane",
+            "sandbox": { "name": "brig-grace", "state": "missing" },
+            "brig_worker_version": "0.1.0",
+            "kit_hash": "0".repeat(64),
+        },
+    ]});
+    assert_eq!(listed, expected);
+}
+
+#[test]
+fn a_silent_worker_and_an_idle_one_are_told_apart() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    live_workers_with_no_repository(home.paths(), &["grace"]).unwrap();
+    let mut coordinator = home.start_coordinator_with_set_clock().unwrap();
+    coordinator.pass(Duration::from_secs(3_600)).unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &saying("[]")).unwrap();
+    let output = worker(&home, &stand_in, &["list"]).code(0);
+    let listed = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+    let (ada, grace) = listed.split_once("grace\n").unwrap();
+    assert!(ada.contains("\n  Task: 1, silent\n"), "{listed}");
+    assert!(!ada.contains("Idle for"), "{listed}");
+    assert!(grace.contains("  Task: none\n  Idle for: "), "{listed}");
+}
+
+#[test]
+fn workers_are_listed_also_when_sbx_does_not_answer() {
+    let home = new_home().unwrap();
+    live_workers_with_no_repository(home.paths(), &["ada"]).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    for (answer, why) in [
+        (failing("no daemon"), "`sbx ls` ended with [..]: no daemon"),
+        (
+            saying("SANDBOX"),
+            "could not understand what `sbx ls --json` printed: [..]",
+        ),
+    ] {
+        let stand_in = SbxStandIn::new().unwrap();
+        stand_in.expect(["ls"], &answer).unwrap();
+        let output = worker(&home, &stand_in, &["list"])
+            .code(0)
+            .stderr_eq(format!(
+                "warning: could not ask sbx about the Sandboxes: {why}\n"
+            ));
+        let listed = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+        assert!(listed.contains("  Standing: live\n"), "{listed}");
+        assert!(
+            listed.contains("  Sandbox: brig-ada, unknown\n"),
+            "{listed}"
+        );
+    }
+}
+
+#[test]
+fn a_worker_that_holds_a_task_is_removed_only_by_force() {
+    let (home, ada) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    worker(&home, &stand_in, &["remove", "ada"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: the Worker `ada` holds Task 1, and work in its clone that is not pushed is lost with it: `--force` removes it all the same
+
+"#]]);
+    assert!(stand_in.calls().unwrap().is_empty());
+    TcpStream::connect(("127.0.0.1", ada.port)).unwrap();
+
+    expect_removal(&stand_in, "brig-ada").unwrap();
+    worker(&home, &stand_in, &["remove", "ada", "--force"])
+        .code(0)
+        .stdout_eq("Removed the Worker ada\n")
+        .stderr_eq("");
+    assert_eq!(stand_in.calls().unwrap().len(), 2);
+    assert!(TcpStream::connect(("127.0.0.1", ada.port)).is_err());
+    home.brig(["task", "history", "1"]).assert().stdout_eq(
+        "[..]  socket  added Task 1 [..]\n[..]  socket  removed Worker ada, which held Task 1\n",
+    );
+}
+
+#[test]
+fn an_unfinished_worker_is_removed_also_when_it_has_no_sandbox() {
+    let home = new_home().unwrap();
+    one_pending_worker(home.paths(), "ada").unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &saying("another\n")).unwrap();
+    worker(&home, &stand_in, &["remove", "ada"])
+        .code(0)
+        .stdout_eq("Removed the Worker ada\n")
+        .stderr_eq("");
+    worker(&home, &stand_in, &["remove", "ada"])
+        .code(1)
+        .stderr_eq("error: the Coordinator refused: there is no Worker named `ada`\n");
+    assert_eq!(stand_in.calls().unwrap().len(), 1);
+}
+
+#[test]
+fn the_refs_sbx_left_for_a_worker_go_and_no_others() {
+    let home = new_home().unwrap();
+    one_live_worker(home.paths()).unwrap();
+    let checkout = home.path().join("checkouts/brig");
+    let kept = [
+        "refs/heads/main",
+        "refs/sandboxes/brig-brig-10/main",
+        "refs/sandboxes/brig-brig/main",
+    ];
+    let left = [
+        "refs/sandboxes/brig-brig-1/main",
+        "refs/sandboxes/brig-brig-1/ada/two",
+    ];
+    for name in kept.iter().chain(&left) {
+        git(&checkout, ["update-ref", name, "HEAD"]).unwrap();
+    }
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in, "brig-brig-1").unwrap();
+    worker(&home, &stand_in, &["remove", "brig-1"])
+        .code(0)
+        .stdout_eq("Removed the Worker brig-1\n")
+        .stderr_eq("");
+    for name in kept {
+        git(&checkout, ["show-ref", "--verify", "--quiet", name]).unwrap();
+    }
+    for name in left {
+        assert!(git(&checkout, ["show-ref", "--verify", "--quiet", name]).is_err());
+    }
+}
+
+#[test]
+fn a_removal_that_was_cut_short_is_finished_by_running_it_again() {
+    let home = new_home().unwrap();
+    one_live_worker(home.paths()).unwrap();
+    let checkout = home.path().join("checkouts/brig");
+    let left = "refs/sandboxes/brig-brig-1/main";
+    git(&checkout, ["update-ref", left, "HEAD"]).unwrap();
+    let hidden = checkout.join("not-git");
+    fs::rename(checkout.join(".git"), &hidden).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &saying("brig-brig-1\n")).unwrap();
+    stand_in.expect(["rm"], &failing("in use")).unwrap();
+    worker(&home, &stand_in, &["remove", "brig-1"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+warning: could not remove the Sandbox brig-brig-1: remove it with `sbx rm --force brig-brig-1`: `sbx rm` ended with exit status: 1: in use
+warning: could not delete the refs under refs/sandboxes/brig-brig-1/ in [HOME]/checkouts/brig: [..]
+error: the Worker brig-1 is removed, but not all that it left behind is: run `brig worker remove brig-1` again to finish, which frees its name
+
+"#]]);
+    stand_in.expect(["ls"], &saying("[]")).unwrap();
+    let output = worker(&home, &stand_in, &["list"]).code(0);
+    let listed = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+    assert!(
+        listed.starts_with("brig-1\n  Standing: being removed\n"),
+        "{listed}"
+    );
+
+    fs::rename(&hidden, checkout.join(".git")).unwrap();
+    expect_removal(&stand_in, "brig-brig-1").unwrap();
+    worker(&home, &stand_in, &["remove", "brig-1"])
+        .code(0)
+        .stdout_eq("Removed the Worker brig-1\n")
+        .stderr_eq("");
+    assert!(git(&checkout, ["show-ref", "--verify", "--quiet", left]).is_err());
+    worker(&home, &stand_in, &["list"]).code(0).stdout_eq("");
+}
+
+#[test]
+fn a_checkout_that_is_gone_holds_no_refs() {
+    let home = new_home().unwrap();
+    one_live_worker(home.paths()).unwrap();
+    fs::remove_dir_all(home.path().join("checkouts")).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &saying("")).unwrap();
+    worker(&home, &stand_in, &["remove", "brig-1"])
+        .code(0)
+        .stdout_eq("Removed the Worker brig-1\n")
+        .stderr_eq("");
 }

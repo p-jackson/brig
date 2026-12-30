@@ -99,6 +99,8 @@ enum Change {
     },
     WorkerRemoved {
         name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task_id: Option<i64>,
     },
     FollowUpMarked {
         follow_up_id: i64,
@@ -215,6 +217,10 @@ impl From<HostSideChange> for Entry {
 }
 
 impl From<Option<host_side_change::Change>> for Change {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is one arm for each kind of change"
+    )]
     fn from(change: Option<host_side_change::Change>) -> Self {
         use host_side_change::Change as Sent;
         match change {
@@ -271,7 +277,9 @@ impl From<Option<host_side_change::Change>> for Change {
                 Self::WorkerRegistered { name }
             }
             Some(Sent::WorkerConfirmed(WorkerConfirmed { name })) => Self::WorkerConfirmed { name },
-            Some(Sent::WorkerRemoved(WorkerRemoved { name })) => Self::WorkerRemoved { name },
+            Some(Sent::WorkerRemoved(WorkerRemoved { name, task_id })) => {
+                Self::WorkerRemoved { name, task_id }
+            }
             Some(Sent::TaskCancelled(TaskCancelled {
                 task_id,
                 worker,
@@ -407,6 +415,10 @@ fn write_edit<T>(
 }
 
 impl fmt::Display for Change {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is one arm for each kind of change"
+    )]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ProjectCreated { name } => write!(formatter, "created Project {name}"),
@@ -457,7 +469,13 @@ impl fmt::Display for Change {
             ),
             Self::WorkerRegistered { name } => write!(formatter, "registered Worker {name}"),
             Self::WorkerConfirmed { name } => write!(formatter, "confirmed Worker {name}"),
-            Self::WorkerRemoved { name } => write!(formatter, "removed Worker {name}"),
+            Self::WorkerRemoved { name, task_id } => {
+                write!(formatter, "removed Worker {name}")?;
+                match task_id {
+                    Some(task) => write!(formatter, ", which held Task {task}"),
+                    None => Ok(()),
+                }
+            }
             Self::TaskCancelled {
                 task_id,
                 worker,

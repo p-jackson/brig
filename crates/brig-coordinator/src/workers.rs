@@ -4,8 +4,9 @@ use std::io;
 use std::ops::RangeInclusive;
 use std::panic::resume_unwind;
 use std::sync::Arc;
+use std::time::Duration;
 
-use brig_domain::{NewWorker, WorkerName, WorkerToken};
+use brig_domain::{NewWorker, TaskId, WorkerName, WorkerRemoval, WorkerToken};
 use jiff::Timestamp;
 
 use crate::coordinator::Coordinator;
@@ -43,6 +44,15 @@ pub struct Worker {
     pub last_check_in_at: Option<Timestamp>,
     /// Whether one of its Sessions is listening, because a `Wait` is held for the Worker.
     pub is_listening: bool,
+    /// The Worker's own port on `127.0.0.1`.
+    pub port: u16,
+    /// The Task it holds, when it holds one.
+    pub task: Option<TaskId>,
+    /// Whether it holds a Task and the Coordinator has not heard from it for the time the
+    /// configuration sets.
+    pub is_silent: bool,
+    /// How long it has held no Task. None when it holds one or is pending.
+    pub idle_for: Option<Duration>,
 }
 
 /// Whether a Worker can work, and if not, why.
@@ -54,6 +64,17 @@ pub enum WorkerStanding {
     PortTaken(u16),
     /// The Worker is confirmed and its port is open.
     Live,
+    /// The Worker is removed, and its name is not free yet.
+    Removed,
+}
+
+/// What the host side needs to clean up after a removed Worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedWorker {
+    /// The id the Coordinator knows the Worker by.
+    pub id: i64,
+    /// The path of its Repository's checkout, when it had a Repository.
+    pub checkout: Option<String>,
 }
 
 /// Why a Worker was not registered.
@@ -95,7 +116,11 @@ impl Coordinator {
         getrandom::fill(&mut bits)?;
         let token = WorkerToken::from_random_bits(bits);
         let known = self.store.workers().await.map_err(ChangeError::from)?;
-        let of_others: BTreeSet<u16> = known.iter().map(|worker| worker.port).collect();
+        let of_others: BTreeSet<u16> = known
+            .iter()
+            .filter(|worker| !worker.is_removed)
+            .map(|worker| worker.port)
+            .collect();
         let (port, listener) = listen_on_free_port(&self.config.worker_ports, &of_others).await?;
         let token_hash = token.hash();
         let at = self.clock.now();
@@ -125,34 +150,54 @@ impl Coordinator {
         self.store.confirm_worker(name, at, door).await
     }
 
-    /// Removes a pending Worker and records it. Its port is closed when this answers.
+    /// Removes a Worker, releases the Task it holds and records it. A Worker that holds one is
+    /// removed only by force. Its port is closed when this answers, and its name stays taken until
+    /// [`Self::free_worker_name`]. Removing it again before that changes nothing.
     ///
     /// Once begun this runs to its end, also when the caller stops waiting for it.
     pub async fn remove_worker(
         self: &Arc<Self>,
-        name: &WorkerName,
+        removal: WorkerRemoval,
         door: Door,
-    ) -> Result<(), ChangeError> {
-        let (coordinator, name) = (Arc::clone(self), name.clone());
-        to_its_end(async move { coordinator.remove(&name, door).await }).await
+    ) -> Result<RemovedWorker, ChangeError> {
+        let coordinator = Arc::clone(self);
+        to_its_end(async move { coordinator.remove(&removal, door).await }).await
     }
 
-    async fn remove(&self, name: &WorkerName, door: Door) -> Result<(), ChangeError> {
+    async fn remove(
+        &self,
+        removal: &WorkerRemoval,
+        door: Door,
+    ) -> Result<RemovedWorker, ChangeError> {
         let at = self.clock.now();
-        let id = self.store.remove_pending_worker(name, at, door).await?;
-        self.close(id).await;
-        tracing::info!(worker = name.as_str(), "removed a Worker");
-        Ok(())
+        let removed = self.store.remove_worker(removal, at, door).await?;
+        self.close(removed.id).await;
+        self.waits.look_again();
+        tracing::info!(worker = removal.name.as_str(), "removed a Worker");
+        Ok(removed)
     }
 
-    /// Every Worker, by name.
+    /// Frees the name of a removed Worker, once nothing is left of its Sandbox.
+    pub async fn free_worker_name(&self, id: i64) -> Result<(), ChangeError> {
+        self.store.free_worker_name(id, self.clock.now()).await
+    }
+
+    /// Every Worker whose name is taken, by name.
     pub async fn workers(&self) -> Result<Vec<Worker>, StoreError> {
         let workers = self.store.workers().await?;
+        let silence = self.silence();
         Ok(workers
             .into_iter()
             .map(|worker| Worker {
                 standing: self.standing(&worker),
                 is_listening: self.waits.is_held(worker.id),
+                is_silent: worker.held_task.is_some() && silence.is_silent(worker.id),
+                idle_for: worker.idle_since.map(|since| {
+                    let idle = silence.now.duration_since(since);
+                    idle.try_into().unwrap_or_default()
+                }),
+                task: worker.held_task,
+                port: worker.port,
                 name: worker.name,
                 repository_name: worker.repository_name,
                 brig_worker_version: worker.brig_worker_version,
@@ -163,7 +208,9 @@ impl Coordinator {
     }
 
     fn standing(&self, worker: &StoredWorker) -> WorkerStanding {
-        if !worker.is_confirmed {
+        if worker.is_removed {
+            WorkerStanding::Removed
+        } else if !worker.is_confirmed {
             WorkerStanding::Pending
         } else if !self.has_open_port(worker.id) {
             WorkerStanding::PortTaken(worker.port)
@@ -194,12 +241,32 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio::task::yield_now;
 
+    use brig_domain::{AttachmentLabel, HistoryFilter, TaskState};
+    use brig_proto::host::Priority;
+
     use super::*;
-    use crate::Clock;
+    use crate::attachments::tests::attach;
+    use crate::claims::tests::{add, live, next, release, served, start};
     use crate::server::tests::{Served, new_worker, register_repository};
+    use crate::{Change, Clock};
 
     fn name(text: &str) -> WorkerName {
         text.parse().unwrap()
+    }
+
+    fn removal(text: &str, is_forced: bool) -> WorkerRemoval {
+        let name = name(text);
+        let id = None;
+        WorkerRemoval {
+            name,
+            is_forced,
+            id,
+        }
+    }
+
+    async fn remove(coordinator: &Arc<Coordinator>, name: &str) -> Result<(), ChangeError> {
+        let removed = coordinator.remove_worker(removal(name, false), Door::Socket);
+        coordinator.free_worker_name(removed.await?.id).await
     }
 
     fn unnamed() -> NewWorker {
@@ -219,7 +286,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_is_pending_until_it_is_confirmed() {
-        let served = Served::new(Clock::system()).await;
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let served = Served::new(clock).await;
         let coordinator = &served.coordinator;
         let ada = NewWorker {
             repository: Some(register_repository(coordinator, "brig").await),
@@ -241,6 +309,7 @@ mod tests {
                 .await
                 .unwrap();
         }
+        time.pass(Duration::from_secs(90));
         let expected = Worker {
             name: "ada".into(),
             repository_name: Some("brig".into()),
@@ -249,8 +318,14 @@ mod tests {
             standing: WorkerStanding::Live,
             last_check_in_at: None,
             is_listening: false,
+            port: first.port,
+            task: None,
+            is_silent: false,
+            idle_for: Some(Duration::from_secs(90)),
         };
-        assert_eq!(coordinator.workers().await.unwrap()[0], expected);
+        let workers = coordinator.workers().await.unwrap();
+        assert_eq!(workers[0], expected);
+        assert_eq!(workers[1].idle_for, None);
         let pending = ("grace".to_owned(), WorkerStanding::Pending);
         assert_eq!(standings(coordinator).await[1], pending);
     }
@@ -308,7 +383,7 @@ mod tests {
         let ada = name("ada");
         let refused = [
             coordinator.confirm_worker(&ada, Door::Socket).await,
-            coordinator.remove_worker(&ada, Door::Socket).await,
+            remove(coordinator, "ada").await,
         ];
         for refused in refused {
             let error = refused.unwrap_err();
@@ -363,7 +438,6 @@ mod tests {
             let answered = poll_fn(|context| Poll::Ready(Pin::new(&mut *call).poll(context)));
             assert!(answered.await.is_pending());
         };
-        let ada = name("ada");
         begin_and_leave(&mut Box::pin(async {
             let _ = coordinator
                 .register_worker(new_worker("ada"), Door::Socket)
@@ -379,7 +453,7 @@ mod tests {
             yield_now().await;
         };
         begin_and_leave(&mut Box::pin(async {
-            let _ = coordinator.remove_worker(&ada, Door::Socket).await;
+            let _ = remove(coordinator, "ada").await;
         }))
         .await;
         while coordinator.has_open_port(id)
@@ -389,7 +463,8 @@ mod tests {
         {
             yield_now().await;
         }
-        assert_eq!(standings(coordinator).await, []);
+        let removed = [("ada".to_owned(), WorkerStanding::Removed)];
+        assert_eq!(standings(coordinator).await, removed);
     }
 
     #[tokio::test]
@@ -403,11 +478,7 @@ mod tests {
         assert_eq!(register(new_worker("research-2")).await, "research-2");
         assert_eq!(register(unnamed()).await, "research-1");
         assert_eq!(register(unnamed()).await, "research-3");
-        let first = name("research-1");
-        coordinator
-            .remove_worker(&first, Door::Socket)
-            .await
-            .unwrap();
+        remove(coordinator, "research-1").await.unwrap();
         assert_eq!(register(unnamed()).await, "research-1");
     }
 
@@ -426,12 +497,12 @@ mod tests {
         let connected = TcpStream::connect((Ipv4Addr::LOCALHOST, first.port));
         let mut connected = connected.await.unwrap();
 
-        coordinator.remove_worker(&ada, Door::Socket).await.unwrap();
+        remove(coordinator, "ada").await.unwrap();
         TcpListener::bind((Ipv4Addr::LOCALHOST, first.port)).unwrap();
         let mut left = Vec::new();
         let _ = connected.read_to_end(&mut left).await;
         assert_eq!(standings(coordinator).await, []);
-        assert!(coordinator.remove_worker(&ada, Door::Socket).await.is_err());
+        assert!(remove(coordinator, "ada").await.is_err());
 
         let second = register().await;
         assert_ne!(first.token.as_str(), second.token.as_str());
@@ -441,10 +512,6 @@ mod tests {
             .unwrap();
         let live = [("ada".to_owned(), WorkerStanding::Live)];
         assert_eq!(standings(coordinator).await, live);
-        let refused = coordinator.remove_worker(&ada, Door::Socket).await;
-        assert!(matches!(refused, Err(ChangeError::WorkerIsLive(_))));
-        assert_eq!(standings(coordinator).await, live);
-
         let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM workers")
             .fetch_one(coordinator.store.pool())
             .await
@@ -452,5 +519,164 @@ mod tests {
         assert_eq!(kept, 2);
         let served = served.restart(async || {}).await;
         assert_eq!(standings(&served.coordinator).await, live);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_holds_a_task_is_removed_only_by_force_and_its_task_is_released() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        start(coordinator, ada).await;
+        let plan = AttachmentLabel::Plan;
+        let plan = attach(coordinator, ada, task, plan, "- Look").await;
+        plan.unwrap();
+
+        let refused = remove(coordinator, "ada").await.unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "the Worker `ada` holds Task 1, and work in its clone that is not pushed is lost with \
+             it: `--force` removes it all the same"
+        );
+        assert_eq!(next(coordinator, ada).await, Some((task, false)));
+
+        let forced = coordinator.remove_worker(removal("ada", true), Door::Socket);
+        let forced = forced.await.unwrap();
+        assert_eq!(forced.checkout, None);
+        coordinator.free_worker_name(forced.id).await.unwrap();
+        let released = coordinator.task(TaskId(task)).await.unwrap();
+        assert_eq!(released.summary.state, TaskState::Ready);
+        assert_eq!(released.attachments[0].worker.as_deref(), Some("ada"));
+        let filter = HistoryFilter {
+            task: Some(TaskId(task)),
+            since: None,
+        };
+        let history = coordinator.history(&filter).await.unwrap();
+        let removed = Change::WorkerRemoved {
+            name: "ada".into(),
+            task_id: Some(task),
+        };
+        assert_eq!(history.last().unwrap().change, removed);
+
+        let again = live(coordinator, "ada").await;
+        assert_eq!(next(coordinator, again).await, Some((task, true)));
+    }
+
+    #[tokio::test]
+    async fn a_call_still_under_way_when_its_worker_is_removed_changes_nothing() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        remove(coordinator, "ada").await.unwrap();
+        assert!(coordinator.hello(ada).await.is_err());
+        assert!(coordinator.next_task(ada).await.is_err());
+        let left = coordinator.task(TaskId(task)).await.unwrap();
+        assert_eq!(left.summary.state, TaskState::Ready);
+    }
+
+    #[tokio::test]
+    async fn the_checkout_of_a_removed_worker_is_told() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let ada = NewWorker {
+            repository: Some(register_repository(coordinator, "brig").await),
+            ..new_worker("ada")
+        };
+        coordinator
+            .register_worker(ada, Door::Socket)
+            .await
+            .unwrap();
+        let removed = coordinator.remove_worker(removal("ada", false), Door::Socket);
+        let checkout = removed.await.unwrap().checkout;
+        assert_eq!(checkout.as_deref(), Some("/srv/checkout"));
+    }
+
+    #[tokio::test]
+    async fn the_name_of_a_removed_worker_is_taken_until_it_is_freed() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let register = async |name| {
+            let registered = coordinator.register_worker(new_worker(name), Door::Socket);
+            registered.await
+        };
+        let first = register("ada").await.unwrap();
+        assert!(coordinator.free_worker_name(first.worker).await.is_err());
+        let mut answers = Vec::new();
+        for _ in 0..2 {
+            let removed = coordinator.remove_worker(removal("ada", false), Door::Socket);
+            answers.push(removed.await.unwrap());
+        }
+        assert_eq!(answers[0], answers[1]);
+        let removed = [("ada".to_owned(), WorkerStanding::Removed)];
+        assert_eq!(standings(coordinator).await, removed);
+        TcpListener::bind((Ipv4Addr::LOCALHOST, first.port)).unwrap();
+        assert!(register("ada").await.is_err());
+        let confirmed = coordinator.confirm_worker(&name("ada"), Door::Socket).await;
+        assert!(confirmed.is_err());
+        let removals = coordinator
+            .history(&HistoryFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(removals.len(), 2);
+
+        let served = served.restart(async || {}).await;
+        let coordinator = &served.coordinator;
+        assert_eq!(standings(coordinator).await, removed);
+        assert!(!coordinator.has_open_port(first.worker));
+        for _ in 0..2 {
+            coordinator.free_worker_name(first.worker).await.unwrap();
+        }
+        assert_eq!(standings(coordinator).await, []);
+        coordinator
+            .register_worker(new_worker("ada"), Door::Socket)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_removal_by_id_leaves_a_later_worker_of_that_name_alone() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let register = async || {
+            let registered = coordinator.register_worker(new_worker("ada"), Door::Socket);
+            registered.await.unwrap()
+        };
+        let first = register().await;
+        remove(coordinator, "ada").await.unwrap();
+        let second = register().await;
+        let by_id = |id| WorkerRemoval {
+            id: Some(id),
+            ..removal("ada", true)
+        };
+        let refused = coordinator.remove_worker(by_id(first.worker), Door::Socket);
+        let error = refused.await.unwrap_err();
+        assert_eq!(error.to_string(), "there is no Worker named `ada`");
+        assert!(coordinator.has_open_port(second.worker));
+        let removed = coordinator.remove_worker(by_id(second.worker), Door::Socket);
+        assert_eq!(removed.await.unwrap().id, second.worker);
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_idle_from_the_end_of_its_claim_and_silent_only_while_it_holds_a_task() {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let served = served(clock).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        let shown = async || {
+            let ada = coordinator.workers().await.unwrap().remove(0);
+            (ada.task.map(|task| task.0), ada.is_silent, ada.idle_for)
+        };
+        let hour = Duration::from_secs(3_600);
+        time.pass(hour);
+        assert_eq!(shown().await, (None, false, Some(hour)));
+        start(coordinator, ada).await;
+        assert_eq!(shown().await, (Some(task), false, None));
+        time.pass(hour);
+        assert_eq!(shown().await, (Some(task), true, None));
+        release(coordinator, task).await.unwrap();
+        time.pass(hour);
+        assert_eq!(shown().await, (None, false, Some(hour)));
     }
 }

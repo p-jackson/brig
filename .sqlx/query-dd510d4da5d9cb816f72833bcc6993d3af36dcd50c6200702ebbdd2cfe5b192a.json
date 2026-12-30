@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE workers SET name_freed_at_ms = coalesce(name_freed_at_ms, ?1)\n             WHERE id = ?2 AND removed_at_ms IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "dd510d4da5d9cb816f72833bcc6993d3af36dcd50c6200702ebbdd2cfe5b192a"
+}

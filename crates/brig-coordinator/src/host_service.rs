@@ -5,6 +5,7 @@ use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
     NewGuidance, NewRepository, NewTasks, NewWorker, ProjectName, ProjectRename, RepositoryEdit,
     RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter, TaskId, WorkerName,
+    WorkerRemoval,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -13,17 +14,19 @@ use brig_proto::host::{
     CheckRepositoryRequest, CheckRepositoryResponse, ConfirmWorkerRequest, ConfirmWorkerResponse,
     CreateProjectRequest, CreateProjectResponse, EditRepositoryRequest, EditRepositoryResponse,
     EditTaskRequest, EditTaskResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
-    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
-    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListFollowUpsRequest,
-    ListFollowUpsResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
-    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
-    ListTasksResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
+    FreeWorkerNameRequest, FreeWorkerNameResponse, GetAttachmentRequest, GetAttachmentResponse,
+    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
+    GetTaskResponse, ListFollowUpsRequest, ListFollowUpsResponse, ListProjectsRequest,
+    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
+    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, ListWorkersRequest,
+    ListWorkersResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
     OpenBoardResponse, RegisterWorkerRequest, RegisterWorkerResponse, ReleaseTaskRequest,
     ReleaseTaskResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
     RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
+use jiff::Timestamp;
 use tonic::body::Body;
 use tonic::codegen::http;
 use tonic::{Code, Request, Response, Status};
@@ -32,8 +35,8 @@ use crate::gate::{Check, Gate, check_grpc};
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
     DependenciesNotInLine, Door, Edited, EditedTask, FollowUp, HostSideChange, OpenBoardError,
-    Project, ReadError, RefusalRow, RegisterWorkerError, Repository, StuckReason, Task,
-    TaskSummary, Unknown,
+    Project, ReadError, RefusalRow, RegisterWorkerError, RemovedWorker, Repository, StuckReason,
+    Task, TaskSummary, Unknown, Worker, WorkerStanding,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -99,6 +102,7 @@ impl HostService for Host {
             name: registration.name.to_string(),
             token: registration.token.as_str().into(),
             port: registration.port.into(),
+            id: registration.worker,
         }))
     }
 
@@ -118,12 +122,29 @@ impl HostService for Host {
         &self,
         request: Request<RemoveWorkerRequest>,
     ) -> Result<Response<RemoveWorkerResponse>, Status> {
-        let name: WorkerName = checked(request)?;
-        self.0
-            .remove_worker(&name, Door::Socket)
-            .await
-            .map_err(refused)?;
-        Ok(Response::new(RemoveWorkerResponse {}))
+        let removal: WorkerRemoval = checked(request)?;
+        let removed = self.0.remove_worker(removal, Door::Socket).await;
+        let RemovedWorker { id, checkout } = removed.map_err(refused)?;
+        Ok(Response::new(RemoveWorkerResponse { checkout, id }))
+    }
+
+    async fn free_worker_name(
+        &self,
+        request: Request<FreeWorkerNameRequest>,
+    ) -> Result<Response<FreeWorkerNameResponse>, Status> {
+        let id = request.into_inner().id;
+        self.0.free_worker_name(id).await.map_err(refused)?;
+        Ok(Response::new(FreeWorkerNameResponse {}))
+    }
+
+    async fn list_workers(
+        &self,
+        _: Request<ListWorkersRequest>,
+    ) -> Result<Response<ListWorkersResponse>, Status> {
+        let workers = self.0.workers().await.map_err(failed)?;
+        Ok(Response::new(ListWorkersResponse {
+            workers: workers.into_iter().map(Into::into).collect(),
+        }))
     }
 
     async fn add_repository(
@@ -365,7 +386,7 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::FollowUpDealtWith(_)
         | ChangeError::TaskEnded { .. }
         | ChangeError::TaskNotClaimed { .. }
-        | ChangeError::WorkerIsLive(_) => Code::FailedPrecondition,
+        | ChangeError::WorkerHoldsTask { .. } => Code::FailedPrecondition,
         ChangeError::TooManyWatchedPaths(_) => Code::ResourceExhausted,
         ChangeError::InTask { reason, .. } => code_of(reason),
         ChangeError::Store(_) => Code::Internal,
@@ -411,6 +432,33 @@ fn failed(error: impl Error + Send + Sync + 'static) -> Status {
 impl From<Project> for host::Project {
     fn from(project: Project) -> Self {
         Self { name: project.name }
+    }
+}
+
+impl From<Worker> for host::Worker {
+    fn from(worker: Worker) -> Self {
+        let standing = match worker.standing {
+            WorkerStanding::Pending => host::WorkerStanding::Pending,
+            WorkerStanding::PortTaken(_) => host::WorkerStanding::PortTaken,
+            WorkerStanding::Live => host::WorkerStanding::Live,
+            WorkerStanding::Removed => host::WorkerStanding::Removed,
+        };
+        Self {
+            name: worker.name,
+            repository: worker.repository_name,
+            task_id: worker.task.map(|task| task.0),
+            brig_worker_version: worker.brig_worker_version,
+            kit_hash: worker.kit_hash,
+            last_check_in_at_ms: worker.last_check_in_at.map(Timestamp::as_millisecond),
+            is_silent: worker.is_silent,
+            idle_ms: worker
+                .idle_for
+                .map(|idle| idle.as_millis().try_into().unwrap_or(u64::MAX)),
+            is_listening: worker.is_listening,
+            standing: standing.into(),
+            port: worker.port.into(),
+            pane: host::PaneStanding::NoPane.into(),
+        }
     }
 }
 
@@ -573,6 +621,10 @@ impl From<HostSideChange> for host::HostSideChange {
 }
 
 impl From<Change> for host_side_change::Change {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it is one arm for each kind of change"
+    )]
     fn from(change: Change) -> Self {
         match change {
             Change::ProjectCreated { name } => Self::ProjectCreated(host::ProjectCreated { name }),
@@ -595,7 +647,9 @@ impl From<Change> for host_side_change::Change {
             Change::WorkerConfirmed { name } => {
                 Self::WorkerConfirmed(host::WorkerConfirmed { name })
             }
-            Change::WorkerRemoved { name } => Self::WorkerRemoved(host::WorkerRemoved { name }),
+            Change::WorkerRemoved { name, task_id } => {
+                Self::WorkerRemoved(host::WorkerRemoved { name, task_id })
+            }
             Change::RepositoryAdded { name, path } => {
                 Self::RepositoryAdded(host::RepositoryAdded { name, path })
             }
@@ -736,7 +790,6 @@ mod tests {
     use brig_proto::host::edit_task_request::NewDescription;
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::{PROTOCOL_VERSION_HEADER, send_protocol_version};
-    use jiff::Timestamp;
     use prost::Message;
     use tonic::client::Grpc;
     use tonic::codegen::http::uri::PathAndQuery;
@@ -917,7 +970,11 @@ mod tests {
         let channel = served.host_channel().await;
         let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
         let confirm = |name: &str| ConfirmWorkerRequest { name: name.into() };
-        let remove = |name: &str| RemoveWorkerRequest { name: name.into() };
+        let remove = |name: &str| RemoveWorkerRequest {
+            name: name.into(),
+            is_forced: false,
+            id: None,
+        };
 
         let ada = client.register_worker(new_worker(Some("ada"))).await;
         let ada = ada.unwrap().into_inner();
@@ -929,7 +986,13 @@ mod tests {
         for _ in 0..2 {
             client.confirm_worker(confirm("ada")).await.unwrap();
         }
-        client.remove_worker(remove("research-1")).await.unwrap();
+        let removed = client.remove_worker(remove("research-1")).await.unwrap();
+        let id = removed.into_inner().id;
+        assert_eq!(id, unnamed.id);
+        let free = |id| FreeWorkerNameRequest { id };
+        client.free_worker_name(free(id)).await.unwrap();
+        let refusal = client.free_worker_name(free(ada.id)).await.unwrap_err();
+        assert_eq!(refusal.code(), Code::NotFound);
 
         for (request, code) in [
             (new_worker(Some("ada")), Code::AlreadyExists),
@@ -941,19 +1004,34 @@ mod tests {
         let refusal = client.confirm_worker(confirm("research-1")).await;
         assert_eq!(refusal.unwrap_err().code(), Code::NotFound);
         for (name, code) in [
-            ("ada", Code::FailedPrecondition),
+            ("Ada", Code::InvalidArgument),
             ("research-1", Code::NotFound),
         ] {
             let refusal = client.remove_worker(remove(name)).await.unwrap_err();
             assert_eq!(refusal.code(), code, "{name}");
         }
+        let listed = client.list_workers(ListWorkersRequest {}).await.unwrap();
+        let expected = host::Worker {
+            name: "ada".into(),
+            brig_worker_version: "0.1.0".into(),
+            kit_hash: "0f".repeat(32),
+            idle_ms: Some(0),
+            standing: host::WorkerStanding::Live.into(),
+            port: ada.port,
+            pane: host::PaneStanding::NoPane.into(),
+            ..Default::default()
+        };
+        assert_eq!(listed.into_inner().workers, [expected]);
 
         let (ada, unnamed) = (|| ada.name.clone(), || unnamed.name.clone());
         let changes = [
             Change::WorkerRegistered { name: ada() },
             Change::WorkerRegistered { name: unnamed() },
             Change::WorkerConfirmed { name: ada() },
-            Change::WorkerRemoved { name: unnamed() },
+            Change::WorkerRemoved {
+                name: unnamed(),
+                task_id: None,
+            },
         ]
         .map(|change| host::HostSideChange {
             at_ms: 1_000,

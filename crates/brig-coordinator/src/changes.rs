@@ -154,6 +154,8 @@ pub enum Change {
     WorkerRemoved {
         /// The name it had.
         name: String,
+        /// The id of the Task it held, when it held one.
+        task_id: Option<i64>,
     },
 }
 
@@ -221,8 +223,8 @@ impl Change {
             | Self::DefaultWatchedPathSwitchedOff { .. }
             | Self::DefaultWatchedPathSwitchedOn { .. }
             | Self::WorkerRegistered { .. }
-            | Self::WorkerConfirmed { .. }
-            | Self::WorkerRemoved { .. } => None,
+            | Self::WorkerConfirmed { .. } => None,
+            Self::WorkerRemoved { task_id, .. } => *task_id,
             Self::TaskEdited(edited) => Some(edited.task_id),
             Self::TaskAdded { task_id, .. }
             | Self::TaskCancelled { task_id, .. }
@@ -252,6 +254,9 @@ pub enum Unknown {
     /// No Worker has this name.
     #[error("there is no Worker named `{0}`")]
     Worker(WorkerName),
+    /// No removed Worker has this id.
+    #[error("there is no removed Worker with the id {0}")]
+    RemovedWorker(i64),
 }
 
 /// Why the host side could not read what it asked for.
@@ -406,9 +411,17 @@ pub enum ChangeError {
     /// A Worker has this name already.
     #[error("there is already a Worker named `{0}`")]
     WorkerNameTaken(WorkerName),
-    /// The Worker to remove is live.
-    #[error("the Worker `{0}` is live, and only one that is still pending can be removed")]
-    WorkerIsLive(WorkerName),
+    /// The Worker to remove holds a Task, and its removal was not forced.
+    #[error(
+        "the Worker `{worker}` holds Task {task}, and work in its clone that is not pushed is lost \
+         with it: `--force` removes it all the same"
+    )]
+    WorkerHoldsTask {
+        /// The Worker.
+        worker: WorkerName,
+        /// The Task.
+        task: TaskId,
+    },
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
