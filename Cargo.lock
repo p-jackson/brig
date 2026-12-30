@@ -293,6 +293,8 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "h2",
+ "serde",
+ "serde_json",
  "snapbox",
  "tempfile",
  "thiserror",

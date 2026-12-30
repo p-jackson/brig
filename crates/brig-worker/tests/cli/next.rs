@@ -181,13 +181,7 @@ error: this is not a Sandbox, and the command deletes files that only a Sandbox 
 
 "#]]);
     assert_eq!(agent.what_is_left(), [true, true, true]);
-    run_as(&home, ada, &["check-in"])
-        .code(0)
-        .stdout_eq(str![[r#"
-accepted
-Holds no Task
-
-"#]]);
+    run_as(&home, ada, &["check-in"]).code(0).stdout_eq("");
 }
 
 #[test]

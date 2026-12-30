@@ -1,3 +1,4 @@
+mod check_in;
 mod command_line;
 mod hello;
 mod losing_the_hold;

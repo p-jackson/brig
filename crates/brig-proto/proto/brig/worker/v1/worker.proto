@@ -134,7 +134,8 @@ message CheckInResponse {
   // The Task the caller holds. Absent when it holds none.
   optional TaskTitle held = 1;
   // The Task the caller held last, when it holds none and the host side ended
-  // that Claim. Absent when that Task was completed.
+  // that Claim. Absent when that Task was completed, and once the caller has
+  // asked for another Task.
   optional LostTask last_held = 2;
 }
 

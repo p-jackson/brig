@@ -4,6 +4,7 @@ mod client;
 mod hello;
 mod moves;
 mod next;
+mod notes;
 mod sandbox;
 mod tasks;
 mod waiting;
@@ -19,6 +20,7 @@ use clap::{Parser, Subcommand};
 use tokio::runtime::Builder;
 
 use crate::attachment::Label;
+use crate::check_in::StopWork;
 use crate::client::{CallError, NoLongerHeld, UsageError};
 use crate::tasks::print_accepted_next;
 
@@ -27,6 +29,7 @@ const FAILED: u8 = 1;
 const BAD_USAGE: u8 = 2;
 const NOT_REACHABLE: u8 = 3;
 const NO_LONGER_HELD: u8 = 4;
+const SPEAK_TO_THE_MODEL: u8 = 2;
 
 #[derive(Parser)]
 #[command(name = "brig-worker", version)]
@@ -47,7 +50,13 @@ enum Command {
         what Claude remembers."
     )]
     Next,
-    #[command(about = "Let the Coordinator hear from this Worker")]
+    #[command(about = "Let the Coordinator hear from this Worker, as a hook after each tool call")]
+    #[command(
+        long_about = "Let the Coordinator hear from this Worker, as a hook after each tool call.\n\n\
+        It calls at most once in 5 minutes and prints nothing. When the host side has ended this \
+        Worker's Claim, it says so on standard error and exits 2, which is how a hook speaks to \
+        the model, until the next `brig-worker next`."
+    )]
     CheckIn,
     #[command(about = "Wait until something changes for the Task this Worker holds")]
     Wait {
@@ -123,6 +132,8 @@ fn main() -> ExitCode {
                 let _ = print_accepted_next(&mut stdout, accepted_next);
             } else if let Some(lost) = error.downcast_ref::<NoLongerHeld>() {
                 let _ = writeln!(io::stdout(), "{lost}");
+            } else if let Some(stop) = error.downcast_ref::<StopWork>() {
+                let _ = writeln!(io::stderr(), "{stop}");
             } else {
                 let _ = writeln!(io::stderr(), "error: {}", format!("{error:#}").trim_end());
             }
@@ -133,7 +144,7 @@ fn main() -> ExitCode {
 
 fn run(command: &Command) -> Result<()> {
     let runtime = Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
+    let outcome = runtime.block_on(async {
         match command {
             Command::Hello => hello::run().await,
             Command::Next => next::run().await,
@@ -152,12 +163,17 @@ fn run(command: &Command) -> Result<()> {
                 commit,
             } => moves::report(*task, *report, commit.as_deref()).await,
         }
-    })
+    });
+    runtime.shutdown_background();
+    outcome
 }
 
 fn exit_code(error: &anyhow::Error) -> u8 {
     if error.is::<UsageError>() {
         return BAD_USAGE;
+    }
+    if error.is::<StopWork>() {
+        return SPEAK_TO_THE_MODEL;
     }
     if error.is::<NoLongerHeld>() {
         return NO_LONGER_HELD;

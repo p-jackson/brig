@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claims SET asked_again_at_ms = coalesce(asked_again_at_ms, ?1)\n         WHERE id = (SELECT max(id) FROM claims WHERE worker_id = ?2) AND lost_as IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "22c22452887c70c7d3eefcee9aa21461ac46c1f8fd919bf98e4b02d7f9407faa"
+}

@@ -34,13 +34,7 @@ accepted
 There is no Task for this Worker now
 
 "#]]);
-    run_as(&home, ada, &["check-in"])
-        .code(0)
-        .stdout_eq(str![[r#"
-accepted
-Holds Task 1: Look into caching
-
-"#]]);
+    run_as(&home, ada, &["check-in"]).code(0).stdout_eq("");
     run_as(&home, ada, &["tasks"]).code(0).stdout_eq(str![[r#"
 accepted
 ID  STATE    HELD BY  KIND    PRIORITY  TICKET  DEPENDS ON  TITLE

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::client::UsageError;
+use crate::notes::NotesFile;
 
 const NAME: &str = "SANDBOX_NAME";
 
@@ -17,8 +18,7 @@ pub struct Sandbox {
 impl Sandbox {
     pub fn from_environment() -> Result<Self, UsageError> {
         let is_sandbox = env::var_os(NAME).is_some_and(|name| !name.is_empty());
-        let home = env::home_dir().filter(|home| home.is_absolute());
-        match home {
+        match home_directory() {
             Some(home) if is_sandbox => Ok(Self { home }),
             _ => Err(UsageError::NotASandbox),
         }
@@ -28,11 +28,15 @@ impl Sandbox {
         self.home.join("workspace")
     }
 
-    pub fn wait_for_other_starts(&self) -> Result<File> {
-        let path = self.home.join(".brig-worker.lock");
-        File::create(&path)
-            .and_then(|file| file.lock().map(|()| file))
-            .with_context(|| format!("could not lock {}", path.display()))
+    pub fn wait_to_be_alone(&self) -> Result<File> {
+        let (path, file) = lock_file(&self.home)?;
+        file.lock()
+            .with_context(|| format!("could not lock {}", path.display()))?;
+        Ok(file)
+    }
+
+    pub fn forget_the_lost_task(&self) -> Result<()> {
+        NotesFile::in_home(self.home.clone()).forget_the_lost_task()
     }
 
     pub fn reset_without_a_clone(&self) -> Result<()> {
@@ -61,6 +65,16 @@ impl Sandbox {
             .map(|project| project.join("memory"))
             .collect())
     }
+}
+
+pub fn home_directory() -> Option<PathBuf> {
+    env::home_dir().filter(|home| home.is_absolute())
+}
+
+pub fn lock_file(home: &Path) -> Result<(PathBuf, File)> {
+    let path = home.join(".brig-worker.lock");
+    let file = File::create(&path).with_context(|| format!("could not open {}", path.display()))?;
+    Ok((path, file))
 }
 
 fn entries(directory: &Path) -> Result<Vec<PathBuf>> {
@@ -134,10 +148,12 @@ fn delete_as_it_is(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::{MetadataExt, symlink};
+    use std::time::SystemTime;
 
     use tempfile::TempDir;
 
     use super::*;
+    use crate::notes::Notes;
 
     fn sandbox() -> (TempDir, Sandbox) {
         let directory = tempfile::tempdir().unwrap();
@@ -173,6 +189,30 @@ mod tests {
             assert_eq!(names(&working), Vec::<String>::new());
             assert_eq!(fs::metadata(&working).unwrap().ino(), before);
         }
+    }
+
+    #[test]
+    fn a_lost_task_is_forgotten_even_when_nothing_can_be_written() {
+        let (_directory, sandbox) = sandbox();
+        let file = NotesFile::in_home(sandbox.home.clone());
+        let notes = Notes {
+            last_check_in: Some(SystemTime::UNIX_EPOCH),
+            last_failed_try: None,
+            no_longer_held: None,
+        };
+        let told = Notes {
+            no_longer_held: Some("Task 7 was cancelled: Look into caching".into()),
+            ..notes.clone()
+        };
+        file.write(&told).unwrap();
+        sandbox.forget_the_lost_task().unwrap();
+        assert_eq!(file.read().unwrap(), notes);
+
+        file.write(&told).unwrap();
+        fs::create_dir(sandbox.home.join(".brig-worker.new")).unwrap();
+        assert!(file.write(&notes).is_err());
+        sandbox.forget_the_lost_task().unwrap();
+        assert_eq!(file.read().unwrap(), Notes::default());
     }
 
     #[test]

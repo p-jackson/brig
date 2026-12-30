@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.id AS \"id!\", claims.task_id, tasks.project_id, tasks.title,\n                   claims.start_confirmed_at_ms IS NOT NULL AS \"is_start_confirmed!: bool\",\n                   claims.ended_at_ms IS NULL AS \"is_open!: bool\",\n                   claims.lost_as AS \"lost_as: ClaimEnd\",\n                   EXISTS (SELECT 1 FROM stuck_reasons\n                           WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"is_stuck!: bool\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id\n               WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, tasks.project_id, tasks.title,\n                   claims.start_confirmed_at_ms IS NOT NULL AS \"is_start_confirmed!: bool\",\n                   claims.ended_at_ms IS NULL AS \"is_open!: bool\",\n                   claims.lost_as AS \"lost_as: ClaimEnd\",\n                   EXISTS (SELECT 1 FROM stuck_reasons\n                           WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"is_stuck!: bool\",\n                   claims.asked_again_at_ms IS NOT NULL AS \"has_asked_again!: bool\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id\n               WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -75,6 +75,12 @@
         "ordinal": 7,
         "type_info": "Integer",
         "origin": "Expression"
+      },
+      {
+        "name": "has_asked_again!: bool",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -88,8 +94,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "2d5a983371936c4bca28e0c368ef9feca5dbf4146d0f2f2c2c337b0ffc3567d1"
+  "hash": "22f9ca21e5e6af4669fe866527b3d8c9134b60410d4c9e70719d30d8bbc25633"
 }
