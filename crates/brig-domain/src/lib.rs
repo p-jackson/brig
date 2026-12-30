@@ -19,6 +19,7 @@ mod task;
 mod text;
 mod ticket;
 mod waiting;
+mod watched_path;
 mod words;
 mod worker;
 mod worker_token;
@@ -39,6 +40,10 @@ pub use repository::{GitHubRepository, NewRepository, RepositoryName};
 pub use stage::Stage;
 pub use task::{NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState};
 pub use waiting::{NewStuckReason, NewWait};
+pub use watched_path::{
+    DefaultWatchedPath, MOST_WATCHED_PATHS, NotAPattern, RepositoryEdit, WatchedPath,
+    WatchedPathEdit, WatchedPathMatch, WatchedPaths,
+};
 pub use words::NotAWord;
 pub use worker::{NewWorker, WorkerName};
 pub use worker_token::{TokenHash, WorkerToken};

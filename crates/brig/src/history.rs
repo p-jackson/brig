@@ -6,10 +6,11 @@ use brig_coordinator::Paths;
 use brig_domain::{Priority, RiskLevel};
 use brig_proto::host::host_side_change;
 use brig_proto::host::{
-    self, Door, FollowUpMarked, FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse,
-    GuidanceAdded, HostSideChange, ProjectCreated, ProjectRenamed, RepositoryAdded, TaskAdded,
-    TaskCancelled, TaskEdited, TaskReleased, TextEdit, WorkerConfirmed, WorkerRegistered,
-    WorkerRemoved,
+    self, DefaultWatchedPathSwitchedOff, DefaultWatchedPathSwitchedOn, Door, FollowUpMarked,
+    FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse, GuidanceAdded, HostSideChange,
+    ProjectCreated, ProjectRenamed, RepositoryAdded, TaskAdded, TaskCancelled, TaskEdited,
+    TaskReleased, TextEdit, WatchedPathAdded, WatchedPathRemoved, WorkerConfirmed,
+    WorkerRegistered, WorkerRemoved,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -71,6 +72,24 @@ enum Change {
     GuidanceAdded {
         task_id: i64,
         attachment_id: i64,
+    },
+    WatchedPathAdded {
+        repository: String,
+        pattern: String,
+        label: String,
+    },
+    WatchedPathRemoved {
+        repository: String,
+        pattern: String,
+        label: String,
+    },
+    DefaultWatchedPathSwitchedOff {
+        repository: String,
+        pattern: String,
+    },
+    DefaultWatchedPathSwitchedOn {
+        repository: String,
+        pattern: String,
     },
     WorkerRegistered {
         name: String,
@@ -215,6 +234,38 @@ impl From<Option<host_side_change::Change>> for Change {
             Some(Sent::RepositoryAdded(RepositoryAdded { name, path })) => {
                 Self::RepositoryAdded { name, path }
             }
+            Some(Sent::WatchedPathAdded(WatchedPathAdded {
+                repository,
+                pattern,
+                label,
+            })) => Self::WatchedPathAdded {
+                repository,
+                pattern,
+                label,
+            },
+            Some(Sent::WatchedPathRemoved(WatchedPathRemoved {
+                repository,
+                pattern,
+                label,
+            })) => Self::WatchedPathRemoved {
+                repository,
+                pattern,
+                label,
+            },
+            Some(Sent::DefaultWatchedPathSwitchedOff(DefaultWatchedPathSwitchedOff {
+                repository,
+                pattern,
+            })) => Self::DefaultWatchedPathSwitchedOff {
+                repository,
+                pattern,
+            },
+            Some(Sent::DefaultWatchedPathSwitchedOn(DefaultWatchedPathSwitchedOn {
+                repository,
+                pattern,
+            })) => Self::DefaultWatchedPathSwitchedOn {
+                repository,
+                pattern,
+            },
             Some(Sent::TaskEdited(edited)) => Self::TaskEdited(Box::new(edited.into())),
             Some(Sent::WorkerRegistered(WorkerRegistered { name })) => {
                 Self::WorkerRegistered { name }
@@ -374,6 +425,36 @@ impl fmt::Display for Change {
             Self::RepositoryAdded { name, path } => {
                 write!(formatter, "registered Repository {name} at {path}")
             }
+            Self::WatchedPathAdded {
+                repository,
+                pattern,
+                label,
+            } => write!(
+                formatter,
+                "added Watched Path {pattern} to Repository {repository}: {label}"
+            ),
+            Self::WatchedPathRemoved {
+                repository,
+                pattern,
+                label,
+            } => write!(
+                formatter,
+                "removed Watched Path {pattern} from Repository {repository}: {label}"
+            ),
+            Self::DefaultWatchedPathSwitchedOff {
+                repository,
+                pattern,
+            } => write!(
+                formatter,
+                "switched off default Watched Path {pattern} for Repository {repository}"
+            ),
+            Self::DefaultWatchedPathSwitchedOn {
+                repository,
+                pattern,
+            } => write!(
+                formatter,
+                "switched on default Watched Path {pattern} for Repository {repository}"
+            ),
             Self::WorkerRegistered { name } => write!(formatter, "registered Worker {name}"),
             Self::WorkerConfirmed { name } => write!(formatter, "confirmed Worker {name}"),
             Self::WorkerRemoved { name } => write!(formatter, "removed Worker {name}"),

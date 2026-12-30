@@ -15,6 +15,7 @@ mod sbx;
 mod skill;
 mod status;
 mod task;
+mod watched_path;
 mod worker;
 
 use std::io::{self, Write};
@@ -67,6 +68,12 @@ enum Command {
     Status(Output),
     #[command(subcommand, about = "Add, edit, end and read Tasks")]
     Task(TaskCommand),
+    #[command(
+        subcommand,
+        name = "watched-path",
+        about = "Choose the file path patterns a Repository is watched by"
+    )]
+    WatchedPath(WatchedPathCommand),
     #[command(subcommand, about = "Make Workers")]
     Worker(WorkerCommand),
 }
@@ -203,6 +210,30 @@ enum TaskCommand {
 }
 
 #[derive(Subcommand)]
+enum WatchedPathCommand {
+    #[command(about = "Give a Repository a pattern of its own, such as 'docs/agents/**'")]
+    Add {
+        #[command(flatten)]
+        path: watched_path::Named,
+        #[arg(long, value_name = "TEXT", help = "Why it is there, in one line")]
+        label: String,
+    },
+    #[command(about = "Take away a pattern a Repository has of its own")]
+    Remove(watched_path::Named),
+    #[command(about = "Switch a default pattern off for a Repository")]
+    Off(watched_path::Named),
+    #[command(about = "Switch a default pattern on again for a Repository")]
+    On(watched_path::Named),
+    #[command(about = "List the default patterns and a Repository's own")]
+    List {
+        #[arg(help = "The name of the Repository")]
+        repo: String,
+        #[command(flatten)]
+        output: Output,
+    },
+}
+
+#[derive(Subcommand)]
 enum WorkerCommand {
     #[command(about = "Make a Worker with no Repository, in a new Sandbox of its own")]
     Add(worker::Add),
@@ -267,6 +298,15 @@ fn run(command: Command) -> Result<()> {
             TaskCommand::Show { id, output } => task::show(&paths, id, output.json),
             TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),
             TaskCommand::History { id, output } => history::show_task(&paths, id, output.json),
+        },
+        Command::WatchedPath(command) => match command {
+            WatchedPathCommand::Add { path, label } => watched_path::add(&paths, path, label),
+            WatchedPathCommand::Remove(path) => watched_path::remove(&paths, path),
+            WatchedPathCommand::Off(path) => watched_path::switch_off(&paths, path),
+            WatchedPathCommand::On(path) => watched_path::switch_on(&paths, path),
+            WatchedPathCommand::List { repo, output } => {
+                watched_path::list(&paths, &repo, output.json)
+            }
         },
         Command::Worker(WorkerCommand::Add(worker)) => worker::add(&paths, worker),
     }

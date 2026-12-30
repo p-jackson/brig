@@ -4,8 +4,9 @@ use brig_proto::worker::{Refusal, RefusalReason};
 use crate::reason::LONGEST_REASON;
 use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
+use crate::watched_path::LONGEST_LABEL;
 use crate::worker::{KIT_HASH_DIGITS, LONGEST_VERSION};
-use crate::{AttachmentId, NotAName, TaskId, TaskKey};
+use crate::{AttachmentId, NotAName, NotAPattern, TaskId, TaskKey};
 
 /// Why a message from the wire could not be converted into domain types.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -159,6 +160,21 @@ pub enum Malformed {
     /// The hash of the kit is not one.
     #[error("`kit_hash` is not a hash: a hash is {KIT_HASH_DIGITS} lower-case hex digits")]
     KitHash,
+    /// The pattern of a Watched Path is not one.
+    #[error("`pattern` is not a file path pattern: {0}")]
+    Pattern(NotAPattern),
+    /// A Repository is to get a Watched Path of its own that is a default.
+    #[error("`pattern` is that of a default Watched Path, which can only be switched off or on")]
+    IsADefault,
+    /// The label of a Watched Path is not one.
+    #[error("`label` is not a label: a label is one line of 1 to {LONGEST_LABEL} bytes")]
+    WatchedPathLabel,
+    /// A field that should hold the pattern of a default Watched Path does not.
+    #[error("`{field}` is not the pattern of a default Watched Path")]
+    NotADefault {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
 }
 
 fn around(keys: &[TaskKey]) -> String {
@@ -193,7 +209,8 @@ impl Malformed {
             | Self::Count { field, .. }
             | Self::BlankText { field }
             | Self::TextTooLong { field, .. }
-            | Self::ControlCharacter { field } => field,
+            | Self::ControlCharacter { field }
+            | Self::NotADefault { field } => field,
             Self::Title => "title",
             Self::Description | Self::NothingDescribed => "description",
             Self::Ticket => "ticket",
@@ -207,7 +224,8 @@ impl Malformed {
             Self::DependencyAddedAndRemoved(_) => "no_longer_depends_on",
             Self::FollowUpTaken(_) => "follow_up",
             Self::InTask { reason, .. } | Self::InTaskAt { reason, .. } => reason.field(),
-            Self::LabelNotTaken => "label",
+            Self::LabelNotTaken | Self::WatchedPathLabel => "label",
+            Self::Pattern(_) | Self::IsADefault => "pattern",
             Self::Hold => "hold_ms",
             Self::CommitNotTaken => "commit",
             Self::BrigWorkerVersion => "brig_worker_version",
@@ -262,6 +280,12 @@ mod tests {
             Malformed::CommitNotTaken,
             Malformed::BrigWorkerVersion,
             Malformed::KitHash,
+            Malformed::Pattern(NotAPattern::Length),
+            Malformed::IsADefault,
+            Malformed::WatchedPathLabel,
+            Malformed::NotADefault {
+                field: "switch_off",
+            },
         ] {
             let field = format!("`{}` ", malformed.field());
             assert!(malformed.to_string().starts_with(&field), "{malformed}");

@@ -12,6 +12,7 @@ mod skill;
 mod status;
 mod task;
 mod task_repository;
+mod watched_path;
 mod worker;
 
 use std::env;

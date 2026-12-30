@@ -1,7 +1,10 @@
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
-use brig_domain::{GitHubRepository, NewRepository, NewTask, RepositoryName, TaskKind};
+use brig_domain::{
+    GitHubRepository, MOST_WATCHED_PATHS, NewRepository, NewTask, RepositoryEdit, RepositoryName,
+    TaskKind, WatchedPath, WatchedPathEdit, WatchedPaths,
+};
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
 use sqlx::types::Json;
@@ -59,6 +62,49 @@ impl Store {
         Ok(())
     }
 
+    pub async fn edit_repository(
+        &self,
+        edit: &RepositoryEdit,
+        at: Timestamp,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let mut transaction = self.begin_change().await?;
+        let name = edit.name.as_str();
+        let row = query!(
+            r#"SELECT id AS "id!", watched_paths AS "watched_paths: Json<Vec<WatchedPath>>",
+                   default_watched_paths_off AS "default_watched_paths_off: Json<Vec<String>>"
+               FROM repositories WHERE name = ?1"#,
+            name
+        )
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or_else(|| Unknown::Repository(edit.name.clone()))?;
+        let mut paths = WatchedPaths {
+            own: row.watched_paths.0,
+            switched_off: row.default_watched_paths_off.0,
+        };
+        let Some(edit_of_paths) = &edit.watched_path else {
+            return Ok(());
+        };
+        let Some(change) = change_paths(&mut paths, &edit.name, edit_of_paths)? else {
+            return Ok(());
+        };
+        let own = Json(paths.own);
+        let switched_off = Json(paths.switched_off);
+        query!(
+            "UPDATE repositories SET watched_paths = ?1, default_watched_paths_off = ?2
+             WHERE id = ?3",
+            own,
+            switched_off,
+            row.id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        record_change(&mut transaction, at, door, change).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
     pub async fn repositories(&self) -> Result<Vec<Repository>, StoreError> {
         repositories(&self.pool).await.map_err(StoreError::Read)
     }
@@ -102,7 +148,9 @@ pub async fn repository_to_work_in(
 async fn repositories(executor: impl SqliteExecutor<'_>) -> Result<Vec<Repository>, sqlx::Error> {
     query!(
         r#"SELECT name, path, kits AS "kits: Json<Vec<String>>", setup_script,
-               github_token_command, github_owner, github_name
+               github_token_command, github_owner, github_name,
+               watched_paths AS "watched_paths: Json<Vec<WatchedPath>>",
+               default_watched_paths_off AS "default_watched_paths_off: Json<Vec<String>>"
            FROM repositories ORDER BY name"#
     )
     .map(|row| Repository {
@@ -115,9 +163,69 @@ async fn repositories(executor: impl SqliteExecutor<'_>) -> Result<Vec<Repositor
             .github_owner
             .zip(row.github_name)
             .map(|(owner, name)| GitHubRepository { owner, name }),
+        watched_paths: WatchedPaths {
+            own: row.watched_paths.0,
+            switched_off: row.default_watched_paths_off.0,
+        },
     })
     .fetch_all(executor)
     .await
+}
+
+fn change_paths(
+    paths: &mut WatchedPaths,
+    name: &RepositoryName,
+    edit: &WatchedPathEdit,
+) -> Result<Option<Change>, ChangeError> {
+    let repository = name.to_string();
+    let position = |pattern: &str| paths.own.iter().position(|path| path.pattern == pattern);
+    Ok(match edit {
+        WatchedPathEdit::Add(path) => {
+            if position(&path.pattern).is_some() {
+                return Err(ChangeError::WatchedPathTaken {
+                    repository: name.clone(),
+                    pattern: path.pattern.clone(),
+                });
+            }
+            if paths.own.len() >= MOST_WATCHED_PATHS {
+                return Err(ChangeError::TooManyWatchedPaths(name.clone()));
+            }
+            paths.own.push(path.clone());
+            Some(Change::WatchedPathAdded {
+                repository,
+                pattern: path.pattern.clone(),
+                label: path.label.clone(),
+            })
+        }
+        WatchedPathEdit::Remove(pattern) => {
+            let position = position(pattern).ok_or_else(|| ChangeError::NoWatchedPath {
+                repository: name.clone(),
+                pattern: pattern.clone(),
+            })?;
+            let WatchedPath { pattern, label, .. } = paths.own.remove(position);
+            Some(Change::WatchedPathRemoved {
+                repository,
+                pattern,
+                label,
+            })
+        }
+        WatchedPathEdit::SwitchOff(default) if paths.is_on(*default) => {
+            let pattern = default.pattern.to_owned();
+            paths.switched_off.push(pattern.clone());
+            Some(Change::DefaultWatchedPathSwitchedOff {
+                repository,
+                pattern,
+            })
+        }
+        WatchedPathEdit::SwitchOn(default) if !paths.is_on(*default) => {
+            paths.switched_off.retain(|off| off != default.pattern);
+            Some(Change::DefaultWatchedPathSwitchedOn {
+                repository,
+                pattern: default.pattern.into(),
+            })
+        }
+        WatchedPathEdit::SwitchOff(_) | WatchedPathEdit::SwitchOn(_) => None,
+    })
 }
 
 fn refuse_a_script_in_a_checkout(

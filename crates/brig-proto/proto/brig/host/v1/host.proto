@@ -30,6 +30,10 @@ service HostService {
   // refuses the checkout, and INVALID_ARGUMENT when the setup script is missing
   // or inside a registered checkout.
   rpc AddRepository(AddRepositoryRequest) returns (AddRepositoryResponse);
+  // Changes a Repository. NOT_FOUND when there is no such Repository, or when it
+  // has no Watched Path of its own with the pattern to remove. ALREADY_EXISTS when
+  // it has the one to add, and RESOURCE_EXHAUSTED when it has as many as it may.
+  rpc EditRepository(EditRepositoryRequest) returns (EditRepositoryResponse);
   // Lists every Repository, by name.
   rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse);
   // Checks that a Repository's checkout is one a Sandbox may be made from: a
@@ -198,6 +202,50 @@ message AddRepositoryRequest {
 // The Repository was registered.
 message AddRepositoryResponse {}
 
+// The Repository to edit, and what changes about it. What is absent stays as it
+// is.
+message EditRepositoryRequest {
+  // Its name, which never changes.
+  string name = 1;
+  // What becomes of one of its Watched Paths.
+  oneof watched_path_edit {
+    // It gets this one of its own, whose pattern is not that of a default.
+    WatchedPath add = 2;
+    // It loses the one of its own that has this pattern.
+    string remove = 3;
+    // The default with this pattern is off for it. One that is off already is left
+    // as it is.
+    string switch_off = 4;
+    // The default with this pattern is on for it. One that is on already is left
+    // as it is.
+    string switch_on = 5;
+  }
+}
+
+// The Repository was edited.
+message EditRepositoryResponse {}
+
+// A file path pattern that a Repository has of its own.
+message WatchedPath {
+  // An anchored glob of 1 to 200 bytes, matched against the whole path from the
+  // Repository's root. `*` and `?` stay inside one part of the path, `**` crosses
+  // directories and `[ab]` is a character class. It has no negation, no braces
+  // and no escapes.
+  string pattern = 1;
+  // Why it is there, in one line of 1 to 100 bytes.
+  string label = 2;
+}
+
+// A file path pattern that every Repository has.
+message DefaultWatchedPath {
+  // The pattern, which is also its name.
+  string pattern = 1;
+  // The name of the Sensitive Area it backs up.
+  string label = 2;
+  // Whether it is on for the Repository.
+  bool is_on = 3;
+}
+
 // Carries nothing: every Repository is listed.
 message ListRepositoriesRequest {}
 
@@ -222,6 +270,10 @@ message Repository {
   // Where its `origin` was at registration. Absent when that was not on
   // `github.com`.
   optional GitHubRepository github = 6;
+  // The Watched Paths it has of its own, oldest first. At most 200.
+  repeated WatchedPath watched_paths = 7;
+  // Every default Watched Path.
+  repeated DefaultWatchedPath default_watched_paths = 8;
 }
 
 // A repository on `github.com`.
@@ -669,6 +721,14 @@ message HostSideChange {
     FollowUpUnmarked follow_up_unmarked = 14;
     // Guidance was added to a Task.
     GuidanceAdded guidance_added = 15;
+    // A Repository got a Watched Path of its own.
+    WatchedPathAdded watched_path_added = 16;
+    // A Repository lost a Watched Path of its own.
+    WatchedPathRemoved watched_path_removed = 17;
+    // A default Watched Path was switched off for a Repository.
+    DefaultWatchedPathSwitchedOff default_watched_path_switched_off = 18;
+    // A default Watched Path was switched on again for a Repository.
+    DefaultWatchedPathSwitchedOn default_watched_path_switched_on = 19;
   }
 }
 
@@ -865,6 +925,42 @@ message RepositoryAdded {
   string name = 1;
   // The path of its checkout.
   string path = 2;
+}
+
+// A Repository got a Watched Path of its own.
+message WatchedPathAdded {
+  // The name of the Repository.
+  string repository = 1;
+  // The pattern.
+  string pattern = 2;
+  // The label it was given.
+  string label = 3;
+}
+
+// A Repository lost a Watched Path of its own.
+message WatchedPathRemoved {
+  // The name of the Repository.
+  string repository = 1;
+  // The pattern.
+  string pattern = 2;
+  // The label it had.
+  string label = 3;
+}
+
+// A default Watched Path was switched off for a Repository.
+message DefaultWatchedPathSwitchedOff {
+  // The name of the Repository.
+  string repository = 1;
+  // The pattern.
+  string pattern = 2;
+}
+
+// A default Watched Path was switched on again for a Repository.
+message DefaultWatchedPathSwitchedOn {
+  // The name of the Repository.
+  string repository = 1;
+  // The pattern.
+  string pattern = 2;
 }
 
 // Carries nothing: there is one board to open.

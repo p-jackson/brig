@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::io;
 
 use brig_domain::{
-    AttachmentId, AttachmentLabel, Malformed, Priority, ProjectName, RepositoryName, RiskLevel,
-    TaskFields, TaskId, TaskKey, TaskState, WorkerName,
+    AttachmentId, AttachmentLabel, MOST_WATCHED_PATHS, Malformed, Priority, ProjectName,
+    RepositoryName, RiskLevel, TaskFields, TaskId, TaskKey, TaskState, WorkerName,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,38 @@ pub enum Change {
         /// The id of the Attachment that holds it.
         attachment_id: i64,
     },
+    /// A Repository got a Watched Path of its own.
+    WatchedPathAdded {
+        /// The name of the Repository.
+        repository: String,
+        /// The pattern.
+        pattern: String,
+        /// The label it was given.
+        label: String,
+    },
+    /// A Repository lost a Watched Path of its own.
+    WatchedPathRemoved {
+        /// The name of the Repository.
+        repository: String,
+        /// The pattern.
+        pattern: String,
+        /// The label it had.
+        label: String,
+    },
+    /// A default Watched Path was switched off for a Repository.
+    DefaultWatchedPathSwitchedOff {
+        /// The name of the Repository.
+        repository: String,
+        /// The pattern.
+        pattern: String,
+    },
+    /// A default Watched Path was switched on again for a Repository.
+    DefaultWatchedPathSwitchedOn {
+        /// The name of the Repository.
+        repository: String,
+        /// The pattern.
+        pattern: String,
+    },
     /// A Worker was registered, and was pending from then on.
     WorkerRegistered {
         /// The name it got.
@@ -184,6 +216,10 @@ impl Change {
             Self::ProjectCreated { .. }
             | Self::ProjectRenamed { .. }
             | Self::RepositoryAdded { .. }
+            | Self::WatchedPathAdded { .. }
+            | Self::WatchedPathRemoved { .. }
+            | Self::DefaultWatchedPathSwitchedOff { .. }
+            | Self::DefaultWatchedPathSwitchedOn { .. }
             | Self::WorkerRegistered { .. }
             | Self::WorkerConfirmed { .. }
             | Self::WorkerRemoved { .. } => None,
@@ -279,6 +315,27 @@ pub enum ChangeError {
         "the `origin` of the Repository `{0}` is not on github.com, so it takes report Tasks only"
     )]
     RepositoryNotOnGitHub(RepositoryName),
+    /// The Repository has a Watched Path of its own with this pattern already.
+    #[error("the Repository `{repository}` already has the Watched Path `{pattern}`")]
+    WatchedPathTaken {
+        /// The Repository.
+        repository: RepositoryName,
+        /// The pattern.
+        pattern: String,
+    },
+    /// The Repository has no Watched Path of its own with this pattern.
+    #[error("the Repository `{repository}` has no Watched Path `{pattern}` of its own")]
+    NoWatchedPath {
+        /// The Repository.
+        repository: RepositoryName,
+        /// The pattern.
+        pattern: String,
+    },
+    /// The Repository has as many Watched Paths of its own as it may.
+    #[error(
+        "the Repository `{0}` has {MOST_WATCHED_PATHS} Watched Paths of its own, which is the most"
+    )]
+    TooManyWatchedPaths(RepositoryName),
     /// A Task was to depend on one of another Project.
     #[error(
         "Task {dependency} is not in the Project `{project}`, so no Task there can depend on it"

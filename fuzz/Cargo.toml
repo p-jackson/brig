@@ -73,6 +73,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "watched_paths"
+path = "fuzz_targets/watched_paths.rs"
+test = false
+doc = false
+bench = false
+
 [lints]
 workspace = true
 

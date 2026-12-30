@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, path, kits AS \"kits: Json<Vec<String>>\", setup_script,\n               github_token_command, github_owner, github_name\n           FROM repositories ORDER BY name",
+  "query": "SELECT name, path, kits AS \"kits: Json<Vec<String>>\", setup_script,\n               github_token_command, github_owner, github_name,\n               watched_paths AS \"watched_paths: Json<Vec<WatchedPath>>\",\n               default_watched_paths_off AS \"default_watched_paths_off: Json<Vec<String>>\"\n           FROM repositories ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,28 @@
             "name": "github_name"
           }
         }
+      },
+      {
+        "name": "watched_paths: Json<Vec<WatchedPath>>",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "watched_paths"
+          }
+        }
+      },
+      {
+        "name": "default_watched_paths_off: Json<Vec<String>>",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "default_watched_paths_off"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +113,10 @@
       true,
       true,
       true,
-      true
+      true,
+      false,
+      false
     ]
   },
-  "hash": "904a163ba37166d375e33102c6ae41e7502c39d3b40d2c14a2382974dc6cf36e"
+  "hash": "a3cb2d9ae863b3602f608d46630503541b7ab711878fa374cfc112f325b6a90e"
 }

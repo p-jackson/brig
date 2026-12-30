@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!\", watched_paths AS \"watched_paths: Json<Vec<WatchedPath>>\",\n                   default_watched_paths_off AS \"default_watched_paths_off: Json<Vec<String>>\"\n               FROM repositories WHERE name = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "watched_paths: Json<Vec<WatchedPath>>",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "watched_paths"
+          }
+        }
+      },
+      {
+        "name": "default_watched_paths_off: Json<Vec<String>>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "default_watched_paths_off"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c51e19bbfc942e577ad1d4e10f9ef966b30781318232832eec16550b0877bc53"
+}
