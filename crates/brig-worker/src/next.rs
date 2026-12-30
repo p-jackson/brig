@@ -25,11 +25,13 @@ pub async fn run() -> Result<()> {
              brig-worker cannot reset a clone: no Task was asked for"
         );
     }
-    let _alone = sandbox.wait_for_other_starts()?;
+    let _alone = sandbox.wait_to_be_alone()?;
     let next = coordinator
         .call(async |client| client.next_task(NextTaskRequest {}).await)
         .await?;
-    match next.answer.context("the Coordinator's answer is empty")? {
+    let answer = next.answer.context("the Coordinator's answer is empty")?;
+    sandbox.forget_the_lost_task()?;
+    match answer {
         Answer::None(_) => {
             let mut stdout = io::stdout().lock();
             writeln!(stdout, "accepted")?;

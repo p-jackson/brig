@@ -13,6 +13,8 @@ brig-proto.workspace = true
 clap.workspace = true
 getrandom.workspace = true
 h2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 tonic = { workspace = true, features = ["channel", "codegen"] }

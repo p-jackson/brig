@@ -1066,6 +1066,28 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_check_in_says_nothing_of_a_lost_task_once_its_worker_has_asked_for_another() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        for _ in 0..2 {
+            assert_eq!(start(coordinator, ada).await, task);
+            release(coordinator, task).await.unwrap();
+            let lost = Standing::Lost(lost_task(task, ClaimEnd::Released));
+            assert_eq!(coordinator.check_in(ada).await.unwrap(), lost);
+        }
+        cancel(coordinator, task).await.unwrap();
+        for _ in 0..2 {
+            assert!(coordinator.next_task(ada).await.unwrap().is_none());
+            let nothing = coordinator.check_in(ada).await.unwrap();
+            assert_eq!(nothing, Standing::HoldsNothing);
+        }
+        let confirmed = coordinator.confirm_start(ada, TaskId(task)).await;
+        assert_eq!(lost(confirmed), lost_task(task, ClaimEnd::Released));
+    }
+
+    #[tokio::test]
     async fn only_the_task_of_the_latest_claim_is_no_longer_held() {
         let served = served(Clock::system()).await;
         let coordinator = &served.coordinator;

@@ -8,7 +8,7 @@ use brig_proto::worker::worker_service_client::WorkerServiceClient;
 use brig_proto::worker::{LostTask, Move, Refusal, WaitRequest, WaitResponse};
 use brig_proto::{RefusalKind, send_protocol_version};
 use h2::Reason;
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::service::Interceptor;
 use tonic::service::interceptor::InterceptedService;
@@ -151,12 +151,16 @@ impl Coordinator {
         .await
     }
 
-    pub async fn call_without_retrying<T>(
+    pub async fn call_once_within<T>(
         &self,
+        limit: Duration,
         make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
-        self.call_once(&async |connection| make(&mut Client::new(connection)).await)
-            .await
+        let make = async |connection| make(&mut Client::new(connection)).await;
+        match timeout(limit, self.call_once(&make)).await {
+            Ok(answer) => answer,
+            Err(elapsed) => Err(self.not_reachable(false, elapsed)),
+        }
     }
 
     pub async fn upload<T>(
@@ -527,7 +531,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn without_retrying_a_call_is_made_once_whatever_the_answer() {
+    async fn a_call_made_once_is_not_made_again_whatever_the_answer() {
         for refusal in [
             too_many_calls(Duration::from_secs(1)),
             Answer::Refuse(RefusalReason::Stopping.status()),
@@ -535,7 +539,9 @@ mod tests {
             let (url, stand_in) = serve([refusal, Answer::Accept]).await;
             let coordinator = Coordinator::at(url, "token").unwrap();
             let refused = coordinator
-                .call_without_retrying(async |client| client.hello(HelloRequest {}).await)
+                .call_once_within(CALL_LIMIT, async |client| {
+                    client.hello(HelloRequest {}).await
+                })
                 .await;
             assert!(matches!(refused, Err(CallError::Refused { .. })));
             assert_eq!(stand_in.answers.lock().unwrap().len(), 1);

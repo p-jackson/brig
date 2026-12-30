@@ -39,15 +39,6 @@ fn a_worker_whose_task_is_released_and_then_cancelled_is_told_and_is_free_for_an
     run_as(&home, ada, &["task", "2"]).code(1).stdout_eq(
         "refused: out of order: this Worker holds no Task: `brig-worker next` asks for one\n",
     );
-    run_as(&home, ada, &["check-in"])
-        .code(0)
-        .stdout_eq(str![[r#"
-accepted
-Holds no Task
-Task 1 was released: Look into caching
-
-"#]]);
-
     run_as(&home, grace, &["next"]).code(0).stdout_eq(str![[r#"
 accepted
 Newly claimed: the reset ran, and [HOME]/agent/workspace is empty

@@ -18,6 +18,7 @@ pub struct Call {
     worker: i64,
     pub held: Option<Held>,
     lost: Option<LostTask>,
+    has_asked_again: bool,
 }
 
 pub struct Held {
@@ -59,6 +60,7 @@ impl Store {
             claim(&mut call.transaction, id, call.worker, at).await?;
             (id, true)
         } else {
+            ask_again(&mut call.transaction, call.worker, at).await?;
             call.transaction.commit().await?;
             return Ok(None);
         };
@@ -98,8 +100,8 @@ impl Store {
         call.transaction.commit().await?;
         Ok(match (call.held, call.lost) {
             (Some(Held { task, title, .. }), _) => Standing::Holds { id: task, title },
-            (None, Some(lost)) => Standing::Lost(lost),
-            (None, None) => Standing::HoldsNothing,
+            (None, Some(lost)) if !call.has_asked_again => Standing::Lost(lost),
+            (None, _) => Standing::HoldsNothing,
         })
     }
 
@@ -174,7 +176,8 @@ impl Store {
                    claims.lost_as AS "lost_as: ClaimEnd",
                    EXISTS (SELECT 1 FROM stuck_reasons
                            WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
-                       AS "is_stuck!: bool"
+                       AS "is_stuck!: bool",
+                   claims.asked_again_at_ms IS NOT NULL AS "has_asked_again!: bool"
                FROM claims JOIN tasks ON tasks.id = claims.task_id
                WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1"#,
             worker
@@ -182,8 +185,9 @@ impl Store {
         .fetch_optional(&mut *transaction)
         .await
         .map_err(StoreError::Read)?;
-        let (mut held, mut lost) = (None, None);
+        let (mut held, mut lost, mut has_asked_again) = (None, None, false);
         if let Some(row) = latest {
+            has_asked_again = row.has_asked_again;
             let (task, title) = (TaskId(row.task_id), row.title);
             if row.is_open {
                 held = Some(Held {
@@ -204,6 +208,7 @@ impl Store {
             worker,
             held,
             lost,
+            has_asked_again,
         })
     }
 
@@ -238,6 +243,23 @@ async fn check_in(
     )
     .fetch_one(connection)
     .await
+}
+
+async fn ask_again(
+    connection: &mut SqliteConnection,
+    worker: i64,
+    at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    let at = at.as_millisecond();
+    query!(
+        "UPDATE claims SET asked_again_at_ms = coalesce(asked_again_at_ms, ?1)
+         WHERE id = (SELECT max(id) FROM claims WHERE worker_id = ?2) AND lost_as IS NOT NULL",
+        at,
+        worker
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 async fn first_claimable(

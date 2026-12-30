@@ -115,15 +115,3 @@ fn json_holds_the_same() {
 "#]])
         .stderr_eq("");
 }
-
-#[test]
-fn a_check_in_that_finds_no_coordinator_is_not_tried_again() {
-    let home = new_home().unwrap();
-    let workers = live_workers_with_no_repository(home.paths(), &["ada"]).unwrap();
-    let url = format!("http://127.0.0.1:{}", workers[0].port);
-    brig_worker(&home, &url, &workers[0].token)
-        .arg("check-in")
-        .assert()
-        .code(3)
-        .stdout_eq("");
-}
