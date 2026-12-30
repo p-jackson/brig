@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE repositories\n         SET path = ?1, kits = ?2, setup_script = ?3, github_token_command = ?4,\n             github_owner = ?5, github_name = ?6, watched_paths = ?7,\n             default_watched_paths_off = ?8\n         WHERE id = ?9",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "8199affaec0ee5642ffbfc224ba5dccc3799c9545e7384bc86a3d7f41c02b06d"
+}

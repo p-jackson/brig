@@ -4,6 +4,7 @@ use std::iter;
 use std::time::Duration;
 
 use brig_coordinator::Paths;
+use brig_proto::host::Nothing;
 use brig_proto::host::host_service_client::HostServiceClient;
 use brig_proto::send_protocol_version;
 use tokio::runtime::Runtime;
@@ -68,6 +69,18 @@ pub fn call_within<T>(
         let mut client = connect(paths, limit).await?;
         Ok(make(&mut client).await?.into_inner())
     })
+}
+
+pub fn new_value<T, V>(
+    given: Option<T>,
+    something: impl FnOnce(T) -> V,
+    is_cleared: bool,
+    nothing: impl FnOnce(Nothing) -> V,
+) -> Option<V> {
+    match given {
+        Some(value) => Some(something(value)),
+        None => is_cleared.then(|| nothing(Nothing {})),
+    }
 }
 
 async fn connect(paths: &Paths, limit: Duration) -> Result<Client, CallError> {

@@ -1,0 +1,40 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!\", kind = 'pull-request' AS \"is_pull_request!: bool\",\n               EXISTS (SELECT 1 FROM claims WHERE task_id = tasks.id AND ended_at_ms IS NULL)\n                   AS \"is_claimed!: bool\"\n           FROM tasks\n           WHERE repository_id = ?1 AND completed_at_ms IS NULL AND cancelled_at_ms IS NULL\n           ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "is_pull_request!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "is_claimed!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ac12b60129fa80063250404fe1935c933bfca7676658e7b49df899374fbad691"
+}

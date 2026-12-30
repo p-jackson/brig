@@ -70,7 +70,7 @@ mod tests {
     use brig_domain::{Priority, RiskLevel};
 
     use super::*;
-    use crate::{Edited, EditedTask, Paths};
+    use crate::{Edited, EditedRepository, EditedTask, Paths};
 
     const ONE_OF_EACH_KIND: &str = r#"INSERT INTO host_side_changes (at_ms, door, change) VALUES
              (1, 'socket', '{"kind":"project_created","name":"web"}'),
@@ -102,7 +102,16 @@ mod tests {
              (17, 'socket', '{"kind":"default_watched_path_switched_off","repository":"brig",
                  "pattern":"Procfile"}'),
              (18, 'socket', '{"kind":"default_watched_path_switched_on","repository":"brig",
-                 "pattern":"Procfile"}')"#;
+                 "pattern":"Procfile"}'),
+             (19, 'socket', '{"kind":"repository_edited","name":"brig",
+                 "path":{"before":"/srv/brig","after":"/srv/new"},
+                 "github":{"before":"ada/brig","after":null},
+                 "kits":{"before":["a"],"after":["b","c"]},
+                 "setup_script":{"before":null,"after":"/srv/setup"},
+                 "github_token_command":{"before":"pass a","after":"pass b"}}'),
+             (20, 'socket', '{"kind":"repository_removed","name":"brig"}'),
+             (21, 'socket', '{"kind":"task_edited","task_id":1,
+                 "repository":{"before":"brig","after":null}}')"#;
 
     fn watched_path_changes() -> [Change; 4] {
         let repository = || "brig".to_owned();
@@ -128,6 +137,46 @@ mod tests {
                 repository: repository(),
                 pattern: default(),
             },
+        ]
+    }
+
+    fn repository_changes() -> [Change; 3] {
+        let edited = EditedRepository {
+            name: "brig".into(),
+            path: Some(Edited {
+                before: "/srv/brig".into(),
+                after: "/srv/new".into(),
+            }),
+            github: Some(Edited {
+                before: Some("ada/brig".into()),
+                after: None,
+            }),
+            kits: Some(Edited {
+                before: vec!["a".into()],
+                after: vec!["b".into(), "c".into()],
+            }),
+            setup_script: Some(Edited {
+                before: None,
+                after: Some("/srv/setup".into()),
+            }),
+            github_token_command: Some(Edited {
+                before: Some("pass a".into()),
+                after: Some("pass b".into()),
+            }),
+        };
+        let moved = EditedTask {
+            task_id: 1,
+            repository: Some(Edited {
+                before: Some("brig".into()),
+                after: None,
+            }),
+            ..EditedTask::default()
+        };
+        let name = "brig".into();
+        [
+            Change::RepositoryEdited(edited.into()),
+            Change::RepositoryRemoved { name },
+            Change::TaskEdited(moved.into()),
         ]
     }
 
@@ -162,6 +211,7 @@ mod tests {
                 before: vec![2, 3],
                 after: vec![],
             }),
+            repository: None,
         }
     }
 
@@ -223,6 +273,7 @@ mod tests {
             task_id: 1,
         };
         let [path_added, path_removed, switched_off, switched_on] = watched_path_changes();
+        let [repository_edited, repository_removed, task_moved] = repository_changes();
         assert_eq!(
             store.history(&HistoryFilter::default()).await.unwrap(),
             [
@@ -259,6 +310,9 @@ mod tests {
                 entry(16, Door::Socket, path_removed),
                 entry(17, Door::Socket, switched_off),
                 entry(18, Door::Socket, switched_on),
+                entry(19, Door::Socket, repository_edited),
+                entry(20, Door::Socket, repository_removed),
+                entry(21, Door::Socket, task_moved),
             ]
         );
     }

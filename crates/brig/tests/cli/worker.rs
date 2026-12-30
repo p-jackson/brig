@@ -940,6 +940,11 @@ error: the Worker brig-1 is removed, but not all that it left behind is: run `br
         listed.starts_with("brig-1\n  Standing: being removed\n"),
         "{listed}"
     );
+    let remove_repository = || home.brig(["repo", "remove", "brig"]).assert();
+    remove_repository().code(1).stderr_eq(str![[r#"
+error: the Coordinator refused: the Repository `brig` is still used by Worker brig-1
+
+"#]]);
 
     fs::rename(&hidden, checkout.join(".git")).unwrap();
     expect_removal(&stand_in, "brig-brig-1").unwrap();
@@ -949,6 +954,7 @@ error: the Worker brig-1 is removed, but not all that it left behind is: run `br
         .stderr_eq("");
     assert!(git(&checkout, ["show-ref", "--verify", "--quiet", left]).is_err());
     worker(&home, &stand_in, &["list"]).code(0).stdout_eq("");
+    remove_repository().code(0).stdout_eq("").stderr_eq("");
 }
 
 #[test]

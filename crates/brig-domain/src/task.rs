@@ -176,9 +176,7 @@ impl TryFrom<host::NewTask> for NewTask {
             .repository
             .map(|name| RepositoryName::from_field("repository", &name))
             .transpose()?;
-        if kind == TaskKind::PullRequest && repository.is_none() {
-            return Err(Malformed::NoRepository);
-        }
+        check_has_repository(kind, repository.is_some())?;
         check_title(&sent.title)?;
         if let Some(text) = &sent.ticket {
             check_ticket(text)?;
@@ -220,6 +218,14 @@ pub fn check_title(text: &str) -> Result<(), Malformed> {
     let is_title =
         text.len() <= LONGEST_TITLE && !text.trim().is_empty() && !text.contains(char::is_control);
     is_title.then_some(()).ok_or(Malformed::Title)
+}
+
+pub fn check_has_repository(kind: TaskKind, has_repository: bool) -> Result<(), Malformed> {
+    if kind == TaskKind::PullRequest && !has_repository {
+        Err(Malformed::NoRepository)
+    } else {
+        Ok(())
+    }
 }
 
 pub fn check_ticket(text: &str) -> Result<(), Malformed> {

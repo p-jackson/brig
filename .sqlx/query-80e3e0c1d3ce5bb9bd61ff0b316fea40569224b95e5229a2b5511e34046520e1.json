@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, path, kits AS \"kits: Json<Vec<String>>\", setup_script,\n               github_token_command, github_owner, github_name,\n               watched_paths AS \"watched_paths: Json<Vec<WatchedPath>>\",\n               default_watched_paths_off AS \"default_watched_paths_off: Json<Vec<String>>\"\n           FROM repositories ORDER BY name",
+  "query": "SELECT name, path, kits AS \"kits: Json<Vec<String>>\", setup_script,\n               github_token_command, github_owner, github_name,\n               watched_paths AS \"watched_paths: Json<Vec<WatchedPath>>\",\n               default_watched_paths_off AS \"default_watched_paths_off: Json<Vec<String>>\"\n           FROM repositories WHERE removed_at_ms IS NULL ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -118,5 +118,5 @@
       false
     ]
   },
-  "hash": "a3cb2d9ae863b3602f608d46630503541b7ab711878fa374cfc112f325b6a90e"
+  "hash": "80e3e0c1d3ce5bb9bd61ff0b316fea40569224b95e5229a2b5511e34046520e1"
 }

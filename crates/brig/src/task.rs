@@ -7,10 +7,12 @@ use anyhow::{Context, Result};
 use brig_coordinator::Paths;
 use brig_domain::{NotAWord, Priority, RiskLevel, Stage, TaskKind, TaskState};
 use brig_proto::host;
-use brig_proto::host::edit_task_request::{NewDescription, NewMinimumRisk, NewTicket};
+use brig_proto::host::edit_task_request::{
+    NewDescription, NewMinimumRisk, NewRepository, NewTicket,
+};
 use brig_proto::host::{
     AddGuidanceRequest, AddTasksRequest, CancelTaskRequest, EditTaskRequest, GetTaskRequest,
-    ListTasksRequest, NewTask, Nothing, ReleaseTaskRequest,
+    ListTasksRequest, NewTask, ReleaseTaskRequest,
 };
 use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -18,7 +20,7 @@ use serde::Serialize;
 
 use crate::attachment::{Attachment, WorkersText, new_mark};
 use crate::batch;
-use crate::client::call;
+use crate::client::{call, new_value};
 use crate::output::{local_time, print_json, warn};
 
 pub const UNKNOWN: &str = "unknown";
@@ -97,6 +99,12 @@ struct OneTask {
     reason = "each is a flag of the command, and clap keeps the ones that exclude each other apart"
 )]
 pub struct Edit {
+    #[arg(long, value_name = "NAME")]
+    #[arg(help = "The Repository it must be worked in from now on")]
+    repo: Option<String>,
+    #[arg(long, conflicts_with = "repo")]
+    #[arg(help = "It may be worked in any Repository, when it is a report")]
+    no_repo: bool,
     #[arg(
         long,
         value_name = "TEXT",
@@ -328,18 +336,6 @@ fn given_description(text: Option<String>, file: Option<PathBuf>) -> Result<Opti
     }
 }
 
-fn new_value<T, V>(
-    given: Option<T>,
-    something: impl FnOnce(T) -> V,
-    is_cleared: bool,
-    nothing: impl FnOnce(Nothing) -> V,
-) -> Option<V> {
-    match given {
-        Some(value) => Some(something(value)),
-        None => is_cleared.then(|| nothing(Nothing {})),
-    }
-}
-
 impl Edit {
     fn into_request(self, id: i64) -> Result<EditTaskRequest> {
         Ok(EditTaskRequest {
@@ -369,6 +365,12 @@ impl Edit {
                 .map(|priority| host::Priority::from(priority).into()),
             depends_on: self.depends_on,
             no_longer_depends_on: self.no_depends_on,
+            new_repository: new_value(
+                self.repo,
+                NewRepository::Repository,
+                self.no_repo,
+                NewRepository::NoRepository,
+            ),
         })
     }
 }

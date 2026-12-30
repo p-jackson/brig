@@ -36,13 +36,13 @@ pub use name::NotAName;
 pub use project::{ProjectName, ProjectRename};
 pub use reason::TaskAndReason;
 pub use refusal::{RefusalGroup, RefusalRowKind};
-pub use repository::{GitHubRepository, NewRepository, RepositoryName};
+pub use repository::{GitHubRepository, NewRepository, RepositoryEdit, RepositoryName};
 pub use stage::Stage;
 pub use task::{NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState};
 pub use waiting::{NewStuckReason, NewWait};
 pub use watched_path::{
-    DefaultWatchedPath, MOST_WATCHED_PATHS, NotAPattern, RepositoryEdit, WatchedPath,
-    WatchedPathEdit, WatchedPathMatch, WatchedPaths,
+    DefaultWatchedPath, MOST_WATCHED_PATHS, NotAPattern, WatchedPath, WatchedPathEdit,
+    WatchedPathMatch, WatchedPaths,
 };
 pub use words::NotAWord;
 pub use worker::{NewWorker, WorkerName, WorkerRemoval};

@@ -1,14 +1,17 @@
 use std::collections::BTreeSet;
+use std::fmt::Display;
 use std::io;
 
 use brig_domain::{
-    AttachmentId, AttachmentLabel, MOST_WATCHED_PATHS, Malformed, Priority, ProjectName,
-    RepositoryName, RiskLevel, TaskFields, TaskId, TaskKey, TaskState, WorkerName,
+    AttachmentId, AttachmentLabel, GitHubRepository, MOST_WATCHED_PATHS, Malformed, Priority,
+    ProjectName, RepositoryName, RiskLevel, TaskFields, TaskId, TaskKey, TaskState, WorkerName,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{CheckoutError, StoreError};
+use crate::{CheckoutError, Repository, StoreError};
+
+const MOST_NAMED: usize = 10;
 
 /// A way the host side reaches the Coordinator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
@@ -66,6 +69,13 @@ pub enum Change {
         name: String,
         /// The path of its checkout.
         path: String,
+    },
+    /// A Repository was edited.
+    RepositoryEdited(Box<EditedRepository>),
+    /// A Repository was removed.
+    RepositoryRemoved {
+        /// The name it had.
+        name: String,
     },
     /// A Task was cancelled.
     TaskCancelled {
@@ -179,6 +189,26 @@ pub struct EditedTask {
     pub priority: Option<Edited<Priority>>,
     /// The Tasks it depends on, oldest first.
     pub depends_on: Option<Edited<Vec<i64>>>,
+    /// The name of the Repository it must be worked in.
+    pub repository: Option<Edited<Option<String>>>,
+}
+
+/// What an edit of a Repository did, its Watched Paths aside. A field that did not change is None.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditedRepository {
+    /// Its name.
+    pub name: String,
+    /// The path of its checkout.
+    pub path: Option<Edited<String>>,
+    /// Where its `origin` is on `github.com`, as `owner/name`.
+    pub github: Option<Edited<Option<String>>>,
+    /// The kits its Workers get.
+    pub kits: Option<Edited<Vec<String>>>,
+    /// The program that runs once for each new Worker.
+    pub setup_script: Option<Edited<Option<String>>>,
+    /// The command that prints its GitHub token.
+    pub github_token_command: Option<Edited<Option<String>>>,
 }
 
 /// A field before an edit and after it.
@@ -198,6 +228,7 @@ impl<T: PartialEq> Edited<T> {
 
 impl EditedTask {
     pub(crate) fn between(task: TaskId, before: TaskFields, after: TaskFields) -> Self {
+        let name = |name: Option<RepositoryName>| name.map(|name| name.to_string());
         let ids = |tasks: BTreeSet<TaskId>| tasks.into_iter().map(|id| id.0).collect();
         Self {
             task_id: task.0,
@@ -208,6 +239,25 @@ impl EditedTask {
             minimum_risk: Edited::between(before.minimum_risk, after.minimum_risk),
             priority: Edited::between(before.priority, after.priority),
             depends_on: Edited::between(ids(before.depends_on), ids(after.depends_on)),
+            repository: Edited::between(name(before.repository), name(after.repository)),
+        }
+    }
+}
+
+impl EditedRepository {
+    pub(crate) fn between(before: Repository, after: &Repository) -> Self {
+        let after = after.clone();
+        let on_github = |github: Option<GitHubRepository>| github.map(|github| github.to_string());
+        Self {
+            name: after.name,
+            path: Edited::between(before.path, after.path),
+            github: Edited::between(on_github(before.github), on_github(after.github)),
+            kits: Edited::between(before.kits, after.kits),
+            setup_script: Edited::between(before.setup_script, after.setup_script),
+            github_token_command: Edited::between(
+                before.github_token_command,
+                after.github_token_command,
+            ),
         }
     }
 }
@@ -218,6 +268,8 @@ impl Change {
             Self::ProjectCreated { .. }
             | Self::ProjectRenamed { .. }
             | Self::RepositoryAdded { .. }
+            | Self::RepositoryEdited(_)
+            | Self::RepositoryRemoved { .. }
             | Self::WatchedPathAdded { .. }
             | Self::WatchedPathRemoved { .. }
             | Self::DefaultWatchedPathSwitchedOff { .. }
@@ -315,7 +367,43 @@ pub enum ChangeError {
         /// The script.
         script: String,
     },
-    /// A new pull-request Task named a Repository that takes report Tasks only.
+    /// A Repository that something uses was to be removed.
+    #[error(
+        "the Repository `{repository}` is still used by {}",
+        users(workers, tasks)
+    )]
+    RepositoryInUse {
+        /// The Repository.
+        repository: RepositoryName,
+        /// The names of the Workers made for it.
+        workers: Vec<String>,
+        /// The Tasks that name it and have not ended.
+        tasks: Vec<TaskId>,
+    },
+    /// A Repository was to get a path while Workers hold Tasks of it.
+    #[error(
+        "the path of the Repository `{repository}` cannot be edited while a Worker holds {}",
+        listed("Task", tasks)
+    )]
+    RepositoryTasksClaimed {
+        /// The Repository.
+        repository: RepositoryName,
+        /// The claimed Tasks that name it.
+        tasks: Vec<TaskId>,
+    },
+    /// A Repository with pull-request Tasks was to get a path whose `origin` cannot take them.
+    #[error(
+        "the `origin` of the checkout is not on github.com, and the Repository `{repository}` is \
+         named by {}",
+        listed("pull-request Task", tasks)
+    )]
+    RepositoryNeededOnGitHub {
+        /// The Repository.
+        repository: RepositoryName,
+        /// The pull-request Tasks that name it and have not ended.
+        tasks: Vec<TaskId>,
+    },
+    /// A pull-request Task named a Repository that takes report Tasks only.
     #[error(
         "the `origin` of the Repository `{0}` is not on github.com, so it takes report Tasks only"
     )]
@@ -425,6 +513,31 @@ pub enum ChangeError {
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+fn users(workers: &[String], tasks: &[TaskId]) -> String {
+    let mut users = Vec::new();
+    if !workers.is_empty() {
+        users.push(listed("Worker", workers));
+    }
+    if !tasks.is_empty() {
+        users.push(listed("unfinished Task", tasks));
+    }
+    users.join(" and ")
+}
+
+fn listed(kind: &str, all: &[impl Display]) -> String {
+    let plural = if all.len() == 1 { "" } else { "s" };
+    let named: Vec<_> = all
+        .iter()
+        .take(MOST_NAMED)
+        .map(ToString::to_string)
+        .collect();
+    let more = match all.len().saturating_sub(MOST_NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!("{kind}{plural} {}{more}", named.join(", "))
 }
 
 impl ChangeError {

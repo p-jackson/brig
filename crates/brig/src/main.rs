@@ -61,7 +61,10 @@ enum Command {
     Project(ProjectCommand),
     #[command(subcommand, about = "Read what the Coordinator refused the Workers")]
     Refusal(RefusalCommand),
-    #[command(subcommand, about = "Register, list and check Repositories")]
+    #[command(
+        subcommand,
+        about = "Register, edit, remove, list and check Repositories"
+    )]
     Repo(RepoCommand),
     #[command(subcommand, about = "Install the Lead's skills")]
     Skill(SkillCommand),
@@ -134,6 +137,14 @@ enum RefusalCommand {
 enum RepoCommand {
     #[command(about = "Register a git checkout as a Repository")]
     Add(repo::Add),
+    #[command(about = "Change what a Repository was registered with, except its name")]
+    Edit {
+        name: String,
+        #[command(flatten)]
+        edit: repo::Edit,
+    },
+    #[command(about = "Take a Repository away that no Worker and no unfinished Task uses")]
+    Remove { name: String },
     #[command(about = "Check that a Repository's checkout is still clean")]
     Check { name: String },
     #[command(about = "List the Repositories and what each was registered with")]
@@ -295,6 +306,8 @@ fn run(command: Command) -> Result<()> {
         Command::Refusal(RefusalCommand::List(output)) => refusal::list(&paths, output.json),
         Command::Repo(command) => match command {
             RepoCommand::Add(repository) => repo::add(&paths, repository),
+            RepoCommand::Edit { name, edit } => repo::edit(&paths, name, edit),
+            RepoCommand::Remove { name } => repo::remove(&paths, name),
             RepoCommand::Check { name } => repo::check(&paths, &name),
             RepoCommand::List(output) => repo::list(&paths, output.json),
         },

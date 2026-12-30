@@ -8,9 +8,9 @@ use brig_proto::host::host_side_change;
 use brig_proto::host::{
     self, DefaultWatchedPathSwitchedOff, DefaultWatchedPathSwitchedOn, Door, FollowUpMarked,
     FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse, GuidanceAdded, HostSideChange,
-    ProjectCreated, ProjectRenamed, RepositoryAdded, TaskAdded, TaskCancelled, TaskEdited,
-    TaskReleased, TextEdit, WatchedPathAdded, WatchedPathRemoved, WorkerConfirmed,
-    WorkerRegistered, WorkerRemoved,
+    ProjectCreated, ProjectRenamed, RepositoryAdded, RepositoryEdited, TaskAdded, TaskCancelled,
+    TaskEdited, TaskReleased, TextEdit, WatchedPathAdded, WatchedPathRemoved, WorkerConfirmed,
+    WorkerRemoved,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -55,6 +55,10 @@ enum Change {
     RepositoryAdded {
         name: String,
         path: String,
+    },
+    RepositoryEdited(Box<EditedRepository>),
+    RepositoryRemoved {
+        name: String,
     },
     TaskCancelled {
         task_id: i64,
@@ -132,6 +136,23 @@ struct EditedTask {
     priority: Option<Edited<&'static str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     depends_on: Option<Edited<Vec<i64>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository: Option<Edited<Option<String>>>,
+}
+
+#[derive(Serialize)]
+struct EditedRepository {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<Edited<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github: Option<Edited<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kits: Option<Edited<Vec<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    setup_script: Option<Edited<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github_token_command: Option<Edited<Option<String>>>,
 }
 
 #[derive(Serialize)]
@@ -240,6 +261,8 @@ impl From<Option<host_side_change::Change>> for Change {
             Some(Sent::RepositoryAdded(RepositoryAdded { name, path })) => {
                 Self::RepositoryAdded { name, path }
             }
+            Some(Sent::RepositoryEdited(edited)) => Self::RepositoryEdited(Box::new(edited.into())),
+            Some(Sent::RepositoryRemoved(sent)) => Self::RepositoryRemoved { name: sent.name },
             Some(Sent::WatchedPathAdded(WatchedPathAdded {
                 repository,
                 pattern,
@@ -273,9 +296,7 @@ impl From<Option<host_side_change::Change>> for Change {
                 pattern,
             },
             Some(Sent::TaskEdited(edited)) => Self::TaskEdited(Box::new(edited.into())),
-            Some(Sent::WorkerRegistered(WorkerRegistered { name })) => {
-                Self::WorkerRegistered { name }
-            }
+            Some(Sent::WorkerRegistered(sent)) => Self::WorkerRegistered { name: sent.name },
             Some(Sent::WorkerConfirmed(WorkerConfirmed { name })) => Self::WorkerConfirmed { name },
             Some(Sent::WorkerRemoved(WorkerRemoved { name, task_id })) => {
                 Self::WorkerRemoved { name, task_id }
@@ -352,6 +373,23 @@ impl From<TaskEdited> for EditedTask {
                 before: edit.before,
                 after: edit.after,
             }),
+            repository: sent.repository.map(Into::into),
+        }
+    }
+}
+
+impl From<RepositoryEdited> for EditedRepository {
+    fn from(sent: RepositoryEdited) -> Self {
+        Self {
+            name: sent.name,
+            path: sent.path.map(Into::into),
+            github: sent.github.map(Into::into),
+            kits: sent.kits.map(|edit| Edited {
+                before: edit.before,
+                after: edit.after,
+            }),
+            setup_script: sent.setup_script.map(Into::into),
+            github_token_command: sent.github_token_command.map(Into::into),
         }
     }
 }
@@ -365,9 +403,10 @@ impl From<TextEdit> for Edited<Option<String>> {
 impl fmt::Display for EditedTask {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "edited Task {}", self.task_id)?;
-        let text = |text: &Option<String>| text.as_deref().unwrap_or(NONE).to_owned();
-        write_edit(formatter, "Title", self.title.as_ref(), text)?;
-        write_edit(formatter, "Ticket", self.ticket.as_ref(), text)?;
+        let or_none = |text: &Option<String>| text.as_deref().unwrap_or(NONE).to_owned();
+        write_edit(formatter, "Title", self.title.as_ref(), or_none)?;
+        write_edit(formatter, "Repository", self.repository.as_ref(), or_none)?;
+        write_edit(formatter, "Ticket", self.ticket.as_ref(), or_none)?;
         let part_of = self.is_part_of_ticket.as_ref();
         write_edit(formatter, "Part of its Ticket", part_of, |&is_part| {
             if is_part { "yes" } else { "no" }.into()
@@ -379,15 +418,38 @@ impl fmt::Display for EditedTask {
         write_edit(formatter, "Priority", self.priority.as_ref(), |&word| {
             word.into()
         })?;
-        write_edit(formatter, "Dependencies", self.depends_on.as_ref(), |ids| {
-            if ids.is_empty() {
-                return NONE.into();
-            }
-            let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
-            ids.join(", ")
+        let depends_on = self.depends_on.as_ref();
+        write_edit(formatter, "Dependencies", depends_on, |ids| {
+            all_or_none(ids)
         })?;
-        write_edit(formatter, "Description", self.description.as_ref(), text)
+        write_edit(formatter, "Description", self.description.as_ref(), or_none)
     }
+}
+
+impl fmt::Display for EditedRepository {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "edited Repository {}", self.name)?;
+        let or_none = |text: &Option<String>| text.as_deref().unwrap_or(NONE).to_owned();
+        write_edit(formatter, "Path", self.path.as_ref(), or_none)?;
+        write_edit(formatter, "On github.com", self.github.as_ref(), |github| {
+            github.as_deref().unwrap_or("no").into()
+        })?;
+        write_edit(formatter, "Kits", self.kits.as_ref(), |kits| {
+            all_or_none(kits)
+        })?;
+        let setup_script = self.setup_script.as_ref();
+        write_edit(formatter, "Setup script", setup_script, or_none)?;
+        let command = self.github_token_command.as_ref();
+        write_edit(formatter, "GitHub token command", command, or_none)
+    }
+}
+
+fn all_or_none(all: &[impl ToString]) -> String {
+    if all.is_empty() {
+        return NONE.into();
+    }
+    let all: Vec<_> = all.iter().map(ToString::to_string).collect();
+    all.join(", ")
 }
 
 fn write_edit<T>(
@@ -437,6 +499,8 @@ impl fmt::Display for Change {
             Self::RepositoryAdded { name, path } => {
                 write!(formatter, "registered Repository {name} at {path}")
             }
+            Self::RepositoryEdited(edited) => edited.fmt(formatter),
+            Self::RepositoryRemoved { name } => write!(formatter, "removed Repository {name}"),
             Self::WatchedPathAdded {
                 repository,
                 pattern,
@@ -500,14 +564,12 @@ impl fmt::Display for Change {
                 task_id,
                 became_task_id,
             } => {
+                let became = became_task_id.map(|task| format!(": it became Task {task}"));
                 write!(
                     formatter,
-                    "marked Follow-up {follow_up_id} on Task {task_id} as dealt with"
-                )?;
-                match became_task_id {
-                    Some(became) => write!(formatter, ": it became Task {became}"),
-                    None => Ok(()),
-                }
+                    "marked Follow-up {follow_up_id} on Task {task_id} as dealt with{}",
+                    became.unwrap_or_default()
+                )
             }
             Self::FollowUpUnmarked {
                 follow_up_id,

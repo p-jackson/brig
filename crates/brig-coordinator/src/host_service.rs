@@ -21,8 +21,9 @@ use brig_proto::host::{
     ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, ListWorkersRequest,
     ListWorkersResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
     OpenBoardResponse, RegisterWorkerRequest, RegisterWorkerResponse, ReleaseTaskRequest,
-    ReleaseTaskResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
-    RenameProjectResponse, host_side_change,
+    ReleaseTaskResponse, RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest,
+    RemoveWorkerResponse, RenameProjectRequest, RenameProjectResponse, WorkerConfirmed,
+    WorkerRegistered, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -34,9 +35,9 @@ use tonic::{Code, Request, Response, Status};
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
-    DependenciesNotInLine, Door, Edited, EditedTask, FollowUp, HostSideChange, OpenBoardError,
-    Project, ReadError, RefusalRow, RegisterWorkerError, RemovedWorker, Repository, StuckReason,
-    Task, TaskSummary, Unknown, Worker, WorkerStanding,
+    DependenciesNotInLine, Door, Edited, EditedRepository, EditedTask, FollowUp, HostSideChange,
+    OpenBoardError, Project, ReadError, RefusalRow, RegisterWorkerError, RemovedWorker, Repository,
+    StuckReason, Task, TaskSummary, Unknown, Worker, WorkerStanding,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -167,6 +168,18 @@ impl HostService for Host {
         let edited = self.0.edit_repository(&edit, Door::Socket).await;
         edited.map_err(refused)?;
         Ok(Response::new(EditRepositoryResponse {}))
+    }
+
+    async fn remove_repository(
+        &self,
+        request: Request<RemoveRepositoryRequest>,
+    ) -> Result<Response<RemoveRepositoryResponse>, Status> {
+        let name: RepositoryName = checked(request)?;
+        self.0
+            .remove_repository(&name, Door::Socket)
+            .await
+            .map_err(refused)?;
+        Ok(Response::new(RemoveRepositoryResponse {}))
     }
 
     async fn list_repositories(
@@ -382,6 +395,9 @@ fn code_of(error: &ChangeError) -> Code {
         ChangeError::Checkout(_)
         | ChangeError::CheckoutHoldsSetupScript { .. }
         | ChangeError::RepositoryNotOnGitHub(_)
+        | ChangeError::RepositoryNeededOnGitHub { .. }
+        | ChangeError::RepositoryTasksClaimed { .. }
+        | ChangeError::RepositoryInUse { .. }
         | ChangeError::TaskClaimed(_)
         | ChangeError::FollowUpDealtWith(_)
         | ChangeError::TaskEnded { .. }
@@ -641,17 +657,17 @@ impl From<Change> for host_side_change::Change {
                 title,
             }),
             Change::TaskEdited(edited) => Self::TaskEdited((*edited).into()),
-            Change::WorkerRegistered { name } => {
-                Self::WorkerRegistered(host::WorkerRegistered { name })
-            }
-            Change::WorkerConfirmed { name } => {
-                Self::WorkerConfirmed(host::WorkerConfirmed { name })
-            }
+            Change::WorkerRegistered { name } => Self::WorkerRegistered(WorkerRegistered { name }),
+            Change::WorkerConfirmed { name } => Self::WorkerConfirmed(WorkerConfirmed { name }),
             Change::WorkerRemoved { name, task_id } => {
                 Self::WorkerRemoved(host::WorkerRemoved { name, task_id })
             }
             Change::RepositoryAdded { name, path } => {
                 Self::RepositoryAdded(host::RepositoryAdded { name, path })
+            }
+            Change::RepositoryEdited(edited) => Self::RepositoryEdited((*edited).into()),
+            Change::RepositoryRemoved { name } => {
+                Self::RepositoryRemoved(host::RepositoryRemoved { name })
             }
             Change::WatchedPathAdded {
                 repository,
@@ -735,10 +751,7 @@ impl From<EditedTask> for host::TaskEdited {
         let level = |level: RiskLevel| host::RiskLevel::from(level).into();
         Self {
             task_id: edited.task_id,
-            title: edited.title.map(|Edited { before, after }| host::TextEdit {
-                before: Some(before),
-                after: Some(after),
-            }),
+            title: edited.title.map(Into::into),
             description: edited.description.map(Into::into),
             ticket: edited.ticket.map(Into::into),
             is_part_of_ticket: edited
@@ -759,6 +772,31 @@ impl From<EditedTask> for host::TaskEdited {
             depends_on: edited
                 .depends_on
                 .map(|Edited { before, after }| host::TaskIdsEdit { before, after }),
+            repository: edited.repository.map(Into::into),
+        }
+    }
+}
+
+impl From<EditedRepository> for host::RepositoryEdited {
+    fn from(edited: EditedRepository) -> Self {
+        Self {
+            name: edited.name,
+            path: edited.path.map(Into::into),
+            github: edited.github.map(Into::into),
+            kits: edited
+                .kits
+                .map(|Edited { before, after }| host::KitsEdit { before, after }),
+            setup_script: edited.setup_script.map(Into::into),
+            github_token_command: edited.github_token_command.map(Into::into),
+        }
+    }
+}
+
+impl From<Edited<String>> for host::TextEdit {
+    fn from(Edited { before, after }: Edited<String>) -> Self {
+        Self {
+            before: Some(before),
+            after: Some(after),
         }
     }
 }
@@ -836,6 +874,7 @@ mod tests {
         let edit = |edit| EditRepositoryRequest {
             name: "brig".into(),
             watched_path_edit: Some(edit),
+            ..Default::default()
         };
         let add = |number: i32| {
             edit(WatchedPathEdit::Add(host::WatchedPath {

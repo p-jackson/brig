@@ -171,7 +171,7 @@ impl Store {
             r#"SELECT workers.id AS "id!", workers.name, repositories.name AS "repository_name?",
                    token_hash AS "token_hash: [u8; 32]", port AS "port: u16", brig_worker_version,
                    workers.kit_hash, confirmed_at_ms, last_check_in_at_ms,
-                   removed_at_ms IS NOT NULL AS "is_removed!: bool",
+                   workers.removed_at_ms IS NOT NULL AS "is_removed!: bool",
                    (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
                        AS "held_task: i64",
                    coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),
@@ -247,7 +247,7 @@ async fn standing(
     let text = name.as_str();
     query!(
         r#"SELECT workers.id AS "id!", confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool",
-               removed_at_ms IS NOT NULL AS "is_removed!: bool",
+               workers.removed_at_ms IS NOT NULL AS "is_removed!: bool",
                claims.task_id AS "task_id?", repositories.path AS "checkout?"
            FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
                LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL

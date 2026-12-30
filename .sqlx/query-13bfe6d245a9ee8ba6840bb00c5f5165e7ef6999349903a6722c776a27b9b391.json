@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT workers.id AS \"id!\", confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\",\n               removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n               claims.task_id AS \"task_id?\", repositories.path AS \"checkout?\"\n           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL\n           WHERE workers.name = ?1 AND name_freed_at_ms IS NULL",
+  "query": "SELECT workers.id AS \"id!\", confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\",\n               workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n               claims.task_id AS \"task_id?\", repositories.path AS \"checkout?\"\n           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL\n           WHERE workers.name = ?1 AND name_freed_at_ms IS NULL",
   "describe": {
     "columns": [
       {
@@ -60,5 +60,5 @@
       true
     ]
   },
-  "hash": "5d971031ccb98771d66b62f63328d5763380c90235c17a438f473ee030c82b72"
+  "hash": "13bfe6d245a9ee8ba6840bb00c5f5165e7ef6999349903a6722c776a27b9b391"
 }
