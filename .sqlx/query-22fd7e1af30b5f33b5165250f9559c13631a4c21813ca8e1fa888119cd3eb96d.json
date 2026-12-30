@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM follow_up_marks WHERE attachment_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "22fd7e1af30b5f33b5165250f9559c13631a4c21813ca8e1fa888119cd3eb96d"
+}

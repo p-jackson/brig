@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ticket::is_ticket;
 use crate::words::words;
-use crate::{Malformed, ProjectName, RepositoryName, TaskKey};
+use crate::{AttachmentId, Malformed, ProjectName, RepositoryName, TaskKey};
 
 pub const LONGEST_TITLE: usize = 200;
 pub const LONGEST_DESCRIPTION: usize = 64 * 1024;
@@ -148,6 +148,8 @@ pub struct NewTask {
     pub depends_on: BTreeSet<TaskId>,
     /// The keys of the Tasks of its call that it depends on.
     pub depends_on_keys: BTreeSet<TaskKey>,
+    /// The Follow-up it comes from.
+    pub follow_up: Option<AttachmentId>,
 }
 
 impl TryFrom<host::NewTask> for NewTask {
@@ -209,6 +211,7 @@ impl TryFrom<host::NewTask> for NewTask {
             priority,
             depends_on,
             depends_on_keys,
+            follow_up: sent.follow_up.map(AttachmentId),
         })
     }
 }
@@ -330,6 +333,7 @@ mod tests {
                 priority: Priority::Normal,
                 depends_on: BTreeSet::new(),
                 depends_on_keys: BTreeSet::new(),
+                follow_up: None,
             }
         );
     }
@@ -345,6 +349,7 @@ mod tests {
             minimum_risk: Some(host::RiskLevel::Medium.into()),
             priority: Some(host::Priority::High.into()),
             depends_on: vec![2, 1, 2],
+            follow_up: Some(3),
             ..sent()
         })
         .unwrap();
@@ -356,6 +361,7 @@ mod tests {
         assert_eq!(converted.minimum_risk, Some(RiskLevel::Medium));
         assert_eq!(converted.priority, Priority::High);
         assert_eq!(converted.depends_on, [TaskId(1), TaskId(2)].into());
+        assert_eq!(converted.follow_up, Some(AttachmentId(3)));
     }
 
     #[test]

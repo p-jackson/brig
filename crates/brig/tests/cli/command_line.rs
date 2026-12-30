@@ -144,6 +144,19 @@ fn bad_usage_of_task_edit_exits_2() {
 }
 
 #[test]
+fn bad_usage_of_follow_up_exits_2() {
+    let home = new_home().unwrap();
+    for arguments in [
+        &["follow-up"][..],
+        &["follow-up", "done"],
+        &["follow-up", "undo", "one"],
+        &["follow-up", "show", "1"],
+    ] {
+        home.brig(arguments).assert().code(2).stdout_eq("");
+    }
+}
+
+#[test]
 fn bad_usage_of_worker_exits_2() {
     let home = new_home().unwrap();
     for arguments in [

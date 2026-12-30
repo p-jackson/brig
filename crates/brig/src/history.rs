@@ -6,9 +6,9 @@ use brig_coordinator::Paths;
 use brig_domain::{Priority, RiskLevel};
 use brig_proto::host::host_side_change;
 use brig_proto::host::{
-    self, Door, GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated,
-    ProjectRenamed, RepositoryAdded, TaskAdded, TaskCancelled, TaskEdited, TaskReleased, TextEdit,
-    WorkerConfirmed, WorkerRegistered, WorkerRemoved,
+    self, Door, FollowUpMarked, FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse,
+    HostSideChange, ProjectCreated, ProjectRenamed, RepositoryAdded, TaskAdded, TaskCancelled,
+    TaskEdited, TaskReleased, TextEdit, WorkerConfirmed, WorkerRegistered, WorkerRemoved,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -75,6 +75,16 @@ enum Change {
     },
     WorkerRemoved {
         name: String,
+    },
+    FollowUpMarked {
+        follow_up_id: i64,
+        task_id: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        became_task_id: Option<i64>,
+    },
+    FollowUpUnmarked {
+        follow_up_id: i64,
+        task_id: i64,
     },
     Unknown,
 }
@@ -224,6 +234,22 @@ impl From<Option<host_side_change::Change>> for Change {
                 worker,
                 reason,
             },
+            Some(Sent::FollowUpMarked(FollowUpMarked {
+                follow_up_id,
+                task_id,
+                became_task_id,
+            })) => Self::FollowUpMarked {
+                follow_up_id,
+                task_id,
+                became_task_id,
+            },
+            Some(Sent::FollowUpUnmarked(FollowUpUnmarked {
+                follow_up_id,
+                task_id,
+            })) => Self::FollowUpUnmarked {
+                follow_up_id,
+                task_id,
+            },
             None => Self::Unknown,
         }
     }
@@ -358,6 +384,27 @@ impl fmt::Display for Change {
                 write!(formatter, "released Task {task_id} from {worker}")?;
                 write_reason(formatter, reason.as_deref())
             }
+            Self::FollowUpMarked {
+                follow_up_id,
+                task_id,
+                became_task_id,
+            } => {
+                write!(
+                    formatter,
+                    "marked Follow-up {follow_up_id} on Task {task_id} as dealt with"
+                )?;
+                match became_task_id {
+                    Some(became) => write!(formatter, ": it became Task {became}"),
+                    None => Ok(()),
+                }
+            }
+            Self::FollowUpUnmarked {
+                follow_up_id,
+                task_id,
+            } => write!(
+                formatter,
+                "marked Follow-up {follow_up_id} on Task {task_id} as not dealt with"
+            ),
             Self::Unknown => write!(formatter, "a change this version of brig does not know"),
         }
     }

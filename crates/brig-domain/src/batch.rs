@@ -39,7 +39,7 @@ impl fmt::Display for TaskKey {
 /// The Tasks of one call, which are added all or not at all.
 ///
 /// Each has a key of its own when there are several. What they depend on among themselves is there,
-/// is in the same Project and makes no cycle.
+/// is in the same Project and makes no cycle. No two come from the same Follow-up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NewTasks {
@@ -58,6 +58,7 @@ impl TryFrom<AddTasksRequest> for NewTasks {
             .map(|(position, sent)| entry(position, sent, count > 1))
             .collect::<Result<Vec<_>, _>>()?;
         check_keys(&tasks)?;
+        check_follow_ups(&tasks)?;
         Ok(Self { tasks })
     }
 }
@@ -112,6 +113,18 @@ fn check_keys(tasks: &[NewTask]) -> Result<(), Malformed> {
         }
         None => Ok(()),
     }
+}
+
+fn check_follow_ups(tasks: &[NewTask]) -> Result<(), Malformed> {
+    let mut taken = BTreeSet::new();
+    for task in tasks {
+        if let Some(id) = task.follow_up
+            && !taken.insert(id)
+        {
+            return Err(Malformed::FollowUpTaken(id).in_task(task.key.as_ref()));
+        }
+    }
+    Ok(())
 }
 
 fn cycle(mut left: BTreeMap<&TaskKey, &NewTask>) -> Option<Vec<TaskKey>> {
@@ -247,6 +260,20 @@ mod tests {
         assert_eq!(
             refusal(vec![sent("a", &[]), sent("b", &[]), sent("a", &[])]),
             "Task `a`: `key` is that of another Task of the call too"
+        );
+    }
+
+    #[test]
+    fn a_follow_up_becomes_one_task_of_a_call() {
+        let from = |key: &str, follow_up| host::NewTask {
+            follow_up,
+            ..sent(key, &[])
+        };
+        let tasks = vec![from("a", Some(1)), from("b", Some(2)), from("c", None)];
+        assert!(convert([tasks.clone(), vec![from("d", None)]].concat()).is_ok());
+        assert_eq!(
+            refusal([tasks, vec![from("d", Some(1))]].concat()),
+            "Task `d`: `follow_up` names 1, and so does another Task of the call"
         );
     }
 
