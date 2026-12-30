@@ -22,8 +22,10 @@ service WorkerService {
   // Lets the Coordinator hear from a Worker that has nothing else to say.
   rpc CheckIn(CheckInRequest) returns (CheckInResponse);
   // Waits until something changes for the Task the caller holds, and answers at
-  // once when that Task is not waiting for anything. A second Wait on the same
-  // Task ends the first. UNAVAILABLE when the Coordinator stops meanwhile.
+  // once when that Task is not waiting for anything. An Attachment the host side
+  // wrote on it ends every Wait until GetAttachment has read it under this Claim.
+  // A second Wait on the same Task ends the first. UNAVAILABLE when the
+  // Coordinator stops meanwhile.
   rpc Wait(WaitRequest) returns (WaitResponse);
   // Says that the caller cannot carry on with the Task it holds, whether or not
   // it has confirmed its start. Saying the same again while it lasts keeps
@@ -38,7 +40,8 @@ service WorkerService {
   // whether or not it exists.
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
   // Reads one Attachment of the Task the caller holds or of a Task that one
-  // depends on. PERMISSION_DENIED for any other, whether or not it exists.
+  // depends on, or one the host side wrote on any Task of that Project.
+  // PERMISSION_DENIED for any other, whether or not it exists.
   rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse);
   // Makes the Move that ends the plan Stage. FAILED_PRECONDITION when the Stage
   // of the Task does not accept it or it cannot rest on the Attachment it names.
@@ -185,6 +188,9 @@ message WaitResponse {
   // Set when the host side ended the caller's Claim on the Task, before the call
   // or during it.
   optional LostTask no_longer_held = 3;
+  // The id of the oldest Attachment the host side wrote on the Task that the
+  // caller has not read. Set when that is why the wait is over.
+  optional int64 attachment_id = 4;
 }
 
 // Why a wait is over.
@@ -196,6 +202,8 @@ enum WaitEnd {
   WAIT_END_NOTHING_YET = 1;
   // The Task is not waiting for anything.
   WAIT_END_NOT_WAITING = 2;
+  // The host side added an Attachment to the Task.
+  WAIT_END_ATTACHMENT_ADDED = 3;
 }
 
 // The Task the caller cannot carry on with, and why.
@@ -250,8 +258,8 @@ message GetTaskResponse {
   bool is_held_by_caller = 1;
   // The Task.
   Task task = 2;
-  // Its Attachments, oldest first. Empty unless the caller holds the Task or
-  // holds one that depends on it.
+  // Its Attachments, oldest first. Only those the host side wrote, unless the
+  // caller holds the Task or holds one that depends on it.
   repeated Attachment attachments = 3;
   // Set when the host side ended the caller's Claim on the Task.
   optional LostTask no_longer_held = 4;
@@ -275,7 +283,7 @@ message GetAttachmentResponse {
 message AddAttachmentRequest {
   // The id of the Task the caller holds.
   int64 task_id = 1;
-  // What kind of document it is.
+  // What kind of document it is. Guidance is refused.
   AttachmentLabel label = 2;
   // The text, which is never changed afterwards. It is not blank, has no control
   // character but newline and tab, and is at most 1 MiB unless the Coordinator
@@ -342,8 +350,8 @@ message Attachment {
   int64 task_id = 2;
   // What kind of document it is.
   AttachmentLabel label = 3;
-  // The name of the Worker that wrote it.
-  string worker = 4;
+  // The name of the Worker that wrote it. Absent when the host side did.
+  optional string worker = 4;
 }
 
 // What the host side wrote about a Task, and where it stands.
@@ -398,6 +406,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_REPORT = 2;
   // Further work the Worker noticed. No Move names it.
   ATTACHMENT_LABEL_FOLLOW_UP = 3;
+  // What the host side tells the Task's Worker outside a Decision.
+  ATTACHMENT_LABEL_GUIDANCE = 4;
 }
 
 // How soon a Task is handed out, compared with others.

@@ -56,6 +56,11 @@ service HostService {
   // Ends the Claim on a Task, so that it can be claimed again. NOT_FOUND when
   // there is no such Task, and FAILED_PRECONDITION when no Worker holds it.
   rpc ReleaseTask(ReleaseTaskRequest) returns (ReleaseTaskResponse);
+  // Adds an Attachment labelled guidance to a Task, for the Worker that holds it
+  // or the one that will. It changes nothing else about the Task. NOT_FOUND when
+  // there is no such Task, and FAILED_PRECONDITION when it is complete or
+  // cancelled.
+  rpc AddGuidance(AddGuidanceRequest) returns (AddGuidanceResponse);
   // Lists Tasks, oldest first. NOT_FOUND when there is no such Project.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   // Reads one Task in full. NOT_FOUND when there is no such Task.
@@ -351,6 +356,22 @@ message ReleaseTaskRequest {
 // The Task was released.
 message ReleaseTaskResponse {}
 
+// The guidance to add.
+message AddGuidanceRequest {
+  // The id of the Task.
+  int64 id = 1;
+  // The text, which is never changed afterwards. It is not blank, has no control
+  // character but newline and tab, and is at most 1 MiB unless the Coordinator
+  // is configured otherwise.
+  string text = 2;
+}
+
+// The guidance was added.
+message AddGuidanceResponse {
+  // The id of the Attachment.
+  int64 attachment_id = 1;
+}
+
 // Which Tasks to list.
 message ListTasksRequest {
   // Leaves out the Tasks of every other Project.
@@ -407,7 +428,8 @@ message GetAttachmentRequest {
 message GetAttachmentResponse {
   // Everything but the text.
   Attachment attachment = 1;
-  // The text, as it was written. It is a Worker's own and not to be trusted.
+  // The text, as it was written. When a Worker wrote it, it is the Worker's own
+  // and not to be trusted.
   string text = 2;
 }
 
@@ -419,8 +441,8 @@ message Attachment {
   int64 task_id = 2;
   // What kind of document it is.
   AttachmentLabel label = 3;
-  // The name of the Worker that wrote it.
-  string worker = 4;
+  // The name of the Worker that wrote it. Absent when the host side did.
+  optional string worker = 4;
 }
 
 // What kind of document an Attachment is.
@@ -433,6 +455,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_REPORT = 2;
   // Further work the Worker noticed.
   ATTACHMENT_LABEL_FOLLOW_UP = 3;
+  // What the host side tells the Task's Worker outside a Decision.
+  ATTACHMENT_LABEL_GUIDANCE = 4;
 }
 
 // Which Follow-ups to list.
@@ -624,6 +648,8 @@ message HostSideChange {
     FollowUpMarked follow_up_marked = 13;
     // The mark on a Follow-up was taken away.
     FollowUpUnmarked follow_up_unmarked = 14;
+    // Guidance was added to a Task.
+    GuidanceAdded guidance_added = 15;
   }
 }
 
@@ -852,6 +878,14 @@ message TaskReleased {
   string worker = 2;
   // Why, when a reason was given.
   optional string reason = 3;
+}
+
+// Guidance was added to a Task.
+message GuidanceAdded {
+  // The id of the Task.
+  int64 task_id = 1;
+  // The id of the Attachment that holds it.
+  int64 attachment_id = 2;
 }
 
 // A Worker was registered, and was pending from then on.

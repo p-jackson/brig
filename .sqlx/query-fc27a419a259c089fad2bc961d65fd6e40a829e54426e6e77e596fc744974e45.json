@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO attachment_reads (claim_id, attachment_id) VALUES (?1, ?2)\n                 ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "fc27a419a259c089fad2bc961d65fd6e40a829e54426e6e77e596fc744974e45"
+}

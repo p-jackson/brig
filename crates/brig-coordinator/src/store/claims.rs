@@ -7,8 +7,8 @@ use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
 use sqlx::{query, query_scalar};
 
 use super::Store;
-use super::attachments::may_read_attachments;
-use super::tasks::{summaries, task};
+use super::attachments::may_read_workers_text;
+use super::tasks::{is_in_project, summaries, task};
 use crate::claims::{ClaimEnd, LostTask, NextTask, Standing, WorkerCallError};
 use crate::silence::{Holder, Silence};
 use crate::{StoreError, Task, TaskSummary};
@@ -24,7 +24,7 @@ pub struct Call {
 pub struct Held {
     pub claim: i64,
     pub task: TaskId,
-    project: i64,
+    pub project: i64,
     title: String,
     pub is_start_confirmed: bool,
     pub is_stuck: bool,
@@ -125,23 +125,16 @@ impl Store {
     ) -> Result<(Task, bool), WorkerCallError> {
         let mut call = self.begin_call_about(id, worker, silence.now).await?;
         let held = call.held.as_ref().ok_or(RefusalReason::NoTaskHeld)?;
-        let is_in_the_project = query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND project_id = ?2)
-                   AS "exists!: bool""#,
-            id.0,
-            held.project
-        )
-        .fetch_one(&mut *call.transaction)
-        .await?;
-        if !is_in_the_project {
+        if !is_in_project(&mut call.transaction, id, held.project).await? {
             return Err(RefusalReason::NotAllowed.into());
         }
         let is_held = held.task == id;
         let mut task = task(&mut call.transaction, silence, id)
             .await?
             .ok_or(RefusalReason::NotAllowed)?;
-        if !may_read_attachments(&mut call.transaction, held.task, id).await? {
-            task.attachments.clear();
+        if !may_read_workers_text(&mut call.transaction, held.task, id).await? {
+            let attachments = &mut task.attachments;
+            attachments.retain(|attachment| attachment.worker.is_none());
         }
         call.transaction.commit().await?;
         Ok((task, is_held))

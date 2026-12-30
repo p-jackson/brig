@@ -2,8 +2,8 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_proto::worker::{
-    Attachment, AttachmentLabel, Dependency, GetTaskRequest, ListProjectTasksRequest, LostTask,
-    Move, Priority, Stage, TaskKind, TaskState, TaskSummary,
+    AttachmentLabel, Dependency, GetTaskRequest, ListProjectTasksRequest, LostTask, Move, Priority,
+    Stage, TaskKind, TaskState, TaskSummary,
 };
 
 use crate::client::{Coordinator, still_held};
@@ -79,8 +79,8 @@ pub async fn show(task_id: i64) -> Result<()> {
     }
     for attachment in &answer.attachments {
         let label = label_in_words(attachment.label());
-        let Attachment { id, worker, .. } = attachment;
-        writeln!(stdout, "  {id}  {label}  by {worker}")?;
+        let author = attachment.worker.as_deref().unwrap_or("the host side");
+        writeln!(stdout, "  {}  {label}  by {author}", attachment.id)?;
     }
     print_description(&mut stdout, task.description.as_deref())
 }
@@ -108,7 +108,8 @@ pub fn print_dependencies(out: &mut impl Write, dependencies: &[Dependency]) -> 
             let state = state_in_words(task.state());
             writeln!(out, "  {}  {state}  {}", task.id, task.title)?;
         }
-        if let Some(Attachment { id, worker, .. }) = report {
+        if let Some(report) = report {
+            let (id, worker) = (report.id, report.worker());
             writeln!(out, "     Report: Attachment {id}, by {worker}")?;
         }
     }

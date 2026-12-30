@@ -151,3 +151,59 @@ fn a_restart_is_invisible_to_a_worker_that_waits() {
         .stdout_eq("no longer held\nTask 1 was cancelled: Look into caching\n")
         .stderr_eq("");
 }
+
+#[test]
+fn guidance_reaches_a_worker_that_waits_and_is_not_marked_as_a_workers_text() {
+    let (home, ada, _coordinator) = home_with_a_claimed_task().unwrap();
+    run_as(&home, &ada, &["stuck", "--task", "1", "--reason", REASON]).code(0);
+    let url = format!("http://127.0.0.1:{}", ada.port);
+    let wait = brig_worker(&home, &url, &ada.token).args(["wait", "--task", "1"]);
+    let waiting = thread::spawn(move || wait.assert());
+    home.brig(["task", "guide", "1", "--message", "- The second one"])
+        .assert()
+        .code(0)
+        .stdout_eq("Attachment: 1\n")
+        .stderr_eq("");
+    waiting
+        .join()
+        .unwrap()
+        .code(0)
+        .stdout_eq(
+            "accepted\nAttachment 1 was added to Task 1: `brig-worker attachment 1` prints it\n",
+        )
+        .stderr_eq("");
+    run_as(&home, &ada, &["attachment", "1"])
+        .code(0)
+        .stdout_eq(str![[r#"
+accepted
+Attachment 1: guidance on Task 1, by the host side
+
+- The second one
+
+"#]]);
+    run_as(&home, &ada, &["wait", "--task", "1", "--hold", "1"])
+        .code(0)
+        .stdout_eq("accepted\nNothing yet: Task 1 is still waiting\n");
+}
+
+#[test]
+fn whoever_claims_the_task_finds_the_guidance_on_it() {
+    let (home, ada, _coordinator) = home_with_a_claimed_task().unwrap();
+    add_report(&home, "Compare the two", &[]);
+    for id in ["1", "2"] {
+        home.brig(["task", "guide", id])
+            .stdin("- Be quick\n")
+            .assert()
+            .code(0);
+    }
+    home.brig(["task", "cancel", "1"]).assert().code(0);
+    run_as(&home, &ada, &["next"]).code(0);
+    run_as(&home, &ada, &["task", "2"])
+        .code(0)
+        .stdout_eq(str![[r#"
+...
+Attachments:
+  2  guidance  by the host side
+...
+"#]]);
+}

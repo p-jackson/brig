@@ -1,6 +1,6 @@
 use std::fmt;
 
-use brig_proto::host::ListFollowUpsRequest;
+use brig_proto::host::{AddGuidanceRequest, ListFollowUpsRequest};
 use brig_proto::worker::{self, AddAttachmentRequest};
 use sha2::{Digest, Sha256};
 
@@ -27,12 +27,15 @@ pub enum AttachmentLabel {
     Report,
     /// Further work the Worker noticed.
     FollowUp,
+    /// What the host side tells the Task's Worker outside a Decision.
+    Guidance,
 }
 
 words!(AttachmentLabel {
     Plan = "plan",
     Report = "report",
     FollowUp = "follow-up",
+    Guidance = "guidance",
 });
 
 /// An Attachment a Worker adds. Only the checked conversion makes one.
@@ -57,6 +60,7 @@ impl NewAttachment {
             worker::AttachmentLabel::Plan => AttachmentLabel::Plan,
             worker::AttachmentLabel::Report => AttachmentLabel::Report,
             worker::AttachmentLabel::FollowUp => AttachmentLabel::FollowUp,
+            worker::AttachmentLabel::Guidance => return Err(Malformed::LabelNotTaken),
         };
         let text = plain_text("text", request.text, most_bytes)?;
         Ok(Self {
@@ -94,6 +98,32 @@ impl TryFrom<ListFollowUpsRequest> for FollowUpFilter {
             project,
             includes_dealt_with: request.includes_dealt_with,
         })
+    }
+}
+
+/// An Attachment labelled guidance that the host side adds. Only the checked conversion makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NewGuidance {
+    /// The Task it is added to.
+    pub task: TaskId,
+    /// The text, exactly as it was sent.
+    pub text: String,
+}
+
+impl NewGuidance {
+    /// Checks a request against the most bytes a text may hold. Nothing is cut or changed.
+    pub fn checked(request: AddGuidanceRequest, most_bytes: u32) -> Result<Self, Malformed> {
+        Ok(Self {
+            task: TaskId(request.id),
+            text: plain_text("text", request.text, most_bytes)?,
+        })
+    }
+
+    /// The SHA-256 hash of the text.
+    #[must_use]
+    pub fn text_hash(&self) -> [u8; 32] {
+        Sha256::digest(&self.text).into()
     }
 }
 
@@ -154,6 +184,35 @@ mod tests {
     }
 
     #[test]
+    fn guidance_is_held_to_the_rules_of_any_attachment() {
+        let checked = |text: &str| {
+            let text = text.into();
+            NewGuidance::checked(AddGuidanceRequest { id: 7, text }, MOST)
+        };
+        let longest = "é".repeat(32_768);
+        for text in ["- Use the\n\tsecond one\n", &longest] {
+            let expected = NewGuidance {
+                task: TaskId(7),
+                text: text.into(),
+            };
+            assert_eq!(checked(text), Ok(expected));
+        }
+        let field = "text";
+        let too_long = Malformed::TextTooLong {
+            field,
+            most: MOST,
+            found: 65_537,
+        };
+        for (text, refused) in [
+            (&*"x".repeat(65_537), too_long),
+            (" \n", Malformed::BlankText { field }),
+            ("\u{1b}[2J", Malformed::ControlCharacter { field }),
+        ] {
+            assert_eq!(checked(text), Err(refused));
+        }
+    }
+
+    #[test]
     fn a_label_is_one_of_the_known_ones() {
         for label in [0, 99] {
             let request = AddAttachmentRequest {
@@ -167,6 +226,13 @@ mod tests {
                 Err(Malformed::Unspecified { field })
             );
         }
+        let request = AddAttachmentRequest {
+            task_id: 1,
+            label: worker::AttachmentLabel::Guidance.into(),
+            text: "x".into(),
+        };
+        let refused = NewAttachment::checked(request, MOST);
+        assert_eq!(refused, Err(Malformed::LabelNotTaken));
         for &word in AttachmentLabel::WORDS {
             assert_eq!(word.parse().map(AttachmentLabel::as_str), Ok(word));
         }

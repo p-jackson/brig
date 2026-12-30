@@ -23,7 +23,7 @@ mod words;
 mod worker;
 mod worker_token;
 
-pub use attachment::{AttachmentId, AttachmentLabel, FollowUpFilter, NewAttachment};
+pub use attachment::{AttachmentId, AttachmentLabel, FollowUpFilter, NewAttachment, NewGuidance};
 pub use batch::{NewTasks, TaskKey};
 pub use board_secret::{BoardSecret, BoardSecretHash};
 pub use duration::in_words;

@@ -9,8 +9,8 @@ use brig_domain::{NotAWord, Priority, RiskLevel, Stage, TaskKind, TaskState};
 use brig_proto::host;
 use brig_proto::host::edit_task_request::{NewDescription, NewMinimumRisk, NewTicket};
 use brig_proto::host::{
-    AddTasksRequest, CancelTaskRequest, EditTaskRequest, GetTaskRequest, ListTasksRequest, NewTask,
-    Nothing, ReleaseTaskRequest,
+    AddGuidanceRequest, AddTasksRequest, CancelTaskRequest, EditTaskRequest, GetTaskRequest,
+    ListTasksRequest, NewTask, Nothing, ReleaseTaskRequest,
 };
 use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -175,6 +175,14 @@ fn parse_description(text: &str) -> Result<String, &'static str> {
 pub fn parse_reason(text: &str) -> Result<String, &'static str> {
     if looks_like_a_flag(text) {
         Err("it looks like a flag: put a space after the hyphen it starts with")
+    } else {
+        Ok(text.to_owned())
+    }
+}
+
+pub fn parse_message(text: &str) -> Result<String, &'static str> {
+    if looks_like_a_flag(text) {
+        Err("it looks like a flag: give text that starts like this on stdin")
     } else {
         Ok(text.to_owned())
     }
@@ -431,6 +439,17 @@ pub fn release(paths: &Paths, id: i64, reason: Option<String>) -> Result<()> {
     Ok(())
 }
 
+pub fn guide(paths: &Paths, id: i64, message: Option<String>) -> Result<()> {
+    let text = match message {
+        Some(text) => text,
+        None => io::read_to_string(io::stdin()).context("could not read the text from stdin")?,
+    };
+    let request = AddGuidanceRequest { id, text };
+    let answer = call(paths, async |client| client.add_guidance(request).await)?;
+    writeln!(io::stdout(), "Attachment: {}", answer.attachment_id)?;
+    Ok(())
+}
+
 pub fn list(paths: &Paths, filter: Filter, json: bool) -> Result<()> {
     let request = ListTasksRequest {
         project: filter.project,
@@ -517,9 +536,10 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         let id_width = widest(task.attachments.iter().map(|each| each.id.to_string()));
         let label_width = widest(task.attachments.iter().map(|each| each.label));
         for Attachment { id, label, worker } in task.attachments {
+            let author = worker.as_deref().unwrap_or("the host side");
             writeln!(
                 stdout,
-                "  {id:>id_width$}  {label:<label_width$}  by {worker}"
+                "  {id:>id_width$}  {label:<label_width$}  by {author}"
             )?;
         }
     }

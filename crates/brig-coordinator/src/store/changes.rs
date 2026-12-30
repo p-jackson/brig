@@ -72,6 +72,30 @@ mod tests {
     use super::*;
     use crate::{Edited, EditedTask, Paths};
 
+    const ONE_OF_EACH_KIND: &str = r#"INSERT INTO host_side_changes (at_ms, door, change) VALUES
+             (1, 'socket', '{"kind":"project_created","name":"web"}'),
+             (2, 'board', '{"kind":"project_renamed","old_name":"web","new_name":"site"}'),
+             (3, 'socket', '{"kind":"task_added","task_id":1,"project":"site","title":"Look"}'),
+             (4, 'socket', '{"kind":"task_released","task_id":1,"worker":"ada","reason":null}'),
+             (5, 'board', '{"kind":"task_cancelled","task_id":1,"worker":null,"reason":"No"}'),
+             (6, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}'),
+             (7, 'socket', '{"kind":"worker_registered","name":"ada"}'),
+             (8, 'socket', '{"kind":"worker_confirmed","name":"ada"}'),
+             (9, 'socket', '{"kind":"worker_removed","name":"ada"}'),
+             (10, 'board', '{"kind":"task_edited","task_id":1,
+                 "title":{"before":"Look","after":"Look again"},
+                 "description":{"before":null,"after":"Why?"},
+                 "ticket":{"before":"ENG-1","after":null},
+                 "is_part_of_ticket":{"before":true,"after":false},
+                 "minimum_risk":{"before":"medium","after":null},
+                 "priority":{"before":"normal","after":"high"},
+                 "depends_on":{"before":[2,3],"after":[]}}'),
+             (11, 'socket', '{"kind":"task_edited","task_id":1}'),
+             (12, 'socket',
+              '{"kind":"follow_up_marked","follow_up_id":2,"task_id":1,"became_task_id":3}'),
+             (13, 'board', '{"kind":"follow_up_unmarked","follow_up_id":2,"task_id":1}'),
+             (14, 'socket', '{"kind":"guidance_added","task_id":1,"attachment_id":2}')"#;
+
     fn edited_in_every_field() -> EditedTask {
         EditedTask {
             task_id: 1,
@@ -112,33 +136,10 @@ mod tests {
         let paths = Paths::under(directory.path());
         fs::create_dir(paths.data_directory()).unwrap();
         let store = Store::open(&paths).await.unwrap();
-        sqlx::query(
-            r#"INSERT INTO host_side_changes (at_ms, door, change) VALUES
-             (1, 'socket', '{"kind":"project_created","name":"web"}'),
-             (2, 'board', '{"kind":"project_renamed","old_name":"web","new_name":"site"}'),
-             (3, 'socket', '{"kind":"task_added","task_id":1,"project":"site","title":"Look"}'),
-             (4, 'socket', '{"kind":"task_released","task_id":1,"worker":"ada","reason":null}'),
-             (5, 'board', '{"kind":"task_cancelled","task_id":1,"worker":null,"reason":"No"}'),
-             (6, 'socket', '{"kind":"repository_added","name":"brig","path":"/srv/brig"}'),
-             (7, 'socket', '{"kind":"worker_registered","name":"ada"}'),
-             (8, 'socket', '{"kind":"worker_confirmed","name":"ada"}'),
-             (9, 'socket', '{"kind":"worker_removed","name":"ada"}'),
-             (10, 'board', '{"kind":"task_edited","task_id":1,
-                 "title":{"before":"Look","after":"Look again"},
-                 "description":{"before":null,"after":"Why?"},
-                 "ticket":{"before":"ENG-1","after":null},
-                 "is_part_of_ticket":{"before":true,"after":false},
-                 "minimum_risk":{"before":"medium","after":null},
-                 "priority":{"before":"normal","after":"high"},
-                 "depends_on":{"before":[2,3],"after":[]}}'),
-             (11, 'socket', '{"kind":"task_edited","task_id":1}'),
-             (12, 'socket',
-              '{"kind":"follow_up_marked","follow_up_id":2,"task_id":1,"became_task_id":3}'),
-             (13, 'board', '{"kind":"follow_up_unmarked","follow_up_id":2,"task_id":1}')"#,
-        )
-        .execute(&store.pool)
-        .await
-        .unwrap();
+        sqlx::query(ONE_OF_EACH_KIND)
+            .execute(&store.pool)
+            .await
+            .unwrap();
         let entry = |at, door, change| HostSideChange {
             at: Timestamp::from_millisecond(at).unwrap(),
             door,
@@ -168,6 +169,10 @@ mod tests {
             task_id: 1,
             worker: None,
             reason: Some("No".into()),
+        };
+        let guided = Change::GuidanceAdded {
+            task_id: 1,
+            attachment_id: 2,
         };
         let edited_in_nothing_known = EditedTask {
             task_id: 1,
@@ -206,6 +211,7 @@ mod tests {
                 ),
                 entry(12, Door::Socket, marked),
                 entry(13, Door::Board, unmarked),
+                entry(14, Door::Socket, guided),
             ]
         );
     }

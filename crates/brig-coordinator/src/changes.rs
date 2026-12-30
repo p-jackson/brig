@@ -101,6 +101,13 @@ pub enum Change {
         /// The Task it is on.
         task_id: i64,
     },
+    /// Guidance was added to a Task.
+    GuidanceAdded {
+        /// The id of the Task.
+        task_id: i64,
+        /// The id of the Attachment that holds it.
+        attachment_id: i64,
+    },
     /// A Worker was registered, and was pending from then on.
     WorkerRegistered {
         /// The name it got.
@@ -185,7 +192,8 @@ impl Change {
             | Self::TaskCancelled { task_id, .. }
             | Self::TaskReleased { task_id, .. }
             | Self::FollowUpMarked { task_id, .. }
-            | Self::FollowUpUnmarked { task_id, .. } => Some(*task_id),
+            | Self::FollowUpUnmarked { task_id, .. }
+            | Self::GuidanceAdded { task_id, .. } => Some(*task_id),
         }
     }
 }
@@ -301,7 +309,7 @@ pub enum ChangeError {
     /// A Task that a Worker holds was to be edited.
     #[error("Task {0} is claimed, and a claimed Task cannot be edited: release it first")]
     TaskClaimed(TaskId),
-    /// A Task that has ended was to be cancelled or edited.
+    /// A Task that has ended was to be cancelled, edited or given guidance.
     #[error("Task {task} is {} already, and that is final", state.as_str())]
     TaskEnded {
         /// The Task.

@@ -87,7 +87,9 @@ enum Command {
         #[arg(value_name = "ID", help = "Its id")]
         id: i64,
     },
-    #[command(about = "Print one Attachment of that Task or of one it depends on")]
+    #[command(
+        about = "Print one Attachment of that Task or of one it depends on, or what the Operator wrote"
+    )]
     Attachment {
         #[arg(value_name = "ID", help = "Its id")]
         id: i64,

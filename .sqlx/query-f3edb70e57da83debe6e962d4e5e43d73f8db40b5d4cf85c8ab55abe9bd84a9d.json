@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, attachments.label,\n               workers.name AS worker\n           FROM attachments JOIN claims ON claims.id = attachments.claim_id\n               JOIN workers ON workers.id = claims.worker_id\n           WHERE attachments.task_id = ?1\n               OR (attachments.task_id IN\n                       (SELECT dependency_id FROM task_dependencies WHERE task_id = ?1)\n                   AND EXISTS (SELECT 1 FROM move_attachments\n                               JOIN moves ON moves.id = move_attachments.move_id\n                               WHERE move_attachments.attachment_id = attachments.id\n                                   AND moves.kind = 'report'))\n           ORDER BY attachments.id",
+  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, attachments.label,\n               workers.name AS \"worker?\"\n           FROM attachments LEFT JOIN claims ON claims.id = attachments.claim_id\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE attachments.id = ?1",
   "describe": {
     "columns": [
       {
@@ -37,7 +37,7 @@
         }
       },
       {
-        "name": "worker",
+        "name": "worker?",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
@@ -55,8 +55,8 @@
       false,
       false,
       false,
-      false
+      true
     ]
   },
-  "hash": "81646f527e0a2576134df6bc5ff32a05c90ebd2c04ee4341cf63b7a4f1f94073"
+  "hash": "f3edb70e57da83debe6e962d4e5e43d73f8db40b5d4cf85c8ab55abe9bd84a9d"
 }

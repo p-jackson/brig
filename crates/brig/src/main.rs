@@ -167,6 +167,14 @@ enum TaskCommand {
         #[arg(value_parser = task::parse_reason, help = "Why, kept on the record")]
         reason: Option<String>,
     },
+    #[command(about = "Tell a Task's Worker something, now or once one claims it")]
+    Guide {
+        id: i64,
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        #[arg(value_parser = task::parse_message)]
+        #[arg(help = "What to tell it, read from stdin when left out")]
+        message: Option<String>,
+    },
     #[command(about = "List the Tasks and where each stands")]
     List {
         #[command(flatten)]
@@ -254,6 +262,7 @@ fn run(command: Command) -> Result<()> {
             TaskCommand::Edit { id, edit } => task::edit(&paths, id, edit),
             TaskCommand::Cancel { id, reason } => task::cancel(&paths, id, reason),
             TaskCommand::Release { id, reason } => task::release(&paths, id, reason),
+            TaskCommand::Guide { id, message } => task::guide(&paths, id, message),
             TaskCommand::List { filter, output } => task::list(&paths, filter, output.json),
             TaskCommand::Show { id, output } => task::show(&paths, id, output.json),
             TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),
