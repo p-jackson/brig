@@ -53,8 +53,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "stuck_requests"
+path = "fuzz_targets/stuck_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "token_check"
 path = "fuzz_targets/token_check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wait_request"
+path = "fuzz_targets/wait_request.rs"
 test = false
 doc = false
 bench = false

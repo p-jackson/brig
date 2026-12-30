@@ -17,6 +17,12 @@ fn bad_usage_exits_2() {
         &["attach", "--label", "plan", "Cargo.toml"],
         &["plan", "--task", "1"],
         &["report", "--report", "1"],
+        &["stuck", "--task", "1"],
+        &["stuck", "--reason", "Why?"],
+        &["resume"],
+        &["wait"],
+        &["wait", "--task", "1", "--hold", "0"],
+        &["wait", "--task", "1", "--hold", "541"],
     ] {
         brig_worker(&home, URL, "token")
             .args(arguments)

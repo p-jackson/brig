@@ -6,6 +6,7 @@ mod refusals;
 mod report;
 mod stopping;
 mod tasks;
+mod waiting;
 
 use std::fs;
 

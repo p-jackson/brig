@@ -7,6 +7,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{end_claim, holding};
+use super::stuck::end_being_stuck;
 use crate::claims::WorkerCallError;
 
 impl Store {
@@ -50,6 +51,7 @@ impl Store {
             return Err(refused_about_the_task(refused));
         }
         insert(&mut call.transaction, made, held.claim, at).await?;
+        end_being_stuck(&mut call.transaction, held.claim, at).await?;
         if Stage::after(Some(made.kind)).is_none() {
             complete(&mut call.transaction, made.task, at).await?;
         }

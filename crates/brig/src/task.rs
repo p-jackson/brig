@@ -16,10 +16,10 @@ use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use serde::Serialize;
 
-use crate::attachment::Attachment;
+use crate::attachment::{Attachment, WorkersText, new_mark};
 use crate::batch;
 use crate::client::call;
-use crate::output::print_json;
+use crate::output::{local_time, print_json};
 
 pub const UNKNOWN: &str = "unknown";
 
@@ -227,13 +227,16 @@ struct Summary {
     stage: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_holder_silent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_stuck: Option<bool>,
 }
 
 impl Summary {
     fn standing(&self) -> String {
         match (&self.holder, self.stage) {
             (Some(holder), Some(stage)) => {
-                format!("{} by {holder}, {stage}{}", self.state, self.silent_mark())
+                let (stuck, silent) = (self.stuck_mark(), self.silent_mark());
+                format!("{} by {holder}, {stage}{stuck}{silent}", self.state)
             }
             _ => self.state_and_why(),
         }
@@ -251,6 +254,14 @@ impl Summary {
         };
         let ids: Vec<_> = cancelled.iter().map(ToString::to_string).collect();
         format!("{} by cancelled {tasks} {}", self.state, ids.join(", "))
+    }
+
+    fn stuck_mark(&self) -> &'static str {
+        if self.is_stuck == Some(true) {
+            ", stuck"
+        } else {
+            ""
+        }
     }
 
     fn silent_mark(&self) -> &'static str {
@@ -272,6 +283,13 @@ struct Task {
     description: Option<String>,
     dependencies: Vec<Dependency>,
     attachments: Vec<Attachment>,
+    stuck_reasons: Vec<StuckReason>,
+}
+
+#[derive(Serialize)]
+struct StuckReason {
+    at_ms: i64,
+    reason: WorkersText,
 }
 
 #[derive(Serialize)]
@@ -449,6 +467,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         description: answer.description,
         dependencies: answer.dependencies.into_iter().map(Into::into).collect(),
         attachments: answer.attachments.into_iter().map(Into::into).collect(),
+        stuck_reasons: answer.stuck_reasons.into_iter().map(Into::into).collect(),
     };
     if json {
         return print_json(&task);
@@ -456,7 +475,8 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let summary = task.summary;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "Task {}: {}", summary.id, summary.title)?;
-    writeln!(stdout, "State: {}", summary.state_and_why())?;
+    let state = summary.state_and_why();
+    writeln!(stdout, "State: {state}{}", summary.stuck_mark())?;
     if let Some(reason) = task.cancel_reason {
         writeln!(stdout, "Reason: {}", reason.trim_end())?;
     }
@@ -499,6 +519,14 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
             )?;
         }
     }
+    if !task.stuck_reasons.is_empty() {
+        writeln!(stdout, "Said to be stuck:")?;
+        let mark = new_mark()?;
+        for StuckReason { at_ms, reason } in task.stuck_reasons {
+            let text = mark.around(&reason.worker, &reason.text);
+            write!(stdout, "{}\n{text}", local_time(at_ms)?)?;
+        }
+    }
     if let Some(description) = task.description {
         writeln!(stdout, "\n{}", description.trim_end())?;
     }
@@ -525,12 +553,27 @@ impl From<host::TaskSummary> for Summary {
                 .as_ref()
                 .map(|claim| Stage::from_wire(claim.stage()).map_or(UNKNOWN, Stage::as_str)),
             is_holder_silent: task.claim.as_ref().map(|claim| claim.is_worker_silent),
+            is_stuck: task.claim.as_ref().map(|claim| claim.is_stuck),
             holder: task.claim.map(|claim| claim.worker),
             project: task.project,
             title: task.title,
             ticket: task.ticket,
             depends_on: task.depends_on,
             cancelled_dependencies: task.cancelled_dependencies,
+        }
+    }
+}
+
+impl From<host::StuckReason> for StuckReason {
+    fn from(said: host::StuckReason) -> Self {
+        let host::StuckReason {
+            worker,
+            at_ms,
+            text,
+        } = said;
+        Self {
+            at_ms,
+            reason: WorkersText { worker, text },
         }
     }
 }

@@ -1,6 +1,6 @@
 use brig_domain::{Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState};
 
-use crate::Attachment;
+use crate::{Attachment, StuckReason};
 
 /// A Task without its description.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,8 @@ pub struct Claim {
     /// Whether the Worker is silent: the Coordinator has not heard from it for the time the
     /// configuration sets.
     pub is_worker_silent: bool,
+    /// Whether the Worker said that it is stuck and has not carried on since.
+    pub is_stuck: bool,
 }
 
 /// A Task in full.
@@ -57,6 +59,8 @@ pub struct Task {
     pub attachments: Vec<Attachment>,
     /// Why it was cancelled, when it was and a reason was given.
     pub cancel_reason: Option<String>,
+    /// Every reason a Worker gave for being stuck on it, oldest first.
+    pub stuck_reasons: Vec<StuckReason>,
 }
 
 /// A Task that another depends on, with what it produced.

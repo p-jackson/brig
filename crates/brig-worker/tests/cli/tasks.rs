@@ -133,7 +133,8 @@ Ticket: ENG-1
       "cancelled_dependencies": [],
       "holder": "ada",
       "stage": "plan",
-      "is_holder_silent": false
+      "is_holder_silent": false,
+      "is_stuck": false
     }
   ]
 }

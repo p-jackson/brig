@@ -38,9 +38,15 @@ struct Report {
 }
 
 #[derive(Serialize)]
-struct WorkersText {
-    worker: String,
-    text: String,
+pub struct WorkersText {
+    pub worker: String,
+    pub text: String,
+}
+
+pub fn new_mark() -> Result<Mark> {
+    let mut bits = [0; 16];
+    getrandom::fill(&mut bits).context("could not mark the text as a Worker's")?;
+    Ok(Mark::from_random_bits(bits))
 }
 
 pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
@@ -58,9 +64,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
             content: WorkersText { worker, text },
         });
     }
-    let mut bits = [0; 16];
-    getrandom::fill(&mut bits).context("could not mark the text as a Worker's")?;
-    let text = Mark::from_random_bits(bits).around(&worker, &text);
+    let text = new_mark()?.around(&worker, &text);
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "Attachment {id}: {label} on Task {task_id}")?;
     write!(stdout, "{text}")?;

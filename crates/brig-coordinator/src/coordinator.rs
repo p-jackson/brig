@@ -18,6 +18,7 @@ use crate::feed::Feed;
 use crate::refusals::Refusals;
 use crate::silence::Listening;
 use crate::store::Store;
+use crate::waiting::Waits;
 use crate::worker_port::{OpenPort, WorkerPort};
 use crate::{
     COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Project, ReadError, Status,
@@ -37,6 +38,7 @@ pub struct Coordinator {
     pub(crate) feed: Feed,
     pub(crate) listening: Listening,
     pub(crate) heard: Notify,
+    pub(crate) waits: Waits,
     opened: UnboundedSender<OpenPort>,
     open_ports: Mutex<BTreeMap<i64, watch::Sender<()>>>,
     started_at: Timestamp,
@@ -54,6 +56,7 @@ impl Coordinator {
             started_at: clock.now(),
             listening: Listening::start(&clock),
             heard: Notify::new(),
+            waits: Waits::new(),
             store,
             clock,
             config,
@@ -140,7 +143,10 @@ impl Coordinator {
 
     /// Ends a Task for good, and the Claim on it when there is one, and records it.
     pub async fn cancel_task(&self, cancel: &TaskAndReason, door: Door) -> Result<(), ChangeError> {
-        self.store.cancel_task(cancel, &self.silence(), door).await
+        let silence = self.silence();
+        self.store.cancel_task(cancel, &silence, door).await?;
+        self.waits.look_again();
+        Ok(())
     }
 
     /// Ends the Claim on a Task, so that it can be claimed again, and records it.
@@ -150,7 +156,9 @@ impl Coordinator {
         door: Door,
     ) -> Result<(), ChangeError> {
         let silence = self.silence();
-        self.store.release_task(release, &silence, door).await
+        self.store.release_task(release, &silence, door).await?;
+        self.waits.look_again();
+        Ok(())
     }
 
     /// The Tasks a filter leaves, oldest first.

@@ -2,6 +2,7 @@
 
 mod calls;
 mod frames;
+mod hold;
 mod marked;
 mod refusal;
 mod strict;
@@ -12,6 +13,7 @@ mod schema_rules;
 
 pub use calls::worker_call_name;
 pub use frames::{Frame, FrameReader, NotHttp2};
+pub use hold::LONGEST_HOLD;
 pub use marked::Mark;
 pub use refusal::RefusalKind;
 pub use strict::{StrictCodec, StrictDecodeError, StrictDecoder, decode_strict};

@@ -151,7 +151,7 @@ async fn serve_worker_port(
     let (_connected, cut) = watch::channel(());
     let listeners = Listeners { cut, ..listeners };
     let recorder = Recorder::new(Arc::clone(&coordinator), port.worker);
-    let service = worker_service(coordinator, &port);
+    let service = worker_service(coordinator, &port, listeners.stopped.clone());
     let connections = TcpIncoming::from(port.listener).with_nodelay(Some(true));
     tokio::select! {
         result = listeners.serve(service, connections, Some(recorder)) => result,
@@ -159,10 +159,6 @@ async fn serve_worker_port(
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "`Wait` and `HoldPane` are the calls it holds")
-)]
 pub async fn hold<T>(
     stopped: watch::Receiver<()>,
     answer: impl Future<Output = T>,

@@ -6,13 +6,15 @@ mod moves;
 mod next;
 mod sandbox;
 mod tasks;
+mod waiting;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::Result;
-use brig_proto::RefusalKind;
+use brig_proto::{LONGEST_HOLD, RefusalKind};
 use clap::{Parser, Subcommand};
 use tokio::runtime::Builder;
 
@@ -20,6 +22,7 @@ use crate::attachment::Label;
 use crate::client::{CallError, NoLongerHeld, UsageError};
 use crate::tasks::print_accepted_next;
 
+const DEFAULT_HOLD: u64 = 100;
 const FAILED: u8 = 1;
 const BAD_USAGE: u8 = 2;
 const NOT_REACHABLE: u8 = 3;
@@ -46,6 +49,28 @@ enum Command {
     Next,
     #[command(about = "Let the Coordinator hear from this Worker")]
     CheckIn,
+    #[command(about = "Wait until something changes for the Task this Worker holds")]
+    Wait {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_HOLD)]
+        #[arg(value_parser = clap::value_parser!(u64).range(1..=LONGEST_HOLD.as_secs()))]
+        #[arg(help = "How long to wait while nothing changes")]
+        hold: u64,
+    },
+    #[command(about = "Say that this Worker cannot carry on without the Operator")]
+    Stuck {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        #[arg(help = "What the Operator has to know, in at most 2,000 bytes of plain text")]
+        reason: String,
+    },
+    #[command(about = "Say that this Worker is no longer stuck and carries on")]
+    Resume {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+    },
     #[command(about = "List the Tasks in the Project of the Task this Worker holds")]
     Tasks,
     #[command(about = "Print one Task of that Project in full")]
@@ -113,6 +138,9 @@ fn run(command: &Command) -> Result<()> {
             Command::Hello => hello::run().await,
             Command::Next => next::run().await,
             Command::CheckIn => check_in::run().await,
+            Command::Wait { task, hold } => waiting::wait(*task, Duration::from_secs(*hold)).await,
+            Command::Stuck { task, reason } => waiting::stuck(*task, reason).await,
+            Command::Resume { task } => waiting::resume(*task).await,
             Command::Tasks => tasks::list().await,
             Command::Task { id } => tasks::show(*id).await,
             Command::Attachment { id } => attachment::show(*id).await,

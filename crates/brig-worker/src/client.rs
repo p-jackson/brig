@@ -5,7 +5,7 @@ use std::{env, io, iter};
 
 use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
 use brig_proto::worker::worker_service_client::WorkerServiceClient;
-use brig_proto::worker::{LostTask, Move, Refusal};
+use brig_proto::worker::{LostTask, Move, Refusal, WaitRequest, WaitResponse};
 use brig_proto::{RefusalKind, send_protocol_version};
 use h2::Reason;
 use tokio::time::{Instant, sleep, timeout_at};
@@ -73,6 +73,11 @@ pub fn still_held(lost: Option<LostTask>) -> Result<(), NoLongerHeld> {
 }
 
 impl CallError {
+    fn is_over_the_rate(&self) -> bool {
+        let rate = RefusalKind::Rate;
+        matches!(self, Self::Refused { kind, .. } if *kind == rate)
+    }
+
     fn pause_before_retrying(
         &self,
         pauses: &mut impl Iterator<Item = Duration>,
@@ -140,8 +145,10 @@ impl Coordinator {
         &self,
         make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
-        self.retry(async |connection| make(&mut Client::new(connection)).await)
-            .await
+        self.retry(RETRY_LIMIT, RETRY_LIMIT, async |connection| {
+            make(&mut Client::new(connection)).await
+        })
+        .await
     }
 
     pub async fn call_without_retrying<T>(
@@ -156,15 +163,39 @@ impl Coordinator {
         &self,
         make: impl AsyncFn(&mut UploadClient) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
-        self.retry(async |connection| make(&mut UploadClient::new(connection)).await)
+        self.retry(RETRY_LIMIT, RETRY_LIMIT, async |connection| {
+            make(&mut UploadClient::new(connection)).await
+        })
+        .await
+    }
+
+    pub async fn wait(&self, task_id: i64, hold: Duration) -> Result<WaitResponse, CallError> {
+        let until = Instant::now() + hold;
+        let limit = hold + CALL_LIMIT;
+        let patient = Self {
+            endpoint: self.endpoint.clone().timeout(limit),
+            headers: self.headers.clone(),
+        };
+        patient
+            .retry(hold, limit, async |connection| {
+                let left = until.saturating_duration_since(Instant::now());
+                let hold_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
+                let request = WaitRequest { task_id, hold_ms };
+                Client::new(connection).wait(request).await
+            })
             .await
     }
 
     async fn retry<T>(
         &self,
+        try_again_for: Duration,
+        give_up_after: Duration,
         make: impl AsyncFn(Connection) -> Result<Response<T>, Status>,
     ) -> Result<T, CallError> {
-        let give_up_at = Instant::now() + RETRY_LIMIT;
+        let started = Instant::now();
+        let last_try_at = started + try_again_for;
+        let give_up_at = started + give_up_after;
+        let tries_at_the_end = last_try_at < give_up_at;
         let mut pauses = FIRST_PAUSES.into_iter().chain(iter::repeat(LATER_PAUSE));
         loop {
             let error = match timeout_at(give_up_at, self.call_once(&make)).await {
@@ -172,8 +203,12 @@ impl Coordinator {
                 Ok(Err(error)) => error,
                 Err(elapsed) => return Err(self.not_reachable(false, elapsed)),
             };
+            let left = last_try_at.saturating_duration_since(Instant::now());
             match error.pause_before_retrying(&mut pauses) {
-                Some(pause) if Instant::now() + pause < give_up_at => sleep(pause).await,
+                Some(pause) if pause < left => sleep(pause).await,
+                Some(_) if tries_at_the_end && !left.is_zero() && !error.is_over_the_rate() => {
+                    sleep(left).await;
+                }
                 _ => return Err(error),
             }
         }
@@ -277,6 +312,8 @@ mod tests {
 
     const UNTIL_THE_LAST_TRY: Duration = Duration::from_secs(75);
 
+    const HOLD: Duration = Duration::from_secs(100);
+
     enum Answer {
         Accept,
         Refuse(Status),
@@ -286,6 +323,7 @@ mod tests {
     #[derive(Clone)]
     struct StandIn {
         answers: Arc<Mutex<VecDeque<Answer>>>,
+        holds: Arc<Mutex<Vec<u32>>>,
     }
 
     #[tonic::async_trait]
@@ -297,6 +335,16 @@ mod tests {
                 Answer::Refuse(status) => Err(status),
                 Answer::Nothing => pending().await,
             }
+        }
+
+        async fn wait(
+            &self,
+            request: Request<WaitRequest>,
+        ) -> Result<Response<WaitResponse>, Status> {
+            let hold_ms = request.into_inner().hold_ms;
+            self.holds.lock().unwrap().push(hold_ms.div_ceil(1_000));
+            self.hello(Request::new(HelloRequest {})).await?;
+            Ok(Response::new(WaitResponse::default()))
         }
     }
 
@@ -317,7 +365,8 @@ mod tests {
 
     async fn serve(answers: impl IntoIterator<Item = Answer>) -> (String, StandIn) {
         let answers = Arc::new(Mutex::new(answers.into_iter().collect()));
-        let stand_in = StandIn { answers };
+        let holds = Arc::default();
+        let stand_in = StandIn { answers, holds };
         let service = WorkerServiceServer::new(stand_in.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -391,6 +440,61 @@ mod tests {
         assert_eq!(outcome.took.as_secs(), UNTIL_THE_LAST_TRY.as_secs());
         let expected = "refused: try again: the Coordinator is stopping";
         assert_eq!(printed(outcome.result), (expected.into(), 3));
+    }
+
+    async fn waited(url: String, hold: Duration) -> (Result<(), CallError>, u64) {
+        let coordinator = Coordinator::at(url, "token").unwrap();
+        let started = Instant::now();
+        let result = coordinator.wait(1, hold).await;
+        (result.map(|_| ()), started.elapsed().as_secs())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_that_is_made_again_asks_for_the_time_that_is_left() {
+        let stopping = || Answer::Refuse(RefusalReason::Stopping.status());
+        let (url, stand_in) = serve([stopping(), stopping(), Answer::Accept]).await;
+        let (result, took) = waited(url, HOLD).await;
+        result.unwrap();
+        assert_eq!(took, 3);
+        assert_eq!(*stand_in.holds.lock().unwrap(), [100, 99, 97]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_is_tried_again_until_the_time_it_asked_for_is_up() {
+        let stopping = || Answer::Refuse(RefusalReason::Stopping.status());
+        let (url, stand_in) = serve(iter::repeat_with(stopping).take(20)).await;
+        let (result, took) = waited(url, HOLD).await;
+        assert_eq!(printed(result).1, 3);
+        assert_eq!(took, 100);
+        let expected = [100, 99, 97, 93, 85, 70, 55, 40, 25, 10, 1];
+        assert_eq!(*stand_in.holds.lock().unwrap(), expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_is_answered_when_the_coordinator_restarts_just_before_its_end() {
+        let stopping = Answer::Refuse(RefusalReason::Stopping.status());
+        let (url, _) = serve([stopping, Answer::Accept]).await;
+        let (result, took) = waited(url, Duration::from_secs(1)).await;
+        result.unwrap();
+        assert_eq!(took, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_over_the_rate_is_not_made_again_before_the_time_it_was_told() {
+        let (url, stand_in) = serve([too_many_calls(HOLD * 2), Answer::Accept]).await;
+        let (result, took) = waited(url, HOLD).await;
+        assert_eq!(printed(result).1, 1);
+        assert_eq!(took, 0);
+        assert_eq!(stand_in.answers.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_may_take_half_a_minute_longer_than_its_hold() {
+        let (url, stand_in) = serve([Answer::Nothing, Answer::Accept]).await;
+        let (result, took) = waited(url, HOLD).await;
+        assert_eq!(printed(result).1, 3);
+        assert_eq!(took, 130);
+        assert_eq!(stand_in.answers.lock().unwrap().len(), 1);
     }
 
     fn too_many_calls(wait: Duration) -> Answer {

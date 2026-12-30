@@ -3,6 +3,7 @@ use std::fmt;
 use brig_proto::worker::{self, AddAttachmentRequest};
 use sha2::{Digest, Sha256};
 
+use crate::text::plain_text;
 use crate::words::words;
 use crate::{Malformed, TaskId};
 
@@ -52,21 +53,7 @@ impl NewAttachment {
             worker::AttachmentLabel::Plan => AttachmentLabel::Plan,
             worker::AttachmentLabel::Report => AttachmentLabel::Report,
         };
-        let text = request.text;
-        if u32::try_from(text.len()).map_or(true, |found| found > most_bytes) {
-            return Err(Malformed::TextTooLong {
-                most: most_bytes,
-                found: text.len(),
-            });
-        }
-        if text.trim().is_empty() {
-            return Err(Malformed::BlankText);
-        }
-        if text
-            .contains(|character: char| character.is_control() && !matches!(character, '\n' | '\t'))
-        {
-            return Err(Malformed::ControlCharacter);
-        }
+        let text = plain_text("text", request.text, most_bytes)?;
         Ok(Self {
             task: TaskId(request.task_id),
             label,
@@ -113,6 +100,7 @@ mod tests {
     fn a_text_over_its_cap_is_refused_and_not_cut() {
         for text in ["x".repeat(65_537), "é".repeat(32_769)] {
             let expected = Malformed::TextTooLong {
+                field: "text",
                 most: MOST,
                 found: text.len(),
             };
@@ -122,11 +110,17 @@ mod tests {
 
     #[test]
     fn a_text_is_neither_blank_nor_anything_but_text() {
+        let field = "text";
         for text in ["", " ", "\n\t\n"] {
-            assert_eq!(checked(text), Err(Malformed::BlankText), "{text:?}");
+            assert_eq!(
+                checked(text),
+                Err(Malformed::BlankText { field }),
+                "{text:?}"
+            );
         }
+        let refused = Err(Malformed::ControlCharacter { field });
         for text in ["a\0", "a\r\n", "\u{1b}[2J", "a\u{7f}", "a\u{9b}2J"] {
-            assert_eq!(checked(text), Err(Malformed::ControlCharacter), "{text:?}");
+            assert_eq!(checked(text), refused, "{text:?}");
         }
     }
 

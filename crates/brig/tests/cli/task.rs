@@ -167,7 +167,8 @@ Depends on:
       "state": "ready"
     }
   ],
-  "attachments": []
+  "attachments": [],
+  "stuck_reasons": []
 }
 
 "#]]);
@@ -662,7 +663,8 @@ Priority: normal
         .stdout_eq(str![[r#"
 {
 ...
-      "is_holder_silent": true
+      "is_holder_silent": true,
+      "is_stuck": false
 ...
 "#]]);
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO stuck_reasons (claim_id, text, said_at_ms) VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "fa00981317b5ec1fa75dd88af20629f39edc1635c03922f9f33674d30968e5a0"
+}

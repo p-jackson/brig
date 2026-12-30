@@ -41,6 +41,8 @@ pub struct Worker {
     pub standing: WorkerStanding,
     /// When the Coordinator last accepted a call from it. None when it never has.
     pub last_check_in_at: Option<Timestamp>,
+    /// Whether one of its Sessions is listening, because a `Wait` is held for the Worker.
+    pub is_listening: bool,
 }
 
 /// Whether a Worker can work, and if not, why.
@@ -150,6 +152,7 @@ impl Coordinator {
             .into_iter()
             .map(|worker| Worker {
                 standing: self.standing(&worker),
+                is_listening: self.waits.is_held(worker.id),
                 name: worker.name,
                 repository_name: worker.repository_name,
                 brig_worker_version: worker.brig_worker_version,
@@ -245,6 +248,7 @@ mod tests {
             kit_hash: "c0ffee".into(),
             standing: WorkerStanding::Live,
             last_check_in_at: None,
+            is_listening: false,
         };
         assert_eq!(coordinator.workers().await.unwrap()[0], expected);
         let pending = ("grace".to_owned(), WorkerStanding::Pending);

@@ -2,7 +2,9 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::sync::Arc;
 
-use brig_domain::{AttachmentId, Malformed, Move, NewAttachment, NewMove, Stage, TaskId};
+use brig_domain::{
+    AttachmentId, Malformed, Move, NewAttachment, NewMove, NewStuckReason, NewWait, Stage, TaskId,
+};
 use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
 use brig_proto::worker::{
@@ -10,9 +12,11 @@ use brig_proto::worker::{
     ConfirmStartRequest, ConfirmStartResponse, GetAttachmentRequest, GetAttachmentResponse,
     GetTaskRequest, GetTaskResponse, HeldTask, HelloRequest, HelloResponse,
     ListProjectTasksRequest, ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask,
-    PlanRequest, PlanResponse, Refusal, RefusalReason, ReportRequest, ReportResponse, TaskTitle,
-    next_task_response,
+    PlanRequest, PlanResponse, Refusal, RefusalReason, ReportRequest, ReportResponse,
+    ResumeRequest, ResumeResponse, StuckRequest, StuckResponse, TaskTitle, WaitEnd, WaitRequest,
+    WaitResponse, next_task_response,
 };
+use tokio::sync::watch;
 use tonic::body::Body;
 use tonic::codegen::{BoxFuture, Context, Poll, Service, http};
 use tonic::server::NamedService;
@@ -22,6 +26,8 @@ use crate::call_rate::CallRate;
 use crate::claims::{ClaimEnd, LostTask, Standing, WorkerCallError};
 use crate::gate::{Check, Gate, Recorded, worker_check};
 use crate::refusals::{AboutTask, Recorder};
+use crate::server::hold;
+use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
 use crate::{Attachment, Coordinator, Dependency, Task, TaskSummary};
 
@@ -33,6 +39,7 @@ pub struct Caller {
     worker: i64,
     worker_name: String,
     repository_name: Option<String>,
+    stopped: watch::Receiver<()>,
 }
 
 #[tonic::async_trait]
@@ -92,6 +99,51 @@ impl WorkerService for Caller {
             Standing::HoldsNothing => (None, None),
         };
         Ok(Response::new(CheckInResponse { held, last_held }))
+    }
+
+    async fn wait(&self, request: Request<WaitRequest>) -> Result<Response<WaitResponse>, Status> {
+        let wait = NewWait::try_from(request.into_inner());
+        let wait = wait.map_err(|error| malformed(&error))?;
+        let waited = self.coordinator.wait(self.worker, wait);
+        let waited = hold(self.stopped.clone(), waited).await?;
+        Ok(Response::new(match unless_lost(waited)? {
+            Ok(waited) => WaitResponse {
+                is_held_by_caller: true,
+                end: WaitEnd::from(waited).into(),
+                no_longer_held: None,
+            },
+            Err(lost) => WaitResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
+        }))
+    }
+
+    async fn stuck(
+        &self,
+        request: Request<StuckRequest>,
+    ) -> Result<Response<StuckResponse>, Status> {
+        let stuck = NewStuckReason::try_from(request.into_inner());
+        let stuck = stuck.map_err(|error| malformed(&error))?;
+        let said = self.coordinator.say_stuck(self.worker, &stuck).await;
+        let no_longer_held = unless_lost(said)?.err();
+        Ok(Response::new(StuckResponse {
+            is_held_by_caller: no_longer_held.is_none(),
+            no_longer_held,
+        }))
+    }
+
+    async fn resume(
+        &self,
+        request: Request<ResumeRequest>,
+    ) -> Result<Response<ResumeResponse>, Status> {
+        let task = TaskId(request.into_inner().task_id);
+        let resumed = self.coordinator.resume(self.worker, task).await;
+        let no_longer_held = unless_lost(resumed)?.err();
+        Ok(Response::new(ResumeResponse {
+            is_held_by_caller: no_longer_held.is_none(),
+            no_longer_held,
+        }))
     }
 
     async fn list_project_tasks(
@@ -232,8 +284,10 @@ fn refused(error: WorkerCallError) -> Status {
 
 impl From<Task> for HeldTask {
     fn from(task: Task) -> Self {
-        let stage = task.summary.claim.as_ref().map(|claim| claim.stage);
+        let claim = task.summary.claim.as_ref();
+        let stage = claim.map(|claim| claim.stage);
         Self {
+            is_stuck: claim.is_some_and(|claim| claim.is_stuck),
             stage: on_the_wire(stage),
             accepted_next: accepted_next(stage),
             task: Some(worker::Task {
@@ -241,6 +295,15 @@ impl From<Task> for HeldTask {
                 description: task.description,
             }),
             dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<Waited> for WaitEnd {
+    fn from(waited: Waited) -> Self {
+        match waited {
+            Waited::NothingYet => Self::NothingYet,
+            Waited::NotWaiting => Self::NotWaiting,
         }
     }
 }
@@ -338,6 +401,7 @@ impl Service<http::Request<Body>> for WorkerServices {
 pub fn worker_service(
     coordinator: Arc<Coordinator>,
     port: &WorkerPort,
+    stopped: watch::Receiver<()>,
 ) -> Recorded<Gate<WorkerServices, impl Check + use<>>> {
     let recorder = Recorder::new(Arc::clone(&coordinator), port.worker);
     let calls_per_minute = coordinator.config.worker_calls_per_minute;
@@ -351,6 +415,7 @@ pub fn worker_service(
         worker: port.worker,
         worker_name: port.worker_name.clone(),
         repository_name: port.repository_name.clone(),
+        stopped,
     });
     let services = WorkerServices {
         calls: WorkerServiceServer::from_arc(Arc::clone(&caller))
@@ -789,6 +854,11 @@ mod tests {
         registration
     }
 
+    fn stuck(task_id: i64, reason: &str) -> StuckRequest {
+        let reason = reason.into();
+        StuckRequest { task_id, reason }
+    }
+
     fn told(refused: &Status) -> (Code, RefusalReason) {
         let detail = Refusal::from_status(refused).unwrap();
         assert_eq!(refused.message(), detail.to_string());
@@ -854,6 +924,7 @@ mod tests {
             }],
             stage: worker::Stage::Plan.into(),
             accepted_next: vec![worker::Move::Plan.into()],
+            is_stuck: false,
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
         let newly_claimed = Answer::NewlyClaimed(held.clone());
@@ -863,7 +934,15 @@ mod tests {
             assert!(confirmed.await.unwrap().into_inner().is_held_by_caller);
         }
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
-        assert_eq!(next.into_inner().answer, Some(Answer::Resumed(held)));
+        assert_eq!(
+            next.into_inner().answer,
+            Some(Answer::Resumed(held.clone()))
+        );
+        client.stuck(stuck(3, "What for?")).await.unwrap();
+        let next = client.next_task(NextTaskRequest {}).await.unwrap();
+        let is_stuck = true;
+        let expected = Answer::Resumed(HeldTask { is_stuck, ..held });
+        assert_eq!(next.into_inner().answer, Some(expected));
         let held = client.check_in(CheckInRequest {}).await.unwrap();
         let title = "Two".into();
         assert_eq!(held.into_inner().held, Some(TaskTitle { id: 3, title }));
@@ -1397,6 +1476,138 @@ mod tests {
             assert_eq!(standing.into_inner(), expected);
         }
         assert_eq!(details(&served).await, []);
+    }
+
+    #[tokio::test]
+    async fn losing_the_hold_is_an_ordinary_answer_to_a_worker_that_is_stuck() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        let release = ReleaseTaskRequest {
+            id: 1,
+            reason: None,
+        };
+        let release = release.try_into().unwrap();
+        let released = served.coordinator.release_task(&release, Door::Socket);
+        released.await.unwrap();
+        let lost = Some(worker::LostTask {
+            id: 1,
+            title: "One".into(),
+            end: worker::ClaimEnd::Released.into(),
+        });
+        let said = client.stuck(stuck(1, "What for?")).await.unwrap();
+        let expected = StuckResponse {
+            is_held_by_caller: false,
+            no_longer_held: lost.clone(),
+        };
+        assert_eq!(said.into_inner(), expected);
+        let resumed = client.resume(ResumeRequest { task_id: 1 }).await.unwrap();
+        let expected = ResumeResponse {
+            is_held_by_caller: false,
+            no_longer_held: lost.clone(),
+        };
+        assert_eq!(resumed.into_inner(), expected);
+        let wait = WaitRequest {
+            task_id: 1,
+            hold_ms: 1,
+        };
+        let expected = WaitResponse {
+            no_longer_held: lost.clone(),
+            ..Default::default()
+        };
+        assert_eq!(client.wait(wait).await.unwrap().into_inner(), expected);
+        assert_eq!(details(&served).await, []);
+    }
+
+    #[tokio::test]
+    async fn being_stuck_and_waiting_are_answered_over_the_port() {
+        let config = Config {
+            worker_calls_per_minute: 1_000,
+            ..Config::default()
+        };
+        let served = Served::configured(Clock::system(), config).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        let wait = |hold_ms| WaitRequest {
+            task_id: 1,
+            hold_ms,
+        };
+        let ended = |end: WaitEnd| WaitResponse {
+            is_held_by_caller: true,
+            end: end.into(),
+            no_longer_held: None,
+        };
+        let waited = client.wait(wait(540_000)).await.unwrap().into_inner();
+        assert_eq!(waited, ended(WaitEnd::NotWaiting));
+        for _ in 0..2 {
+            let said = client.stuck(stuck(1, "What for?")).await.unwrap();
+            assert!(said.into_inner().is_held_by_caller);
+        }
+        let waited = client.wait(wait(1)).await.unwrap().into_inner();
+        assert_eq!(waited, ended(WaitEnd::NothingYet));
+        for _ in 0..2 {
+            let resumed = client.resume(ResumeRequest { task_id: 1 }).await.unwrap();
+            assert!(resumed.into_inner().is_held_by_caller);
+        }
+
+        for number in 2..=100 {
+            let said = client.stuck(stuck(1, &number.to_string())).await;
+            said.unwrap();
+        }
+        let refused = client.stuck(stuck(1, "101")).await.unwrap_err();
+        let expected = (Code::ResourceExhausted, RefusalReason::TooManyStuckReasons);
+        assert_eq!(told(&refused), expected);
+        for (refused, reason, field) in [
+            (
+                client.wait(wait(0)).await.err(),
+                RefusalReason::Field,
+                "hold_ms",
+            ),
+            (
+                client.wait(wait(540_001)).await.err(),
+                RefusalReason::Field,
+                "hold_ms",
+            ),
+            (
+                client.stuck(stuck(1, &"x".repeat(2_001))).await.err(),
+                RefusalReason::TextTooLong,
+                "reason",
+            ),
+        ] {
+            let refused = refused.unwrap();
+            assert_eq!(told(&refused), (Code::InvalidArgument, reason));
+            let detail = Refusal::from_status(&refused).unwrap();
+            assert_eq!(detail.field.as_deref(), Some(field));
+        }
+        let expected = [
+            (RefusalRowKind::Malformed, 3, "Stuck TEXT_TOO_LONG - reason"),
+            (RefusalRowKind::Count, 1, "Stuck TOO_MANY_STUCK_REASONS 1 -"),
+        ]
+        .map(|(kind, count, detail)| (kind, count, detail.to_owned()));
+        assert_eq!(details(&served).await, expected);
+    }
+
+    #[tokio::test]
+    async fn a_held_wait_is_told_to_try_again_when_the_coordinator_stops() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        client.stuck(stuck(1, "What for?")).await.unwrap();
+        let wait = WaitRequest {
+            task_id: 1,
+            hold_ms: 540_000,
+        };
+        let waiting = tokio::spawn(async move { client.wait(wait).await });
+        while !served.coordinator.waits.is_held(1) {
+            assert!(!waiting.is_finished());
+            tokio::task::yield_now().await;
+        }
+        let _served = served.restart(async || {}).await;
+        let refused = waiting.await.unwrap().unwrap_err();
+        assert_eq!(told(&refused), (Code::Unavailable, RefusalReason::Stopping));
     }
 
     #[tokio::test]

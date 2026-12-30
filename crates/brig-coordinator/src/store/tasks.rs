@@ -13,6 +13,7 @@ use super::changes::record_change;
 use super::claims::end_claim;
 use super::projects::project_id;
 use super::repositories::repository_id;
+use super::stuck::stuck_reasons;
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
 use crate::{
@@ -218,6 +219,7 @@ pub async fn task(
     )
     .fetch_one(&mut *connection)
     .await?;
+    let stuck_reasons = stuck_reasons(connection, id).await?;
     let attachments = of_task_and_reports_of_its_dependencies(connection, id).await?;
     let (attachments, mut reports): (Vec<_>, Vec<_>) = attachments
         .into_iter()
@@ -236,6 +238,7 @@ pub async fn task(
         dependencies,
         attachments,
         cancel_reason: texts.cancel_reason,
+        stuck_reasons,
     }))
 }
 
@@ -424,7 +427,10 @@ pub async fn summaries(
                    AS "cancelled_dependencies!: Json<Vec<i64>>",
                workers.name AS "holder?", workers.id AS "holder_id?",
                (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)
-                   AS "last_move?"
+                   AS "last_move?",
+               EXISTS (SELECT 1 FROM stuck_reasons
+                       WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
+                   AS "is_stuck!: bool"
            FROM tasks JOIN projects ON projects.id = tasks.project_id
                LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL
                LEFT JOIN workers ON workers.id = claims.worker_id
@@ -466,6 +472,7 @@ pub async fn summaries(
                     worker,
                     stage,
                     is_worker_silent: silence.is_silent(id),
+                    is_stuck: row.is_stuck,
                 }),
             cancelled_dependencies: row
                 .cancelled_dependencies
