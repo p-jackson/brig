@@ -12,15 +12,22 @@ use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::claims::end_claim;
 use super::follow_ups::{follow_up_to_add_from, mark};
+use super::in_line::PullRequestDependencies;
 use super::projects::project_id;
-use super::repositories::repository_id;
+use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
 use crate::{
-    Attachment, Change, ChangeError, Claim, Dependency, Door, EditedTask, ReadError, Task,
-    TaskSummary, Unknown,
+    AddedTasks, Attachment, Change, ChangeError, Claim, Dependency, Door, EditedTask, ReadError,
+    Task, TaskSummary, Unknown,
 };
+
+struct Origin {
+    project: i64,
+    repository: Option<i64>,
+    follow_up: Option<Attachment>,
+}
 
 impl Store {
     pub async fn add_tasks(
@@ -28,23 +35,23 @@ impl Store {
         tasks: &NewTasks,
         at: Timestamp,
         door: Door,
-    ) -> Result<Vec<TaskId>, ChangeError> {
+    ) -> Result<AddedTasks, ChangeError> {
         let mut transaction = self.begin_change().await?;
         let mut origins = Vec::with_capacity(tasks.tasks.len());
         for task in &tasks.tasks {
-            let origin = project_and_follow_up(&mut transaction, task).await;
+            let origin = origin_of(&mut transaction, task).await;
             origins.push(origin.map_err(|error| error.in_task(task.key.as_ref()))?);
         }
         let mut ids = Vec::with_capacity(tasks.tasks.len());
-        for (task, (project, follow_up)) in tasks.tasks.iter().zip(origins) {
-            let id = insert(&mut transaction, task, project).await?;
+        for (task, origin) in tasks.tasks.iter().zip(origins) {
+            let id = insert(&mut transaction, task, &origin).await?;
             let change = Change::TaskAdded {
                 task_id: id.0,
                 project: task.project.to_string(),
                 title: task.title.clone(),
             };
             record_change(&mut transaction, at, door, change).await?;
-            if let Some(follow_up) = follow_up {
+            if let Some(follow_up) = origin.follow_up {
                 mark(&mut transaction, &follow_up, Some(id), at, door).await?;
             }
             ids.push(id);
@@ -59,8 +66,10 @@ impl Store {
                 insert_dependency(&mut transaction, id, dependency).await?;
             }
         }
+        let dependencies = PullRequestDependencies::read(&mut transaction, &ids).await?;
         transaction.commit().await?;
-        Ok(ids)
+        let not_in_line = dependencies.not_in_line();
+        Ok(AddedTasks { ids, not_in_line })
     }
 
     pub async fn edit_task(
@@ -257,16 +266,21 @@ pub async fn summary(
     Ok(task.ok_or(Unknown::Task(id))?)
 }
 
-async fn project_and_follow_up(
+async fn origin_of(
     connection: &mut SqliteConnection,
     task: &NewTask,
-) -> Result<(i64, Option<Attachment>), ChangeError> {
+) -> Result<Origin, ChangeError> {
     let project = project_to_add_to(connection, task).await?;
+    let repository = repository_to_work_in(connection, task).await?;
     let follow_up = match task.follow_up {
         None => None,
         Some(id) => Some(follow_up_to_add_from(connection, id).await?),
     };
-    Ok((project, follow_up))
+    Ok(Origin {
+        project,
+        repository,
+        follow_up,
+    })
 }
 
 async fn project_to_add_to(
@@ -276,12 +290,6 @@ async fn project_to_add_to(
     let project = project_id(connection, &task.project)
         .await?
         .ok_or_else(|| Unknown::Project(task.project.clone()))?;
-    if let Some(repository) = &task.repository {
-        return Err(match repository_id(connection, repository).await? {
-            Some(_) => ChangeError::RepositoryNotTaken(repository.clone()),
-            None => Unknown::Repository(repository.clone()).into(),
-        });
-    }
     for &dependency in &task.depends_on {
         let name = task.project.to_string();
         check_project_of_dependency(connection, dependency, project, &name).await?;
@@ -370,7 +378,7 @@ async fn delete_dependency(
 async fn insert(
     connection: &mut SqliteConnection,
     task: &NewTask,
-    project: i64,
+    origin: &Origin,
 ) -> Result<TaskId, sqlx::Error> {
     let kind = task.kind.as_str();
     let minimum_risk = task.minimum_risk.map(RiskLevel::as_str);
@@ -378,16 +386,17 @@ async fn insert(
     let id = query!(
         "INSERT INTO tasks
              (project_id, kind, title, description, ticket, is_part_of_ticket, minimum_risk,
-              priority)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        project,
+              priority, repository_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        origin.project,
         kind,
         task.title,
         task.description,
         task.ticket,
         task.is_part_of_ticket,
         minimum_risk,
-        priority
+        priority,
+        origin.repository
     )
     .execute(&mut *connection)
     .await?
@@ -442,7 +451,8 @@ pub async fn summaries(
 ) -> Result<Vec<TaskSummary>, sqlx::Error> {
     let task = task_and_its_dependencies.map(|id| id.0);
     query!(
-        r#"SELECT tasks.id AS "id!", projects.name AS project, tasks.kind, tasks.title,
+        r#"SELECT tasks.id AS "id!", projects.name AS project, tasks.kind,
+               repositories.name AS "repository?", tasks.title,
                tasks.ticket, tasks.is_part_of_ticket AS "is_part_of_ticket: bool",
                tasks.minimum_risk, tasks.priority,
                tasks.completed_at_ms IS NOT NULL AS "is_complete!: bool",
@@ -464,6 +474,7 @@ pub async fn summaries(
                        WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
                    AS "is_stuck!: bool"
            FROM tasks JOIN projects ON projects.id = tasks.project_id
+               LEFT JOIN repositories ON repositories.id = tasks.repository_id
                LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL
                LEFT JOIN workers ON workers.id = claims.worker_id
            WHERE (?1 IS NULL OR tasks.project_id = ?1)
@@ -486,6 +497,7 @@ pub async fn summaries(
             id: TaskId(row.id),
             project: row.project,
             kind: row.kind.parse().map_err(undecodable)?,
+            repository: row.repository,
             title: row.title,
             ticket: row.ticket,
             is_part_of_ticket: row.is_part_of_ticket,
@@ -522,10 +534,13 @@ pub async fn summaries(
 mod tests {
     use std::fs;
 
+    use brig_domain::GitHubRepository;
     use brig_proto::host::{self, AddTasksRequest};
     use tempfile::TempDir;
 
     use super::*;
+    use crate::DependenciesNotInLine;
+    use crate::checkout::Checkout;
     use crate::silence::Listening;
     use crate::{Clock, Paths};
 
@@ -555,7 +570,7 @@ mod tests {
         };
         let tasks = request.try_into().unwrap();
         let added = store.add_tasks(&tasks, Timestamp::UNIX_EPOCH, Door::Socket);
-        added.await.unwrap()[0].0
+        added.await.unwrap().ids[0].0
     }
 
     async fn states(store: &Store) -> Vec<TaskState> {
@@ -603,5 +618,71 @@ mod tests {
             dependencies.collect::<Vec<_>>(),
             [(first, Complete), (second, Complete)]
         );
+    }
+
+    async fn store_with_a_repository() -> (TempDir, Store) {
+        let (directory, store) = store_with_a_project().await;
+        let repository = host::AddRepositoryRequest {
+            name: "brig".into(),
+            path: "/srv/checkout".into(),
+            ..Default::default()
+        };
+        let checkout = Checkout {
+            path: "/srv/checkout".into(),
+            github: Some(GitHubRepository {
+                owner: "ada".into(),
+                name: "brig".into(),
+            }),
+        };
+        let repository = repository.try_into().unwrap();
+        store
+            .add_repository(&repository, &checkout, Timestamp::UNIX_EPOCH, Door::Socket)
+            .await
+            .unwrap();
+        (directory, store)
+    }
+
+    async fn add_pull_requests(
+        store: &Store,
+        count: usize,
+        depends_on: impl Fn(usize) -> Vec<usize>,
+    ) -> AddedTasks {
+        let tasks = (0..count).map(|number| host::NewTask {
+            key: Some(format!("t{number}")),
+            project: "web".into(),
+            repository: Some("brig".into()),
+            kind: host::TaskKind::PullRequest.into(),
+            title: "Look".into(),
+            ticket: Some("ENG-1".into()),
+            depends_on_keys: depends_on(number)
+                .into_iter()
+                .map(|dependency| format!("t{dependency}"))
+                .collect(),
+            ..Default::default()
+        });
+        let tasks = AddTasksRequest {
+            tasks: tasks.collect(),
+        };
+        let tasks = tasks.try_into().unwrap();
+        let added = store.add_tasks(&tasks, Timestamp::UNIX_EPOCH, Door::Socket);
+        added.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn dependencies_on_many_branches_are_told_apart() {
+        let (_directory, store) = store_with_a_repository().await;
+        let added = add_pull_requests(&store, 200, |number| match number {
+            0 | 100 => vec![],
+            198 => vec![99, 197],
+            199 => vec![0, 50, 99],
+            _ => vec![number - 1],
+        })
+        .await;
+        let expected = DependenciesNotInLine {
+            task: added.ids[198],
+            repository: "brig".into(),
+            dependencies: vec![added.ids[99], added.ids[197]],
+        };
+        assert_eq!(added.not_in_line, [expected]);
     }
 }

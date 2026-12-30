@@ -209,7 +209,7 @@ pub mod tests {
     use std::future::{pending, ready};
     use std::path::PathBuf;
 
-    use brig_domain::{NewWorker, RefusalRowKind, RepositoryName};
+    use brig_domain::{GitHubRepository, NewWorker, RefusalRowKind, RepositoryName};
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::host::{AddRepositoryRequest, GetStatusRequest};
     use brig_proto::send_protocol_version;
@@ -316,7 +316,10 @@ pub mod tests {
         let repository = request.try_into().unwrap();
         let checkout = Checkout {
             path: "/srv/checkout".into(),
-            github: None,
+            github: Some(GitHubRepository {
+                owner: "ada".into(),
+                name: name.into(),
+            }),
         };
         let at = coordinator.clock.now();
         coordinator

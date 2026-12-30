@@ -137,7 +137,7 @@ Accepted next: plan
 "#]]);
     assert_eq!(agent.what_is_left(), [false, false, true]);
     let listed = home.brig(["task", "list"]).assert().code(0);
-    listed.stdout_eq("1  claimed by ada, plan  web  Look into caching\n");
+    listed.stdout_eq("1  claimed by ada, plan  web  -  Look into caching\n");
 }
 
 #[test]

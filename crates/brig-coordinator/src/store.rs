@@ -3,6 +3,7 @@ mod board_sessions;
 mod changes;
 mod claims;
 mod follow_ups;
+mod in_line;
 mod moves;
 mod projects;
 mod refusals;

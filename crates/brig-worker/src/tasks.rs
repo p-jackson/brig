@@ -8,11 +8,12 @@ use brig_proto::worker::{
 
 use crate::client::{Coordinator, still_held};
 
-const HEADINGS: [&str; 8] = [
+const HEADINGS: [&str; 9] = [
     "ID",
     "STATE",
     "HELD BY",
     "KIND",
+    "REPOSITORY",
     "PRIORITY",
     "TICKET",
     "DEPENDS ON",
@@ -26,11 +27,11 @@ pub async fn list() -> Result<()> {
             client.list_project_tasks(request).await
         })
         .await?;
-    let rows: Vec<[String; 8]> = [HEADINGS.map(Into::into)]
+    let rows: Vec<[String; 9]> = [HEADINGS.map(Into::into)]
         .into_iter()
         .chain(answer.tasks.iter().map(row))
         .collect();
-    let widths = rows.iter().fold([0; 8], |mut widths, row| {
+    let widths = rows.iter().fold([0; 9], |mut widths, row| {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = cell.len().max(*width);
         }
@@ -88,6 +89,9 @@ pub async fn show(task_id: i64) -> Result<()> {
 pub fn print_fields(out: &mut impl Write, task: &TaskSummary) -> Result<()> {
     writeln!(out, "Task {}: {}", task.id, task.title)?;
     writeln!(out, "Kind: {}", kind_in_words(task.kind()))?;
+    if let Some(repository) = &task.repository {
+        writeln!(out, "Repository: {repository}")?;
+    }
     writeln!(out, "Priority: {}", priority_in_words(task.priority()))?;
     if task.minimum_risk.is_some() {
         let level = words(task.minimum_risk().as_str_name(), "RISK_LEVEL_");
@@ -145,13 +149,14 @@ pub fn label_in_words(label: AttachmentLabel) -> String {
     words(label.as_str_name(), "ATTACHMENT_LABEL_")
 }
 
-fn row(task: &TaskSummary) -> [String; 8] {
+fn row(task: &TaskSummary) -> [String; 9] {
     let or_none = |cell: Option<String>| cell.unwrap_or_else(|| "-".into());
     [
         task.id.to_string(),
         state_in_words(task.state()),
         or_none(task.holder.clone()),
         kind_in_words(task.kind()),
+        or_none(task.repository.clone()),
         priority_in_words(task.priority()),
         or_none(ticket(task)),
         or_none((!task.depends_on.is_empty()).then(|| ids(&task.depends_on))),

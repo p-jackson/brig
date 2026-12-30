@@ -177,7 +177,7 @@ pub mod tests {
     use std::time::Duration;
 
     use brig_domain::{
-        AttachmentId, AttachmentLabel, HistoryFilter, Move, Stage, TaskFilter, TaskState,
+        AttachmentId, AttachmentLabel, HistoryFilter, Move, NewWorker, Stage, TaskFilter, TaskState,
     };
     use brig_proto::host::{
         self, AddTasksRequest, CancelTaskRequest, EditTaskRequest, Priority, ReleaseTaskRequest,
@@ -187,7 +187,7 @@ pub mod tests {
 
     use super::*;
     use crate::attachments::tests::attach;
-    use crate::server::tests::{Served, new_worker};
+    use crate::server::tests::{Served, new_worker, register_repository};
     use crate::waiting::tests::{say_stuck, wait};
     use crate::{Change, ChangeError, Claim, Clock, Config, Door, Edited, EditedTask};
 
@@ -242,7 +242,40 @@ pub mod tests {
             ..Default::default()
         };
         let tasks = AddTasksRequest { tasks: vec![task] }.try_into().unwrap();
-        coordinator.add_tasks(&tasks, Door::Socket).await.unwrap()[0].0
+        let added = coordinator.add_tasks(&tasks, Door::Socket).await;
+        added.unwrap().ids[0].0
+    }
+
+    async fn add_in(
+        coordinator: &Coordinator,
+        repository: &str,
+        kind: host::TaskKind,
+        priority: Priority,
+    ) -> i64 {
+        let task = host::NewTask {
+            project: "web".into(),
+            kind: kind.into(),
+            repository: Some(repository.into()),
+            title: "Look".into(),
+            ticket: Some("ENG-1".into()),
+            priority: Some(priority.into()),
+            ..Default::default()
+        };
+        let tasks = AddTasksRequest { tasks: vec![task] }.try_into().unwrap();
+        let added = coordinator.add_tasks(&tasks, Door::Socket).await;
+        added.unwrap().ids[0].0
+    }
+
+    async fn live_in(coordinator: &Arc<Coordinator>, name: &str, repository: &str) -> i64 {
+        let worker = NewWorker {
+            repository: Some(repository.parse().unwrap()),
+            ..new_worker(name)
+        };
+        let registered = coordinator.register_worker(worker, Door::Socket).await;
+        let registered = registered.unwrap();
+        let confirmed = coordinator.confirm_worker(&registered.name, Door::Socket);
+        confirmed.await.unwrap();
+        registered.worker
     }
 
     pub async fn next(coordinator: &Coordinator, worker: i64) -> Option<(i64, bool)> {
@@ -400,13 +433,57 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn a_pull_request_task_is_not_handed_out() {
+    async fn a_worker_is_handed_only_tasks_for_its_repository_or_for_none() {
+        use host::TaskKind::{PullRequest, Report};
         let served = served(Clock::system()).await;
         let coordinator = &served.coordinator;
-        add(coordinator, "web", Priority::Normal, &[]).await;
-        execute(coordinator, "UPDATE tasks SET kind = 'pull-request'").await;
-        let ada = live(coordinator, "ada").await;
-        assert_eq!(next(coordinator, ada).await, None);
+        for name in ["brig", "site"] {
+            register_repository(coordinator, name).await;
+        }
+        let site = add_in(coordinator, "site", PullRequest, Priority::High).await;
+        let brig = add_in(coordinator, "brig", PullRequest, Priority::Normal).await;
+        let nowhere = add(coordinator, "web", Priority::Normal, &[]).await;
+        let later = add_in(coordinator, "brig", Report, Priority::Normal).await;
+        let urgent = add_in(coordinator, "brig", Report, Priority::High).await;
+        for (name, expected) in [
+            ("a", Some(urgent)),
+            ("b", Some(brig)),
+            ("c", Some(nowhere)),
+            ("d", Some(later)),
+            ("e", None),
+        ] {
+            let worker = live_in(coordinator, name, "brig").await;
+            let expected = expected.map(|id| (id, true));
+            assert_eq!(next(coordinator, worker).await, expected, "{name}");
+        }
+        let of_none = live(coordinator, "f").await;
+        assert_eq!(next(coordinator, of_none).await, None);
+        let anywhere = add(coordinator, "web", Priority::Low, &[]).await;
+        assert_eq!(next(coordinator, of_none).await, Some((anywhere, true)));
+        let of_site = live_in(coordinator, "g", "site").await;
+        assert_eq!(next(coordinator, of_site).await, Some((site, true)));
+    }
+
+    #[tokio::test]
+    async fn a_claimed_pull_request_task_is_at_plan_and_takes_no_move_yet() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        register_repository(coordinator, "brig").await;
+        let kind = host::TaskKind::PullRequest;
+        let task = add_in(coordinator, "brig", kind, Priority::Normal).await;
+        let ada = live_in(coordinator, "ada", "brig").await;
+        assert_eq!(start(coordinator, ada).await, task);
+        for (kind, label) in [
+            (Move::Plan, AttachmentLabel::Plan),
+            (Move::Report, AttachmentLabel::Report),
+        ] {
+            let attachment = attach(coordinator, ada, task, label, "- It is so").await;
+            let refused = coordinator.make_move(ada, made(kind, task, attachment.unwrap()));
+            let expected = (RefusalReason::MoveOutOfOrder, vec![]);
+            assert_eq!(out_of_order(refused.await), expected);
+        }
+        let expected = (TaskState::Claimed, Some(Stage::Plan));
+        assert_eq!(standing(coordinator, task).await, expected);
     }
 
     #[tokio::test]

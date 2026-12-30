@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
-use brig_domain::{GitHubRepository, NewRepository, RepositoryName};
+use brig_domain::{GitHubRepository, NewRepository, NewTask, RepositoryName, TaskKind};
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
 use sqlx::types::Json;
@@ -10,7 +10,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::changes::record_change;
 use crate::checkout::Checkout;
-use crate::{Change, ChangeError, Door, Repository, StoreError};
+use crate::{Change, ChangeError, Door, Repository, StoreError, Unknown};
 
 const MOST_LINKS: u32 = 40;
 
@@ -75,6 +75,28 @@ pub async fn repository_id(
     )
     .fetch_optional(connection)
     .await
+}
+
+pub async fn repository_to_work_in(
+    connection: &mut SqliteConnection,
+    task: &NewTask,
+) -> Result<Option<i64>, ChangeError> {
+    let Some(name) = &task.repository else {
+        return Ok(None);
+    };
+    let text = name.as_str();
+    let repository = query!(
+        r#"SELECT id AS "id!", github_owner IS NOT NULL AS "is_on_github!: bool"
+           FROM repositories WHERE name = ?1"#,
+        text
+    )
+    .fetch_optional(connection)
+    .await?
+    .ok_or_else(|| Unknown::Repository(name.clone()))?;
+    if task.kind == TaskKind::PullRequest && !repository.is_on_github {
+        return Err(ChangeError::RepositoryNotOnGitHub(name.clone()));
+    }
+    Ok(Some(repository.id))
 }
 
 async fn repositories(executor: impl SqliteExecutor<'_>) -> Result<Vec<Repository>, sqlx::Error> {

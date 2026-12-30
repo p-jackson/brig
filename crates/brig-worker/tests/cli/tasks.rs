@@ -1,4 +1,4 @@
-use brig_testkit::live_workers_with_no_repository;
+use brig_testkit::{live_workers_with_no_repository, worker_holding_a_pull_request_task};
 use snapbox::str;
 
 use crate::{add_report, new_home, run_as, start_with_a_project};
@@ -37,9 +37,9 @@ There is no Task for this Worker now
     run_as(&home, ada, &["check-in"]).code(0).stdout_eq("");
     run_as(&home, ada, &["tasks"]).code(0).stdout_eq(str![[r#"
 accepted
-ID  STATE    HELD BY  KIND    PRIORITY  TICKET  DEPENDS ON  TITLE
-1   claimed  ada      report  normal    ENG-1   -           Look into caching
-2   blocked  -        report  high      -       1           Compare the two
+ID  STATE    HELD BY  KIND    REPOSITORY  PRIORITY  TICKET  DEPENDS ON  TITLE
+1   claimed  ada      report  -           normal    ENG-1   -           Look into caching
+2   blocked  -        report  -           high      -       1           Compare the two
 
 "#]]);
     run_as(&home, ada, &["task", "1"])
@@ -88,8 +88,8 @@ fn the_host_side_sees_who_holds_a_task() {
         .assert()
         .code(0)
         .stdout_eq(str![[r#"
-1  claimed by ada, plan  web  Look into caching
-2  blocked               web  Compare the two
+1  claimed by ada, plan  web  -  Look into caching
+2  blocked               web  -  Compare the two
 
 "#]]);
     home.brig(["task", "show", "1"])
@@ -132,6 +132,38 @@ Ticket: ENG-1
     }
   ]
 }
+
+"#]]);
+}
+
+#[test]
+fn a_worker_sees_which_repository_a_task_is_worked_in() {
+    let home = new_home().unwrap();
+    let worker = &worker_holding_a_pull_request_task(home.paths()).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    add_report(&home, "Look into caching", &[]);
+    run_as(&home, worker, &["tasks"])
+        .code(0)
+        .stdout_eq(str![[r#"
+accepted
+ID  STATE    HELD BY  KIND          REPOSITORY  PRIORITY  TICKET  DEPENDS ON  TITLE
+1   claimed  brig-1   pull-request  brig        normal    -       -           Cache the answers
+2   ready    -        report        -           normal    -       -           Look into caching
+
+"#]]);
+    run_as(&home, worker, &["task", "1"])
+        .code(0)
+        .stdout_eq(str![[r#"
+accepted
+Held by this Worker: yes
+Task 1: Cache the answers
+Kind: pull-request
+Repository: brig
+Priority: normal
+State: claimed
+Held by: brig-1
+
+- For a minute
 
 "#]]);
 }

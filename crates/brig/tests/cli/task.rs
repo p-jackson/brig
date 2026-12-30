@@ -66,17 +66,17 @@ fn the_list_shows_where_each_task_stands() {
     let (home, _coordinator) = home_with_tasks().unwrap();
     let list = |more: &[&str]| home.brig(["task", "list"]).args(more).assert().code(0);
     list(&[]).stdout_eq(str![[r#"
-1  ready    web  Look into caching
-2  ready    api  List the endpoints
-3  blocked  web  Compare the two
+1  ready    web  -  Look into caching
+2  ready    api  -  List the endpoints
+3  blocked  web  -  Compare the two
 
 "#]]);
     list(&["--project", "web", "--state", "ready"]).stdout_eq(str![[r#"
-1  ready  web  Look into caching
+1  ready  web  -  Look into caching
 
 "#]]);
     list(&["--state", "blocked"]).stdout_eq(str![[r#"
-3  blocked  web  Compare the two
+3  blocked  web  -  Compare the two
 
 "#]]);
     list(&["--state", "complete"]).stdout_eq("");
@@ -303,13 +303,13 @@ fn a_cancelled_task_is_shown_with_its_reason_and_by_what_it_blocks() {
     brig(&["task", "cancel", "1", "--reason", reason]).stdout_eq("");
     brig(&["task", "cancel", "2"]).stdout_eq("");
     brig(&["task", "list"]).stdout_eq(str![[r#"
-1  cancelled                    web  Look into caching
-2  cancelled                    api  List the endpoints
-3  blocked by cancelled Task 1  web  Compare the two
+1  cancelled                    web  -  Look into caching
+2  cancelled                    api  -  List the endpoints
+3  blocked by cancelled Task 1  web  -  Compare the two
 
 "#]]);
     brig(&["task", "list", "--state", "cancelled", "--project", "web"]).stdout_eq(str![[r#"
-1  cancelled  web  Look into caching
+1  cancelled  web  -  Look into caching
 
 "#]]);
     brig(&["task", "show", "1"]).stdout_eq(str![[r#"
@@ -622,8 +622,8 @@ fn a_silent_worker_is_marked_on_the_task_it_holds() {
     build_scenario("held-task", home.paths()).unwrap();
     let mut coordinator = home.start_coordinator_with_set_clock().unwrap();
     let list = || home.brig(["task", "list"]).assert().code(0);
-    let heard = "1  claimed by ada, plan  web  Look into caching\n";
-    let silent = "1  claimed by ada, plan, silent  web  Look into caching\n";
+    let heard = "1  claimed by ada, plan  web  -  Look into caching\n";
+    let silent = "1  claimed by ada, plan, silent  web  -  Look into caching\n";
     list().stdout_eq(heard);
     coordinator.sleep(20 * MINUTE).unwrap();
     list().stdout_eq(heard);

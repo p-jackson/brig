@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT repositories.name AS \"name?\"\n           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n           WHERE workers.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "name?",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "1f1a32755b359edc7f5eb7148735dfb9ced77490b17df40fd0cd1db74be815a1"
+}

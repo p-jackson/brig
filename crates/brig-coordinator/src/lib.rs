@@ -55,6 +55,6 @@ pub use server::Stop;
 pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
-pub use task::{Claim, Dependency, Task, TaskSummary};
+pub use task::{AddedTasks, Claim, DependenciesNotInLine, Dependency, Task, TaskSummary};
 pub use waiting::StuckReason;
 pub use workers::{RegisterWorkerError, Registration, Worker, WorkerStanding};

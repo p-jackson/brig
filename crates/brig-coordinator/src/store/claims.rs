@@ -24,6 +24,7 @@ pub struct Call {
 pub struct Held {
     pub claim: i64,
     pub task: TaskId,
+    pub kind: TaskKind,
     pub project: i64,
     title: String,
     pub is_start_confirmed: bool,
@@ -56,7 +57,9 @@ impl Store {
         let mut call = self.begin_call(worker, at).await?;
         let (id, is_newly_claimed) = if let Some(held) = &call.held {
             (held.task, !held.is_start_confirmed)
-        } else if let Some(id) = first_claimable(&mut call.transaction, silence).await? {
+        } else if let Some(id) =
+            first_claimable(&mut call.transaction, call.worker, silence).await?
+        {
             claim(&mut call.transaction, id, call.worker, at).await?;
             (id, true)
         } else {
@@ -163,7 +166,8 @@ impl Store {
             return Err(RefusalReason::WorkerPending.into());
         }
         let latest = query!(
-            r#"SELECT claims.id AS "id!", claims.task_id, tasks.project_id, tasks.title,
+            r#"SELECT claims.id AS "id!", claims.task_id, tasks.kind, tasks.project_id,
+                   tasks.title,
                    claims.start_confirmed_at_ms IS NOT NULL AS "is_start_confirmed!: bool",
                    claims.ended_at_ms IS NULL AS "is_open!: bool",
                    claims.lost_as AS "lost_as: ClaimEnd",
@@ -186,6 +190,10 @@ impl Store {
                 held = Some(Held {
                     claim: row.id,
                     task,
+                    kind: row
+                        .kind
+                        .parse()
+                        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
                     project: row.project_id,
                     title,
                     is_start_confirmed: row.is_start_confirmed,
@@ -257,12 +265,22 @@ async fn ask_again(
 
 async fn first_claimable(
     connection: &mut SqliteConnection,
+    worker: i64,
     silence: &Silence<'_>,
 ) -> Result<Option<TaskId>, sqlx::Error> {
+    let its_repository = query_scalar!(
+        r#"SELECT repositories.name AS "name?"
+           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
+           WHERE workers.id = ?1"#,
+        worker
+    )
+    .fetch_one(&mut *connection)
+    .await?;
     let tasks = summaries(connection, silence, None, None).await?;
     Ok(tasks
         .into_iter()
-        .filter(|task| task.state == TaskState::Ready && task.kind == TaskKind::Report)
+        .filter(|task| task.state == TaskState::Ready)
+        .filter(|task| task.repository.is_none() || task.repository == its_repository)
         .min_by_key(|task| (Reverse(task.priority), task.id))
         .map(|task| task.id))
 }

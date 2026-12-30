@@ -101,6 +101,7 @@ message HeldTask {
   // The Stage it is in.
   Stage stage = 3;
   // The Moves the Coordinator would accept next, once the start is confirmed.
+  // Empty for a pull-request Task, whose Moves are not here yet.
   repeated Move accepted_next = 4;
   // Whether the caller said that it is stuck and has not carried on since.
   bool is_stuck = 5;
@@ -384,6 +385,9 @@ message TaskSummary {
   TaskState state = 9;
   // The name of the Worker that holds it. Absent when none does.
   optional string holder = 10;
+  // The name of the Repository it must be worked in. Absent when it names none,
+  // which only a report Task may.
+  optional string repository = 11;
 }
 
 // What a Task is expected to produce.

@@ -35,6 +35,7 @@ struct Entry {
     project: String,
     #[serde(deserialize_with = "kind")]
     kind: TaskKind,
+    repo: Option<String>,
     title: String,
     description: Option<String>,
     description_file: Option<PathBuf>,
@@ -113,6 +114,7 @@ impl Entry {
             key: Some(self.key),
             project: self.project,
             kind: host::TaskKind::from(self.kind).into(),
+            repository: self.repo,
             title: self.title,
             description,
             ticket: self.ticket,

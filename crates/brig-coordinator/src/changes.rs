@@ -274,9 +274,11 @@ pub enum ChangeError {
         /// The script.
         script: String,
     },
-    /// A new Task named a Repository, which no Task can yet.
-    #[error("the Repository `{0}` is registered, and no Task can name one yet")]
-    RepositoryNotTaken(RepositoryName),
+    /// A new pull-request Task named a Repository that takes report Tasks only.
+    #[error(
+        "the `origin` of the Repository `{0}` is not on github.com, so it takes report Tasks only"
+    )]
+    RepositoryNotOnGitHub(RepositoryName),
     /// A Task was to depend on one of another Project.
     #[error(
         "Task {dependency} is not in the Project `{project}`, so no Task there can depend on it"

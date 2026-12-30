@@ -139,8 +139,8 @@ Attachments:
 
 "#]]);
     started.brig(&["task", "list"]).stdout_eq(str![[r#"
-1  claimed by ada, investigate  web  Look into caching
-2  blocked                      web  Compare the two
+1  claimed by ada, investigate  web  -  Look into caching
+2  blocked                      web  -  Compare the two
 
 "#]]);
     let commit = "a".repeat(40);
@@ -163,8 +163,8 @@ Task 1 is complete: `brig-worker next` asks for another
 "#]]);
     }
     started.brig(&["task", "list"]).stdout_eq(str![[r#"
-1  complete  web  Look into caching
-2  ready     web  Compare the two
+1  complete  web  -  Look into caching
+2  ready     web  -  Compare the two
 
 "#]]);
     started.ada(&["next"]).code(0).stdout_eq(str![[r#"

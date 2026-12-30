@@ -276,21 +276,3 @@ error: the Coordinator refused: the setup script [HOME]/out/setup of the Reposit
 
 "#]]);
 }
-
-#[test]
-fn no_task_can_name_a_repository_yet() {
-    let home = new_home().unwrap();
-    let _coordinator = home.start_coordinator().unwrap();
-    fixture_checkout(&home.path().join("brig"), ON_GITHUB).unwrap();
-    repo(&home, &["add", "brig", "brig"]).code(0);
-    home.brig(["project", "add", "web"]).assert().code(0);
-    home.brig(["task", "add", "--project", "web", "--kind", "report"])
-        .args(["--title", "Look", "--ticket", "ENG-1", "--repo", "brig"])
-        .assert()
-        .code(1)
-        .stdout_eq("")
-        .stderr_eq(str![[r#"
-error: the Coordinator refused: the Repository `brig` is registered, and no Task can name one yet
-
-"#]]);
-}
