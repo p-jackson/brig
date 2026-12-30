@@ -1,6 +1,6 @@
 use brig_domain::{
-    Move, NewTask, NewTasks, RiskLevel, Stage, TaskAndReason, TaskEdit, TaskEnd, TaskFields,
-    TaskFilter, TaskId, TaskState,
+    Move, NewTask, NewTasks, NotAName, RiskLevel, Stage, TaskAndReason, TaskEdit, TaskEnd,
+    TaskFields, TaskFilter, TaskId, TaskState,
 };
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
@@ -90,7 +90,11 @@ impl Store {
                 return Err(ChangeError::TaskEnded { task: id, state });
             }
         }
+        let repository = task.summary.repository.map(|name| name.parse());
         let before = TaskFields {
+            repository: repository
+                .transpose()
+                .map_err(|error: NotAName| sqlx::Error::Decode(error.into()))?,
             title: task.summary.title,
             description: task.description,
             ticket: task.summary.ticket,
@@ -108,7 +112,7 @@ impl Store {
                 Unknown::Task(dependency).into()
             });
         }
-        let after = edit.after(&before)?;
+        let after = edit.after(task.summary.kind, &before)?;
         if after == before {
             return Ok(());
         }
@@ -123,7 +127,9 @@ impl Store {
                 return Err(ChangeError::DependencyCycle { task, dependency });
             }
         }
-        update(&mut transaction, id, &after).await?;
+        let name = after.repository.as_ref();
+        let repository = repository_to_work_in(&mut transaction, task.summary.kind, name).await?;
+        update(&mut transaction, id, &after, repository).await?;
         for &dependency in before.depends_on.difference(&after.depends_on) {
             delete_dependency(&mut transaction, id, dependency).await?;
         }
@@ -271,7 +277,7 @@ async fn origin_of(
     task: &NewTask,
 ) -> Result<Origin, ChangeError> {
     let project = project_to_add_to(connection, task).await?;
-    let repository = repository_to_work_in(connection, task).await?;
+    let repository = repository_to_work_in(connection, task.kind, task.repository.as_ref()).await?;
     let follow_up = match task.follow_up {
         None => None,
         Some(id) => Some(follow_up_to_add_from(connection, id).await?),
@@ -339,20 +345,22 @@ async fn update(
     connection: &mut SqliteConnection,
     task: TaskId,
     fields: &TaskFields,
+    repository: Option<i64>,
 ) -> Result<(), sqlx::Error> {
     let minimum_risk = fields.minimum_risk.map(RiskLevel::as_str);
     let priority = fields.priority.as_str();
     query!(
         "UPDATE tasks
          SET title = ?1, description = ?2, ticket = ?3, is_part_of_ticket = ?4,
-             minimum_risk = ?5, priority = ?6
-         WHERE id = ?7",
+             minimum_risk = ?5, priority = ?6, repository_id = ?7
+         WHERE id = ?8",
         fields.title,
         fields.description,
         fields.ticket,
         fields.is_part_of_ticket,
         minimum_risk,
         priority,
+        repository,
         task.0
     )
     .execute(connection)
@@ -622,6 +630,11 @@ mod tests {
 
     async fn store_with_a_repository() -> (TempDir, Store) {
         let (directory, store) = store_with_a_project().await;
+        register_brig(&store).await;
+        (directory, store)
+    }
+
+    async fn register_brig(store: &Store) {
         let repository = host::AddRepositoryRequest {
             name: "brig".into(),
             path: "/srv/checkout".into(),
@@ -639,7 +652,6 @@ mod tests {
             .add_repository(&repository, &checkout, Timestamp::UNIX_EPOCH, Door::Socket)
             .await
             .unwrap();
-        (directory, store)
     }
 
     async fn add_pull_requests(
@@ -684,5 +696,26 @@ mod tests {
             dependencies: vec![added.ids[99], added.ids[197]],
         };
         assert_eq!(added.not_in_line, [expected]);
+    }
+
+    #[tokio::test]
+    async fn a_repository_is_told_apart_from_a_removed_one_that_had_its_name() {
+        let (_directory, store) = store_with_a_repository().await;
+        let old = add_pull_requests(&store, 1, |_| vec![]).await.ids[0];
+        sqlx::query("UPDATE tasks SET completed_at_ms = 1")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let brig = "brig".parse().unwrap();
+        store
+            .remove_repository(&brig, Timestamp::UNIX_EPOCH, Door::Socket)
+            .await
+            .unwrap();
+        register_brig(&store).await;
+        let new = add_pull_requests(&store, 1, |_| vec![]).await.ids[0];
+        let task = [TaskId(add(&store, &[old.0, new.0]).await)];
+        let mut connection = store.pool.acquire().await.unwrap();
+        let dependencies = PullRequestDependencies::read(&mut connection, &task);
+        assert_eq!(dependencies.await.unwrap().not_in_line(), []);
     }
 }

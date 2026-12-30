@@ -129,6 +129,61 @@ error: the Coordinator refused: Task `bad`: `repository` is missing: a pull-requ
 }
 
 #[test]
+fn an_unclaimed_task_can_be_moved_to_another_repository() {
+    let (home, _coordinator) = home_with_repositories().unwrap();
+    add(&home, "pull-request", &["--repo", "brig"]).code(0);
+    add(&home, "report", &["--repo", "brig"]).code(0);
+    let edit = |id: &str, more: &[&str]| home.brig(["task", "edit", id]).args(more).assert();
+    edit("1", &["--repo", "site"]).code(0).stdout_eq("");
+    edit("1", &["--repo", "site"]).code(0);
+    edit("2", &["--repo", "elsewhere"]).code(0);
+    edit("2", &["--no-repo"]).code(0);
+    for (more, expected) in [
+        (
+            &["--repo", "elsewhere"][..],
+            "the `origin` of the Repository `elsewhere` is not on github.com, so it takes report \
+             Tasks only",
+        ),
+        (
+            &["--repo", "nowhere"],
+            "there is no Repository named `nowhere`",
+        ),
+        (
+            &["--no-repo"],
+            "`repository` is missing: a pull-request Task names the one it is worked in",
+        ),
+    ] {
+        edit("1", more)
+            .code(1)
+            .stdout_eq("")
+            .stderr_eq(format!("error: the Coordinator refused: {expected}\n"));
+    }
+    let brig = |arguments: &[&str]| home.brig(arguments).assert().stderr_eq("").code(0);
+    brig(&["task", "list"]).stdout_eq(str![[r#"
+1  ready  web  site  Look
+2  ready  web  -     Look
+
+"#]]);
+    brig(&["task", "history", "1"]).stdout_eq(str![[r#"
+[..]  socket  added Task 1 to Project web: Look
+[..]  socket  edited Task 1
+  Repository before: brig
+  Repository after: site
+
+"#]]);
+    brig(&["task", "history", "2"]).stdout_eq(str![[r#"
+[..]  socket  added Task 2 to Project web: Look
+[..]  socket  edited Task 2
+  Repository before: brig
+  Repository after: elsewhere
+[..]  socket  edited Task 2
+  Repository before: elsewhere
+  Repository after: none
+
+"#]]);
+}
+
+#[test]
 fn dependencies_that_are_not_in_one_line_are_warned_about_after_the_ids() {
     let (home, _coordinator) = home_with_repositories().unwrap();
     let brig = "repo = \"brig\"";

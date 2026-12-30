@@ -20,12 +20,12 @@ pub struct Named {
 
 #[derive(Serialize)]
 struct Report {
-    defaults: Vec<Default>,
+    defaults: Vec<DefaultPath>,
     own: Vec<Own>,
 }
 
 #[derive(Serialize)]
-struct Default {
+struct DefaultPath {
     pattern: String,
     label: String,
     is_on: bool,
@@ -59,6 +59,7 @@ fn edit(paths: &Paths, name: String, edit: WatchedPathEdit) -> Result<()> {
     let request = EditRepositoryRequest {
         name,
         watched_path_edit: Some(edit),
+        ..Default::default()
     };
     call(paths, async |client| client.edit_repository(request).await)?;
     Ok(())
@@ -99,7 +100,7 @@ impl From<host::Repository> for Report {
         let own = repository.watched_paths.into_iter();
         Self {
             defaults: defaults
-                .map(|path| Default {
+                .map(|path| DefaultPath {
                     pattern: path.pattern,
                     label: path.label,
                     is_on: path.is_on,

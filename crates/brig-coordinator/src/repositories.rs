@@ -18,7 +18,7 @@ pub struct Repository {
     pub setup_script: Option<String>,
     /// The command that prints its GitHub token, when it has one.
     pub github_token_command: Option<String>,
-    /// Where its `origin` was at registration, when that was on `github.com`.
+    /// Where its `origin` was when its path was last given, when that was on `github.com`.
     pub github: Option<GitHubRepository>,
     /// Its Watched Paths.
     pub watched_paths: WatchedPaths,
@@ -74,18 +74,34 @@ impl Coordinator {
             .await
     }
 
-    /// Edits a Repository and records what changed. An edit that changes nothing is not recorded.
+    /// Edits a Repository and records what changed. A path that is given is checked as at
+    /// registration. An edit that changes nothing is not recorded.
     pub async fn edit_repository(
         &self,
         edit: &RepositoryEdit,
         door: Door,
     ) -> Result<(), ChangeError> {
+        let checkout = match &edit.path {
+            None => None,
+            Some(path) => Some(checkout::check(Path::new(path)).await?),
+        };
         self.store
-            .edit_repository(edit, self.clock.now(), door)
+            .edit_repository(edit, checkout.as_ref(), self.clock.now(), door)
             .await
     }
 
-    /// Every Repository, by name.
+    /// Removes a Repository that nothing uses and records it. Its name is free again.
+    pub async fn remove_repository(
+        &self,
+        name: &RepositoryName,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        self.store
+            .remove_repository(name, self.clock.now(), door)
+            .await
+    }
+
+    /// Every Repository that is not removed, by name.
     pub async fn repositories(&self) -> Result<Vec<Repository>, StoreError> {
         self.store.repositories().await
     }

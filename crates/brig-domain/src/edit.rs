@@ -1,17 +1,21 @@
 use std::collections::BTreeSet;
 
 use brig_proto::host::EditTaskRequest;
-use brig_proto::host::edit_task_request::{NewDescription, NewMinimumRisk, NewTicket};
+use brig_proto::host::edit_task_request::{
+    NewDescription, NewMinimumRisk, NewRepository, NewTicket,
+};
 
 use crate::task::{
-    check_dependency_count, check_description, check_ticket, check_ticket_and_description,
-    check_title,
+    check_dependency_count, check_description, check_has_repository, check_ticket,
+    check_ticket_and_description, check_title,
 };
-use crate::{Malformed, Priority, RiskLevel, TaskId};
+use crate::{Malformed, Priority, RepositoryName, RiskLevel, TaskId, TaskKind};
 
 /// Everything about a Task that an edit can change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskFields {
+    /// The Repository it must be worked in, which a pull-request Task always has.
+    pub repository: Option<RepositoryName>,
     /// One line.
     pub title: String,
     /// What to do, which a Task with no Ticket always has.
@@ -28,7 +32,7 @@ pub struct TaskFields {
     pub depends_on: BTreeSet<TaskId>,
 }
 
-/// What becomes of a field that a Task may be without.
+/// What becomes of a field that may be empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum NewValue<T> {
     /// What it was.
@@ -36,12 +40,14 @@ pub enum NewValue<T> {
     Unchanged,
     /// This.
     Something(T),
-    /// The Task is without it.
+    /// It is empty.
     Nothing,
 }
 
 impl<T: Clone> NewValue<T> {
-    fn after(&self, before: Option<T>) -> Option<T> {
+    /// What the field is after an edit.
+    #[must_use]
+    pub fn after(&self, before: Option<T>) -> Option<T> {
         match self {
             Self::Unchanged => before,
             Self::Something(value) => Some(value.clone()),
@@ -56,6 +62,8 @@ impl<T: Clone> NewValue<T> {
 pub struct TaskEdit {
     /// The Task.
     pub task: TaskId,
+    /// What becomes of the Repository it must be worked in.
+    pub repository: NewValue<RepositoryName>,
     /// The title, when it changes.
     pub title: Option<String>,
     /// What becomes of the description.
@@ -75,10 +83,11 @@ pub struct TaskEdit {
 }
 
 impl TaskEdit {
-    /// What the Task's fields become, when they may be so together.
-    pub fn after(&self, before: &TaskFields) -> Result<TaskFields, Malformed> {
+    /// What the fields of a Task of this kind become, when they may be so together.
+    pub fn after(&self, kind: TaskKind, before: &TaskFields) -> Result<TaskFields, Malformed> {
         let depends_on = &before.depends_on | &self.depends_on;
         let after = TaskFields {
+            repository: self.repository.after(before.repository.clone()),
             title: self.title.as_ref().unwrap_or(&before.title).clone(),
             description: self.description.after(before.description.clone()),
             ticket: self.ticket.after(before.ticket.clone()),
@@ -87,6 +96,7 @@ impl TaskEdit {
             priority: self.priority.unwrap_or(before.priority),
             depends_on: &depends_on - &self.no_longer_depends_on,
         };
+        check_has_repository(kind, after.repository.is_some())?;
         check_ticket_and_description(
             after.ticket.is_some(),
             after.is_part_of_ticket,
@@ -136,6 +146,13 @@ impl TryFrom<EditTaskRequest> for TaskEdit {
                 NewValue::Something(text)
             }
         };
+        let repository = match request.new_repository {
+            None => NewValue::Unchanged,
+            Some(NewRepository::NoRepository(_)) => NewValue::Nothing,
+            Some(NewRepository::Repository(name)) => {
+                NewValue::Something(RepositoryName::from_field("repository", &name)?)
+            }
+        };
         let depends_on: BTreeSet<_> = request.depends_on.into_iter().map(TaskId).collect();
         let no_longer_depends_on: BTreeSet<_> = request
             .no_longer_depends_on
@@ -147,6 +164,7 @@ impl TryFrom<EditTaskRequest> for TaskEdit {
         }
         Ok(Self {
             task: TaskId(request.id),
+            repository,
             title: request.title,
             description,
             ticket,
@@ -167,6 +185,7 @@ mod tests {
 
     fn before() -> TaskFields {
         TaskFields {
+            repository: Some("brig".parse().unwrap()),
             title: "Look into caching".into(),
             description: Some("Which cache?".into()),
             ticket: Some("ENG-1".into()),
@@ -178,7 +197,7 @@ mod tests {
     }
 
     fn after(request: EditTaskRequest) -> Result<TaskFields, Malformed> {
-        TaskEdit::try_from(request)?.after(&before())
+        TaskEdit::try_from(request)?.after(TaskKind::Report, &before())
     }
 
     #[test]
@@ -205,8 +224,10 @@ mod tests {
                 priority: Some(host::Priority::High.into()),
                 depends_on: vec![3, 2, 3],
                 no_longer_depends_on: vec![1],
+                new_repository: Some(NewRepository::Repository("site".into())),
             }),
             Ok(TaskFields {
+                repository: Some("site".parse().unwrap()),
                 title: "Look again".into(),
                 description: Some("Why?".into()),
                 ticket: Some("owner/repo#12".into()),
@@ -248,6 +269,19 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(refused, Err(Malformed::NothingDescribed));
+    }
+
+    #[test]
+    fn only_a_report_task_can_be_left_without_a_repository() {
+        let request = EditTaskRequest {
+            new_repository: Some(NewRepository::NoRepository(Nothing {})),
+            ..Default::default()
+        };
+        let edit = TaskEdit::try_from(request).unwrap();
+        let report = edit.after(TaskKind::Report, &before()).unwrap();
+        assert_eq!(report.repository, None);
+        let pull_request = edit.after(TaskKind::PullRequest, &before());
+        assert_eq!(pull_request, Err(Malformed::NoRepository));
     }
 
     #[test]

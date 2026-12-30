@@ -1,11 +1,10 @@
 use std::path::Path;
 
-use brig_proto::host::EditRepositoryRequest;
 use brig_proto::host::edit_repository_request::WatchedPathEdit as SentEdit;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 
-use crate::{Malformed, RepositoryName};
+use crate::Malformed;
 
 /// The most Watched Paths of its own a Repository has.
 pub const MOST_WATCHED_PATHS: usize = 200;
@@ -274,30 +273,6 @@ pub enum WatchedPathEdit {
     SwitchOn(DefaultWatchedPath),
 }
 
-/// An edit of a Repository. Only the checked conversion makes one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct RepositoryEdit {
-    /// The Repository.
-    pub name: RepositoryName,
-    /// What becomes of one of its Watched Paths, when one changes.
-    pub watched_path: Option<WatchedPathEdit>,
-}
-
-impl TryFrom<EditRepositoryRequest> for RepositoryEdit {
-    type Error = Malformed;
-
-    fn try_from(request: EditRepositoryRequest) -> Result<Self, Malformed> {
-        Ok(Self {
-            name: RepositoryName::from_field("name", &request.name)?,
-            watched_path: request
-                .watched_path_edit
-                .map(TryInto::try_into)
-                .transpose()?,
-        })
-    }
-}
-
 impl TryFrom<SentEdit> for WatchedPathEdit {
     type Error = Malformed;
 
@@ -335,16 +310,18 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    use brig_proto::host;
+    use brig_proto::host::{self, EditRepositoryRequest};
     use proptest::prelude::*;
     use proptest::{collection, sample};
 
     use super::*;
+    use crate::RepositoryEdit;
 
     fn converted(edit: SentEdit) -> Result<WatchedPathEdit, Malformed> {
         let request = EditRepositoryRequest {
             name: "brig".into(),
             watched_path_edit: Some(edit),
+            ..Default::default()
         };
         RepositoryEdit::try_from(request).map(|edit| edit.watched_path.unwrap())
     }

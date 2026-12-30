@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", github_owner IS NOT NULL AS \"is_on_github!: bool\"\n           FROM repositories WHERE name = ?1",
+  "query": "SELECT id AS \"id!\", github_owner IS NOT NULL AS \"is_on_github!: bool\"\n           FROM repositories WHERE name = ?1 AND removed_at_ms IS NULL",
   "describe": {
     "columns": [
       {
@@ -29,5 +29,5 @@
       false
     ]
   },
-  "hash": "ec47a3d8e462bf42bfb9f028cce908354fbf835f78493add52bcce813c975707"
+  "hash": "c3bcada96d196316f227e8c2b6499714fb1e2631991facb5ac7f21ad43f5aabb"
 }

@@ -10,7 +10,7 @@ use crate::DependenciesNotInLine;
 type Edges = HashMap<i64, Vec<i64>>;
 
 pub struct PullRequestDependencies {
-    of_one_repository: BTreeMap<(i64, String), Vec<i64>>,
+    of_one_repository: BTreeMap<(i64, i64, String), Vec<i64>>,
     edges: Edges,
 }
 
@@ -21,7 +21,8 @@ impl PullRequestDependencies {
     ) -> Result<Self, sqlx::Error> {
         let tasks = Json(tasks.iter().map(|task| task.0).collect::<Vec<_>>());
         let rows = query!(
-            "SELECT task_id, dependency_id, repositories.name AS repository
+            "SELECT task_id, dependency_id, repositories.id AS repository_id,
+                 repositories.name AS repository
              FROM task_dependencies
                  JOIN tasks ON tasks.id = dependency_id
                  JOIN repositories ON repositories.id = tasks.repository_id
@@ -33,7 +34,8 @@ impl PullRequestDependencies {
         .await?;
         let mut of_one_repository = BTreeMap::<_, Vec<_>>::new();
         for row in rows {
-            let dependencies = of_one_repository.entry((row.task_id, row.repository));
+            let of_one = (row.task_id, row.repository_id, row.repository);
+            let dependencies = of_one_repository.entry(of_one);
             dependencies.or_default().push(row.dependency_id);
         }
         of_one_repository.retain(|_, dependencies| dependencies.len() > 1);
@@ -48,7 +50,7 @@ impl PullRequestDependencies {
     pub fn not_in_line(self) -> Vec<DependenciesNotInLine> {
         let needs = Needs::among(self.of_one_repository.values().flatten(), &self.edges);
         let found = self.of_one_repository.into_iter();
-        let found = found.map(|((task, repository), all)| {
+        let found = found.map(|((task, _, repository), all)| {
             let is_beside_another = |&id: &i64| {
                 all.iter()
                     .any(|&other| !needs.has(id, other) && !needs.has(other, id))

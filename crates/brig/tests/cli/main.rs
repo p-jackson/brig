@@ -8,6 +8,7 @@ mod one_file;
 mod project;
 mod refusal;
 mod repo;
+mod repo_edit;
 mod skill;
 mod status;
 mod task;

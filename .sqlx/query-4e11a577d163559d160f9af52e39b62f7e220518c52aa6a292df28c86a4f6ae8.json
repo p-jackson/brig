@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n                   token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\", brig_worker_version,\n                   workers.kit_hash, confirmed_at_ms, last_check_in_at_ms,\n                   removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\",\n                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                       confirmed_at_ms) AS \"free_since_ms: i64\"\n               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               WHERE name_freed_at_ms IS NULL\n               ORDER BY workers.name",
+  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n                   token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\", brig_worker_version,\n                   workers.kit_hash, confirmed_at_ms, last_check_in_at_ms,\n                   workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\",\n                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                       confirmed_at_ms) AS \"free_since_ms: i64\"\n               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               WHERE name_freed_at_ms IS NULL\n               ORDER BY workers.name",
   "describe": {
     "columns": [
       {
@@ -144,5 +144,5 @@
       true
     ]
   },
-  "hash": "18c51d7848e680c496dd937d3000d7ab77dd5f49873dcfc767609a4521969504"
+  "hash": "4e11a577d163559d160f9af52e39b62f7e220518c52aa6a292df28c86a4f6ae8"
 }

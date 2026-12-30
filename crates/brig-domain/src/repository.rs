@@ -2,10 +2,13 @@ use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
 
-use brig_proto::host::{AddRepositoryRequest, CheckRepositoryRequest};
+use brig_proto::host::edit_repository_request::{NewGithubTokenCommand, NewSetupScript};
+use brig_proto::host::{
+    AddRepositoryRequest, CheckRepositoryRequest, EditRepositoryRequest, RemoveRepositoryRequest,
+};
 
-use crate::Malformed;
 use crate::name::{NotAName, checked_name};
+use crate::{Malformed, NewValue, WatchedPathEdit};
 
 pub const LONGEST_LINE: usize = 4096;
 const LONGEST_OWNER: usize = 39;
@@ -51,6 +54,14 @@ impl TryFrom<CheckRepositoryRequest> for RepositoryName {
     }
 }
 
+impl TryFrom<RemoveRepositoryRequest> for RepositoryName {
+    type Error = Malformed;
+
+    fn try_from(request: RemoveRepositoryRequest) -> Result<Self, Malformed> {
+        Self::from_field("name", &request.name)
+    }
+}
+
 /// A Repository to register. Only the checked conversion makes one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -74,11 +85,7 @@ impl TryFrom<AddRepositoryRequest> for NewRepository {
         Ok(Self {
             name: RepositoryName::from_field("name", &request.name)?,
             path: absolute_path("path", request.path)?,
-            kits: request
-                .kits
-                .into_iter()
-                .map(|kit| line("kits", kit))
-                .collect::<Result<_, _>>()?,
+            kits: kits(request.kits)?,
             setup_script: request
                 .setup_script
                 .map(|script| absolute_path("setup_script", script))
@@ -89,6 +96,61 @@ impl TryFrom<AddRepositoryRequest> for NewRepository {
                 .transpose()?,
         })
     }
+}
+
+/// An edit of a Repository. Only the checked conversion makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RepositoryEdit {
+    /// The Repository.
+    pub name: RepositoryName,
+    /// The absolute path of its checkout, when it is given anew.
+    pub path: Option<String>,
+    /// The kits its Workers get, when they change.
+    pub kits: Option<Vec<String>>,
+    /// What becomes of the setup script.
+    pub setup_script: NewValue<String>,
+    /// What becomes of the command that prints its GitHub token.
+    pub github_token_command: NewValue<String>,
+    /// What becomes of one of its Watched Paths, when one changes.
+    pub watched_path: Option<WatchedPathEdit>,
+}
+
+impl TryFrom<EditRepositoryRequest> for RepositoryEdit {
+    type Error = Malformed;
+
+    fn try_from(request: EditRepositoryRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            name: RepositoryName::from_field("name", &request.name)?,
+            path: request
+                .path
+                .map(|path| absolute_path("path", path))
+                .transpose()?,
+            kits: request.kits.map(|sent| kits(sent.kits)).transpose()?,
+            setup_script: match request.new_setup_script {
+                None => NewValue::Unchanged,
+                Some(NewSetupScript::NoSetupScript(_)) => NewValue::Nothing,
+                Some(NewSetupScript::SetupScript(script)) => {
+                    NewValue::Something(absolute_path("setup_script", script)?)
+                }
+            },
+            github_token_command: match request.new_github_token_command {
+                None => NewValue::Unchanged,
+                Some(NewGithubTokenCommand::NoGithubTokenCommand(_)) => NewValue::Nothing,
+                Some(NewGithubTokenCommand::GithubTokenCommand(command)) => {
+                    NewValue::Something(line("github_token_command", command)?)
+                }
+            },
+            watched_path: request
+                .watched_path_edit
+                .map(TryInto::try_into)
+                .transpose()?,
+        })
+    }
+}
+
+fn kits(sent: Vec<String>) -> Result<Vec<String>, Malformed> {
+    sent.into_iter().map(|kit| line("kits", kit)).collect()
 }
 
 fn absolute_path(field: &'static str, value: String) -> Result<String, Malformed> {
@@ -185,6 +247,8 @@ pub fn is_on_github(owner: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use brig_proto::host::Kits;
+
     use super::*;
 
     fn request() -> AddRepositoryRequest {
@@ -245,6 +309,57 @@ mod tests {
             refusal(|sent| sent.setup_script = Some("./a".into())),
             relative("setup_script")
         );
+    }
+
+    #[test]
+    fn an_edit_keeps_the_rules_of_a_new_repository() {
+        let named = || EditRepositoryRequest {
+            name: "brig".into(),
+            ..Default::default()
+        };
+        let edit = RepositoryEdit::try_from(named()).unwrap();
+        assert_eq!((edit.path, edit.kits), (None, None));
+        assert_eq!(edit.setup_script, NewValue::Unchanged);
+        assert_eq!(edit.github_token_command, NewValue::Unchanged);
+        let not_a_line = |field| Malformed::Line { field };
+        let relative = |field| Malformed::NotAbsolute { field };
+        let script = |path: &str| Some(NewSetupScript::SetupScript(path.into()));
+        for (request, expected) in [
+            (
+                EditRepositoryRequest {
+                    path: Some("a".into()),
+                    ..named()
+                },
+                relative("path"),
+            ),
+            (
+                EditRepositoryRequest {
+                    kits: Some(Kits {
+                        kits: vec!["a".into(), " ".into()],
+                    }),
+                    ..named()
+                },
+                not_a_line("kits"),
+            ),
+            (
+                EditRepositoryRequest {
+                    new_setup_script: script("./a"),
+                    ..named()
+                },
+                relative("setup_script"),
+            ),
+            (
+                EditRepositoryRequest {
+                    new_github_token_command: Some(NewGithubTokenCommand::GithubTokenCommand(
+                        "a\nb".into(),
+                    )),
+                    ..named()
+                },
+                not_a_line("github_token_command"),
+            ),
+        ] {
+            assert_eq!(RepositoryEdit::try_from(request), Err(expected));
+        }
     }
 
     #[test]

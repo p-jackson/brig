@@ -3,13 +3,15 @@ use std::path::{self, Path, PathBuf};
 
 use anyhow::{Context, Result};
 use brig_coordinator::Paths;
+use brig_proto::host::edit_repository_request::{NewGithubTokenCommand, NewSetupScript};
 use brig_proto::host::{
-    self, AddRepositoryRequest, CheckRepositoryRequest, ListRepositoriesRequest,
+    self, AddRepositoryRequest, CheckRepositoryRequest, EditRepositoryRequest, Kits,
+    ListRepositoriesRequest, RemoveRepositoryRequest,
 };
 use clap::Args;
 use serde::Serialize;
 
-use crate::client::{GIT_CALL_LIMIT, call, call_within};
+use crate::client::{GIT_CALL_LIMIT, call, call_within, new_value};
 use crate::output::print_json;
 
 #[derive(Args)]
@@ -27,6 +29,30 @@ pub struct Add {
     #[arg(long, value_name = "COMMAND")]
     #[arg(help = "A command that prints its GitHub token")]
     github_token_command: Option<String>,
+}
+
+#[derive(Args)]
+#[group(id = "registered", required = true, multiple = true)]
+pub struct Edit {
+    #[arg(long, value_name = "PATH")]
+    #[arg(help = "Its new checkout, or the one it has to read its `origin` again")]
+    path: Option<PathBuf>,
+    #[arg(long = "kit", value_name = "REF")]
+    #[arg(help = "A kit its new Workers get, in place of all it has; repeatable")]
+    kits: Vec<String>,
+    #[arg(long, conflicts_with = "kits", help = "Take all its kits away")]
+    no_kits: bool,
+    #[arg(long, value_name = "SCRIPT")]
+    #[arg(help = "Its new setup script, kept outside every checkout")]
+    setup: Option<PathBuf>,
+    #[arg(long, conflicts_with = "setup", help = "Take its setup script away")]
+    no_setup: bool,
+    #[arg(long, value_name = "COMMAND")]
+    #[arg(help = "The new command that prints its GitHub token")]
+    github_token_command: Option<String>,
+    #[arg(long, conflicts_with = "github_token_command")]
+    #[arg(help = "Take its GitHub token command away")]
+    no_github_token_command: bool,
 }
 
 #[derive(Serialize)]
@@ -57,16 +83,47 @@ pub fn add(paths: &Paths, repository: Add) -> Result<()> {
     let request = AddRepositoryRequest {
         name: repository.name,
         path: from_the_root(&repository.path)?,
-        kits: repository
-            .kits
-            .into_iter()
-            .map(kit_from_anywhere)
-            .collect::<Result<_>>()?,
+        kits: kits_from_anywhere(repository.kits)?,
         setup_script: repository.setup.as_deref().map(from_the_root).transpose()?,
         github_token_command: repository.github_token_command,
     };
     call_within(GIT_CALL_LIMIT, paths, async |client| {
         client.add_repository(request).await
+    })?;
+    Ok(())
+}
+
+pub fn edit(paths: &Paths, name: String, edit: Edit) -> Result<()> {
+    let has_new_kits = edit.no_kits || !edit.kits.is_empty();
+    let kits = kits_from_anywhere(edit.kits)?;
+    let request = EditRepositoryRequest {
+        name,
+        path: edit.path.as_deref().map(from_the_root).transpose()?,
+        kits: has_new_kits.then_some(Kits { kits }),
+        new_setup_script: new_value(
+            edit.setup.as_deref().map(from_the_root).transpose()?,
+            NewSetupScript::SetupScript,
+            edit.no_setup,
+            NewSetupScript::NoSetupScript,
+        ),
+        new_github_token_command: new_value(
+            edit.github_token_command,
+            NewGithubTokenCommand::GithubTokenCommand,
+            edit.no_github_token_command,
+            NewGithubTokenCommand::NoGithubTokenCommand,
+        ),
+        watched_path_edit: None,
+    };
+    call_within(GIT_CALL_LIMIT, paths, async |client| {
+        client.edit_repository(request).await
+    })?;
+    Ok(())
+}
+
+pub fn remove(paths: &Paths, name: String) -> Result<()> {
+    let request = RemoveRepositoryRequest { name };
+    call(paths, async |client| {
+        client.remove_repository(request).await
     })?;
     Ok(())
 }
@@ -119,6 +176,10 @@ fn from_the_root(path: &Path) -> Result<String> {
         .into_os_string()
         .into_string()
         .map_err(|path| anyhow::anyhow!("the path {} is not UTF-8", path.display()))
+}
+
+fn kits_from_anywhere(kits: Vec<String>) -> Result<Vec<String>> {
+    kits.into_iter().map(kit_from_anywhere).collect()
 }
 
 fn kit_from_anywhere(kit: String) -> Result<String> {

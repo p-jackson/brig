@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\" FROM repositories WHERE name = ?1",
+  "query": "SELECT id AS \"id!\" FROM repositories WHERE name = ?1 AND removed_at_ms IS NULL",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "01599f3b8ae95410d9714a708302a249ce5056519b7971a35618c30624e52306"
+  "hash": "36eda67d8a00bb551589108f3865e2b6b29784e7dac5c74411be8d378f5ee1bc"
 }

@@ -21,6 +21,7 @@ fuzz_target!(|sent: &[u8]| {
             pattern: pattern.into(),
             label: "Mine".into(),
         })),
+        ..Default::default()
     });
     let Ok(Some(WatchedPathEdit::Add(own))) = edit.map(|edit| edit.watched_path) else {
         return;

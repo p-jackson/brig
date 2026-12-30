@@ -46,8 +46,6 @@ fn bad_usage_exits_2() {
         &["repo", "add"],
         &["repo", "add", "brig"],
         &["repo", "check"],
-        &["repo", "edit", "brig"],
-        &["repo", "remove", "brig"],
         &["skill"],
         &["skill", "remove"],
         &["task"],
@@ -118,6 +116,21 @@ fn bad_usage_exits_2() {
 }
 
 #[test]
+fn bad_usage_of_repo_edit_and_remove_exits_2() {
+    let home = new_home().unwrap();
+    for arguments in [
+        &["repo", "edit", "brig"][..],
+        &["repo", "edit", "--no-kits"],
+        &["repo", "edit", "brig", "--name", "site"],
+        &["repo", "edit", "brig", "--kit", "a", "--no-kits"],
+        &["repo", "edit", "brig", "--setup", "a", "--no-setup"],
+        &["repo", "remove"],
+    ] {
+        home.brig(arguments).assert().code(2).stdout_eq("");
+    }
+}
+
+#[test]
 fn bad_usage_of_task_edit_exits_2() {
     let home = new_home().unwrap();
     for arguments in [
@@ -128,6 +141,7 @@ fn bad_usage_of_task_edit_exits_2() {
         &["task", "edit", "1", "--kind", "report"],
         &["task", "edit", "1", "--ticket", "ENG-1", "--no-ticket"],
         &["task", "edit", "1", "--part-of", "--no-part-of"],
+        &["task", "edit", "1", "--repo", "brig", "--no-repo"],
         &["task", "edit", "1", "--min-risk", "low", "--no-min-risk"],
         &[
             "task",
