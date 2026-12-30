@@ -2,24 +2,24 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed, NewRepository,
-    NewTasks, NewWorker, ProjectName, ProjectRename, RepositoryName, RiskLevel, TaskAndReason,
-    TaskEdit, TaskFilter, TaskId, WorkerName,
+    AttachmentId, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed, NewGuidance,
+    NewRepository, NewTasks, NewWorker, ProjectName, ProjectRename, RepositoryName, RiskLevel,
+    TaskAndReason, TaskEdit, TaskFilter, TaskId, WorkerName,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
-    self, AddRepositoryRequest, AddRepositoryResponse, AddTasksRequest, AddTasksResponse,
-    CancelTaskRequest, CancelTaskResponse, CheckRepositoryRequest, CheckRepositoryResponse,
-    ConfirmWorkerRequest, ConfirmWorkerResponse, CreateProjectRequest, CreateProjectResponse,
-    EditTaskRequest, EditTaskResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
-    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
-    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListFollowUpsRequest,
-    ListFollowUpsResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
-    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
-    ListTasksResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
-    OpenBoardResponse, RegisterWorkerRequest, RegisterWorkerResponse, ReleaseTaskRequest,
-    ReleaseTaskResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
-    RenameProjectResponse, host_side_change,
+    self, AddGuidanceRequest, AddGuidanceResponse, AddRepositoryRequest, AddRepositoryResponse,
+    AddTasksRequest, AddTasksResponse, CancelTaskRequest, CancelTaskResponse,
+    CheckRepositoryRequest, CheckRepositoryResponse, ConfirmWorkerRequest, ConfirmWorkerResponse,
+    CreateProjectRequest, CreateProjectResponse, EditTaskRequest, EditTaskResponse,
+    EndBoardSessionsRequest, EndBoardSessionsResponse, GetAttachmentRequest, GetAttachmentResponse,
+    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
+    GetTaskResponse, ListFollowUpsRequest, ListFollowUpsResponse, ListProjectsRequest,
+    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
+    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, MarkFollowUpRequest,
+    MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse, RegisterWorkerRequest,
+    RegisterWorkerResponse, ReleaseTaskRequest, ReleaseTaskResponse, RemoveWorkerRequest,
+    RemoveWorkerResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -206,6 +206,20 @@ impl HostService for Host {
         let released = self.0.release_task(&release, Door::Socket).await;
         released.map_err(refused)?;
         Ok(Response::new(ReleaseTaskResponse {}))
+    }
+
+    async fn add_guidance(
+        &self,
+        request: Request<AddGuidanceRequest>,
+    ) -> Result<Response<AddGuidanceResponse>, Status> {
+        let most_bytes = self.0.config.attachment_bytes;
+        let guidance = NewGuidance::checked(request.into_inner(), most_bytes);
+        let guidance = guidance.map_err(|malformed| not_accepted(&malformed))?;
+        let added = self.0.add_guidance(&guidance, Door::Socket).await;
+        let id = added.map_err(refused)?;
+        Ok(Response::new(AddGuidanceResponse {
+            attachment_id: id.0,
+        }))
     }
 
     async fn list_tasks(
@@ -579,6 +593,13 @@ impl From<Change> for host_side_change::Change {
                 follow_up_id,
                 task_id,
             }),
+            Change::GuidanceAdded {
+                task_id,
+                attachment_id,
+            } => Self::GuidanceAdded(host::GuidanceAdded {
+                task_id,
+                attachment_id,
+            }),
         }
     }
 }
@@ -650,8 +671,8 @@ mod tests {
     use tonic_prost::ProstCodec;
 
     use super::*;
-    use crate::Clock;
     use crate::server::tests::Served;
+    use crate::{Clock, Config};
 
     #[tokio::test]
     async fn get_status_answers_with_this_build() {
@@ -1227,6 +1248,66 @@ mod tests {
             Refusal::from_status(&refusal),
             Some(Refusal::of_field("depends_on_keys"))
         );
+    }
+
+    #[tokio::test]
+    async fn guidance_is_recorded_and_a_refusal_is_not() {
+        let config = Config {
+            attachment_bytes: 65_536,
+            ..Config::default()
+        };
+        let clock = Clock::set_at(Timestamp::constant(1, 0)).1;
+        let served = Served::configured(clock, config).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let name = "web".into();
+        let created = client.create_project(CreateProjectRequest { name }).await;
+        created.unwrap();
+        let tasks = vec![new_task("web", "One", &[]), new_task("web", "Two", &[])];
+        for task in tasks {
+            let tasks = vec![task];
+            client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+        }
+        let cancel = CancelTaskRequest {
+            id: 2,
+            reason: None,
+        };
+        client.cancel_task(cancel).await.unwrap();
+        let guide = |id, text: &str| AddGuidanceRequest {
+            id,
+            text: text.into(),
+        };
+        let longest = "x".repeat(65_536);
+        let added = client.add_guidance(guide(1, &longest)).await.unwrap();
+        assert_eq!(added.into_inner().attachment_id, 1);
+        for (request, code) in [
+            (guide(1, &"x".repeat(65_537)), Code::InvalidArgument),
+            (guide(1, " "), Code::InvalidArgument),
+            (guide(2, "- Late"), Code::FailedPrecondition),
+            (guide(9, "- Nobody"), Code::NotFound),
+        ] {
+            let refusal = client.add_guidance(request).await.unwrap_err();
+            assert_eq!(refusal.code(), code);
+        }
+        let read = client.get_attachment(GetAttachmentRequest { id: 1 }).await;
+        let read = read.unwrap().into_inner();
+        assert_eq!(read.text, longest);
+        assert_eq!(read.attachment.unwrap().worker, None);
+        for (task_id, expected) in [(1, 2), (2, 2)] {
+            let request = GetHistoryRequest {
+                since_ms: None,
+                task_id: Some(task_id),
+            };
+            let history = client.get_history(request).await.unwrap().into_inner();
+            assert_eq!(history.changes.len(), expected);
+            let guided = Change::GuidanceAdded {
+                task_id: 1,
+                attachment_id: 1,
+            };
+            let guided = Some(guided.into());
+            let is_last = history.changes[1].change == guided;
+            assert_eq!(is_last, task_id == 1);
+        }
     }
 
     #[tokio::test]

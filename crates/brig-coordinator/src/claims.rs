@@ -645,7 +645,7 @@ pub mod tests {
         assert_eq!(next.task.summary.id.0, second);
         let handed_in = next.task.dependencies[0].report.as_ref().unwrap();
         assert_eq!((handed_in.id.0, handed_in.task.0), (report, first));
-        assert_eq!(handed_in.worker, "ada");
+        assert_eq!(handed_in.worker.as_deref(), Some("ada"));
     }
 
     #[tokio::test]
@@ -793,7 +793,7 @@ pub mod tests {
         assert_eq!(start(coordinator, grace).await, task);
         let read = coordinator.attachment_for_worker(grace, AttachmentId(earlier));
         let (attachment, text) = read.await.unwrap();
-        assert_eq!((attachment.worker.as_str(), text.as_str()), ("ada", "How"));
+        assert_eq!((attachment.worker.as_deref(), &*text), (Some("ada"), "How"));
         hand_in_a_report(coordinator, grace, task).await;
         let complete = (TaskState::Complete, None);
         assert_eq!(standing(coordinator, task).await, complete);

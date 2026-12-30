@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND project_id = ?2)\n                   AS \"exists!: bool\"",
+  "query": "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND project_id = ?2)\n               AS \"exists!: bool\"",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "b95718b4cfb71372c391f424e2f10826ea59fe6ebcc8b2340dccaf79f5227652"
+  "hash": "a979ee10c578ee737ea7bf8217f34fc78f93c9b14e8d4686abff4a661ed20f0f"
 }

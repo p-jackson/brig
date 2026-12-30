@@ -54,15 +54,22 @@ pub async fn show(attachment_id: i64) -> Result<()> {
             client.get_attachment(request).await
         })
         .await?;
-    let attachment = answer.attachment.unwrap_or_default();
-    let mut bits = [0; 16];
-    getrandom::fill(&mut bits).context("could not mark the text as a Worker's")?;
-    let text = Mark::from_random_bits(bits).around(&attachment.worker, &answer.text);
+    let attachment = answer
+        .attachment
+        .context("the Coordinator's answer does not say who wrote the text")?;
     let label = label_in_words(attachment.label());
     let (id, task) = (attachment.id, attachment.task_id);
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
-    writeln!(stdout, "Attachment {id}: {label} on Task {task}")?;
-    write!(stdout, "{text}")?;
+    write!(stdout, "Attachment {id}: {label} on Task {task}")?;
+    if let Some(worker) = &attachment.worker {
+        let mut bits = [0; 16];
+        getrandom::fill(&mut bits).context("could not mark the text as a Worker's")?;
+        let text = Mark::from_random_bits(bits).around(worker, &answer.text);
+        write!(stdout, "\n{text}")?;
+    } else {
+        let text = answer.text.trim_end();
+        writeln!(stdout, ", by the host side\n\n{text}")?;
+    }
     Ok(())
 }

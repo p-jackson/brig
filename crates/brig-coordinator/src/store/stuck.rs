@@ -1,4 +1,4 @@
-use brig_domain::{NewStuckReason, TaskId};
+use brig_domain::{AttachmentId, NewStuckReason, TaskId};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
@@ -85,7 +85,12 @@ impl Store {
                    claims.ended_at_ms IS NULL AND EXISTS
                        (SELECT 1 FROM stuck_reasons
                         WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
-                       AS "is_waiting!: bool"
+                       AS "is_waiting!: bool",
+                   (SELECT min(id) FROM attachments
+                    WHERE task_id = claims.task_id AND claim_id IS NULL
+                        AND id NOT IN (SELECT attachment_id FROM attachment_reads
+                                       WHERE attachment_reads.claim_id = claims.id))
+                       AS "unread: i64"
                FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1"#,
             claim
         )
@@ -95,7 +100,11 @@ impl Store {
             let (id, title) = (TaskId(claim.task_id), claim.title);
             return Err(WorkerCallError::NoLongerHeld(LostTask { id, title, end }));
         }
-        Ok((!claim.is_waiting).then_some(Waited::NotWaiting))
+        if !claim.is_waiting {
+            return Ok(Some(Waited::NotWaiting));
+        }
+        let unread = claim.unread.map(AttachmentId);
+        Ok(unread.map(Waited::AttachmentAdded))
     }
 }
 

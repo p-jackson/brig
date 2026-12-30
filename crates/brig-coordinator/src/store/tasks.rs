@@ -247,7 +247,7 @@ pub async fn task(
     }))
 }
 
-async fn summary(
+pub async fn summary(
     connection: &mut SqliteConnection,
     silence: &Silence<'_>,
     id: TaskId,
@@ -408,6 +408,21 @@ async fn insert_dependency(
     .execute(connection)
     .await?;
     Ok(())
+}
+
+pub async fn is_in_project(
+    connection: &mut SqliteConnection,
+    id: TaskId,
+    project: i64,
+) -> Result<bool, sqlx::Error> {
+    query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND project_id = ?2)
+               AS "exists!: bool""#,
+        id.0,
+        project
+    )
+    .fetch_one(connection)
+    .await
 }
 
 pub async fn has_task(executor: impl SqliteExecutor<'_>, id: TaskId) -> Result<bool, sqlx::Error> {

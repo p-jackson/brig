@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use brig_domain::{NewStuckReason, NewWait, TaskId};
+use brig_domain::{AttachmentId, NewStuckReason, NewWait, TaskId};
 use jiff::Timestamp;
 use tokio::sync::{Notify, watch};
 
@@ -23,6 +23,7 @@ pub struct StuckReason {
 pub enum Waited {
     NothingYet,
     NotWaiting,
+    AttachmentAdded(AttachmentId),
 }
 
 pub struct Waits {
@@ -109,10 +110,10 @@ impl Coordinator {
         let held = self.waits.hold(worker);
         let end = async {
             loop {
-                let _ = changes.changed().await;
                 if let Some(waited) = self.store.end_of_wait(claim).await? {
                     return Ok(waited);
                 }
+                let _ = changes.changed().await;
             }
         };
         tokio::select! {
@@ -134,7 +135,7 @@ pub mod tests {
 
     use super::*;
     use crate::Clock;
-    use crate::attachments::tests::attach;
+    use crate::attachments::tests::{attach, guide};
     use crate::claims::ClaimEnd;
     use crate::claims::tests::{
         add, cancel, live, lost, lost_task, made, next, reason, release, served, start,
@@ -375,5 +376,73 @@ pub mod tests {
         newer.abort();
         newer.await.unwrap_err();
         assert_eq!(listening().await, [false, false]);
+    }
+
+    async fn read(coordinator: &Coordinator, worker: i64, id: i64) {
+        let read = coordinator.attachment_for_worker(worker, AttachmentId(id));
+        read.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn guidance_ends_a_held_wait_of_its_own_task_only() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::High, &[]).await;
+        let other = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        let grace = live(coordinator, "grace").await;
+        for (worker, task) in [(ada, task), (grace, other)] {
+            start(coordinator, worker).await;
+            say_stuck(coordinator, worker, task, "What for?")
+                .await
+                .unwrap();
+        }
+        let of_grace = held(coordinator, grace, other).await;
+        let waiting = held(coordinator, ada, task).await;
+        let id = guide(coordinator, task, "- For speed").await.unwrap();
+        let expected = Waited::AttachmentAdded(AttachmentId(id));
+        assert_eq!(waiting.await.unwrap().unwrap(), expected);
+        assert!(is_stuck(coordinator, task).await);
+        read(coordinator, grace, id).await;
+        assert!(!of_grace.is_finished());
+        let again = wait(coordinator, ada, task, MINUTE).await;
+        assert_eq!(again.unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn guidance_added_between_two_waits_is_told_until_the_worker_has_read_it() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let first = guide(coordinator, task, "- One").await.unwrap();
+        let ada = live(coordinator, "ada").await;
+        start(coordinator, ada).await;
+        let waited = async || wait(coordinator, ada, task, MINUTE).await.unwrap();
+        assert_eq!(waited().await, Waited::NotWaiting);
+        say_stuck(coordinator, ada, task, "What for?")
+            .await
+            .unwrap();
+        let second = guide(coordinator, task, "- Two").await.unwrap();
+        for id in [first, second] {
+            for _ in 0..2 {
+                let expected = Waited::AttachmentAdded(AttachmentId(id));
+                assert_eq!(waited().await, expected);
+            }
+            for _ in 0..2 {
+                read(coordinator, ada, id).await;
+            }
+        }
+        let waiting = held(coordinator, ada, task).await;
+        for _ in 0..100 {
+            yield_now().await;
+        }
+        assert!(!waiting.is_finished());
+
+        release(coordinator, task).await.unwrap();
+        lost(waiting.await.unwrap());
+        start(coordinator, ada).await;
+        say_stuck(coordinator, ada, task, "And now?").await.unwrap();
+        let expected = Waited::AttachmentAdded(AttachmentId(first));
+        assert_eq!(waited().await, expected);
     }
 }

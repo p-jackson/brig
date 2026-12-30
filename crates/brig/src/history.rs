@@ -7,8 +7,9 @@ use brig_domain::{Priority, RiskLevel};
 use brig_proto::host::host_side_change;
 use brig_proto::host::{
     self, Door, FollowUpMarked, FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse,
-    HostSideChange, ProjectCreated, ProjectRenamed, RepositoryAdded, TaskAdded, TaskCancelled,
-    TaskEdited, TaskReleased, TextEdit, WorkerConfirmed, WorkerRegistered, WorkerRemoved,
+    GuidanceAdded, HostSideChange, ProjectCreated, ProjectRenamed, RepositoryAdded, TaskAdded,
+    TaskCancelled, TaskEdited, TaskReleased, TextEdit, WorkerConfirmed, WorkerRegistered,
+    WorkerRemoved,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -66,6 +67,10 @@ enum Change {
         worker: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+    },
+    GuidanceAdded {
+        task_id: i64,
+        attachment_id: i64,
     },
     WorkerRegistered {
         name: String,
@@ -250,6 +255,13 @@ impl From<Option<host_side_change::Change>> for Change {
                 follow_up_id,
                 task_id,
             },
+            Some(Sent::GuidanceAdded(GuidanceAdded {
+                task_id,
+                attachment_id,
+            })) => Self::GuidanceAdded {
+                task_id,
+                attachment_id,
+            },
             None => Self::Unknown,
         }
     }
@@ -404,6 +416,13 @@ impl fmt::Display for Change {
             } => write!(
                 formatter,
                 "marked Follow-up {follow_up_id} on Task {task_id} as not dealt with"
+            ),
+            Self::GuidanceAdded {
+                task_id,
+                attachment_id,
+            } => write!(
+                formatter,
+                "added guidance to Task {task_id}: Attachment {attachment_id}"
             ),
             Self::Unknown => write!(formatter, "a change this version of brig does not know"),
         }

@@ -27,7 +27,7 @@ pub async fn resume(task_id: i64) -> Result<()> {
 
 pub async fn wait(task_id: i64, hold: Duration) -> Result<()> {
     let answer = Coordinator::from_environment()?.wait(task_id, hold).await?;
-    let end = answer.end();
+    let (end, attachment) = (answer.end(), answer.attachment_id());
     let mut stdout = io::stdout().lock();
     if let Err(lost) = still_held(answer.no_longer_held) {
         writeln!(stdout, "{lost}")?;
@@ -36,6 +36,11 @@ pub async fn wait(task_id: i64, hold: Duration) -> Result<()> {
     writeln!(stdout, "accepted")?;
     match end {
         WaitEnd::NotWaiting => writeln!(stdout, "Task {task_id} is not waiting for anything")?,
+        WaitEnd::AttachmentAdded => writeln!(
+            stdout,
+            "Attachment {attachment} was added to Task {task_id}: \
+             `brig-worker attachment {attachment}` prints it"
+        )?,
         WaitEnd::NothingYet | WaitEnd::Unspecified => {
             writeln!(stdout, "Nothing yet: Task {task_id} is still waiting")?;
         }

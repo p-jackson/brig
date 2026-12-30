@@ -15,7 +15,8 @@ use crate::task::UNKNOWN;
 pub struct Attachment {
     pub id: i64,
     pub label: &'static str,
-    pub worker: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
 }
 
 impl From<host::Attachment> for Attachment {
@@ -34,7 +35,14 @@ struct Report {
     id: i64,
     task_id: i64,
     label: &'static str,
-    content: WorkersText,
+    content: Content,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Content {
+    OfTheHostSide(String),
+    OfAWorker(WorkersText),
 }
 
 #[derive(Serialize)]
@@ -52,21 +60,33 @@ pub fn new_mark() -> Result<Mark> {
 pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let request = GetAttachmentRequest { id };
     let answer = call(paths, async |client| client.get_attachment(request).await)?;
-    let attachment = answer.attachment.unwrap_or_default();
+    let attachment = answer
+        .attachment
+        .context("the Coordinator's answer does not say who wrote the text")?;
     let task_id = attachment.task_id;
     let Attachment { id, label, worker } = attachment.into();
     let text = answer.text;
+    let content = match worker {
+        None => Content::OfTheHostSide(text),
+        Some(worker) => Content::OfAWorker(WorkersText { worker, text }),
+    };
     if json {
         return print_json(&Report {
             id,
             task_id,
             label,
-            content: WorkersText { worker, text },
+            content,
         });
     }
-    let text = new_mark()?.around(&worker, &text);
     let mut stdout = io::stdout().lock();
-    writeln!(stdout, "Attachment {id}: {label} on Task {task_id}")?;
-    write!(stdout, "{text}")?;
+    write!(stdout, "Attachment {id}: {label} on Task {task_id}")?;
+    match content {
+        Content::OfTheHostSide(text) => {
+            writeln!(stdout, ", by the host side\n\n{}", text.trim_end())?;
+        }
+        Content::OfAWorker(WorkersText { worker, text }) => {
+            write!(stdout, "\n{}", new_mark()?.around(&worker, &text))?;
+        }
+    }
     Ok(())
 }

@@ -25,7 +25,7 @@ impl Store {
         }
         let held = holding(call.held.as_ref(), made.task)?;
         let refused_about_the_task = |error: WorkerCallError| error.about(held.task);
-        let attachment = readable_attachment(&mut call.transaction, held.task, made.attachment)
+        let attachment = readable_attachment(&mut call.transaction, held, made.attachment)
             .await
             .map_err(refused_about_the_task)?;
         if !held.is_start_confirmed {

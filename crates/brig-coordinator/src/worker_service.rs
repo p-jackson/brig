@@ -110,6 +110,10 @@ impl WorkerService for Caller {
             Ok(waited) => WaitResponse {
                 is_held_by_caller: true,
                 end: WaitEnd::from(waited).into(),
+                attachment_id: match waited {
+                    Waited::AttachmentAdded(id) => Some(id.0),
+                    Waited::NothingYet | Waited::NotWaiting => None,
+                },
                 no_longer_held: None,
             },
             Err(lost) => WaitResponse {
@@ -304,6 +308,7 @@ impl From<Waited> for WaitEnd {
         match waited {
             Waited::NothingYet => Self::NothingYet,
             Waited::NotWaiting => Self::NotWaiting,
+            Waited::AttachmentAdded(_) => Self::AttachmentAdded,
         }
     }
 }
@@ -1111,6 +1116,11 @@ mod tests {
         let expected = (Code::InvalidArgument, RefusalReason::ControlCharacter);
         assert_eq!(told(&refused.unwrap_err()), expected);
 
+        let guidance = document(1, worker::AttachmentLabel::Guidance, "- Do");
+        let refused = uploads.add_attachment(guidance).await;
+        let expected = (Code::InvalidArgument, RefusalReason::Field);
+        assert_eq!(told(&refused.unwrap_err()), expected);
+
         let mut report = ReportRequest {
             task_id: 1,
             report_attachment_id: 2,
@@ -1537,7 +1547,7 @@ mod tests {
         let ended = |end: WaitEnd| WaitResponse {
             is_held_by_caller: true,
             end: end.into(),
-            no_longer_held: None,
+            ..Default::default()
         };
         let waited = client.wait(wait(540_000)).await.unwrap().into_inner();
         assert_eq!(waited, ended(WaitEnd::NotWaiting));
@@ -1547,6 +1557,22 @@ mod tests {
         }
         let waited = client.wait(wait(1)).await.unwrap().into_inner();
         assert_eq!(waited, ended(WaitEnd::NothingYet));
+        let text = "- For speed".into();
+        let guidance = host::AddGuidanceRequest { id: 1, text };
+        let guidance = brig_domain::NewGuidance::checked(guidance, 100).unwrap();
+        let added = served.coordinator.add_guidance(&guidance, Door::Socket);
+        let id = added.await.unwrap().0;
+        let waited = client.wait(wait(540_000)).await.unwrap().into_inner();
+        let expected = WaitResponse {
+            attachment_id: Some(id),
+            ..ended(WaitEnd::AttachmentAdded)
+        };
+        assert_eq!(waited, expected);
+        let read = GetAttachmentRequest { attachment_id: id };
+        let read = client.get_attachment(read).await.unwrap().into_inner();
+        let attachment = read.attachment.unwrap();
+        assert_eq!(attachment.label(), worker::AttachmentLabel::Guidance);
+        assert_eq!((attachment.worker, &*read.text), (None, "- For speed"));
         for _ in 0..2 {
             let resumed = client.resume(ResumeRequest { task_id: 1 }).await.unwrap();
             assert!(resumed.into_inner().is_held_by_caller);

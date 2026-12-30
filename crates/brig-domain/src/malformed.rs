@@ -119,13 +119,16 @@ pub enum Malformed {
         /// Why it is refused.
         reason: Box<Malformed>,
     },
-    /// A Worker's text has nothing in it.
+    /// A Worker's Attachment has a label that only the host side gives.
+    #[error("`label` is one that only the host side gives")]
+    LabelNotTaken,
+    /// A text has nothing in it.
     #[error("`{field}` is blank")]
     BlankText {
         /// The field, as the message calls it.
         field: &'static str,
     },
-    /// A Worker's text is over its cap.
+    /// A text is over its cap.
     #[error("`{field}` is too long: it holds {found} bytes and may hold {most}")]
     TextTooLong {
         /// The field, as the message calls it.
@@ -135,7 +138,7 @@ pub enum Malformed {
         /// How many it holds.
         found: usize,
     },
-    /// A Worker's text is not plain text.
+    /// A text is not plain text.
     #[error("`{field}` has a control character other than newline and tab")]
     ControlCharacter {
         /// The field, as the message calls it.
@@ -204,6 +207,7 @@ impl Malformed {
             Self::DependencyAddedAndRemoved(_) => "no_longer_depends_on",
             Self::FollowUpTaken(_) => "follow_up",
             Self::InTask { reason, .. } | Self::InTaskAt { reason, .. } => reason.field(),
+            Self::LabelNotTaken => "label",
             Self::Hold => "hold_ms",
             Self::CommitNotTaken => "commit",
             Self::BrigWorkerVersion => "brig_worker_version",
@@ -246,6 +250,7 @@ mod tests {
             Malformed::PartOfNoTicket,
             Malformed::NoRepository,
             Malformed::Reason,
+            Malformed::LabelNotTaken,
             Malformed::BlankText { field: "text" },
             Malformed::TextTooLong {
                 field: "text",

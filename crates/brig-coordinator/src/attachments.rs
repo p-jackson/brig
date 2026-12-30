@@ -1,7 +1,7 @@
-use brig_domain::{AttachmentId, AttachmentLabel, NewAttachment, TaskId};
+use brig_domain::{AttachmentId, AttachmentLabel, NewAttachment, NewGuidance, TaskId};
 
 use crate::claims::WorkerCallError;
-use crate::{Coordinator, ReadError};
+use crate::{ChangeError, Coordinator, Door, ReadError};
 
 /// A text document on a Task, without its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,14 +12,27 @@ pub struct Attachment {
     pub task: TaskId,
     /// What kind of document it is.
     pub label: AttachmentLabel,
-    /// The name of the Worker that wrote it.
-    pub worker: String,
+    /// The name of the Worker that wrote it. None when the host side did.
+    pub worker: Option<String>,
 }
 
 impl Coordinator {
-    /// One Attachment with its text, which is a Worker's own and not to be trusted.
+    /// One Attachment with its text, which is not to be trusted when a Worker wrote it.
     pub async fn attachment(&self, id: AttachmentId) -> Result<(Attachment, String), ReadError> {
         self.store.attachment(id).await
+    }
+
+    /// Adds guidance to a Task that has not ended, and records it. A Worker that waits on the Task
+    /// hears of it at once.
+    pub async fn add_guidance(
+        &self,
+        guidance: &NewGuidance,
+        door: Door,
+    ) -> Result<AttachmentId, ChangeError> {
+        let silence = self.silence();
+        let id = self.store.add_guidance(guidance, &silence, door).await?;
+        self.waits.look_again();
+        Ok(id)
     }
 
     pub(crate) async fn add_attachment(
@@ -45,12 +58,14 @@ impl Coordinator {
 
 #[cfg(test)]
 pub mod tests {
-    use brig_proto::host::Priority;
+    use brig_domain::{Move, TaskState};
+    use brig_proto::host::{AddGuidanceRequest, Priority};
     use brig_proto::worker::{self, AddAttachmentRequest, RefusalReason};
 
     use super::*;
     use crate::claims::tests::{
-        add, hand_in_a_report, live, reason, release, served, served_as, start,
+        add, cancel, execute, hand_in_a_report, live, made, reason, release, served, served_as,
+        start,
     };
     use crate::{Clock, Config};
 
@@ -69,6 +84,20 @@ pub mod tests {
         let checked = NewAttachment::checked(request, coordinator.config.attachment_bytes);
         let added = coordinator.add_attachment(worker, &checked.unwrap()).await;
         added.map(|id| id.0)
+    }
+
+    pub async fn guide(coordinator: &Coordinator, id: i64, text: &str) -> Result<i64, ChangeError> {
+        let text = text.into();
+        let request = AddGuidanceRequest { id, text };
+        let checked = NewGuidance::checked(request, coordinator.config.attachment_bytes).unwrap();
+        let added = coordinator.add_guidance(&checked, Door::Socket);
+        added.await.map(|id| id.0)
+    }
+
+    async fn listed(coordinator: &Coordinator, worker: i64, task: i64) -> Vec<i64> {
+        let read = coordinator.task_in_held_project(worker, TaskId(task)).await;
+        let attachments = read.unwrap().0.attachments.into_iter();
+        attachments.map(|attachment| attachment.id.0).collect()
     }
 
     async fn read(
@@ -173,7 +202,7 @@ pub mod tests {
                 id: AttachmentId(id),
                 task: TaskId(task),
                 label,
-                worker: worker.into(),
+                worker: Some(worker.into()),
             };
             let found = read(coordinator, grace, id).await.unwrap();
             assert_eq!(found, (expected, text.to_owned()));
@@ -193,6 +222,113 @@ pub mod tests {
             let (task, _) = read.await.unwrap();
             let found = task.attachments.iter().map(|attachment| attachment.id.0);
             assert_eq!(found.collect::<Vec<_>>(), listed);
+        }
+    }
+
+    #[tokio::test]
+    async fn guidance_is_kept_for_every_claim_and_changes_nothing_else() {
+        let config = Config {
+            attachments_per_claim: 1,
+            ..Config::default()
+        };
+        let served = served_as(Clock::system(), config).await;
+        let coordinator = &served.coordinator;
+        let blocking = add(coordinator, "web", Priority::Normal, &[]).await;
+        let task = add(coordinator, "web", Priority::Normal, &[blocking]).await;
+        let before = coordinator.task(TaskId(task)).await.unwrap();
+        let first = guide(coordinator, task, "- Same").await.unwrap();
+        let second = guide(coordinator, task, "- Same").await.unwrap();
+        assert_ne!(first, second);
+        let mut after = coordinator.task(TaskId(task)).await.unwrap();
+        let guidance = |id| Attachment {
+            id: AttachmentId(id),
+            task: TaskId(task),
+            label: AttachmentLabel::Guidance,
+            worker: None,
+        };
+        assert_eq!(after.attachments, [guidance(first), guidance(second)]);
+        after.attachments.clear();
+        assert_eq!(after, before);
+
+        execute(
+            coordinator,
+            "UPDATE tasks SET completed_at_ms = 1 WHERE id = 1",
+        )
+        .await;
+        for name in ["grace", "edith"] {
+            let worker = live(coordinator, name).await;
+            assert_eq!(start(coordinator, worker).await, task);
+            assert_eq!(
+                listed(coordinator, worker, task).await[..2],
+                [first, second]
+            );
+            let expected = (guidance(first), "- Same".to_owned());
+            assert_eq!(read(coordinator, worker, first).await.unwrap(), expected);
+            let plan = AttachmentLabel::Plan;
+            attach(coordinator, worker, task, plan, "How")
+                .await
+                .unwrap();
+            let refused = attach(coordinator, worker, task, plan, "More").await;
+            assert_eq!(reason(refused), RefusalReason::TooManyAttachments);
+            let refused = coordinator.make_move(worker, made(Move::Plan, task, first));
+            let expected = RefusalReason::AttachmentOfAnotherClaim;
+            assert_eq!(reason(refused.await), expected);
+            release(coordinator, task).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn guidance_is_refused_once_the_task_has_ended() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let complete = add(coordinator, "web", Priority::High, &[]).await;
+        let cancelled = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        start(coordinator, ada).await;
+        guide(coordinator, complete, "While claimed").await.unwrap();
+        hand_in_a_report(coordinator, ada, complete).await;
+        cancel(coordinator, cancelled).await.unwrap();
+        for (id, expected) in [
+            (complete, TaskState::Complete),
+            (cancelled, TaskState::Cancelled),
+        ] {
+            let before = coordinator.task(TaskId(id)).await.unwrap();
+            match guide(coordinator, id, "Too late").await.unwrap_err() {
+                ChangeError::TaskEnded { task, state } => {
+                    assert_eq!((task.0, state), (id, expected));
+                }
+                error => panic!("{error:?}"),
+            }
+            assert_eq!(coordinator.task(TaskId(id)).await.unwrap(), before);
+        }
+        let unknown = guide(coordinator, 99, "Nobody").await.unwrap_err();
+        assert!(matches!(unknown, ChangeError::Unknown(_)), "{unknown:?}");
+    }
+
+    #[tokio::test]
+    async fn a_worker_reads_guidance_on_every_task_of_its_project_and_no_other() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let unrelated = add(coordinator, "web", Priority::High, &[]).await;
+        let held = add(coordinator, "web", Priority::Normal, &[]).await;
+        let elsewhere = add(coordinator, "api", Priority::Low, &[]).await;
+        let of_unrelated = guide(coordinator, unrelated, "- Here").await.unwrap();
+        let of_elsewhere = guide(coordinator, elsewhere, "- There").await.unwrap();
+        let grace = live(coordinator, "grace").await;
+        start(coordinator, grace).await;
+        let plan = AttachmentLabel::Plan;
+        let of_grace = attach(coordinator, grace, unrelated, plan, "How").await;
+        let ada = live(coordinator, "ada").await;
+        let refused = read(coordinator, ada, of_unrelated).await;
+        assert_eq!(reason(refused), RefusalReason::NoTaskHeld);
+        assert_eq!(start(coordinator, ada).await, held);
+
+        let (attachment, text) = read(coordinator, ada, of_unrelated).await.unwrap();
+        assert_eq!((attachment.worker, &*text), (None, "- Here"));
+        assert_eq!(listed(coordinator, ada, unrelated).await, [of_unrelated]);
+        for id in [of_elsewhere, of_grace.unwrap()] {
+            let refused = read(coordinator, ada, id).await;
+            assert_eq!(reason(refused), RefusalReason::NotAllowed);
         }
     }
 }

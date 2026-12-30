@@ -672,3 +672,104 @@ Priority: normal
     let _coordinator = home.start_coordinator_with_set_clock().unwrap();
     list().stdout_eq(heard);
 }
+
+#[test]
+fn guidance_is_listed_and_printed_as_the_host_sides_own() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    let brig = |arguments: &[&str]| home.brig(arguments).assert().code(0).stderr_eq("");
+    brig(&["task", "guide", "1", "--message", "- The second one"]).stdout_eq("Attachment: 1\n");
+    home.brig(["task", "guide", "1"])
+        .stdin("--fast\n\n- And why\n")
+        .assert()
+        .code(0)
+        .stdout_eq("Attachment: 2\n")
+        .stderr_eq("");
+    brig(&["task", "show", "1"]).stdout_eq(str![[r#"
+Task 1: Look into caching
+State: ready
+Project: web
+Kind: report
+Priority: normal
+Ticket: ENG-1
+Attachments:
+  1  guidance  by the host side
+  2  guidance  by the host side
+
+"#]]);
+    brig(&["task", "show", "1", "--json"]).stdout_eq(str![[r#"
+{
+...
+  "attachments": [
+    {
+      "id": 1,
+      "label": "guidance"
+    },
+    {
+      "id": 2,
+      "label": "guidance"
+    }
+  ],
+...
+"#]]);
+    brig(&["task", "attachment", "2"]).stdout_eq(str![[r#"
+Attachment 2: guidance on Task 1, by the host side
+
+--fast
+
+- And why
+
+"#]]);
+    brig(&["task", "attachment", "1", "--json"]).stdout_eq(str![[r#"
+{
+  "id": 1,
+  "task_id": 1,
+  "label": "guidance",
+  "content": "- The second one"
+}
+
+"#]]);
+    brig(&["task", "history", "1"]).stdout_eq(str![[r#"
+[..]  socket  added Task 1 to Project web: Look into caching
+[..]  socket  added guidance to Task 1: Attachment 1
+[..]  socket  added guidance to Task 1: Attachment 2
+
+"#]]);
+    brig(&["task", "history", "1", "--json"]).stdout_eq(str![[r#"
+{
+...
+      "kind": "guidance_added",
+      "task_id": 1,
+      "attachment_id": 1
+...
+"#]]);
+}
+
+#[test]
+fn guidance_that_cannot_be_added_says_why() {
+    let (home, _coordinator) = home_with_tasks().unwrap();
+    home.brig(["task", "cancel", "2"]).assert().code(0);
+    for (id, text, expected) in [
+        ("1", "", "`text` is blank"),
+        (
+            "2",
+            "- Late",
+            "Task 2 is cancelled already, and that is final",
+        ),
+        ("9", "- Nobody", "there is no Task 9"),
+    ] {
+        home.brig(["task", "guide", id])
+            .stdin(text)
+            .assert()
+            .code(1)
+            .stdout_eq("")
+            .stderr_eq(format!("error: the Coordinator refused: {expected}\n"));
+    }
+    home.brig(["task", "guide", "1", "--message", "--json"])
+        .assert()
+        .code(2)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: invalid value '--json' for '--message <TEXT>': it looks like a flag: give text that starts like this on stdin
+...
+"#]]);
+}
