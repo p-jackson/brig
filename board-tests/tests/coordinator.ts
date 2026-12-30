@@ -125,6 +125,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
 });
 
 export async function openLive(page: Page, url: string): Promise<void> {
+  await page.goto("about:blank");
   const firstFrame = page
     .waitForEvent("websocket")
     .then((socket) => socket.waitForEvent("framereceived"));
