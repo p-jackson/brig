@@ -1,6 +1,7 @@
 mod attachment;
 mod check_in;
 mod client;
+mod clone;
 mod hello;
 mod moves;
 mod next;
@@ -46,8 +47,10 @@ enum Command {
     #[command(about = "Claim a Task, or carry on with the one this Worker holds")]
     #[command(
         long_about = "Claim a Task, or carry on with the one this Worker holds.\n\n\
-        When the Task is newly claimed, everything in ~/workspace is deleted first, and so is \
-        what Claude remembers."
+        When the Task is newly claimed, what the last one left is deleted first. In a clone that is \
+        every local branch, every stash and all uncommitted work, but no git-ignored file, and \
+        `origin` is fetched. A Worker with no Repository loses everything in ~/workspace. What \
+        Claude remembers is deleted too."
     )]
     Next,
     #[command(about = "Let the Coordinator hear from this Worker, as a hook after each tool call")]
