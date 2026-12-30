@@ -1,7 +1,8 @@
-use std::fs;
+use std::fs::{self, TryLockError};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::thread;
+use std::time::{Duration, Instant};
+use std::{process, thread};
 
 use anyhow::{Context, Result};
 use brig_testkit::{
@@ -389,4 +390,41 @@ Task 1: Look into caching
     assert_eq!(agent.what_is_left().unwrap(), NO_WORK);
     let listed = home.brig(["task", "list"]).assert().code(0);
     listed.stdout_eq("1  claimed by brig-1, plan  web  -  Look into caching\n");
+}
+
+#[test]
+fn a_run_waits_for_the_git_of_one_that_was_killed() {
+    let agent = AgentWithAClone::new().unwrap();
+    add_report(&agent.home, "Look into caching", &[]);
+    let (begun, go) = (
+        agent.home.path().join("begun"),
+        agent.home.path().join("go"),
+    );
+    let slow = format!(
+        "touch {}; until test -e {}; do sleep 0.01; done; git-upload-pack",
+        begun.display(),
+        go.display()
+    );
+    git(&agent.clone, ["config", "remote.origin.uploadpack", &slow]).unwrap();
+    let url = format!("http://127.0.0.1:{}", agent.worker.port);
+    let mut killed = process::Command::new(env!("CARGO_BIN_EXE_brig-worker"))
+        .arg("next")
+        .env("BRIG_COORDINATOR_URL", url)
+        .env("BRIG_WORKER_TOKEN", &agent.worker.token)
+        .env("SANDBOX_NAME", "test")
+        .env("HOME", agent.home.path().join("agent"))
+        .env("WORKSPACE_DIR", &agent.clone)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !begun.exists() {
+        assert!(Instant::now() < deadline, "git was not started");
+        thread::sleep(Duration::from_millis(5));
+    }
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    let lock = fs::File::open(agent.home.path().join("agent/.brig-worker.lock")).unwrap();
+    assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+    fs::write(go, "").unwrap();
+    agent.next().assert().code(0).stderr_eq("");
 }
