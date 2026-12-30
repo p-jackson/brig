@@ -20,8 +20,8 @@ use tokio::runtime::Runtime;
 
 use crate::{built_program, new_home};
 
-const VERSION: &str = "sbx version v0.57.0 9d19048e5ee8 (build 49778848696.1)\n";
-const STOCK_SETTINGS: &str = r#"{
+pub const VERSION: &str = "sbx version v0.57.0 9d19048e5ee8 (build 49778848696.1)\n";
+pub const STOCK_SETTINGS: &str = r#"{
   "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "sbx-claude-hook" }] }] },
   "permissions": { "defaultMode": "bypassPermissions" }
 }"#;
@@ -51,14 +51,14 @@ const STEPS: [&[&str]; 9] = [
     &["exec", "brig-research-1", "sh"],
 ];
 
-fn saying(stdout: &str) -> Answer {
+pub fn saying(stdout: &str) -> Answer {
     Answer {
         stdout: stdout.into(),
         ..Answer::default()
     }
 }
 
-fn failing(stderr: &str) -> Answer {
+pub fn failing(stderr: &str) -> Answer {
     Answer {
         stderr: stderr.into(),
         status: 1,
@@ -66,7 +66,7 @@ fn failing(stderr: &str) -> Answer {
     }
 }
 
-fn built_home() -> Result<BrigHome> {
+pub fn built_home() -> Result<BrigHome> {
     let home = BrigHome::new(built_program())?;
     fs::write(
         home.path().join(".gitconfig"),
@@ -75,7 +75,7 @@ fn built_home() -> Result<BrigHome> {
     Ok(home)
 }
 
-fn worker_add(home: &BrigHome, stand_in: &SbxStandIn, more: &[&str]) -> Command {
+pub fn worker_add(home: &BrigHome, stand_in: &SbxStandIn, more: &[&str]) -> Command {
     home.brig(["worker", "add"])
         .args(more)
         .envs(stand_in.environment())
@@ -98,7 +98,7 @@ fn expect_steps(stand_in: &SbxStandIn, steps: &[&[&str]]) -> Result<()> {
     Ok(())
 }
 
-fn is(call: &Call, command: &str) -> bool {
+pub fn is(call: &Call, command: &str) -> bool {
     call.arguments.first().is_some_and(|first| first == command)
 }
 
@@ -162,7 +162,7 @@ fn read_until_headers(mut stream: &UnixStream) -> io::Result<()> {
     }
 }
 
-fn words(call: &Call) -> Vec<String> {
+pub fn words(call: &Call) -> Vec<String> {
     let words = call.arguments.iter();
     words.map(|word| word.to_string_lossy().into()).collect()
 }
@@ -174,7 +174,7 @@ fn created(calls: &[Call]) -> Result<&Call> {
         .context("no Sandbox was created")
 }
 
-fn port_and_token(calls: &[Call]) -> Result<(u16, String)> {
+pub fn port_and_token(calls: &[Call]) -> Result<(u16, String)> {
     let create = created(calls)?;
     let port = words(create)
         .iter()
@@ -195,7 +195,7 @@ fn kit(calls: &[Call]) -> Result<String> {
         .context("the Sandbox was not given the brig-worker kit")
 }
 
-fn assert_history(home: &BrigHome, changes: &str) {
+pub fn assert_history(home: &BrigHome, changes: &str) {
     home.brig(["coordinator", "history"])
         .assert()
         .code(0)

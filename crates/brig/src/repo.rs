@@ -11,7 +11,7 @@ use brig_proto::host::{
 use clap::Args;
 use serde::Serialize;
 
-use crate::client::{GIT_CALL_LIMIT, call, call_within, new_value};
+use crate::client::{CallError, GIT_CALL_LIMIT, call, call_within, new_value};
 use crate::output::print_json;
 
 #[derive(Args)]
@@ -24,7 +24,10 @@ pub struct Add {
     #[arg(help = "A kit its Workers get, as `sbx` takes it; repeatable")]
     kits: Vec<String>,
     #[arg(long, value_name = "SCRIPT")]
-    #[arg(help = "A program to run once for each new Worker, kept outside every checkout")]
+    #[arg(
+        help = "A program to run once for each new Worker, kept outside every checkout: it is told \
+                BRIG_WORKER_NAME, BRIG_SANDBOX_NAME, BRIG_REPOSITORY_NAME and BRIG_CLONE_PATH"
+    )]
     setup: Option<PathBuf>,
     #[arg(long, value_name = "COMMAND")]
     #[arg(help = "A command that prints its GitHub token")]
@@ -128,11 +131,26 @@ pub fn remove(paths: &Paths, name: String) -> Result<()> {
     Ok(())
 }
 
-pub fn check(paths: &Paths, name: &str) -> Result<()> {
+pub fn check_checkout(paths: &Paths, name: &str) -> Result<(), CallError> {
     let request = CheckRepositoryRequest { name: name.into() };
     call_within(GIT_CALL_LIMIT, paths, async |client| {
         client.check_repository(request).await
+    })
+    .map(|_| ())
+}
+
+pub fn registered(paths: &Paths, name: &str) -> Result<host::Repository> {
+    let answer = call(paths, async |client| {
+        client.list_repositories(ListRepositoriesRequest {}).await
     })?;
+    let mut repositories = answer.repositories.into_iter();
+    repositories
+        .find(|repository| repository.name == name)
+        .with_context(|| format!("there is no Repository named `{name}`"))
+}
+
+pub fn check(paths: &Paths, name: &str) -> Result<()> {
+    check_checkout(paths, name)?;
     writeln!(io::stdout(), "The checkout of {name} is clean")?;
     Ok(())
 }

@@ -15,8 +15,9 @@ service HostService {
   // Lists every Project, by name.
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
   // Registers a Worker as pending, with a token and a port of its own. The port
-  // opens at once. ALREADY_EXISTS when the name is taken, and RESOURCE_EXHAUSTED
-  // when no port is free.
+  // opens at once. NOT_FOUND when there is no such Repository, ALREADY_EXISTS when
+  // the name is taken, INVALID_ARGUMENT when none is given and the Repository's is
+  // too long to make one of, and RESOURCE_EXHAUSTED when no port is free.
   rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
   // Makes a pending Worker live. Confirming it again changes nothing. NOT_FOUND
   // when there is no such Worker.
@@ -58,8 +59,10 @@ service HostService {
   rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse);
   // Checks that a Repository's checkout is one a Sandbox may be made from: a
   // main checkout with no modified, untracked or ignored files, whose `origin`
-  // is where it was when the path was last given. NOT_FOUND when there is no such
-  // Repository, and FAILED_PRECONDITION with what is wrong when the check fails.
+  // is where it was when the path was last given. Checks also that its setup
+  // script, when it has one, is there and outside every registered checkout.
+  // NOT_FOUND when there is no such Repository, and FAILED_PRECONDITION with what
+  // is wrong when the check fails.
   rpc CheckRepository(CheckRepositoryRequest) returns (CheckRepositoryResponse);
   // Adds one Task or many, all or nothing. NOT_FOUND when a Task names a
   // Project, a Repository, a dependency or a Follow-up that does not exist,
@@ -164,10 +167,11 @@ message Project {
   string name = 1;
 }
 
-// The Worker to register. It has no Repository.
+// The Worker to register.
 message RegisterWorkerRequest {
   // 1 to 48 bytes of lower-case letters, digits and `-`, starting with a letter.
-  // Absent, it is `research-` and the lowest number no other Worker has.
+  // Absent, it is its Repository's name, or `research` when it has none, then `-`
+  // and the lowest number that makes a name no other Worker has.
   optional string name = 1;
   // The version of the `brig-worker` its Sandbox is made with: 1 to 48 bytes of
   // printable ASCII without spaces.
@@ -175,6 +179,9 @@ message RegisterWorkerRequest {
   // The hash of the `brig-worker` kit its Sandbox is made with: 64 lower-case hex
   // digits.
   string kit_hash = 3;
+  // The name of the Repository it is made for, which never changes. Absent, it has
+  // none.
+  optional string repository = 4;
 }
 
 // The Worker was registered, and is pending.

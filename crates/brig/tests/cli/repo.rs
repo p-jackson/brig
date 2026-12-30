@@ -241,8 +241,24 @@ error: the Coordinator refused: the setup script [HOME]/[..] is inside the check
 error: the Coordinator refused: could not find the setup script [HOME]/nowhere: No such file or directory (os error 2)
 
 "#]]);
-    fs::write(home.path().join("brig-setup"), "").unwrap();
+    let script = home.path().join("brig-setup");
+    fs::write(&script, "").unwrap();
     add("site", "brig-setup").code(0);
+    repo(&home, &["check", "site"]).code(0);
+    fs::remove_file(&script).unwrap();
+    repo(&home, &["check", "site"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: could not find the setup script [HOME]/brig-setup: No such file or directory (os error 2)
+
+"#]]);
+    symlink("brig/README.md", &script).unwrap();
+    repo(&home, &["check", "site"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: the setup script [HOME]/brig-setup is inside the checkout [HOME]/brig: keep it outside
+
+"#]]);
 }
 
 #[test]

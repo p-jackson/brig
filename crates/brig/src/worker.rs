@@ -1,23 +1,24 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::{self, Write};
-use std::iter;
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use brig_coordinator::{Paths, VERSION};
 use brig_proto::host::{
     ConfirmWorkerRequest, FreeWorkerNameRequest, RegisterWorkerRequest, RegisterWorkerResponse,
-    RemoveWorkerRequest,
+    RemoveWorkerRequest, Repository,
 };
 use clap::Args;
 use serde_json::Value;
 
 use crate::claude_settings::{self, Additions};
 use crate::client::{CallError, call};
-use crate::embedded::{self, Kit};
+use crate::embedded::{self, Kits};
+use crate::origin::{self, Update};
 use crate::output::warn;
-use crate::sbx::{Sandbox, warn_of_another_version};
+use crate::repo;
+use crate::sbx::{SSH_AGENT, Sandbox, warn_of_another_version};
 
 const NOT_CREATED: &str = "creating the Sandbox failed";
 const TOKEN: &str = "BRIG_WORKER_TOKEN";
@@ -26,15 +27,25 @@ const SETTINGS: &str = "/home/agent/.claude/settings.json";
 const REPLACE_WITH_INPUT: &str = r#"umask 077 && cat > "$1.brig" && mv "$1.brig" "$1""#;
 const HAS_NO_SSH_AGENT: &str =
     r#"[ -z "${SSH_AUTH_SOCK-}" ] && [ ! -S /tmp/sbx-ssh-agent/agent.sock ]"#;
+const PERMISSIONS: &str = "the Repository's GitHub token needs these permissions: Contents and Pull \
+                           requests, each read and write";
 
 #[derive(Args)]
 pub struct Add {
+    #[arg(long = "repo", value_name = "NAME")]
+    #[arg(help = "The Repository it is made for, which never changes")]
+    repository: Option<String>,
     #[arg(long, value_name = "WORKER")]
-    #[arg(help = "Its name, instead of research- and a number")]
+    #[arg(help = "Its name, instead of its Repository's, or research, and a number")]
     name: Option<String>,
     #[arg(long = "kit", value_name = "REF")]
     #[arg(help = "One more kit for its Sandbox, handed to sbx as it is; may be repeated")]
     kits: Vec<OsString>,
+}
+
+struct ForRepository {
+    registered: Repository,
+    addresses: Vec<String>,
 }
 
 struct FromTheHost {
@@ -43,23 +54,36 @@ struct FromTheHost {
     attribution: Option<Value>,
 }
 
-pub fn add(paths: &Paths, Add { name, kits }: Add) -> Result<()> {
-    let kit = embedded::brig_worker_kit(paths.data_directory())
-        .context("could not unpack the brig-worker kit")?
+pub fn add(paths: &Paths, add: Add) -> Result<()> {
+    let embedded = embedded::kits(paths.data_directory())
+        .context("could not unpack the kits")?
         .context(
             "this brig carries no brig-worker to put in a Sandbox: build one that does with \
              `cargo xtask build`",
         )?;
     warn_of_another_version()?;
     let from_the_host = FromTheHost::read()?;
+    let repository = add
+        .repository
+        .map(|name| ForRepository::ready(paths, &name))
+        .transpose()?;
     let request = RegisterWorkerRequest {
-        name,
+        name: add.name,
         brig_worker_version: VERSION.into(),
-        kit_hash: kit.hash.clone(),
+        kit_hash: embedded.brig_worker_hash.clone(),
+        repository: repository.as_ref().map(|made| made.registered.name.clone()),
     };
     let worker = call(paths, async |client| client.register_worker(request).await)?;
     let sandbox = Sandbox::of_worker(&worker.name);
-    provision(paths, &worker, &sandbox, &kit, &kits, &from_the_host)
+    let making = Making {
+        paths,
+        worker: &worker,
+        sandbox: &sandbox,
+        repository: repository.as_ref(),
+        from_the_host: &from_the_host,
+    };
+    making
+        .provision(&kits_for(repository.as_ref(), embedded, add.kits))
         .with_context(|| format!("could not make the Worker {}", worker.name))?;
     let mut stdout = io::stdout().lock();
     writeln!(
@@ -80,10 +104,7 @@ pub fn remove(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
         id: None,
     };
     let removed = call(paths, async |client| client.remove_worker(request).await)?;
-    let is_sandbox_gone = remove_sandbox(&sandbox);
-    let checkout = removed.checkout.as_deref();
-    let are_refs_gone = checkout.is_none_or(|checkout| delete_leftover_refs(&sandbox, checkout));
-    if !(is_sandbox_gone && are_refs_gone) {
+    if !clean_up(&sandbox, removed.checkout.as_deref()) {
         bail!(
             "the Worker {name} is removed, but not all that it left behind is: run \
              `brig worker remove {name}` again to finish, which frees its name"
@@ -101,58 +122,178 @@ enum Undone {
     Nothing,
 }
 
-fn provision(
-    paths: &Paths,
-    worker: &RegisterWorkerResponse,
-    sandbox: &Sandbox,
-    kit: &Kit,
-    more_kits: &[OsString],
-    from_the_host: &FromTheHost,
-) -> Result<()> {
-    let url = format!("http://host.docker.internal:{}", worker.port);
-    let token = (TOKEN, worker.token.as_str());
-    let kits = iter::once(kit.path.as_os_str()).chain(more_kits.iter().map(OsStr::new));
-    if let Err(error) = refuse_a_taken_name(sandbox) {
-        undo(paths, worker, || true);
-        return Err(error.context(NOT_CREATED));
+struct Making<'a> {
+    paths: &'a Paths,
+    worker: &'a RegisterWorkerResponse,
+    sandbox: &'a Sandbox,
+    repository: Option<&'a ForRepository>,
+    from_the_host: &'a FromTheHost,
+}
+
+impl Making<'_> {
+    fn provision(&self, kits: &[OsString]) -> Result<()> {
+        let Self { paths, worker, .. } = *self;
+        let sandbox = self.sandbox;
+        let checkout = self.checkout();
+        let url = format!("http://host.docker.internal:{}", worker.port);
+        let token = (TOKEN, worker.token.as_str());
+        if let Err(error) = refuse_a_taken_name(sandbox) {
+            undo(paths, worker, || true);
+            return Err(error.context(NOT_CREATED));
+        }
+        if let Err(error) = sandbox.create(kits, &[(URL, &url)], token, checkout) {
+            let clean_up = || clean_up_what_was_created(sandbox, checkout, token);
+            match undo(paths, worker, clean_up) {
+                Undone::Registration => {}
+                Undone::GoneAlready | Undone::Nothing => {
+                    clean_up();
+                }
+            }
+            return Err(error.context(NOT_CREATED));
+        }
+        if let Err(error) = self.set_up(&url) {
+            match undo(paths, worker, || clean_up(sandbox, checkout)) {
+                Undone::Registration => {}
+                Undone::GoneAlready => {
+                    clean_up_what_was_created(sandbox, checkout, token);
+                }
+                Undone::Nothing => {
+                    clean_up(sandbox, checkout);
+                }
+            }
+            return Err(error);
+        }
+        if let Err(error) = confirm(paths, &worker.name) {
+            match undo(paths, worker, || clean_up(sandbox, checkout)) {
+                Undone::Registration => {}
+                Undone::GoneAlready => {
+                    clean_up_what_was_created(sandbox, checkout, token);
+                }
+                Undone::Nothing => {
+                    let name = sandbox.name();
+                    warn(&format!(
+                        "the Sandbox {name} is left as it is, because the Worker may be live"
+                    ));
+                }
+            }
+            return Err(anyhow::Error::from(error).context("confirming the Worker failed"));
+        }
+        Ok(())
     }
-    if let Err(error) = sandbox.create(kits, &[(URL, &url)], token) {
-        match undo(paths, worker, || remove_what_was_created(sandbox, token)) {
-            Undone::Registration => {}
-            Undone::GoneAlready | Undone::Nothing => {
-                remove_what_was_created(sandbox, token);
+
+    fn checkout(&self) -> Option<&str> {
+        self.repository.map(|made| made.registered.path.as_str())
+    }
+
+    fn set_up(&self, url: &str) -> Result<()> {
+        let sandbox = self.sandbox;
+        sandbox
+            .allow_network(&format!("localhost:{}", self.worker.port))
+            .context("adding the network rule failed")?;
+        let registered = self.repository.map(|made| &made.registered);
+        if let Some(command) = registered.and_then(github_token_command) {
+            sandbox
+                .set_github_token(command)
+                .context("setting the Repository's GitHub token on the Sandbox failed")?;
+        }
+        self.set_up_git()
+            .context("setting up git in the Sandbox failed")?;
+        let additions = Additions {
+            attribution: self.from_the_host.attribution.as_ref(),
+            coordinator_url: url,
+            token: &self.worker.token,
+        };
+        write_claude_settings(sandbox, &additions)
+            .context("writing the Sandbox's Claude settings failed")?;
+        if let Some(registered) = registered {
+            self.run_setup_script(registered)
+                .context("the Repository's setup script failed")?;
+        }
+        self.check_itself().context("the self-check failed")
+    }
+
+    fn set_up_git(&self) -> Result<()> {
+        let FromTheHost {
+            user_name,
+            user_email,
+            ..
+        } = self.from_the_host;
+        let set = |words: &[&str]| {
+            let words = [&["git", "config", "--global"], words].concat();
+            self.sandbox.run(&words).map(drop)
+        };
+        set(&["user.name", user_name])?;
+        set(&["user.email", user_email])?;
+        let Some(made) = self.repository else {
+            return Ok(());
+        };
+        set(&["rerere.enabled", "true"])?;
+        if let Some(github) = &made.registered.github {
+            for (key, address) in origin::rewrites_to_https(github, &made.addresses) {
+                set(&["--add", &key, &address])?;
             }
         }
-        return Err(error.context(NOT_CREATED));
+        Ok(())
     }
-    if let Err(error) = set_up(worker, sandbox, &url, from_the_host) {
-        match undo(paths, worker, || remove_sandbox(sandbox)) {
-            Undone::Registration => {}
-            Undone::GoneAlready => {
-                remove_what_was_created(sandbox, token);
-            }
-            Undone::Nothing => {
-                remove_sandbox(sandbox);
-            }
+
+    fn run_setup_script(&self, registered: &Repository) -> Result<()> {
+        let Some(script) = &registered.setup_script else {
+            return Ok(());
+        };
+        let status = Command::new(script)
+            .env("BRIG_WORKER_NAME", &self.worker.name)
+            .env("BRIG_SANDBOX_NAME", self.sandbox.name())
+            .env("BRIG_REPOSITORY_NAME", &registered.name)
+            .env("BRIG_CLONE_PATH", &registered.path)
+            .env_remove(SSH_AGENT)
+            .stdout(io::stderr())
+            .status()
+            .with_context(|| format!("could not start {script}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            bail!("{script} ended with {status}")
         }
-        return Err(error);
     }
-    if let Err(error) = confirm(paths, &worker.name) {
-        match undo(paths, worker, || remove_sandbox(sandbox)) {
-            Undone::Registration => {}
-            Undone::GoneAlready => {
-                remove_what_was_created(sandbox, token);
-            }
-            Undone::Nothing => {
-                let name = sandbox.name();
-                warn(&format!(
-                    "the Sandbox {name} is left as it is, because the Worker may be live"
-                ));
-            }
+
+    fn check_itself(&self) -> Result<()> {
+        let sandbox = self.sandbox;
+        sandbox
+            .run(&["brig-worker", "hello"])
+            .context("the Sandbox cannot reach the Coordinator as this Worker")?;
+        sandbox
+            .run(&["sh", "-c", HAS_NO_SSH_AGENT])
+            .context("there may be an SSH agent in the Sandbox")?;
+        let Some(ForRepository { registered, .. }) = self.repository else {
+            return Ok(());
+        };
+        if github_token_command(registered).is_some() {
+            sandbox
+                .run(&["git", "-C", &registered.path, "ls-remote", "origin", "HEAD"])
+                .map_err(|error| anyhow!("{error:#}\n{PERMISSIONS}"))
+                .context("the Sandbox cannot read `origin`")?;
         }
-        return Err(anyhow::Error::from(error).context("confirming the Worker failed"));
+        Ok(())
     }
-    Ok(())
+}
+
+fn github_token_command(registered: &Repository) -> Option<&str> {
+    registered.github.as_ref()?;
+    registered.github_token_command.as_deref()
+}
+
+fn kits_for(
+    repository: Option<&ForRepository>,
+    embedded: Kits,
+    more: Vec<OsString>,
+) -> Vec<OsString> {
+    let mut kits = vec![embedded.brig_worker.into_os_string()];
+    if let Some(made) = repository {
+        kits.push(embedded.gh_stack.into_os_string());
+        kits.extend(made.registered.kits.iter().map(OsString::from));
+    }
+    kits.extend(more);
+    kits
 }
 
 fn confirm(paths: &Paths, worker: &str) -> Result<(), CallError> {
@@ -176,39 +317,6 @@ fn refuse_a_taken_name(sandbox: &Sandbox) -> Result<()> {
             sandbox.name()
         )
     }
-    Ok(())
-}
-
-fn set_up(
-    worker: &RegisterWorkerResponse,
-    sandbox: &Sandbox,
-    url: &str,
-    from_the_host: &FromTheHost,
-) -> Result<()> {
-    sandbox
-        .allow_network(&format!("localhost:{}", worker.port))
-        .context("adding the network rule failed")?;
-    for (key, value) in [
-        ("user.name", &from_the_host.user_name),
-        ("user.email", &from_the_host.user_email),
-    ] {
-        sandbox
-            .run(&["git", "config", "--global", key, value])
-            .context("setting up git in the Sandbox failed")?;
-    }
-    let additions = Additions {
-        attribution: from_the_host.attribution.as_ref(),
-        coordinator_url: url,
-        token: &worker.token,
-    };
-    write_claude_settings(sandbox, &additions)
-        .context("writing the Sandbox's Claude settings failed")?;
-    sandbox.run(&["brig-worker", "hello"]).context(
-        "the self-check failed: the Sandbox cannot reach the Coordinator as this Worker",
-    )?;
-    sandbox
-        .run(&["sh", "-c", HAS_NO_SSH_AGENT])
-        .context("the self-check failed: there may be an SSH agent in the Sandbox")?;
     Ok(())
 }
 
@@ -252,11 +360,15 @@ fn free_name(paths: &Paths, id: i64) -> Result<(), CallError> {
     call(paths, async |client| client.free_worker_name(request).await).map(|_| ())
 }
 
-fn remove_what_was_created(sandbox: &Sandbox, token: (&str, &str)) -> bool {
+fn clean_up_what_was_created(
+    sandbox: &Sandbox,
+    checkout: Option<&str>,
+    token: (&str, &str),
+) -> bool {
     let name = sandbox.name();
     match sandbox.exists() {
-        Ok(false) => {}
-        Ok(true) if sandbox.holds(token) => return remove_sandbox(sandbox),
+        Ok(false) => return delete_leftover_refs(sandbox, checkout),
+        Ok(true) if sandbox.holds(token) => return clean_up(sandbox, checkout),
         Ok(true) => warn(&format!(
             "there is a Sandbox {name} that may not be this Worker's, and it is left as it is: \
              if nothing needs it, remove it with `sbx rm --force {name}`"
@@ -266,6 +378,12 @@ fn remove_what_was_created(sandbox: &Sandbox, token: (&str, &str)) -> bool {
         )),
     }
     true
+}
+
+fn clean_up(sandbox: &Sandbox, checkout: Option<&str>) -> bool {
+    let is_sandbox_gone = remove_sandbox(sandbox);
+    let are_refs_gone = delete_leftover_refs(sandbox, checkout);
+    is_sandbox_gone && are_refs_gone
 }
 
 fn remove_sandbox(sandbox: &Sandbox) -> bool {
@@ -281,7 +399,10 @@ fn remove_sandbox(sandbox: &Sandbox) -> bool {
     removed.is_ok()
 }
 
-fn delete_leftover_refs(sandbox: &Sandbox, checkout: &str) -> bool {
+fn delete_leftover_refs(sandbox: &Sandbox, checkout: Option<&str>) -> bool {
+    let Some(checkout) = checkout else {
+        return true;
+    };
     let deleted = sandbox.delete_leftover_refs(Path::new(checkout));
     if let Err(error) = &deleted {
         let name = sandbox.name();
@@ -290,6 +411,26 @@ fn delete_leftover_refs(sandbox: &Sandbox, checkout: &str) -> bool {
         ));
     }
     deleted.is_ok()
+}
+
+impl ForRepository {
+    fn ready(paths: &Paths, name: &str) -> Result<Self> {
+        repo::check_checkout(paths, name)?;
+        let registered = repo::registered(paths, name)?;
+        let checkout = Path::new(&registered.path);
+        let check = || Ok(repo::check_checkout(paths, name)?);
+        if let Update::LeftAsItWas(error) = origin::bring_up_to_date(checkout, check)? {
+            warn(&format!(
+                "the Worker starts from what the checkout of {name} holds already, because it \
+                 could not be brought up to date: {error:#}"
+            ));
+        }
+        let addresses = origin::addresses(checkout)?;
+        Ok(Self {
+            registered,
+            addresses,
+        })
+    }
 }
 
 impl FromTheHost {

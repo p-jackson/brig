@@ -13,6 +13,16 @@ use tokio::task::spawn_blocking;
 
 const MOST_NAMED: usize = 3;
 const MOST_CHARACTERS_NAMED: usize = 100;
+const LONGEST_GITHUB_LOGIN: usize = 39;
+const TOKEN_STARTS: [&str; 7] = [
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+];
 const VARIABLES_THAT_POINT_GIT_ELSEWHERE: [&str; 14] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
@@ -56,6 +66,12 @@ pub enum CheckoutError {
     /// The checkout is a worktree that `git worktree add` made.
     #[error("the checkout is a secondary worktree of {}: use the main one", .0.display())]
     SecondaryWorktree(PathBuf),
+    /// An address of `origin` has a password or a token in it.
+    #[error(
+        "the address of `origin` has a password or a token in it, which a Worker could read: give \
+         `origin` an address without one"
+    )]
+    SecretInOrigin,
     /// The checkout holds what a new clone would not.
     #[error("the checkout is not clean: {0}")]
     NotClean(Dirt),
@@ -130,12 +146,50 @@ pub async fn check(path: &Path) -> Result<Checkout, CheckoutError> {
         return Err(CheckoutError::NotClean(dirt));
     }
     let origin = git(&top, &["ls-remote", "--get-url", "origin"]).await?;
-    let github = GitHubRepository::from_remote(String::from_utf8_lossy(&origin).trim_end());
+    let origin = String::from_utf8_lossy(&origin);
+    let origin = origin.trim_end();
+    if holds_a_secret(origin) || has_a_secret_configured(&top).await? {
+        return Err(CheckoutError::SecretInOrigin);
+    }
+    let github = GitHubRepository::from_remote(origin);
     let path = top
         .into_os_string()
         .into_string()
         .map_err(|path| CheckoutError::NotUtf8(path.into()))?;
     Ok(Checkout { path, github })
+}
+
+async fn has_a_secret_configured(top: &Path) -> Result<bool, CheckoutError> {
+    let addresses = [
+        "config",
+        "--null",
+        "--get-regexp",
+        r"^remote\.origin\.(push)?url$",
+    ];
+    let output = run_git(top, &addresses).await?;
+    let has_none = output.status.code() == Some(1);
+    if !output.status.success() && !has_none {
+        return Err(CheckoutError::GitFailed(complaint(&output)));
+    }
+    Ok(entries(&output.stdout).any(|entry| {
+        let entry = String::from_utf8_lossy(entry);
+        entry
+            .split_once('\n')
+            .is_some_and(|(_, address)| holds_a_secret(address))
+    }))
+}
+
+fn holds_a_secret(address: &str) -> bool {
+    let Some((_, rest)) = address.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let Some((user, _)) = authority.rsplit_once('@') else {
+        return false;
+    };
+    user.contains(':')
+        || user.len() > LONGEST_GITHUB_LOGIN
+        || TOKEN_STARTS.iter().any(|start| user.starts_with(start))
 }
 
 async fn refuse_if_not_a_main_checkout(top: &Path) -> Result<(), CheckoutError> {
@@ -385,6 +439,43 @@ mod tests {
             let found = check(&top).await.unwrap().github;
             let found = found.map(|github| github.to_string());
             assert_eq!(found.as_deref(), github, "{origin}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_origin_with_a_secret_in_it_is_refused_without_naming_it() {
+        let (_directory, top) = new_checkout();
+        let long = format!("https://{}@github.com/ada/site", "a1".repeat(20));
+        for secret in [
+            "https://ada:hunter2@github.com/ada/site.git",
+            "https://ghp_hunter2@github.com/ada/site.git",
+            "https://git:hunter2@git.example.com/ada/site.git",
+            "https://glpat-hunter2@gitlab.com/ada/site.git",
+            &long,
+        ] {
+            for (key, value) in [
+                ("remote.origin.url", secret),
+                ("remote.origin.pushurl", secret),
+                ("url.PLACE.insteadOf", "https://github.com/ada/site"),
+            ] {
+                let plain = "https://github.com/ada/site";
+                git(&top, &["config", "remote.origin.url", plain]);
+                check(&top).await.unwrap();
+                let key = key.replace("PLACE", secret);
+                git(&top, &["config", &key, value]);
+                let refused = check(&top).await.unwrap_err();
+                assert!(matches!(refused, CheckoutError::SecretInOrigin), "{key}");
+                assert!(!refused.to_string().contains("hunter2"));
+                git(&top, &["config", "--unset", &key]);
+            }
+        }
+        for plain in [
+            "https://ada@github.com/ada/site.git",
+            "ssh://git@ssh.github.com:443/ada/site.git",
+            "git@github.com:ada/site.git",
+            "https://git.example.com:8443/ada/me@home:site",
+        ] {
+            assert!(!holds_a_secret(plain), "{plain}");
         }
     }
 

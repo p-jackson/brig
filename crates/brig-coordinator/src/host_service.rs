@@ -203,6 +203,7 @@ impl HostService for Host {
             .map_err(|error| match error {
                 CheckRepositoryError::Unknown(unknown) => not_found(&unknown),
                 CheckRepositoryError::Checkout(_)
+                | CheckRepositoryError::SetupScript(_)
                 | CheckRepositoryError::Moved { .. }
                 | CheckRepositoryError::OriginMoved { .. } => {
                     Status::failed_precondition(error.to_string())
@@ -390,8 +391,8 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::NotADependency { .. }
         | ChangeError::Malformed(_)
         | ChangeError::NotAFollowUp { .. }
-        | ChangeError::NoSetupScript { .. }
-        | ChangeError::SetupScriptInCheckout { .. } => Code::InvalidArgument,
+        | ChangeError::NoWorkerNameLeft(_)
+        | ChangeError::SetupScript(_) => Code::InvalidArgument,
         ChangeError::Checkout(_)
         | ChangeError::CheckoutHoldsSetupScript { .. }
         | ChangeError::RepositoryNotOnGitHub(_)
@@ -1000,6 +1001,7 @@ mod tests {
             name: name.map(Into::into),
             brig_worker_version: "0.1.0".into(),
             kit_hash: "0f".repeat(32),
+            repository: None,
         }
     }
 

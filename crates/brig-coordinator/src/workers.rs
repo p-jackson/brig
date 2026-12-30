@@ -241,7 +241,7 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio::task::yield_now;
 
-    use brig_domain::{AttachmentLabel, HistoryFilter, TaskState};
+    use brig_domain::{AttachmentLabel, HistoryFilter, RepositoryName, TaskState};
     use brig_proto::host::Priority;
 
     use super::*;
@@ -374,6 +374,39 @@ mod tests {
             "there is no Repository named `brig`"
         );
         assert_eq!(coordinator.workers().await.unwrap(), []);
+    }
+
+    #[tokio::test]
+    async fn a_worker_with_no_name_is_numbered_after_its_repository() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let long = "a".repeat(47);
+        let mut repositories = Vec::new();
+        for name in ["web", &long] {
+            repositories.push(register_repository(coordinator, name).await);
+        }
+        let register = async |repository: Option<&RepositoryName>| {
+            let worker = NewWorker {
+                repository: repository.cloned(),
+                ..unnamed()
+            };
+            let registered = coordinator.register_worker(worker, Door::Socket).await;
+            registered.map(|registration| registration.name.to_string())
+        };
+        let web = Some(&repositories[0]);
+        assert_eq!(register(web).await.unwrap(), "web-1");
+        assert_eq!(register(None).await.unwrap(), "research-1");
+        assert_eq!(register(web).await.unwrap(), "web-2");
+        remove(coordinator, "web-1").await.unwrap();
+        assert_eq!(register(web).await.unwrap(), "web-1");
+        let refused = register(Some(&repositories[1])).await.unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "the name `{long}` is too long to make a Worker's name of: choose the Worker's \
+                 name yourself"
+            )
+        );
     }
 
     #[tokio::test]

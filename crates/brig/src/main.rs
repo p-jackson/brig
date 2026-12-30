@@ -7,6 +7,7 @@ mod coordinator;
 mod embedded;
 mod follow_up;
 mod history;
+mod origin;
 mod output;
 mod project;
 mod refusal;
@@ -247,7 +248,7 @@ enum WatchedPathCommand {
 
 #[derive(Subcommand)]
 enum WorkerCommand {
-    #[command(about = "Make a Worker with no Repository, in a new Sandbox of its own")]
+    #[command(about = "Make a Worker, for a Repository or for none, in a new Sandbox of its own")]
     Add(worker::Add),
     #[command(about = "List the Workers, how each is and the state of its Sandbox")]
     List(Output),

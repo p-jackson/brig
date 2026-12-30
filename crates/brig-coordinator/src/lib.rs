@@ -37,7 +37,7 @@ pub use board_listener::BoardListener;
 pub use board_sessions::{BOARD_SIGN_IN_PATH, OpenBoardError, RedeemBoardLinkError};
 pub use changes::{
     Change, ChangeError, Door, Edited, EditedRepository, EditedTask, HostSideChange, ReadError,
-    Unknown,
+    SetupScriptError, Unknown,
 };
 pub use checkout::{CheckoutError, Dirt, git_in};
 pub use claims::{ClaimEnd, LostTask, NextTask, WorkerCallError};

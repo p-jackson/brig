@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use brig_domain::{NewWorker, TaskId, TokenHash, WorkerName, WorkerRemoval};
+use brig_domain::{NewWorker, RepositoryName, TaskId, TokenHash, WorkerName, WorkerRemoval};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::{query, query_scalar};
@@ -45,8 +45,6 @@ impl Store {
         door: Door,
     ) -> Result<(i64, WorkerName), ChangeError> {
         let mut transaction = self.begin_change().await?;
-        let name = free_name(&mut transaction, worker.name.as_ref()).await?;
-        let text = name.as_str();
         let repository = match &worker.repository {
             None => None,
             Some(name) => Some(
@@ -55,6 +53,8 @@ impl Store {
                     .ok_or_else(|| Unknown::Repository(name.clone()))?,
             ),
         };
+        let name = free_name(&mut transaction, worker).await?;
+        let text = name.as_str();
         let token_hash = &token_hash.as_bytes()[..];
         let inserted = query!(
             "INSERT INTO workers
@@ -215,7 +215,7 @@ fn time(at_ms: Option<i64>) -> Result<Option<Timestamp>, sqlx::Error> {
 
 async fn free_name(
     connection: &mut SqliteConnection,
-    wanted: Option<&WorkerName>,
+    worker: &NewWorker,
 ) -> Result<WorkerName, ChangeError> {
     let taken: BTreeSet<String> =
         query_scalar!("SELECT name FROM workers WHERE name_freed_at_ms IS NULL")
@@ -223,7 +223,7 @@ async fn free_name(
             .await?
             .into_iter()
             .collect();
-    if let Some(name) = wanted {
+    if let Some(name) = &worker.name {
         return if taken.contains(name.as_str()) {
             Err(ChangeError::WorkerNameTaken(name.clone()))
         } else {
@@ -232,7 +232,11 @@ async fn free_name(
     }
     let mut number = 1;
     loop {
-        let name = WorkerName::for_research(number);
+        let repository = worker.repository.as_ref();
+        let Some(name) = WorkerName::by_number(repository, number) else {
+            let name = repository.map_or_else(String::new, RepositoryName::to_string);
+            return Err(ChangeError::NoWorkerNameLeft(name));
+        };
         if !taken.contains(name.as_str()) {
             return Ok(name);
         }
