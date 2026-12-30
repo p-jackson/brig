@@ -19,7 +19,7 @@ pub async fn run() -> Result<()> {
     let worker = coordinator
         .call(async |client| client.hello(HelloRequest {}).await)
         .await?;
-    let _alone = sandbox.wait_to_be_alone()?;
+    let alone = sandbox.wait_to_be_alone()?;
     let next = coordinator
         .call(async |client| client.next_task(NextTaskRequest {}).await)
         .await?;
@@ -35,7 +35,7 @@ pub async fn run() -> Result<()> {
         Answer::NewlyClaimed(mut held) => {
             let task_id = id(&held)?;
             let reset = match worker.repository_name {
-                Some(_) => sandbox.reset_with_a_clone(),
+                Some(_) => sandbox.reset_with_a_clone(&alone),
                 None => sandbox.reset_without_a_clone(),
             };
             let start = match reset {

@@ -1,19 +1,20 @@
+use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::io::Write;
+use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
-use crate::sandbox::{delete, entries, is_directory};
+use crate::sandbox::{delete, entries, is_directory, let_owner_change};
 
 const DEFAULT_BRANCH: &str = "refs/remotes/origin/HEAD";
 const SETTINGS: [&str; 5] = [
     "advice.detachedHead=false",
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
-    "core.sparseCheckout=false",
+    "maintenance.auto=false",
     "submodule.recurse=false",
 ];
 const VARIABLES_THAT_POINT_GIT_ELSEWHERE: [&str; 6] = [
@@ -24,127 +25,198 @@ const VARIABLES_THAT_POINT_GIT_ELSEWHERE: [&str; 6] = [
     "GIT_OBJECT_DIRECTORY",
     "GIT_WORK_TREE",
 ];
-const UNFINISHED: [&str; 7] = [
+const OF_THE_LAST_TASK: [&str; 9] = [
     "gh-stack",
     "gh-stack.lock",
     "gh-stack-operation.lock",
+    "index",
+    "info/sparse-checkout",
     "rebase-apply",
     "rebase-merge",
     "sequencer",
     "worktrees",
 ];
-const SUBMODULE: &[u8] = b"160000";
-const LEFT_OUT: u8 = b'S';
+const SUBMODULE: &[u8] = b"160000 ";
 
-struct Tracked {
-    is_left_out: bool,
-    is_submodule: bool,
+pub struct Clone<'a> {
+    top: PathBuf,
+    git_directory: PathBuf,
+    lock: &'a File,
+}
+
+struct Submodule {
+    directory: PathBuf,
     commit: String,
-    path: Vec<u8>,
 }
 
-pub fn reset(clone: &Path) -> Result<String> {
-    delete_locks(&git_directory(clone)?)?;
-    let fetch = ["fetch", "--quiet", "--prune", "--no-recurse-submodules"];
-    let every_branch = ["origin", "+refs/heads/*:refs/remotes/origin/*"];
-    git(clone, &[&fetch[..], &every_branch].concat())?;
-    git(clone, &["remote", "set-head", "origin", "--auto"])?;
-    start_from(clone, DEFAULT_BRANCH)?;
-    text(git(clone, &["rev-parse", "--abbrev-ref", DEFAULT_BRANCH])?)
-}
-
-fn start_from(top: &Path, commit: &str) -> Result<()> {
-    let git_directory = git_directory(top)?;
-    for name in UNFINISHED {
-        delete_naming_it(&git_directory.join(name))?;
+impl<'a> Clone<'a> {
+    pub fn at(directory: &Path, lock: &'a File) -> Result<Self> {
+        let ask = |what| {
+            let question = ["rev-parse", "--path-format=absolute", what];
+            text(git(directory, lock, &question)?)
+        };
+        Ok(Self {
+            top: ask("--show-toplevel")?.into(),
+            git_directory: ask("--git-common-dir")?.into(),
+            lock,
+        })
     }
-    track_what_was_left_out(top)?;
-    git(top, &["checkout", "--quiet", "--force", "--detach", commit])?;
-    git(top, &["bisect", "reset", "HEAD"])?;
-    git(top, &["clean", "--quiet", "-d", "--force", "--force"])?;
-    git(top, &["stash", "clear"])?;
-    delete_branches(top)?;
-    for submodule in tracked(top)?.into_iter().filter(|file| file.is_submodule) {
-        let directory = top.join(OsStr::from_bytes(&submodule.path));
-        if is_directory(&directory)? && directory.join(".git").exists() {
-            let recorded = format!("{}^{{commit}}", submodule.commit);
-            let has_it = git(&directory, &["cat-file", "-e", &recorded]).is_ok();
-            start_from(&directory, if has_it { &recorded } else { "HEAD" })?;
+
+    pub fn reset(&self) -> Result<String> {
+        self.delete_locks()?;
+        self.git(&[
+            "fetch",
+            "--quiet",
+            "--prune",
+            "--no-recurse-submodules",
+            "origin",
+            "+refs/heads/*:refs/remotes/origin/*",
+            "+refs/tags/*:refs/tags/*",
+        ])?;
+        self.git(&["remote", "set-head", "origin", "--auto"])?;
+        self.start_from(DEFAULT_BRANCH)?;
+        text(self.git(&["rev-parse", "--abbrev-ref", DEFAULT_BRANCH])?)
+    }
+
+    fn start_from(&self, commit: &str) -> Result<()> {
+        for name in OF_THE_LAST_TASK {
+            delete_naming_it(&self.git_directory.join(name))?;
         }
+        self.git(&["read-tree", commit])?;
+        let _some_differ = self.git(&["update-index", "-q", "--refresh"]);
+        self.let_owner_change_what_is_not_ignored()?;
+        self.git(&["checkout", "--quiet", "--force", "--detach", commit])?;
+        for _with_and_then_without_ignore_files_of_the_last_task in 0..2 {
+            self.let_owner_change_what_is_not_ignored()?;
+            self.git(&["clean", "--quiet", "-d", "--force", "--force"])?;
+        }
+        self.reset_submodules()?;
+        self.git(&["bisect", "reset", "HEAD"])?;
+        self.git(&["stash", "clear"])?;
+        self.delete_branches()
     }
-    Ok(())
-}
 
-fn track_what_was_left_out(top: &Path) -> Result<()> {
-    let mut paths = Vec::new();
-    for file in tracked(top)?.into_iter().filter(|file| file.is_left_out) {
-        paths.extend(file.path);
-        paths.push(0);
-    }
-    if !paths.is_empty() {
-        let track = ["update-index", "-z", "--no-skip-worktree", "--stdin"];
-        git_given(top, &track, &paths)?;
-    }
-    Ok(())
-}
-
-fn delete_branches(top: &Path) -> Result<()> {
-    let list = ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"];
-    let listed = git(top, &list)?;
-    let branches = listed.split(|&byte| byte == b'\n');
-    let mut arguments = ["branch", "--quiet", "-D", "--"].map(OsStr::new).to_vec();
-    let before = arguments.len();
-    arguments.extend(
-        branches
-            .filter(|name| !name.is_empty())
-            .map(OsStr::from_bytes),
-    );
-    if arguments.len() > before {
-        git(top, &arguments)?;
-    }
-    Ok(())
-}
-
-fn tracked(top: &Path) -> Result<Vec<Tracked>> {
-    let listing = git(top, &["ls-files", "-v", "--stage", "-z"])?;
-    listing
-        .split(|&byte| byte == 0)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| parse(entry).context("could not understand what `git ls-files` printed"))
-        .collect()
-}
-
-fn parse(entry: &[u8]) -> Option<Tracked> {
-    let tab = entry.iter().position(|&byte| byte == b'\t')?;
-    let (about, path) = entry.split_at_checked(tab)?;
-    let mut words = about.split(|&byte| byte == b' ');
-    let tag = words.next()?.first()?;
-    let mode = words.next()?;
-    Some(Tracked {
-        is_left_out: tag.to_ascii_uppercase() == LEFT_OUT,
-        is_submodule: mode == SUBMODULE,
-        commit: str::from_utf8(words.next()?).ok()?.into(),
-        path: path.get(1..)?.to_vec(),
-    })
-}
-
-fn git_directory(top: &Path) -> Result<PathBuf> {
-    let question = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    Ok(text(git(top, &question)?)?.into())
-}
-
-fn delete_locks(git_directory: &Path) -> Result<()> {
-    let mut waiting = vec![git_directory.to_owned()];
-    while let Some(directory) = waiting.pop() {
-        for path in entries(&directory)? {
-            if is_directory(&path)? {
-                waiting.push(path);
-            } else if path.extension() == Some(OsStr::new("lock")) {
-                delete_naming_it(&path)?;
+    fn reset_submodules(&self) -> Result<()> {
+        let mut in_use = HashSet::new();
+        for Submodule { directory, commit } in self.submodules()? {
+            if !is_directory(&directory)? || !directory.join(".git").exists() {
+                continue;
+            }
+            let found = Self::at(&directory, self.lock).ok();
+            let Some(submodule) = found.filter(|found| found.top == directory) else {
+                delete_naming_it(&directory)?;
+                fs::create_dir(&directory)
+                    .with_context(|| format!("could not make {}", directory.display()))?;
+                continue;
+            };
+            let recorded = format!("{commit}^{{commit}}");
+            if submodule.git(&["cat-file", "-e", &recorded]).is_err() {
+                submodule
+                    .git(&[
+                        "fetch",
+                        "--quiet",
+                        "--no-recurse-submodules",
+                        "origin",
+                        &commit,
+                    ])
+                    .with_context(|| {
+                        format!("could not fetch the submodule {}", directory.display())
+                    })?;
+            }
+            submodule.start_from(&recorded)?;
+            in_use.insert(submodule.git_directory);
+        }
+        let mut waiting = vec![self.git_directory.join("modules")];
+        while let Some(directory) = waiting.pop() {
+            if in_use.contains(&directory) {
+                continue;
+            }
+            if directory.join("HEAD").exists() {
+                delete_naming_it(&directory)?;
+            } else if is_directory(&directory)? {
+                waiting.extend(entries(&directory)?);
             }
         }
+        Ok(())
     }
-    Ok(())
+
+    fn submodules(&self) -> Result<Vec<Submodule>> {
+        let listed = self.git(&["ls-files", "--stage", "-z"])?;
+        split(&listed, 0)
+            .filter_map(|entry| entry.strip_prefix(SUBMODULE))
+            .map(|entry| {
+                let tab = entry.iter().position(|&byte| byte == b'\t');
+                let (about, path) = tab
+                    .and_then(|tab| Some((entry.get(..tab)?, entry.get(tab + 1..)?)))
+                    .context("could not understand what `git ls-files` printed")?;
+                let about = String::from_utf8_lossy(about);
+                Ok(Submodule {
+                    directory: self.top.join(OsStr::from_bytes(path)),
+                    commit: about.split(' ').next().unwrap_or_default().into(),
+                })
+            })
+            .collect()
+    }
+
+    fn let_owner_change_what_is_not_ignored(&self) -> Result<()> {
+        let ignored = self.git(&[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+        ])?;
+        let mut left_alone: HashSet<_> = split(&ignored, 0)
+            .map(|path| self.top.join(OsStr::from_bytes(path)))
+            .collect();
+        left_alone.extend(self.submodules()?.into_iter().map(|found| found.directory));
+        left_alone.insert(self.top.join(".git"));
+        let mut waiting = vec![self.top.clone()];
+        while let Some(path) = waiting.pop() {
+            if !left_alone.contains(&path) && is_directory(&path)? {
+                let_owner_change(&path)
+                    .with_context(|| format!("could not unlock {}", path.display()))?;
+                waiting.extend(entries(&path)?);
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_branches(&self) -> Result<()> {
+        let list = ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"];
+        let listed = self.git(&list)?;
+        let branches: Vec<_> = split(&listed, b'\n').map(OsStr::from_bytes).collect();
+        if !branches.is_empty() {
+            let delete = ["branch", "--quiet", "-D", "--"].map(OsStr::new);
+            self.git(&[&delete[..], &branches].concat())?;
+        }
+        Ok(())
+    }
+
+    fn delete_locks(&self) -> Result<()> {
+        let mut waiting = vec![self.git_directory.clone()];
+        while let Some(directory) = waiting.pop() {
+            for path in entries(&directory)? {
+                if is_directory(&path)? {
+                    waiting.push(path);
+                } else if path.extension() == Some(OsStr::new("lock")) {
+                    delete_naming_it(&path)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn git(&self, arguments: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
+        git(&self.top, self.lock, arguments)
+    }
+}
+
+fn split(listed: &[u8], end: u8) -> impl Iterator<Item = &[u8]> {
+    listed
+        .split(move |&byte| byte == end)
+        .filter(|entry| !entry.is_empty())
 }
 
 fn delete_naming_it(path: &Path) -> Result<()> {
@@ -156,11 +228,7 @@ fn text(answer: Vec<u8>) -> Result<String> {
     Ok(answer.trim_end().into())
 }
 
-fn git(directory: &Path, arguments: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
-    git_given(directory, arguments, &[])
-}
-
-fn git_given(directory: &Path, arguments: &[impl AsRef<OsStr>], input: &[u8]) -> Result<Vec<u8>> {
+fn git(directory: &Path, lock: &File, arguments: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
     let mut command = Command::new("git");
     for variable in VARIABLES_THAT_POINT_GIT_ELSEWHERE {
         command.env_remove(variable);
@@ -168,30 +236,25 @@ fn git_given(directory: &Path, arguments: &[impl AsRef<OsStr>], input: &[u8]) ->
     for setting in SETTINGS {
         command.args(["-c", setting]);
     }
-    let mut child = command
+    let lock_held_while_git_lives = Stdio::from(lock.try_clone()?);
+    let output = command
         .args(arguments)
         .current_dir(directory)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stdin(lock_held_while_git_lives)
+        .output()
         .with_context(|| format!("could not start `git` in {}", directory.display()))?;
-    let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
-    let output = child.wait_with_output()?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
         let word = arguments.first().map_or_default(AsRef::as_ref);
         let word = word.display();
         bail!("`git {word}` ended with {}: {}", output.status, said.trim())
     }
-    written.transpose().context("could not send all to `git`")?;
     Ok(output.stdout)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     use brig_testkit::fixture_checkout;
@@ -281,7 +344,16 @@ mod tests {
     }
 
     fn said(directory: &Path, arguments: &[&str]) -> String {
-        text(git(directory, arguments).unwrap()).unwrap()
+        let lock = tempfile::tempfile().unwrap();
+        text(git(directory, &lock, arguments).unwrap()).unwrap()
+    }
+
+    fn reset(clone: &Path) -> Result<String> {
+        Clone::at(clone, &tempfile::tempfile()?)?.reset()
+    }
+
+    fn lock(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 
     #[test]
@@ -331,7 +403,112 @@ mod tests {
             fixture.is_like_origin();
             let after = fs::read_to_string(fixture.clone.join(file)).unwrap();
             assert_eq!(after, before);
+            let flagged = said(&fixture.clone, &["ls-files", "-v"]);
+            assert!(
+                flagged.lines().all(|line| line.starts_with("H ")),
+                "{flagged}"
+            );
         }
+    }
+
+    #[test]
+    fn a_sparse_checkout_does_not_come_back() {
+        let fixture = Fixture::new();
+        commit(&fixture.origin, "deep/file", "text");
+        fixture.is_like_origin();
+        for (how, only) in [("--cone", "target"), ("--no-cone", "/README.md")] {
+            run(&fixture.clone, &["sparse-checkout", "set", how, only]);
+            assert!(!fixture.clone.join("deep").exists());
+            fixture.is_like_origin();
+            run(&fixture.clone, &["checkout", "--quiet", "-b", "next"]);
+            assert!(fixture.clone.join("deep/file").exists());
+        }
+    }
+
+    #[test]
+    fn an_ignored_file_that_was_added_by_force_stays() {
+        let fixture = Fixture::new();
+        let clone = &fixture.clone;
+        for is_committed in [false, true] {
+            fixture.write(".env", "ignored");
+            run(clone, &["add", "--force", ".env"]);
+            if is_committed {
+                commit(clone, "committed", "text");
+            }
+            fixture.is_like_origin();
+            assert_eq!(fs::read_to_string(clone.join(".env")).unwrap(), "ignored");
+            assert!(!clone.join("committed").exists());
+        }
+    }
+
+    #[test]
+    fn a_file_that_did_not_change_is_not_written_again() {
+        let fixture = Fixture::new();
+        let modified = || {
+            let file = fixture.clone.join("README.md");
+            fs::metadata(file).unwrap().modified().unwrap()
+        };
+        let before = modified();
+        run(&fixture.clone, &["checkout", "--quiet", "-b", "feature"]);
+        commit(&fixture.clone, "committed", "text");
+        fixture.is_like_origin();
+        assert_eq!(modified(), before);
+    }
+
+    #[test]
+    fn what_is_read_only_goes_unless_it_is_ignored() {
+        let fixture = Fixture::new();
+        let clone = &fixture.clone;
+        commit(&fixture.origin, "tracked/file", "text");
+        fixture.is_like_origin();
+        fixture.write("tracked/file", "edited");
+        fixture.write("cache/module/file", "untracked");
+        fixture.write("cache/shut/file", "untracked");
+        fixture.write("target/module/file", "ignored");
+        for path in [
+            "cache/module",
+            "cache",
+            "target/module",
+            "target",
+            "tracked",
+        ] {
+            if path == "cache" {
+                lock(&clone.join("cache/shut"), 0o000);
+            }
+            lock(&clone.join(path), 0o555);
+        }
+        fixture.is_like_origin();
+        assert!(!clone.join("cache").exists());
+        for ignored in ["target", "target/module"] {
+            let mode = fs::metadata(clone.join(ignored)).unwrap().permissions();
+            assert_eq!(mode.mode() & 0o777, 0o555);
+            lock(&clone.join(ignored), 0o755);
+        }
+    }
+
+    #[test]
+    fn an_index_that_cannot_be_read_is_made_again() {
+        let fixture = Fixture::new();
+        for broken in ["", "DIRC"] {
+            fixture.write(".git/index", broken);
+            fixture.is_like_origin();
+        }
+    }
+
+    #[test]
+    fn tags_are_those_of_origin() {
+        let fixture = Fixture::new();
+        let (origin, clone) = (&fixture.origin, &fixture.clone);
+        commit(clone, "committed", "text");
+        run(clone, &["tag", "v1"]);
+        run(clone, &["tag", "mine"]);
+        run(origin, &["tag", "v1"]);
+        fixture.is_like_origin();
+        assert_eq!(said(clone, &["tag"]), "v1");
+        assert_eq!(
+            said(clone, &["rev-parse", "v1"]),
+            said(origin, &["rev-parse", "v1"])
+        );
     }
 
     #[test]
@@ -341,7 +518,10 @@ mod tests {
         commit(&fixture.clone, ".gitignore", "/target/\n.env\n/later\n");
         fixture.write(".gitignore", "/later\n");
         fixture.write("later", "ignored by the last Task only");
+        commit(&fixture.clone, "package/.gitignore", "dist\n");
+        fixture.write("package/dist/built", "ignored by the last Task only");
         fixture.is_like_origin();
+        assert!(!fixture.clone.join("package").exists());
         assert!(fixture.clone.join(".env").exists());
         assert!(!fixture.clone.join("later").exists());
     }
@@ -460,14 +640,62 @@ mod tests {
     }
 
     #[test]
-    fn a_submodule_that_lacks_the_recorded_commit_is_left_without_work() {
+    fn a_submodule_that_origin_moved_is_fetched() {
         let (fixture, submodule) = Fixture::with_a_submodule();
-        commit(&fixture.origin.join("sub"), "newer", "text");
+        let library = fixture.origin.with_file_name("library");
+        commit(&library, "newer", "text");
+        let theirs = fixture.origin.join("sub");
+        run(&theirs, &["pull", "--quiet", "origin", "main"]);
         commit(&fixture.origin, "moved", "text");
         write(&submodule, "README.md", "edited");
-        reset(&fixture.clone).unwrap();
-        assert_eq!(said(&submodule, &["status", "--porcelain"]), "");
-        assert_eq!(said(&fixture.clone, &["status", "--porcelain"]), " M sub");
+        let away = library.with_file_name("away");
+        fs::rename(&library, &away).unwrap();
+        let error = format!("{:#}", reset(&fixture.clone).unwrap_err());
+        assert!(
+            error.starts_with("could not fetch the submodule "),
+            "{error}"
+        );
+        fs::rename(&away, &library).unwrap();
+        fixture.is_like_origin();
+        assert!(submodule.join("newer").exists());
+    }
+
+    #[test]
+    fn a_submodule_whose_repository_is_damaged_is_emptied() {
+        for is_directory in [true, false] {
+            let (fixture, submodule) = Fixture::with_a_submodule();
+            delete(&submodule.join(".git")).unwrap();
+            if is_directory {
+                fs::create_dir(submodule.join(".git")).unwrap();
+            } else {
+                write(&submodule, ".git", "gitdir: ../.git/modules/gone\n");
+            }
+            fixture.is_like_origin();
+            assert_eq!(entries(&submodule).unwrap(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn a_submodule_that_is_not_there_leaves_no_repository_behind() {
+        let (fixture, submodule) = Fixture::with_a_submodule();
+        run(&submodule, &["branch", "work"]);
+        run(&fixture.clone, &["rm", "--quiet", "sub"]);
+        let library = fixture.origin.with_file_name("library");
+        let library = library.to_str().unwrap();
+        run(
+            &fixture.clone,
+            &["submodule", "--quiet", "add", library, "in/another"],
+        );
+        commit(&fixture.clone, "committed", "text");
+        fixture.is_like_origin();
+        assert!(!fixture.clone.join("in").exists());
+        assert!(!fixture.clone.join(".git/modules/sub").exists());
+        assert!(!fixture.clone.join(".git/modules/in/another").exists());
+        run(
+            &fixture.clone,
+            &["submodule", "--quiet", "update", "--init"],
+        );
+        assert!(!said(&submodule, &["branch"]).contains("work"));
     }
 
     #[test]

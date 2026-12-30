@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::client::UsageError;
-use crate::clone;
+use crate::clone::Clone;
 use crate::notes::NotesFile;
 
 const NAME: &str = "SANDBOX_NAME";
@@ -41,13 +41,13 @@ impl Sandbox {
         NotesFile::in_home(self.home.clone()).forget_the_lost_task()
     }
 
-    pub fn reset_with_a_clone(&self) -> Result<String> {
+    pub fn reset_with_a_clone(&self, lock: &File) -> Result<String> {
         self.delete_memory()?;
         let clone = env::var_os(CLONE)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .with_context(|| format!("{CLONE} does not say where the clone is"))?;
-        let branch = clone::reset(&clone)?;
+        let branch = Clone::at(&clone, lock)?.reset()?;
         Ok(format!(
             "the clone was reset, and {} is at {branch} with no local branch",
             clone.display()
@@ -149,7 +149,7 @@ fn let_owner_change_all_under(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn let_owner_change(directory: &Path) -> io::Result<()> {
+pub fn let_owner_change(directory: &Path) -> io::Result<()> {
     let mode = fs::metadata(directory)?.permissions().mode();
     if mode & 0o700 == 0o700 {
         return Ok(());
