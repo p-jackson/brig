@@ -13,5 +13,5 @@ pub use rustix::process::Signal;
 pub use sbx::{Answer, Call, SbxStandIn, answer_sbx_call};
 pub use scenario::{
     LiveWorker, build_scenario, live_workers_with_no_repository, one_live_worker,
-    worker_holding_a_pull_request_task, worker_holding_a_task,
+    one_pending_worker, worker_holding_a_pull_request_task, worker_holding_a_task,
 };

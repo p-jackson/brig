@@ -17,6 +17,7 @@ mod status;
 mod task;
 mod watched_path;
 mod worker;
+mod worker_list;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -74,7 +75,7 @@ enum Command {
         about = "Choose the file path patterns a Repository is watched by"
     )]
     WatchedPath(WatchedPathCommand),
-    #[command(subcommand, about = "Make Workers")]
+    #[command(subcommand, about = "Make, list and remove Workers")]
     Worker(WorkerCommand),
 }
 
@@ -237,6 +238,17 @@ enum WatchedPathCommand {
 enum WorkerCommand {
     #[command(about = "Make a Worker with no Repository, in a new Sandbox of its own")]
     Add(worker::Add),
+    #[command(about = "List the Workers, how each is and the state of its Sandbox")]
+    List(Output),
+    #[command(about = "Take a Worker away, with its token and its Sandbox")]
+    Remove {
+        name: String,
+        #[arg(
+            long,
+            help = "Also when it holds a Task: work it has not pushed is lost"
+        )]
+        force: bool,
+    },
 }
 
 #[derive(Args)]
@@ -308,7 +320,11 @@ fn run(command: Command) -> Result<()> {
                 watched_path::list(&paths, &repo, output.json)
             }
         },
-        Command::Worker(WorkerCommand::Add(worker)) => worker::add(&paths, worker),
+        Command::Worker(command) => match command {
+            WorkerCommand::Add(worker) => worker::add(&paths, worker),
+            WorkerCommand::List(output) => worker_list::list(&paths, output.json),
+            WorkerCommand::Remove { name, force } => worker::remove(&paths, &name, force),
+        },
     }
 }
 
@@ -320,6 +336,8 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         Some(CallError::NotRunning | CallError::NotReachable(_) | CallError::TookTooLong) => {
             NOT_REACHABLE
         }
-        Some(CallError::Refused(_) | CallError::TooLong(_)) | None => FAILED,
+        Some(CallError::Refused(_) | CallError::NotFound(_) | CallError::TooLong(_)) | None => {
+            FAILED
+        }
     }
 }

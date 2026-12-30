@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
-use brig_domain::{NewWorker, TokenHash, WorkerName};
+use brig_domain::{NewWorker, TaskId, TokenHash, WorkerName, WorkerRemoval};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::changes::record_change;
+use super::claims::end_claim;
 use super::repositories::repository_id;
-use crate::{Change, ChangeError, Door, StoreError, Unknown};
+use crate::claims::ClaimEnd;
+use crate::{Change, ChangeError, Door, RemovedWorker, StoreError, Unknown};
 
 pub struct StoredWorker {
     pub id: i64,
@@ -19,12 +21,18 @@ pub struct StoredWorker {
     pub brig_worker_version: String,
     pub kit_hash: String,
     pub is_confirmed: bool,
+    pub is_removed: bool,
     pub last_check_in_at: Option<Timestamp>,
+    pub held_task: Option<TaskId>,
+    pub idle_since: Option<Timestamp>,
 }
 
 struct Standing {
     id: i64,
     is_confirmed: bool,
+    is_removed: bool,
+    held_task: Option<TaskId>,
+    checkout: Option<String>,
 }
 
 impl Store {
@@ -77,6 +85,9 @@ impl Store {
     ) -> Result<(), ChangeError> {
         let mut transaction = self.begin_change().await?;
         let worker = standing(&mut transaction, name).await?;
+        if worker.is_removed {
+            return Err(Unknown::Worker(name.clone()).into());
+        }
         if worker.is_confirmed {
             return Ok(());
         }
@@ -96,16 +107,31 @@ impl Store {
         Ok(())
     }
 
-    pub async fn remove_pending_worker(
+    pub async fn remove_worker(
         &self,
-        name: &WorkerName,
+        removal: &WorkerRemoval,
         at: Timestamp,
         door: Door,
-    ) -> Result<i64, ChangeError> {
+    ) -> Result<RemovedWorker, ChangeError> {
+        let name = &removal.name;
         let mut transaction = self.begin_change().await?;
         let worker = standing(&mut transaction, name).await?;
-        if worker.is_confirmed {
-            return Err(ChangeError::WorkerIsLive(name.clone()));
+        if removal.id.is_some_and(|id| id != worker.id) {
+            return Err(Unknown::Worker(name.clone()).into());
+        }
+        let removed = RemovedWorker {
+            id: worker.id,
+            checkout: worker.checkout,
+        };
+        if worker.is_removed {
+            return Ok(removed);
+        }
+        if let Some(task) = worker.held_task {
+            if !removal.is_forced {
+                let worker = name.clone();
+                return Err(ChangeError::WorkerHoldsTask { worker, task });
+            }
+            end_claim(&mut transaction, task, Some(ClaimEnd::Released), at).await?;
         }
         let at_ms = at.as_millisecond();
         query!(
@@ -117,22 +143,48 @@ impl Store {
         .await?;
         let change = Change::WorkerRemoved {
             name: name.to_string(),
+            task_id: worker.held_task.map(|task| task.0),
         };
         record_change(&mut transaction, at, door, change).await?;
         transaction.commit().await?;
-        Ok(worker.id)
+        Ok(removed)
+    }
+
+    pub async fn free_worker_name(&self, id: i64, at: Timestamp) -> Result<(), ChangeError> {
+        let at_ms = at.as_millisecond();
+        let freed = query!(
+            "UPDATE workers SET name_freed_at_ms = coalesce(name_freed_at_ms, ?1)
+             WHERE id = ?2 AND removed_at_ms IS NOT NULL",
+            at_ms,
+            id
+        )
+        .execute(&self.pool)
+        .await?;
+        if freed.rows_affected() == 0 {
+            return Err(Unknown::RemovedWorker(id).into());
+        }
+        Ok(())
     }
 
     pub async fn workers(&self) -> Result<Vec<StoredWorker>, StoreError> {
         query!(
             r#"SELECT workers.id AS "id!", workers.name, repositories.name AS "repository_name?",
                    token_hash AS "token_hash: [u8; 32]", port AS "port: u16", brig_worker_version,
-                   kit_hash, confirmed_at_ms, last_check_in_at_ms
+                   workers.kit_hash, confirmed_at_ms, last_check_in_at_ms,
+                   removed_at_ms IS NOT NULL AS "is_removed!: bool",
+                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
+                       AS "held_task: i64",
+                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),
+                       confirmed_at_ms) AS "free_since_ms: i64"
                FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
-               WHERE removed_at_ms IS NULL
+               WHERE name_freed_at_ms IS NULL
                ORDER BY workers.name"#
         )
         .try_map(|row| {
+            let held_task = row.held_task.map(TaskId);
+            let free_since_ms = row
+                .free_since_ms
+                .filter(|_| held_task.is_none() && !row.is_removed);
             Ok(StoredWorker {
                 id: row.id,
                 name: row.name,
@@ -142,11 +194,10 @@ impl Store {
                 brig_worker_version: row.brig_worker_version,
                 kit_hash: row.kit_hash,
                 is_confirmed: row.confirmed_at_ms.is_some(),
-                last_check_in_at: row
-                    .last_check_in_at_ms
-                    .map(Timestamp::from_millisecond)
-                    .transpose()
-                    .map_err(|error| sqlx::Error::Decode(error.into()))?,
+                is_removed: row.is_removed,
+                last_check_in_at: time(row.last_check_in_at_ms)?,
+                held_task,
+                idle_since: time(free_since_ms)?,
             })
         })
         .fetch_all(&self.pool)
@@ -155,12 +206,19 @@ impl Store {
     }
 }
 
+fn time(at_ms: Option<i64>) -> Result<Option<Timestamp>, sqlx::Error> {
+    at_ms
+        .map(Timestamp::from_millisecond)
+        .transpose()
+        .map_err(|error| sqlx::Error::Decode(error.into()))
+}
+
 async fn free_name(
     connection: &mut SqliteConnection,
     wanted: Option<&WorkerName>,
 ) -> Result<WorkerName, ChangeError> {
     let taken: BTreeSet<String> =
-        query_scalar!("SELECT name FROM workers WHERE removed_at_ms IS NULL")
+        query_scalar!("SELECT name FROM workers WHERE name_freed_at_ms IS NULL")
             .fetch_all(connection)
             .await?
             .into_iter()
@@ -188,8 +246,12 @@ async fn standing(
 ) -> Result<Standing, ChangeError> {
     let text = name.as_str();
     query!(
-        r#"SELECT id AS "id!", confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool"
-           FROM workers WHERE name = ?1 AND removed_at_ms IS NULL"#,
+        r#"SELECT workers.id AS "id!", confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool",
+               removed_at_ms IS NOT NULL AS "is_removed!: bool",
+               claims.task_id AS "task_id?", repositories.path AS "checkout?"
+           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
+               LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL
+           WHERE workers.name = ?1 AND name_freed_at_ms IS NULL"#,
         text
     )
     .fetch_optional(connection)
@@ -197,6 +259,9 @@ async fn standing(
     .map(|row| Standing {
         id: row.id,
         is_confirmed: row.is_confirmed,
+        is_removed: row.is_removed,
+        held_task: row.task_id.map(TaskId),
+        checkout: row.checkout,
     })
     .ok_or_else(|| Unknown::Worker(name.clone()).into())
 }

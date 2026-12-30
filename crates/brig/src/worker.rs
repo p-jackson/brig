@@ -1,12 +1,14 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::iter;
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::{Paths, VERSION};
 use brig_proto::host::{
-    ConfirmWorkerRequest, RegisterWorkerRequest, RegisterWorkerResponse, RemoveWorkerRequest,
+    ConfirmWorkerRequest, FreeWorkerNameRequest, RegisterWorkerRequest, RegisterWorkerResponse,
+    RemoveWorkerRequest,
 };
 use clap::Args;
 use serde_json::Value;
@@ -70,6 +72,35 @@ pub fn add(paths: &Paths, Add { name, kits }: Add) -> Result<()> {
     Ok(())
 }
 
+pub fn remove(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
+    let sandbox = Sandbox::of_worker(name);
+    let request = RemoveWorkerRequest {
+        name: name.into(),
+        is_forced,
+        id: None,
+    };
+    let removed = call(paths, async |client| client.remove_worker(request).await)?;
+    let is_sandbox_gone = remove_sandbox(&sandbox);
+    let checkout = removed.checkout.as_deref();
+    let are_refs_gone = checkout.is_none_or(|checkout| delete_leftover_refs(&sandbox, checkout));
+    if !(is_sandbox_gone && are_refs_gone) {
+        bail!(
+            "the Worker {name} is removed, but not all that it left behind is: run \
+             `brig worker remove {name}` again to finish, which frees its name"
+        );
+    }
+    free_name(paths, removed.id)
+        .with_context(|| format!("the Worker {name} is removed, but its name is not free yet"))?;
+    writeln!(io::stdout(), "Removed the Worker {name}")?;
+    Ok(())
+}
+
+enum Undone {
+    Registration,
+    GoneAlready,
+    Nothing,
+}
+
 fn provision(
     paths: &Paths,
     worker: &RegisterWorkerResponse,
@@ -82,27 +113,42 @@ fn provision(
     let token = (TOKEN, worker.token.as_str());
     let kits = iter::once(kit.path.as_os_str()).chain(more_kits.iter().map(OsStr::new));
     if let Err(error) = refuse_a_taken_name(sandbox) {
-        remove_registration(paths, &worker.name);
+        undo(paths, worker, || true);
         return Err(error.context(NOT_CREATED));
     }
     if let Err(error) = sandbox.create(kits, &[(URL, &url)], token) {
-        remove_registration(paths, &worker.name);
-        remove_what_was_created(sandbox, token);
+        match undo(paths, worker, || remove_what_was_created(sandbox, token)) {
+            Undone::Registration => {}
+            Undone::GoneAlready | Undone::Nothing => {
+                remove_what_was_created(sandbox, token);
+            }
+        }
         return Err(error.context(NOT_CREATED));
     }
     if let Err(error) = set_up(worker, sandbox, &url, from_the_host) {
-        remove_registration(paths, &worker.name);
-        remove_sandbox(sandbox);
+        match undo(paths, worker, || remove_sandbox(sandbox)) {
+            Undone::Registration => {}
+            Undone::GoneAlready => {
+                remove_what_was_created(sandbox, token);
+            }
+            Undone::Nothing => {
+                remove_sandbox(sandbox);
+            }
+        }
         return Err(error);
     }
     if let Err(error) = confirm(paths, &worker.name) {
-        if remove_registration(paths, &worker.name) {
-            remove_sandbox(sandbox);
-        } else {
-            let name = sandbox.name();
-            warn(&format!(
-                "the Sandbox {name} is left as it is, because the Worker may be live"
-            ));
+        match undo(paths, worker, || remove_sandbox(sandbox)) {
+            Undone::Registration => {}
+            Undone::GoneAlready => {
+                remove_what_was_created(sandbox, token);
+            }
+            Undone::Nothing => {
+                let name = sandbox.name();
+                warn(&format!(
+                    "the Sandbox {name} is left as it is, because the Worker may be live"
+                ));
+            }
         }
         return Err(anyhow::Error::from(error).context("confirming the Worker failed"));
     }
@@ -174,23 +220,43 @@ fn write_claude_settings(sandbox: &Sandbox, additions: &Additions) -> Result<()>
     sandbox.run_with_input(&replace, merged.as_bytes())
 }
 
-fn remove_registration(paths: &Paths, worker: &str) -> bool {
-    let name = worker.to_owned();
-    let request = RemoveWorkerRequest { name };
-    let removed = call(paths, async |client| client.remove_worker(request).await);
-    if let Err(error) = &removed {
-        warn(&format!(
-            "the Worker {worker} may still be registered, because it could not be removed: {error}"
-        ));
+fn undo(paths: &Paths, worker: &RegisterWorkerResponse, clean_up: impl FnOnce() -> bool) -> Undone {
+    let RegisterWorkerResponse { name, id, .. } = worker;
+    let request = RemoveWorkerRequest {
+        name: name.clone(),
+        is_forced: false,
+        id: Some(*id),
+    };
+    match call(paths, async |client| client.remove_worker(request).await) {
+        Ok(_) => {
+            if clean_up()
+                && let Err(error) = free_name(paths, *id)
+            {
+                warn(&format!("the name {name} may not be free yet: {error}"));
+            }
+            Undone::Registration
+        }
+        Err(CallError::NotFound(_)) => Undone::GoneAlready,
+        Err(error) => {
+            warn(&format!(
+                "the Worker {name} may still be registered, because it could not be removed: \
+                 {error}"
+            ));
+            Undone::Nothing
+        }
     }
-    removed.is_ok()
 }
 
-fn remove_what_was_created(sandbox: &Sandbox, token: (&str, &str)) {
+fn free_name(paths: &Paths, id: i64) -> Result<(), CallError> {
+    let request = FreeWorkerNameRequest { id };
+    call(paths, async |client| client.free_worker_name(request).await).map(|_| ())
+}
+
+fn remove_what_was_created(sandbox: &Sandbox, token: (&str, &str)) -> bool {
     let name = sandbox.name();
     match sandbox.exists() {
         Ok(false) => {}
-        Ok(true) if sandbox.holds(token) => remove_sandbox(sandbox),
+        Ok(true) if sandbox.holds(token) => return remove_sandbox(sandbox),
         Ok(true) => warn(&format!(
             "there is a Sandbox {name} that may not be this Worker's, and it is left as it is: \
              if nothing needs it, remove it with `sbx rm --force {name}`"
@@ -199,18 +265,31 @@ fn remove_what_was_created(sandbox: &Sandbox, token: (&str, &str)) {
             "could not tell whether a Sandbox {name} was left behind: {error:#}"
         )),
     }
+    true
 }
 
-fn remove_sandbox(sandbox: &Sandbox) {
+fn remove_sandbox(sandbox: &Sandbox) -> bool {
     let removed = sandbox
         .exists()
         .and_then(|exists| if exists { sandbox.remove() } else { Ok(()) });
-    if let Err(error) = removed {
+    if let Err(error) = &removed {
         let name = sandbox.name();
         warn(&format!(
             "could not remove the Sandbox {name}: remove it with `sbx rm --force {name}`: {error:#}"
         ));
     }
+    removed.is_ok()
+}
+
+fn delete_leftover_refs(sandbox: &Sandbox, checkout: &str) -> bool {
+    let deleted = sandbox.delete_leftover_refs(Path::new(checkout));
+    if let Err(error) = &deleted {
+        let name = sandbox.name();
+        warn(&format!(
+            "could not delete the refs under refs/sandboxes/{name}/ in {checkout}: {error:#}"
+        ));
+    }
+    deleted.is_ok()
 }
 
 impl FromTheHost {

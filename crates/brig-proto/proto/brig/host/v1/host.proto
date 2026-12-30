@@ -21,10 +21,19 @@ service HostService {
   // Makes a pending Worker live. Confirming it again changes nothing. NOT_FOUND
   // when there is no such Worker.
   rpc ConfirmWorker(ConfirmWorkerRequest) returns (ConfirmWorkerResponse);
-  // Removes a pending Worker: its token is worth nothing from then on, and its
-  // port and its name are free again. NOT_FOUND when there is no such Worker, and
-  // FAILED_PRECONDITION when it is live.
+  // Removes a Worker, pending or live: its token is worth nothing from then on,
+  // its port is free again, and the Task it held can be claimed again. Its Sandbox
+  // is left to the caller, and its name stays taken until FreeWorkerName. Removing
+  // it again before that changes nothing and answers the same. NOT_FOUND when
+  // there is no such Worker, and FAILED_PRECONDITION when it holds a Task and the
+  // call is not forced.
   rpc RemoveWorker(RemoveWorkerRequest) returns (RemoveWorkerResponse);
+  // Says that nothing is left of a removed Worker's Sandbox, so that another may
+  // have its name. Saying it again changes nothing. NOT_FOUND when no removed
+  // Worker has the id.
+  rpc FreeWorkerName(FreeWorkerNameRequest) returns (FreeWorkerNameResponse);
+  // Lists every Worker whose name is taken, by name.
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
   // Registers a Repository, after the check that CheckRepository makes.
   // ALREADY_EXISTS when the name is taken, FAILED_PRECONDITION when the check
   // refuses the checkout, and INVALID_ARGUMENT when the setup script is missing
@@ -164,6 +173,8 @@ message RegisterWorkerResponse {
   string token = 2;
   // Its port on 127.0.0.1.
   uint32 port = 3;
+  // The id the Coordinator knows it by, which no other Worker ever has.
+  int64 id = 4;
 }
 
 // The Worker to make live.
@@ -179,10 +190,91 @@ message ConfirmWorkerResponse {}
 message RemoveWorkerRequest {
   // Its name.
   string name = 1;
+  // Whether to remove it also when it holds a Task.
+  bool is_forced = 2;
+  // Its id. When given, a Worker of that name with another id is not the one, and
+  // the answer is NOT_FOUND.
+  optional int64 id = 3;
 }
 
 // The Worker was removed.
-message RemoveWorkerResponse {}
+message RemoveWorkerResponse {
+  // The path of its Repository's checkout. Absent when it had no Repository.
+  optional string checkout = 1;
+  // Its id, for FreeWorkerName.
+  int64 id = 2;
+}
+
+// The removed Worker whose name to free.
+message FreeWorkerNameRequest {
+  // Its id.
+  int64 id = 1;
+}
+
+// The name is free.
+message FreeWorkerNameResponse {}
+
+// Asks for the Workers.
+message ListWorkersRequest {}
+
+// The Workers.
+message ListWorkersResponse {
+  // Every Worker whose name is taken, by name.
+  repeated Worker workers = 1;
+}
+
+// A Worker. Nothing in it is a Worker's own words.
+message Worker {
+  // Its name.
+  string name = 1;
+  // The name of its Repository. Absent when it has none.
+  optional string repository = 2;
+  // The id of the Task it holds. Absent when it holds none.
+  optional int64 task_id = 3;
+  // The version of the `brig-worker` its Sandbox was made with.
+  string brig_worker_version = 4;
+  // The hash of the `brig-worker` kit its Sandbox was made with.
+  string kit_hash = 5;
+  // When the Coordinator last accepted a call from it, in milliseconds since the
+  // Unix epoch. Absent when it never has.
+  optional int64 last_check_in_at_ms = 6;
+  // Whether it is silent: it holds a Task, and the Coordinator has not heard from
+  // it for the time its configuration sets.
+  bool is_silent = 7;
+  // How long it has held no Task, in milliseconds. Absent when it holds one or is
+  // pending.
+  optional uint64 idle_ms = 8;
+  // Whether a Wait is held for it.
+  bool is_listening = 9;
+  // Whether it can work, and if not, why.
+  WorkerStanding standing = 10;
+  // Its port on 127.0.0.1, which is no longer its own once it is removed.
+  uint32 port = 11;
+  // Whether a pane is open on it.
+  PaneStanding pane = 12;
+}
+
+// Whether a Worker can work, and if not, why.
+enum WorkerStanding {
+  // No standing. Never sent.
+  WORKER_STANDING_UNSPECIFIED = 0;
+  // It is registered and not confirmed.
+  WORKER_STANDING_PENDING = 1;
+  // Something else held its port when the Coordinator started.
+  WORKER_STANDING_PORT_TAKEN = 2;
+  // It is confirmed and its port is open.
+  WORKER_STANDING_LIVE = 3;
+  // It is removed, and its name is not free yet.
+  WORKER_STANDING_REMOVED = 4;
+}
+
+// Whether a pane is open on a Worker.
+enum PaneStanding {
+  // No standing. Never sent.
+  PANE_STANDING_UNSPECIFIED = 0;
+  // None is.
+  PANE_STANDING_NO_PANE = 1;
+}
 
 // The Repository to register. Every text is one line of 1 to 4,096 bytes.
 message AddRepositoryRequest {
@@ -1019,6 +1111,8 @@ message WorkerConfirmed {
 message WorkerRemoved {
   // The name it had.
   string name = 1;
+  // The id of the Task it held. Absent when it held none.
+  optional int64 task_id = 2;
 }
 
 // A Follow-up was marked as dealt with.

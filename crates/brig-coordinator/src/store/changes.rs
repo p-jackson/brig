@@ -234,7 +234,14 @@ mod tests {
                 entry(6, Door::Socket, registered),
                 entry(7, Door::Socket, Change::WorkerRegistered { name: name() }),
                 entry(8, Door::Socket, Change::WorkerConfirmed { name: name() }),
-                entry(9, Door::Socket, Change::WorkerRemoved { name: name() }),
+                entry(
+                    9,
+                    Door::Socket,
+                    Change::WorkerRemoved {
+                        name: name(),
+                        task_id: None
+                    }
+                ),
                 entry(
                     10,
                     Door::Board,

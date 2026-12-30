@@ -57,6 +57,12 @@ pub fn live_workers_with_no_repository(paths: &Paths, names: &[&str]) -> Result<
     live_workers(paths, names, None)
 }
 
+pub fn one_pending_worker(paths: &Paths, name: &str) -> Result<LiveWorker> {
+    build(paths, async |coordinator| {
+        pending_worker(coordinator, name, None).await
+    })
+}
+
 fn live_workers(
     paths: &Paths,
     names: &[&str],
@@ -161,6 +167,18 @@ async fn live_worker(
     name: &str,
     repository: Option<RepositoryName>,
 ) -> Result<LiveWorker> {
+    let worker = pending_worker(coordinator, name, repository).await?;
+    coordinator
+        .confirm_worker(&name.parse()?, Door::Socket)
+        .await?;
+    Ok(worker)
+}
+
+async fn pending_worker(
+    coordinator: &Arc<Coordinator>,
+    name: &str,
+    repository: Option<RepositoryName>,
+) -> Result<LiveWorker> {
     let worker = NewWorker {
         name: Some(name.parse()?),
         repository,
@@ -168,9 +186,6 @@ async fn live_worker(
         kit_hash: "0".repeat(64),
     };
     let registration = coordinator.register_worker(worker, Door::Socket).await?;
-    coordinator
-        .confirm_worker(&registration.name, Door::Socket)
-        .await?;
     Ok(LiveWorker {
         id: registration.worker,
         name: name.into(),

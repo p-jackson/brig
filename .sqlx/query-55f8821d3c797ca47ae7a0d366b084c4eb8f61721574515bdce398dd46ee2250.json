@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE workers SET last_check_in_at_ms = ?1 WHERE id = ?2\n           RETURNING confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\"",
+  "query": "UPDATE workers SET last_check_in_at_ms = ?1 WHERE id = ?2 AND removed_at_ms IS NULL\n           RETURNING confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\"",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "3735780f0532576e27d723c16a774b182de5abf04dbfcef7d120b3e2a7dcd6c8"
+  "hash": "55f8821d3c797ca47ae7a0d366b084c4eb8f61721574515bdce398dd46ee2250"
 }

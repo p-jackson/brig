@@ -234,16 +234,17 @@ async fn check_in(
     connection: &mut SqliteConnection,
     worker: i64,
     at: Timestamp,
-) -> Result<bool, sqlx::Error> {
+) -> Result<bool, WorkerCallError> {
     let at = at.as_millisecond();
     query_scalar!(
-        r#"UPDATE workers SET last_check_in_at_ms = ?1 WHERE id = ?2
+        r#"UPDATE workers SET last_check_in_at_ms = ?1 WHERE id = ?2 AND removed_at_ms IS NULL
            RETURNING confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool""#,
         at,
         worker
     )
-    .fetch_one(connection)
-    .await
+    .fetch_optional(connection)
+    .await?
+    .ok_or_else(|| RefusalReason::NotAllowed.into())
 }
 
 async fn ask_again(

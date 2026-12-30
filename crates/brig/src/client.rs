@@ -27,6 +27,8 @@ pub enum CallError {
     TookTooLong,
     #[error("the Coordinator refused: {0}")]
     Refused(String),
+    #[error("the Coordinator refused: {0}")]
+    NotFound(String),
     #[error("a message between this command and the Coordinator is too long: {0}")]
     TooLong(String),
 }
@@ -39,6 +41,8 @@ impl From<Status> for CallError {
             Self::NotReachable(status.message().into())
         } else if status.code() == Code::OutOfRange {
             Self::TooLong(status.message().into())
+        } else if status.code() == Code::NotFound {
+            Self::NotFound(status.message().into())
         } else if status.code() == Code::Unimplemented {
             Self::Refused("it does not know this command: restart the Coordinator".into())
         } else {

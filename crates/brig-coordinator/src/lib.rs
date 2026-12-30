@@ -38,7 +38,7 @@ pub use board_sessions::{BOARD_SIGN_IN_PATH, OpenBoardError, RedeemBoardLinkErro
 pub use changes::{
     Change, ChangeError, Door, Edited, EditedTask, HostSideChange, ReadError, Unknown,
 };
-pub use checkout::{CheckoutError, Dirt};
+pub use checkout::{CheckoutError, Dirt, git_in};
 pub use claims::{ClaimEnd, LostTask, NextTask, WorkerCallError};
 pub use clock::{Clock, ClockHands};
 pub use command_line::{CommandError, CommandLine};
@@ -57,4 +57,4 @@ pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
 pub use task::{AddedTasks, Claim, DependenciesNotInLine, Dependency, Task, TaskSummary};
 pub use waiting::StuckReason;
-pub use workers::{RegisterWorkerError, Registration, Worker, WorkerStanding};
+pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

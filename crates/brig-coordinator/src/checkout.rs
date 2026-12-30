@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{self, Output, Stdio};
 
 use brig_domain::GitHubRepository;
 use tokio::process::Command;
@@ -280,14 +280,22 @@ async fn git(directory: &Path, arguments: &[&str]) -> Result<Vec<u8>, CheckoutEr
     }
 }
 
-async fn run_git(directory: &Path, arguments: &[&str]) -> Result<Output, CheckoutError> {
-    let mut command = Command::new("git");
+/// A `git` that works on the checkout at a directory, whatever the environment says. The arguments
+/// that say what to do are still to be added.
+#[must_use]
+pub fn git_in(directory: &Path) -> process::Command {
+    let mut command = process::Command::new("git");
     for variable in VARIABLES_THAT_POINT_GIT_ELSEWHERE {
         command.env_remove(variable);
     }
     command
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
-        .arg(directory)
+        .arg(directory);
+    command
+}
+
+async fn run_git(directory: &Path, arguments: &[&str]) -> Result<Output, CheckoutError> {
+    Command::from(git_in(directory))
         .args(arguments)
         .stdin(Stdio::null())
         .kill_on_drop(true)

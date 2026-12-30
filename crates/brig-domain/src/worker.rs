@@ -55,11 +55,26 @@ impl TryFrom<ConfirmWorkerRequest> for WorkerName {
     }
 }
 
-impl TryFrom<RemoveWorkerRequest> for WorkerName {
+/// Which Worker to remove, and how firmly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerRemoval {
+    /// The Worker's name.
+    pub name: WorkerName,
+    /// Whether to remove it also when it holds a Task.
+    pub is_forced: bool,
+    /// Its id, when a Worker of that name with another id is not the one.
+    pub id: Option<i64>,
+}
+
+impl TryFrom<RemoveWorkerRequest> for WorkerRemoval {
     type Error = Malformed;
 
     fn try_from(request: RemoveWorkerRequest) -> Result<Self, Malformed> {
-        Self::from_field("name", &request.name)
+        Ok(Self {
+            name: WorkerName::from_field("name", &request.name)?,
+            is_forced: request.is_forced,
+            id: request.id,
+        })
     }
 }
 
