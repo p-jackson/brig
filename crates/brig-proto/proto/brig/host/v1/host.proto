@@ -41,6 +41,12 @@ service HostService {
   // Project, a Repository or a dependency that does not exist, and
   // INVALID_ARGUMENT when a dependency is in another Project.
   rpc AddTasks(AddTasksRequest) returns (AddTasksResponse);
+  // Changes a Task that no Worker holds. Only the fields that are given change,
+  // and the rules of AddTasks hold for the result. NOT_FOUND when there is no such
+  // Task or dependency, FAILED_PRECONDITION when the Task is claimed, complete or
+  // cancelled, and INVALID_ARGUMENT when a dependency is in another Project or
+  // makes a cycle.
+  rpc EditTask(EditTaskRequest) returns (EditTaskResponse);
   // Ends a Task for good, and the Claim on it when there is one. NOT_FOUND when
   // there is no such Task, and FAILED_PRECONDITION when it is complete or
   // cancelled.
@@ -264,6 +270,52 @@ message AddTasksResponse {
   // The id each Task got, in the order of the request.
   repeated int64 ids = 1;
 }
+
+// The Task to edit, and what each field becomes. A field that is absent stays as
+// it is.
+message EditTaskRequest {
+  // Its id.
+  int64 id = 1;
+  // One line of 1 to 200 bytes.
+  optional string title = 2;
+  // What becomes of the description. A Task with no Ticket always has one.
+  oneof new_description {
+    // 1 byte to 64 KiB of text.
+    string description = 3;
+    // It has none from now on.
+    Nothing no_description = 4;
+  }
+  // What becomes of the Ticket.
+  oneof new_ticket {
+    // A Ticket identifier, as `ENG-123` or `owner/repo#12`.
+    string ticket = 5;
+    // It has none from now on.
+    Nothing no_ticket = 6;
+  }
+  // Whether the Task is only part of its Ticket. A Task with no Ticket never is.
+  optional bool is_part_of_ticket = 7;
+  // What becomes of the least Risk Level any of its Changes may have.
+  oneof new_minimum_risk {
+    // The level.
+    RiskLevel minimum_risk = 8;
+    // It has none from now on.
+    Nothing no_minimum_risk = 9;
+  }
+  // The priority.
+  optional Priority priority = 10;
+  // The ids of the Tasks it depends on from now on, beside the ones it depends on
+  // already. Each is in the same Project, and it may depend on at most 50.
+  repeated int64 depends_on = 11;
+  // The ids of the Tasks it no longer depends on. It depends on each of them until
+  // now.
+  repeated int64 no_longer_depends_on = 12;
+}
+
+// Carries nothing: a field that is set to it is empty from then on.
+message Nothing {}
+
+// The Task was edited.
+message EditTaskResponse {}
 
 // The Task to cancel.
 message CancelTaskRequest {
@@ -498,6 +550,8 @@ message HostSideChange {
     WorkerConfirmed worker_confirmed = 10;
     // A Worker was removed.
     WorkerRemoved worker_removed = 11;
+    // A Task was edited.
+    TaskEdited task_edited = 12;
   }
 }
 
@@ -533,6 +587,66 @@ message TaskAdded {
   string project = 2;
   // The title it was given.
   string title = 3;
+}
+
+// A Task was edited. A field that did not change is absent.
+message TaskEdited {
+  // Its id.
+  int64 task_id = 1;
+  // The title.
+  TextEdit title = 2;
+  // The description.
+  TextEdit description = 3;
+  // The Ticket identifier.
+  TextEdit ticket = 4;
+  // Whether it is only part of its Ticket.
+  MarkEdit is_part_of_ticket = 5;
+  // The least Risk Level any of its Changes may have.
+  RiskLevelEdit minimum_risk = 6;
+  // The priority.
+  PriorityEdit priority = 7;
+  // The ids of the Tasks it depends on.
+  TaskIdsEdit depends_on = 8;
+}
+
+// An edit of a text.
+message TextEdit {
+  // What it was. Absent when there was none.
+  optional string before = 1;
+  // What it became. Absent when there is none.
+  optional string after = 2;
+}
+
+// An edit of something that is so or is not.
+message MarkEdit {
+  // Whether it was so.
+  bool before = 1;
+  // Whether it became so.
+  bool after = 2;
+}
+
+// An edit of a Risk Level.
+message RiskLevelEdit {
+  // What it was. Absent when there was none.
+  optional RiskLevel before = 1;
+  // What it became. Absent when there is none.
+  optional RiskLevel after = 2;
+}
+
+// An edit of a priority.
+message PriorityEdit {
+  // What it was.
+  Priority before = 1;
+  // What it became.
+  Priority after = 2;
+}
+
+// An edit of a list of Tasks.
+message TaskIdsEdit {
+  // The ids that were in it, oldest first.
+  repeated int64 before = 1;
+  // The ids that are in it, oldest first.
+  repeated int64 after = 2;
 }
 
 // Carries nothing: every row is listed.

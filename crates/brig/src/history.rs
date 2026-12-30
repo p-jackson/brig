@@ -3,11 +3,12 @@ use std::io::{self, Write};
 
 use anyhow::{Result, anyhow};
 use brig_coordinator::Paths;
+use brig_domain::{Priority, RiskLevel};
 use brig_proto::host::host_side_change;
 use brig_proto::host::{
-    Door, GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated, ProjectRenamed,
-    RepositoryAdded, TaskAdded, TaskCancelled, TaskReleased, WorkerConfirmed, WorkerRegistered,
-    WorkerRemoved,
+    self, Door, GetHistoryRequest, GetHistoryResponse, HostSideChange, ProjectCreated,
+    ProjectRenamed, RepositoryAdded, TaskAdded, TaskCancelled, TaskEdited, TaskReleased, TextEdit,
+    WorkerConfirmed, WorkerRegistered, WorkerRemoved,
 };
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -16,6 +17,10 @@ use serde::Serialize;
 
 use crate::client::{CallError, call};
 use crate::output::print_json;
+use crate::task::UNKNOWN;
+
+const NONE: &str = "none";
+const LONGEST_RECORD: usize = 64 * 1024 * 1024;
 
 #[derive(Serialize)]
 struct Report {
@@ -45,6 +50,7 @@ enum Change {
         project: String,
         title: String,
     },
+    TaskEdited(Box<EditedTask>),
     RepositoryAdded {
         name: String,
         path: String,
@@ -74,6 +80,31 @@ enum Change {
     Unknown,
 }
 
+#[derive(Serialize)]
+struct EditedTask {
+    task_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<Edited<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<Edited<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<Edited<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_part_of_ticket: Option<Edited<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimum_risk: Option<Edited<Option<&'static str>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priority: Option<Edited<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    depends_on: Option<Edited<Vec<i64>>>,
+}
+
+#[derive(Serialize)]
+struct Edited<T> {
+    before: T,
+    after: T,
+}
+
 pub fn parse_date(text: &str) -> Result<Date, &'static str> {
     Date::strptime("%Y-%m-%d", text)
         .ok()
@@ -90,14 +121,12 @@ pub fn show(paths: &Paths, since: Option<Date>, json: bool) -> Result<()> {
         since_ms,
         task_id: None,
     };
-    let answer = call(paths, async |client| client.get_history(request).await).map_err(
-        |error| match error {
-            CallError::TooLong(_) => anyhow!(
-                "the record is too long to show at once: start from a later day with `--since`"
-            ),
-            error => error.into(),
-        },
-    )?;
+    let answer = read(paths, request).map_err(|error| match error {
+        CallError::TooLong(_) => {
+            anyhow!("the record is too long to show at once: start from a later day with `--since`")
+        }
+        error => error.into(),
+    })?;
     print(answer, json)
 }
 
@@ -106,8 +135,16 @@ pub fn show_task(paths: &Paths, id: i64, json: bool) -> Result<()> {
         since_ms: None,
         task_id: Some(id),
     };
-    let answer = call(paths, async |client| client.get_history(request).await)?;
+    let answer = read(paths, request)?;
     print(answer, json)
+}
+
+fn read(paths: &Paths, request: GetHistoryRequest) -> Result<GetHistoryResponse, CallError> {
+    call(paths, async |client| {
+        let client = client.clone();
+        let mut client = client.max_decoding_message_size(LONGEST_RECORD);
+        client.get_history(request).await
+    })
 }
 
 fn print(answer: GetHistoryResponse, json: bool) -> Result<()> {
@@ -166,6 +203,7 @@ impl From<Option<host_side_change::Change>> for Change {
             Some(Sent::RepositoryAdded(RepositoryAdded { name, path })) => {
                 Self::RepositoryAdded { name, path }
             }
+            Some(Sent::TaskEdited(edited)) => Self::TaskEdited(Box::new(edited.into())),
             Some(Sent::WorkerRegistered(WorkerRegistered { name })) => {
                 Self::WorkerRegistered { name }
             }
@@ -194,6 +232,94 @@ impl From<Option<host_side_change::Change>> for Change {
     }
 }
 
+impl From<TaskEdited> for EditedTask {
+    fn from(sent: TaskEdited) -> Self {
+        let level =
+            |level: host::RiskLevel| RiskLevel::from_wire(level).map_or(UNKNOWN, RiskLevel::as_str);
+        let priority = |priority| Priority::from_wire(priority).map_or(UNKNOWN, Priority::as_str);
+        Self {
+            task_id: sent.task_id,
+            title: sent.title.map(Into::into),
+            description: sent.description.map(Into::into),
+            ticket: sent.ticket.map(Into::into),
+            is_part_of_ticket: sent.is_part_of_ticket.map(|edit| Edited {
+                before: edit.before,
+                after: edit.after,
+            }),
+            minimum_risk: sent.minimum_risk.map(|edit| Edited {
+                before: edit.before.map(|_| level(edit.before())),
+                after: edit.after.map(|_| level(edit.after())),
+            }),
+            priority: sent.priority.map(|edit| Edited {
+                before: priority(edit.before()),
+                after: priority(edit.after()),
+            }),
+            depends_on: sent.depends_on.map(|edit| Edited {
+                before: edit.before,
+                after: edit.after,
+            }),
+        }
+    }
+}
+
+impl From<TextEdit> for Edited<Option<String>> {
+    fn from(TextEdit { before, after }: TextEdit) -> Self {
+        Self { before, after }
+    }
+}
+
+impl fmt::Display for EditedTask {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "edited Task {}", self.task_id)?;
+        let text = |text: &Option<String>| text.as_deref().unwrap_or(NONE).to_owned();
+        write_edit(formatter, "Title", self.title.as_ref(), text)?;
+        write_edit(formatter, "Ticket", self.ticket.as_ref(), text)?;
+        let part_of = self.is_part_of_ticket.as_ref();
+        write_edit(formatter, "Part of its Ticket", part_of, |&is_part| {
+            if is_part { "yes" } else { "no" }.into()
+        })?;
+        let minimum_risk = self.minimum_risk.as_ref();
+        write_edit(formatter, "Minimum Risk Level", minimum_risk, |word| {
+            word.unwrap_or(NONE).into()
+        })?;
+        write_edit(formatter, "Priority", self.priority.as_ref(), |&word| {
+            word.into()
+        })?;
+        write_edit(formatter, "Dependencies", self.depends_on.as_ref(), |ids| {
+            if ids.is_empty() {
+                return NONE.into();
+            }
+            let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
+            ids.join(", ")
+        })?;
+        write_edit(formatter, "Description", self.description.as_ref(), text)
+    }
+}
+
+fn write_edit<T>(
+    formatter: &mut fmt::Formatter<'_>,
+    name: &str,
+    edit: Option<&Edited<T>>,
+    in_words: impl Fn(&T) -> String,
+) -> fmt::Result {
+    let Some(Edited { before, after }) = edit else {
+        return Ok(());
+    };
+    for (when, value) in [("before", before), ("after", after)] {
+        write!(formatter, "\n  {name} {when}:")?;
+        let value = in_words(value);
+        let value = value.trim_end();
+        if value.contains('\n') {
+            for line in value.lines() {
+                write!(formatter, "\n    {line}")?;
+            }
+        } else {
+            write!(formatter, " {value}")?;
+        }
+    }
+    Ok(())
+}
+
 impl fmt::Display for Change {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -209,6 +335,7 @@ impl fmt::Display for Change {
                 formatter,
                 "added Task {task_id} to Project {project}: {title}"
             ),
+            Self::TaskEdited(edited) => edited.fmt(formatter),
             Self::RepositoryAdded { name, path } => {
                 write!(formatter, "registered Repository {name} at {path}")
             }

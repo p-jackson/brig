@@ -177,7 +177,7 @@ pub mod tests {
         AttachmentId, AttachmentLabel, HistoryFilter, Move, Stage, TaskFilter, TaskState,
     };
     use brig_proto::host::{
-        self, AddTasksRequest, CancelTaskRequest, Priority, ReleaseTaskRequest,
+        self, AddTasksRequest, CancelTaskRequest, EditTaskRequest, Priority, ReleaseTaskRequest,
     };
     use brig_proto::worker;
     use jiff::Timestamp;
@@ -185,7 +185,7 @@ pub mod tests {
     use super::*;
     use crate::attachments::tests::attach;
     use crate::server::tests::{Served, new_worker};
-    use crate::{Change, ChangeError, Claim, Clock, Config, Door};
+    use crate::{Change, ChangeError, Claim, Clock, Config, Door, Edited, EditedTask};
 
     pub async fn served(clock: Clock) -> Served {
         served_as(clock, Config::default()).await
@@ -850,6 +850,108 @@ pub mod tests {
         }
         let after = coordinator.history(&HistoryFilter::default()).await;
         assert_eq!(after.unwrap(), recorded);
+    }
+
+    async fn edit(coordinator: &Coordinator, edit: EditTaskRequest) -> Result<(), ChangeError> {
+        let edit = edit.try_into().unwrap();
+        coordinator.edit_task(&edit, Door::Board).await
+    }
+
+    fn new_title(id: i64) -> EditTaskRequest {
+        EditTaskRequest {
+            id,
+            title: Some("Look again".into()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_claimed_complete_or_cancelled_task_is_frozen() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let complete = add(coordinator, "web", Priority::High, &[]).await;
+        let claimed = add(coordinator, "web", Priority::Normal, &[]).await;
+        let cancelled = add(coordinator, "web", Priority::Low, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(start(coordinator, ada).await, complete);
+        hand_in_a_report(coordinator, ada, complete).await;
+        assert_eq!(start(coordinator, ada).await, claimed);
+        cancel(coordinator, cancelled).await.unwrap();
+        let recorded = coordinator.history(&HistoryFilter::default()).await;
+        let recorded = recorded.unwrap();
+
+        for (id, expected) in [
+            (complete, "Task 1 is complete already, and that is final"),
+            (
+                claimed,
+                "Task 2 is claimed, and a claimed Task cannot be edited: release it first",
+            ),
+            (cancelled, "Task 3 is cancelled already, and that is final"),
+        ] {
+            let edits_nothing = EditTaskRequest {
+                id,
+                ..Default::default()
+            };
+            for request in [new_title(id), edits_nothing] {
+                let refused = edit(coordinator, request).await.unwrap_err();
+                assert_eq!(refused.to_string(), expected);
+            }
+            let task = coordinator.task(TaskId(id)).await.unwrap();
+            assert_eq!(task.summary.title, "Look");
+        }
+        let after = coordinator.history(&HistoryFilter::default()).await;
+        assert_eq!(after.unwrap(), recorded);
+
+        release(coordinator, claimed).await.unwrap();
+        edit(coordinator, new_title(claimed)).await.unwrap();
+        let next = coordinator.next_task(ada).await.unwrap().unwrap();
+        assert_eq!(next.task.summary.id, TaskId(claimed));
+        assert_eq!(next.task.summary.title, "Look again");
+        let after = coordinator.history(&HistoryFilter::default()).await;
+        let last = after.unwrap().pop().unwrap();
+        assert_eq!(last.door, Door::Board);
+        let edited = EditedTask {
+            task_id: claimed,
+            title: Some(Edited {
+                before: "Look".into(),
+                after: "Look again".into(),
+            }),
+            ..EditedTask::default()
+        };
+        assert_eq!(last.change, Change::TaskEdited(edited.into()));
+    }
+
+    #[tokio::test]
+    async fn the_state_follows_an_edit_of_the_dependencies() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let complete = add(coordinator, "web", Priority::High, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(start(coordinator, ada).await, complete);
+        hand_in_a_report(coordinator, ada, complete).await;
+        let open = add(coordinator, "web", Priority::Low, &[]).await;
+        let cancelled = add(coordinator, "web", Priority::Low, &[]).await;
+        cancel(coordinator, cancelled).await.unwrap();
+        let edited = add(coordinator, "web", Priority::High, &[open, cancelled]).await;
+
+        for (depends_on, no_longer_depends_on, expected) in [
+            (vec![], vec![cancelled], TaskState::Blocked),
+            (vec![], vec![open], TaskState::Ready),
+            (vec![complete], vec![], TaskState::Ready),
+            (vec![cancelled], vec![], TaskState::Blocked),
+            (vec![], vec![cancelled], TaskState::Ready),
+            (vec![open], vec![complete], TaskState::Blocked),
+        ] {
+            let request = EditTaskRequest {
+                id: edited,
+                depends_on,
+                no_longer_depends_on,
+                ..Default::default()
+            };
+            edit(coordinator, request).await.unwrap();
+            assert_eq!(standing(coordinator, edited).await.0, expected);
+        }
+        assert_eq!(next(coordinator, ada).await, Some((open, true)));
     }
 
     #[tokio::test]

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM task_dependencies WHERE task_id = ?1 AND dependency_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "3cd02975d957fab63badf35474704634b43763d916e009eccd95e570abb2fa1d"
+}

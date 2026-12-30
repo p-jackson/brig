@@ -3,20 +3,22 @@ use std::sync::Arc;
 
 use brig_domain::{
     AttachmentId, GitHubRepository, HistoryFilter, Malformed, NewRepository, NewTasks, NewWorker,
-    ProjectName, ProjectRename, RepositoryName, TaskAndReason, TaskFilter, TaskId, WorkerName,
+    ProjectName, ProjectRename, RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter,
+    TaskId, WorkerName,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
     self, AddRepositoryRequest, AddRepositoryResponse, AddTasksRequest, AddTasksResponse,
     CancelTaskRequest, CancelTaskResponse, CheckRepositoryRequest, CheckRepositoryResponse,
     ConfirmWorkerRequest, ConfirmWorkerResponse, CreateProjectRequest, CreateProjectResponse,
-    EndBoardSessionsRequest, EndBoardSessionsResponse, GetAttachmentRequest, GetAttachmentResponse,
-    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
-    GetTaskResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
-    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
-    ListTasksResponse, OpenBoardRequest, OpenBoardResponse, RegisterWorkerRequest,
-    RegisterWorkerResponse, ReleaseTaskRequest, ReleaseTaskResponse, RemoveWorkerRequest,
-    RemoveWorkerResponse, RenameProjectRequest, RenameProjectResponse, host_side_change,
+    EditTaskRequest, EditTaskResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
+    GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest, GetHistoryResponse,
+    GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse, ListProjectsRequest,
+    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
+    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, OpenBoardRequest,
+    OpenBoardResponse, RegisterWorkerRequest, RegisterWorkerResponse, ReleaseTaskRequest,
+    ReleaseTaskResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
+    RenameProjectResponse, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -26,9 +28,9 @@ use tonic::{Code, Request, Response, Status};
 
 use crate::gate::{Check, Gate, check_grpc};
 use crate::{
-    Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door,
-    HostSideChange, OpenBoardError, Project, ReadError, RefusalRow, RegisterWorkerError,
-    Repository, Task, TaskSummary, Unknown,
+    Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator, Door, Edited,
+    EditedTask, HostSideChange, OpenBoardError, Project, ReadError, RefusalRow,
+    RegisterWorkerError, Repository, Task, TaskSummary, Unknown,
 };
 
 pub struct Host(Arc<Coordinator>);
@@ -175,6 +177,16 @@ impl HostService for Host {
         }))
     }
 
+    async fn edit_task(
+        &self,
+        request: Request<EditTaskRequest>,
+    ) -> Result<Response<EditTaskResponse>, Status> {
+        let edit: TaskEdit = checked(request)?;
+        let edited = self.0.edit_task(&edit, Door::Socket).await;
+        edited.map_err(refused)?;
+        Ok(Response::new(EditTaskResponse {}))
+    }
+
     async fn cancel_task(
         &self,
         request: Request<CancelTaskRequest>,
@@ -266,13 +278,17 @@ impl HostService for Host {
 }
 
 fn checked<Q, T: TryFrom<Q, Error = Malformed>>(request: Request<Q>) -> Result<T, Status> {
-    T::try_from(request.into_inner())
-        .map_err(|malformed| Refusal::from(&malformed).status_saying(malformed.to_string()))
+    T::try_from(request.into_inner()).map_err(|malformed| not_accepted(&malformed))
+}
+
+fn not_accepted(malformed: &Malformed) -> Status {
+    Refusal::from(malformed).status_saying(malformed.to_string())
 }
 
 fn refused(error: ChangeError) -> Status {
     match error {
         ChangeError::Store(error) => failed(error),
+        ChangeError::Malformed(malformed) => not_accepted(&malformed),
         error => Status::new(code_of(&error), error.to_string()),
     }
 }
@@ -284,11 +300,15 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::RepositoryNameTaken(_)
         | ChangeError::WorkerNameTaken(_) => Code::AlreadyExists,
         ChangeError::DependencyInAnotherProject { .. }
+        | ChangeError::DependencyCycle { .. }
+        | ChangeError::NotADependency { .. }
+        | ChangeError::Malformed(_)
         | ChangeError::NoSetupScript { .. }
         | ChangeError::SetupScriptInCheckout { .. } => Code::InvalidArgument,
         ChangeError::Checkout(_)
         | ChangeError::CheckoutHoldsSetupScript { .. }
         | ChangeError::RepositoryNotTaken(_)
+        | ChangeError::TaskClaimed(_)
         | ChangeError::TaskEnded { .. }
         | ChangeError::TaskNotClaimed { .. }
         | ChangeError::WorkerIsLive(_) => Code::FailedPrecondition,
@@ -464,6 +484,7 @@ impl From<Change> for host_side_change::Change {
                 project,
                 title,
             }),
+            Change::TaskEdited(edited) => Self::TaskEdited((*edited).into()),
             Change::WorkerRegistered { name } => {
                 Self::WorkerRegistered(host::WorkerRegistered { name })
             }
@@ -496,6 +517,45 @@ impl From<Change> for host_side_change::Change {
     }
 }
 
+impl From<EditedTask> for host::TaskEdited {
+    fn from(edited: EditedTask) -> Self {
+        let level = |level: RiskLevel| host::RiskLevel::from(level).into();
+        Self {
+            task_id: edited.task_id,
+            title: edited.title.map(|Edited { before, after }| host::TextEdit {
+                before: Some(before),
+                after: Some(after),
+            }),
+            description: edited.description.map(Into::into),
+            ticket: edited.ticket.map(Into::into),
+            is_part_of_ticket: edited
+                .is_part_of_ticket
+                .map(|Edited { before, after }| host::MarkEdit { before, after }),
+            minimum_risk: edited
+                .minimum_risk
+                .map(|Edited { before, after }| host::RiskLevelEdit {
+                    before: before.map(level),
+                    after: after.map(level),
+                }),
+            priority: edited
+                .priority
+                .map(|Edited { before, after }| host::PriorityEdit {
+                    before: host::Priority::from(before).into(),
+                    after: host::Priority::from(after).into(),
+                }),
+            depends_on: edited
+                .depends_on
+                .map(|Edited { before, after }| host::TaskIdsEdit { before, after }),
+        }
+    }
+}
+
+impl From<Edited<Option<String>>> for host::TextEdit {
+    fn from(Edited { before, after }: Edited<Option<String>>) -> Self {
+        Self { before, after }
+    }
+}
+
 pub fn host_service(coordinator: Arc<Coordinator>) -> Gate<HostServiceServer<Host>, impl Check> {
     Gate::new(HostServiceServer::new(Host(coordinator)), check)
 }
@@ -512,6 +572,8 @@ fn check(request: &http::Request<Body>) -> Result<(), Status> {
 
 #[cfg(test)]
 mod tests {
+    use brig_proto::host::Nothing;
+    use brig_proto::host::edit_task_request::NewDescription;
     use brig_proto::host::host_service_client::HostServiceClient;
     use brig_proto::{PROTOCOL_VERSION_HEADER, send_protocol_version};
     use jiff::Timestamp;
@@ -901,6 +963,155 @@ mod tests {
         let listed = client.list_tasks(request).await.unwrap().into_inner().tasks;
         let ids: Vec<_> = listed.iter().map(|task| task.id).collect();
         assert_eq!(ids, [1]);
+    }
+
+    fn depending(id: i64, depends_on: &[i64], no_longer_depends_on: &[i64]) -> EditTaskRequest {
+        EditTaskRequest {
+            id,
+            depends_on: depends_on.into(),
+            no_longer_depends_on: no_longer_depends_on.into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_breaks_a_rule_of_the_fields_names_the_field() {
+        let served = Served::new(Clock::system()).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let name = "web".into();
+        let created = client.create_project(CreateProjectRequest { name }).await;
+        created.unwrap();
+        let tasks = vec![new_task("web", "One", &[])];
+        client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+        for (edit, field) in [
+            (
+                EditTaskRequest {
+                    id: 1,
+                    title: Some("Not kept".into()),
+                    new_description: Some(NewDescription::NoDescription(Nothing {})),
+                    ..Default::default()
+                },
+                "description",
+            ),
+            (
+                EditTaskRequest {
+                    id: 1,
+                    title: Some(String::new()),
+                    ..Default::default()
+                },
+                "title",
+            ),
+            (
+                EditTaskRequest {
+                    id: 1,
+                    is_part_of_ticket: Some(true),
+                    ..Default::default()
+                },
+                "is_part_of_ticket",
+            ),
+        ] {
+            let refusal = client.edit_task(edit).await.unwrap_err();
+            assert_eq!(refusal.code(), Code::InvalidArgument);
+            let detail = Refusal::from_status(&refusal);
+            assert_eq!(detail, Some(Refusal::of_field(field)));
+        }
+        let task = client.get_task(GetTaskRequest { id: 1 }).await.unwrap();
+        assert_eq!(task.into_inner().summary.unwrap().title, "One");
+    }
+
+    #[tokio::test]
+    async fn an_edit_of_the_dependencies_that_is_refused_changes_nothing() {
+        let served = Served::new(Clock::system()).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        for name in ["web", "api"] {
+            let name = name.into();
+            let request = CreateProjectRequest { name };
+            client.create_project(request).await.unwrap();
+        }
+        let tasks = vec![
+            keyed("one", new_task("web", "One", &[])),
+            keyed("two", new_task("web", "Two", &[1])),
+            keyed("three", new_task("web", "Three", &[2])),
+            keyed("four", new_task("api", "Four", &[])),
+        ];
+        for task in tasks {
+            let tasks = vec![task];
+            client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+        }
+        let request = ListTasksRequest::default;
+        let listed = client.list_tasks(request()).await.unwrap().into_inner();
+        let recorded = client.get_history(GetHistoryRequest::default()).await;
+        let recorded = recorded.unwrap().into_inner();
+
+        for (edit, code, message) in [
+            (
+                depending(99, &[], &[]),
+                Code::NotFound,
+                "there is no Task 99",
+            ),
+            (
+                depending(3, &[1, 99], &[]),
+                Code::NotFound,
+                "there is no Task 99",
+            ),
+            (
+                depending(3, &[], &[99]),
+                Code::NotFound,
+                "there is no Task 99",
+            ),
+            (
+                depending(3, &[], &[1]),
+                Code::InvalidArgument,
+                "Task 3 does not depend on Task 1",
+            ),
+            (
+                depending(3, &[4], &[]),
+                Code::InvalidArgument,
+                "Task 4 is not in the Project `web`, so no Task there can depend on it",
+            ),
+            (
+                depending(1, &[1], &[]),
+                Code::InvalidArgument,
+                "Task 1 cannot depend on Task 1: that makes a cycle",
+            ),
+            (
+                depending(1, &[2], &[]),
+                Code::InvalidArgument,
+                "Task 1 cannot depend on Task 2: that makes a cycle",
+            ),
+            (
+                depending(1, &[3], &[]),
+                Code::InvalidArgument,
+                "Task 1 cannot depend on Task 3: that makes a cycle",
+            ),
+            (
+                depending(2, &[3], &[1]),
+                Code::InvalidArgument,
+                "Task 2 cannot depend on Task 3: that makes a cycle",
+            ),
+        ] {
+            let refusal = client.edit_task(edit).await.unwrap_err();
+            assert_eq!((refusal.code(), refusal.message()), (code, message));
+        }
+
+        client.edit_task(depending(3, &[2], &[])).await.unwrap();
+        client.edit_task(depending(3, &[], &[])).await.unwrap();
+        let after = client.list_tasks(request()).await.unwrap().into_inner();
+        assert_eq!(after, listed);
+        let after = client.get_history(GetHistoryRequest::default()).await;
+        assert_eq!(after.unwrap().into_inner(), recorded);
+
+        client.edit_task(depending(2, &[], &[1])).await.unwrap();
+        client.edit_task(depending(1, &[3], &[])).await.unwrap();
+        let after = client.list_tasks(request()).await.unwrap().into_inner();
+        let dependencies: Vec<_> = after
+            .tasks
+            .into_iter()
+            .map(|task| task.depends_on)
+            .collect();
+        assert_eq!(dependencies, [vec![3], vec![], vec![2], vec![]]);
     }
 
     #[tokio::test]

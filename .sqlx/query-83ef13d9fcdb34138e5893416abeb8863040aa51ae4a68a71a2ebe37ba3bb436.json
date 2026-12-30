@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tasks\n         SET title = ?1, description = ?2, ticket = ?3, is_part_of_ticket = ?4,\n             minimum_risk = ?5, priority = ?6\n         WHERE id = ?7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "83ef13d9fcdb34138e5893416abeb8863040aa51ae4a68a71a2ebe37ba3bb436"
+}

@@ -7,9 +7,10 @@ use anyhow::{Context, Result};
 use brig_coordinator::Paths;
 use brig_domain::{NotAWord, Priority, RiskLevel, Stage, TaskKind, TaskState};
 use brig_proto::host;
+use brig_proto::host::edit_task_request::{NewDescription, NewMinimumRisk, NewTicket};
 use brig_proto::host::{
-    AddTasksRequest, CancelTaskRequest, GetTaskRequest, ListTasksRequest, NewTask,
-    ReleaseTaskRequest,
+    AddTasksRequest, CancelTaskRequest, EditTaskRequest, GetTaskRequest, ListTasksRequest, NewTask,
+    Nothing, ReleaseTaskRequest,
 };
 use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -84,6 +85,71 @@ struct OneTask {
         help = "A Task that has to be complete first; repeatable"
     )]
     depends_on: Vec<i64>,
+}
+
+#[derive(Args)]
+#[group(id = "fields", required = true, multiple = true)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a flag of the command, and clap keeps the ones that exclude each other apart"
+)]
+pub struct Edit {
+    #[arg(
+        long,
+        value_name = "TEXT",
+        help = "Its new title: one line of at most 200 bytes"
+    )]
+    title: Option<String>,
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    #[arg(value_parser = parse_description, help = "Its new description")]
+    description: Option<String>,
+    #[arg(long, value_name = "PATH", conflicts_with = "description")]
+    #[arg(help = "Read the new description from a file")]
+    description_file: Option<PathBuf>,
+    #[arg(long, conflicts_with_all = ["description", "description_file"])]
+    #[arg(help = "Take its description away, when it has a Ticket")]
+    no_description: bool,
+    #[arg(
+        long,
+        value_name = "TICKET",
+        help = "Its new Ticket, as ENG-123 or owner/repo#12"
+    )]
+    ticket: Option<String>,
+    #[arg(long, conflicts_with = "ticket")]
+    #[arg(help = "Take its Ticket away, when it has a description")]
+    no_ticket: bool,
+    #[arg(long, help = "It is only part of its Ticket")]
+    part_of: bool,
+    #[arg(
+        long,
+        conflicts_with = "part_of",
+        help = "It is the whole of its Ticket"
+    )]
+    no_part_of: bool,
+    #[arg(long, value_name = "LEVEL", value_parser = one_of::<RiskLevel>(RiskLevel::WORDS))]
+    #[arg(help = "The least Risk Level any of its Changes may have")]
+    min_risk: Option<RiskLevel>,
+    #[arg(
+        long,
+        conflicts_with = "min_risk",
+        help = "Take its minimum Risk Level away"
+    )]
+    no_min_risk: bool,
+    #[arg(long, value_parser = one_of::<Priority>(Priority::WORDS))]
+    #[arg(help = "How soon it is handed out")]
+    priority: Option<Priority>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "One more Task that has to be complete first; repeatable"
+    )]
+    depends_on: Vec<i64>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "A Task that no longer has to be complete first; repeatable"
+    )]
+    no_depends_on: Vec<i64>,
 }
 
 #[derive(Args)]
@@ -220,18 +286,66 @@ pub fn read_description(path: &Path) -> Result<String> {
         .with_context(|| format!("could not read the description {}", path.display()))
 }
 
+fn given_description(text: Option<String>, file: Option<PathBuf>) -> Result<Option<String>> {
+    match file {
+        None => Ok(text),
+        Some(path) => read_description(&path).map(Some),
+    }
+}
+
+fn new_value<T, V>(
+    given: Option<T>,
+    something: impl FnOnce(T) -> V,
+    is_cleared: bool,
+    nothing: impl FnOnce(Nothing) -> V,
+) -> Option<V> {
+    match given {
+        Some(value) => Some(something(value)),
+        None => is_cleared.then(|| nothing(Nothing {})),
+    }
+}
+
+impl Edit {
+    fn into_request(self, id: i64) -> Result<EditTaskRequest> {
+        Ok(EditTaskRequest {
+            id,
+            title: self.title,
+            new_description: new_value(
+                given_description(self.description, self.description_file)?,
+                NewDescription::Description,
+                self.no_description,
+                NewDescription::NoDescription,
+            ),
+            new_ticket: new_value(
+                self.ticket,
+                NewTicket::Ticket,
+                self.no_ticket,
+                NewTicket::NoTicket,
+            ),
+            is_part_of_ticket: (self.part_of || self.no_part_of).then_some(self.part_of),
+            new_minimum_risk: new_value(
+                self.min_risk,
+                |level| NewMinimumRisk::MinimumRisk(host::RiskLevel::from(level).into()),
+                self.no_min_risk,
+                NewMinimumRisk::NoMinimumRisk,
+            ),
+            priority: self
+                .priority
+                .map(|priority| host::Priority::from(priority).into()),
+            depends_on: self.depends_on,
+            no_longer_depends_on: self.no_depends_on,
+        })
+    }
+}
+
 impl OneTask {
     fn into_new_task(self) -> Result<NewTask> {
-        let description = match self.description_file {
-            None => self.description,
-            Some(path) => Some(read_description(&path)?),
-        };
         Ok(NewTask {
             project: self.project,
             kind: host::TaskKind::from(self.kind).into(),
             repository: self.repo,
             title: self.title,
-            description,
+            description: given_description(self.description, self.description_file)?,
             ticket: self.ticket,
             is_part_of_ticket: self.part_of,
             minimum_risk: self
@@ -274,6 +388,12 @@ pub fn add(paths: &Paths, add: Add, json: bool) -> Result<()> {
             None => writeln!(stdout, "{id}")?,
         }
     }
+    Ok(())
+}
+
+pub fn edit(paths: &Paths, id: i64, edit: Edit) -> Result<()> {
+    let request = edit.into_request(id)?;
+    call(paths, async |client| client.edit_task(request).await)?;
     Ok(())
 }
 
