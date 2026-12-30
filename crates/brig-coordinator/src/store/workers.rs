@@ -58,8 +58,8 @@ impl Store {
         let token_hash = &token_hash.as_bytes()[..];
         let inserted = query!(
             "INSERT INTO workers
-                 (name, repository_id, token_hash, port, brig_worker_version, kit_hash)
-             VALUES (?, ?, ?, ?, ?, ?)",
+                 (name, repository_id, checkout, token_hash, port, brig_worker_version, kit_hash)
+             VALUES (?1, ?2, (SELECT path FROM repositories WHERE id = ?2), ?3, ?4, ?5, ?6)",
             text,
             repository,
             token_hash,
@@ -248,8 +248,8 @@ async fn standing(
     query!(
         r#"SELECT workers.id AS "id!", confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool",
                workers.removed_at_ms IS NOT NULL AS "is_removed!: bool",
-               claims.task_id AS "task_id?", repositories.path AS "checkout?"
-           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
+               claims.task_id AS "task_id?", checkout
+           FROM workers
                LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL
            WHERE workers.name = ?1 AND name_freed_at_ms IS NULL"#,
         text

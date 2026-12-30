@@ -73,7 +73,7 @@ pub enum WorkerStanding {
 pub struct RemovedWorker {
     /// The id the Coordinator knows the Worker by.
     pub id: i64,
-    /// The path of its Repository's checkout, when it had a Repository.
+    /// The path its Repository's checkout had when the Worker was made, when it had a Repository.
     pub checkout: Option<String>,
 }
 
