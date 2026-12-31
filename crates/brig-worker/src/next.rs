@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use anyhow::{Context, Error, Result};
 use brig_proto::worker::next_task_response::Answer;
-use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRequest};
+use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRequest, SentBack};
 
 use crate::changes::{print_changes, print_dropped_changes};
 use crate::client::{Coordinator, NoLongerHeld, still_held};
@@ -104,6 +104,9 @@ fn print(held: HeldTask, how: &str) -> Result<()> {
         )?,
         None => print_waiting(&mut stdout, summary.id)?,
     }
+    if let Some(sent_back) = held.sent_back {
+        print_sent_back(&mut stdout, sent_back)?;
+    }
     if held.is_stuck {
         writeln!(
             stdout,
@@ -115,6 +118,23 @@ fn print(held: HeldTask, how: &str) -> Result<()> {
     print_dropped_changes(&mut stdout, &held.dropped_changes)?;
     print_dependencies(&mut stdout, &held.dependencies)?;
     print_description(&mut stdout, task.description.as_deref())
+}
+
+fn print_sent_back(out: &mut impl Write, sent_back: SentBack) -> io::Result<()> {
+    let feedback = sent_back.feedback_attachment_id;
+    if sent_back.is_taken_up {
+        writeln!(
+            out,
+            "Sent back before: the feedback is Attachment {feedback}, and only a Verdict of \
+             review-first is accepted"
+        )
+    } else {
+        writeln!(
+            out,
+            "Sent back by the Operator: `brig-worker attachment {feedback}` prints the feedback, \
+             which says what to revise. The next Verdict has to be review-first again"
+        )
+    }
 }
 
 #[cfg(test)]

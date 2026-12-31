@@ -12,7 +12,7 @@ use brig_proto::host::edit_task_request::{
 };
 use brig_proto::host::{
     AddGuidanceRequest, AddTasksRequest, CancelTaskRequest, EditTaskRequest, GetTaskRequest,
-    ListTasksRequest, NewTask, ReleaseTaskRequest,
+    ListTasksRequest, NewTask, RejectRequest, ReleaseTaskRequest, SendBackRequest,
 };
 use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -27,6 +27,8 @@ use crate::pull_requests::{PullRequest, print_pull_requests};
 use crate::verdict::{Verdict, print_verdict, with_its_reasons};
 
 pub const UNKNOWN: &str = "unknown";
+const REJECTED: &str = "rejected";
+const LISTENING: &str = "A Session was listening and is told now";
 
 #[derive(Args)]
 #[group(skip)]
@@ -244,6 +246,8 @@ struct Summary {
     priority: &'static str,
     depends_on: Vec<i64>,
     state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_rejected: Option<bool>,
     cancelled_dependencies: Vec<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     holder: Option<String>,
@@ -257,6 +261,8 @@ struct Summary {
     is_holder_silent: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_stuck: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_sent_back: Option<bool>,
 }
 
 impl Summary {
@@ -274,8 +280,9 @@ impl Summary {
                 let round = self.stage_round;
                 let round = round.map_or(String::new(), |round| format!(" round {round}"));
                 format!(
-                    "{} by {holder}, {stage}{change}{round}{stuck}{silent}",
-                    self.state
+                    "{} by {holder}, {stage}{change}{round}{}{stuck}{silent}",
+                    self.state,
+                    self.sent_back_mark()
                 )
             }
             (None, _) => self.state_and_why(),
@@ -284,6 +291,9 @@ impl Summary {
 
     fn state_and_why(&self) -> String {
         let cancelled = &self.cancelled_dependencies;
+        if self.is_rejected == Some(true) {
+            return REJECTED.into();
+        }
         if self.state != TaskState::Blocked.as_str() || cancelled.is_empty() {
             return self.state.into();
         }
@@ -294,6 +304,14 @@ impl Summary {
         };
         let ids: Vec<_> = cancelled.iter().map(ToString::to_string).collect();
         format!("{} by cancelled {tasks} {}", self.state, ids.join(", "))
+    }
+
+    fn sent_back_mark(&self) -> &'static str {
+        if self.is_sent_back == Some(true) {
+            ", sent back"
+        } else {
+            ""
+        }
     }
 
     fn stuck_mark(&self) -> &'static str {
@@ -344,6 +362,18 @@ struct Dependency {
     id: i64,
     title: String,
     state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_rejected: Option<bool>,
+}
+
+impl Dependency {
+    fn shown_state(&self) -> &'static str {
+        if self.is_rejected == Some(true) {
+            REJECTED
+        } else {
+            self.state
+        }
+    }
 }
 
 pub fn read_description(path: &Path) -> Result<String> {
@@ -486,13 +516,72 @@ pub fn release(paths: &Paths, id: i64, reason: Option<String>) -> Result<()> {
 }
 
 pub fn guide(paths: &Paths, id: i64, message: Option<String>) -> Result<()> {
-    let text = match message {
-        Some(text) => text,
-        None => io::read_to_string(io::stdin()).context("could not read the text from stdin")?,
-    };
+    let text = given_message(message)?;
     let request = AddGuidanceRequest { id, text };
     let answer = call(paths, async |client| client.add_guidance(request).await)?;
     writeln!(io::stdout(), "Attachment: {}", answer.attachment_id)?;
+    Ok(())
+}
+
+fn given_message(message: Option<String>) -> Result<String> {
+    match message {
+        Some(text) => Ok(text),
+        None => io::read_to_string(io::stdin()).context("could not read the text from stdin"),
+    }
+}
+
+fn current_verdict(paths: &Paths, id: i64) -> Result<i64> {
+    let request = GetTaskRequest { id };
+    let task = call(paths, async |client| client.get_task(request).await)?;
+    Ok(task.verdict.map_or(0, |verdict| verdict.id))
+}
+
+pub fn send_back(paths: &Paths, id: i64, message: Option<String>) -> Result<()> {
+    let verdict_id = current_verdict(paths, id)?;
+    let request = SendBackRequest {
+        id,
+        verdict_id,
+        text: given_message(message)?,
+    };
+    let answer = call(paths, async |client| client.send_back(request).await)?;
+    let worker = answer.worker;
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "Sent back: Verdict {verdict_id}, by {worker}")?;
+    writeln!(stdout, "Attachment: {}", answer.attachment_id)?;
+    if answer.is_listening {
+        writeln!(stdout, "{LISTENING}")?;
+    } else {
+        writeln!(
+            stdout,
+            "No Session was listening: the next one is told when it asks for work, and \
+             `brig worker open {worker}` starts one"
+        )?;
+    }
+    Ok(())
+}
+
+pub fn reject(paths: &Paths, id: i64, reason: Option<String>) -> Result<()> {
+    let verdict_id = current_verdict(paths, id)?;
+    let request = RejectRequest {
+        id,
+        verdict_id,
+        reason,
+    };
+    let answer = call(paths, async |client| client.reject(request).await)?;
+    let mut stdout = io::stdout().lock();
+    writeln!(
+        stdout,
+        "Rejected: Verdict {verdict_id}, by {}",
+        answer.worker
+    )?;
+    if answer.is_listening {
+        writeln!(stdout, "{LISTENING}")?;
+    } else {
+        writeln!(
+            stdout,
+            "No Session was listening: the Worker is told at its next call"
+        )?;
+    }
     Ok(())
 }
 
@@ -572,7 +661,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         if let Some(round) = summary.stage_round {
             write!(stdout, ", round {round}")?;
         }
-        writeln!(stdout)?;
+        writeln!(stdout, "{}", summary.sent_back_mark())?;
     }
     writeln!(stdout, "Project: {}", summary.project)?;
     writeln!(stdout, "Kind: {}", summary.kind)?;
@@ -597,8 +686,10 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     if !task.dependencies.is_empty() {
         writeln!(stdout, "Depends on:")?;
         let id_width = widest(task.dependencies.iter().map(|task| task.id.to_string()));
-        let state_width = widest(task.dependencies.iter().map(|task| task.state));
-        for Dependency { id, title, state } in task.dependencies {
+        let state_width = widest(task.dependencies.iter().map(Dependency::shown_state));
+        for dependency in task.dependencies {
+            let state = dependency.shown_state();
+            let Dependency { id, title, .. } = dependency;
             writeln!(stdout, "  {id:>id_width$}  {state:<state_width$}  {title}")?;
         }
     }
@@ -663,6 +754,8 @@ impl From<host::TaskSummary> for Summary {
                 .map(|_| risk_in_words(task.minimum_risk())),
             priority: Priority::from_wire(task.priority()).map_or(UNKNOWN, Priority::as_str),
             state: state_in_words(&task),
+            is_rejected: is_rejected(&task),
+            is_sent_back: task.claim.as_ref().map(|claim| claim.is_sent_back),
             stage: task
                 .claim
                 .as_ref()
@@ -705,9 +798,14 @@ impl From<host::TaskSummary> for Dependency {
         Self {
             id: task.id,
             state: state_in_words(&task),
+            is_rejected: is_rejected(&task),
             title: task.title,
         }
     }
+}
+
+fn is_rejected(task: &host::TaskSummary) -> Option<bool> {
+    (task.state() == host::TaskState::Cancelled).then_some(task.is_rejected)
 }
 
 fn state_in_words(task: &host::TaskSummary) -> &'static str {

@@ -4,7 +4,8 @@ use std::io;
 
 use brig_domain::{
     AttachmentId, AttachmentLabel, GitHubRepository, MOST_WATCHED_PATHS, Malformed, Priority,
-    ProjectName, RepositoryName, RiskLevel, TaskFields, TaskId, TaskKey, TaskState, WorkerName,
+    ProjectName, RepositoryName, RiskLevel, TaskFields, TaskId, TaskKey, TaskState, VerdictId,
+    WorkerName,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -90,6 +91,28 @@ pub enum Change {
     TaskReleased {
         /// Its id.
         task_id: i64,
+        /// The name of the Worker that held it.
+        worker: String,
+        /// Why, when a reason was given.
+        reason: Option<String>,
+    },
+    /// A Task was sent back.
+    TaskSentBack {
+        /// Its id.
+        task_id: i64,
+        /// The Verdict that was answered.
+        verdict_id: i64,
+        /// The name of the Worker that holds it.
+        worker: String,
+        /// The Attachment that holds the feedback.
+        attachment_id: i64,
+    },
+    /// A Task was rejected.
+    TaskRejected {
+        /// Its id.
+        task_id: i64,
+        /// The Verdict that was answered.
+        verdict_id: i64,
         /// The name of the Worker that held it.
         worker: String,
         /// Why, when a reason was given.
@@ -281,6 +304,8 @@ impl Change {
             Self::TaskAdded { task_id, .. }
             | Self::TaskCancelled { task_id, .. }
             | Self::TaskReleased { task_id, .. }
+            | Self::TaskSentBack { task_id, .. }
+            | Self::TaskRejected { task_id, .. }
             | Self::FollowUpMarked { task_id, .. }
             | Self::FollowUpUnmarked { task_id, .. }
             | Self::GuidanceAdded { task_id, .. } => Some(*task_id),
@@ -484,6 +509,30 @@ pub enum ChangeError {
         task: TaskId,
         /// Where it stands.
         state: TaskState,
+    },
+    /// A Task that waits for no review was to be sent back or rejected.
+    #[error(
+        "Task {task} is {}, and only a Task that waits for review can be sent back or rejected",
+        state.as_str()
+    )]
+    TaskNotWaitingForReview {
+        /// The Task.
+        task: TaskId,
+        /// Where it stands.
+        state: TaskState,
+    },
+    /// A Decision named another Verdict than the one its Task waits on.
+    #[error(
+        "Task {task} waits on Verdict {current} and not on Verdict {answered}: read that one \
+         before you answer it"
+    )]
+    NotTheCurrentVerdict {
+        /// The Task.
+        task: TaskId,
+        /// The Verdict that was named.
+        answered: VerdictId,
+        /// The Verdict that it waits on.
+        current: VerdictId,
     },
     /// An Attachment of another kind was named as a Follow-up.
     #[error("Attachment {id} is a {} and not a Follow-up", label.as_str())]

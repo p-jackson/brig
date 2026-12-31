@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT moves.id AS \"id!\", workers.name AS worker, moves.recommendation AS \"recommendation!\",\n               moves.verdict_changes AS \"changes!: Json<BTreeMap<ChangeKey, ChangeInVerdict>>\",\n               moves.causes AS \"causes!: Json<Vec<CausesOfChange>>\",\n               move_attachments.attachment_id AS \"reasons!\",\n               (SELECT feedback_id FROM decisions WHERE verdict_id = moves.id) AS \"feedback: i64\"\n           FROM moves JOIN claims ON claims.id = moves.claim_id\n               JOIN workers ON workers.id = claims.worker_id\n               JOIN move_attachments ON move_attachments.move_id = moves.id\n           WHERE claims.id = (SELECT max(id) FROM claims WHERE task_id = ?1)\n               AND claims.lost_as IS NOT 'released' AND moves.recommendation IS NOT NULL\n           ORDER BY moves.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "recommendation!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "recommendation"
+          }
+        }
+      },
+      {
+        "name": "changes!: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "verdict_changes"
+          }
+        }
+      },
+      {
+        "name": "causes!: Json<Vec<CausesOfChange>>",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "causes"
+          }
+        }
+      },
+      {
+        "name": "reasons!",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "move_attachments",
+            "name": "attachment_id"
+          }
+        }
+      },
+      {
+        "name": "feedback: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "feedback_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "d5d8c40eb45cb928e421717af9f9923582d82baca8e600b0c3c8d88c6ac47660"
+}

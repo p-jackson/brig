@@ -180,6 +180,7 @@ async fn opened_is_refused_unless_it_is_what_the_verdict_allowed() {
         change: None,
         round: None,
         accepted_next: vec![Move::Opened],
+        is_sent_back: false,
     };
     assert_eq!(progress, expected);
 

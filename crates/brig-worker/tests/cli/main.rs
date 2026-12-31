@@ -2,6 +2,7 @@ mod changes;
 mod check_in;
 mod checks;
 mod command_line;
+mod deciding;
 mod follow_ups;
 mod hello;
 mod implement;

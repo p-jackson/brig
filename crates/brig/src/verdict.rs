@@ -13,17 +13,21 @@ use crate::task::UNKNOWN;
 
 #[derive(Serialize)]
 pub struct Verdict {
+    id: i64,
     worker: String,
     recommendation: &'static str,
     causes: Vec<CauseOfChange>,
     changes: Vec<ChangeInVerdict>,
     reasons_attachment_id: i64,
     reasons: WorkersText,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feedback_attachment_id: Option<i64>,
 }
 
 #[derive(Serialize)]
 struct CauseOfChange {
-    change: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<String>,
     cause: &'static str,
     is_found_by_coordinator: bool,
 }
@@ -57,6 +61,8 @@ pub fn with_its_reasons(paths: &Paths, verdict: host::Verdict) -> Result<Verdict
                 files: said.files.into_iter().map(text).collect(),
             })
             .collect(),
+        id: verdict.id,
+        feedback_attachment_id: verdict.feedback_attachment_id,
         reasons_attachment_id: id,
         reasons: text(reasons.text),
         worker: verdict.worker.clone(),
@@ -76,22 +82,21 @@ fn told_one_by_one(causes: &host::CausesOfChange) -> impl Iterator<Item = CauseO
 
 pub fn print_verdict(out: &mut impl Write, mark: &Mark, verdict: &Verdict) -> io::Result<()> {
     let Verdict {
+        id,
         worker,
         recommendation,
         ..
     } = verdict;
-    writeln!(out, "Verdict: {recommendation}, by {worker}")?;
+    writeln!(out, "Verdict {id}: {recommendation}, by {worker}")?;
     for cause in &verdict.causes {
         let by = if cause.is_found_by_coordinator {
             "found by the Coordinator"
         } else {
             "said by the Worker"
         };
-        writeln!(
-            out,
-            "  Cause: {}, Change {}, {by}",
-            cause.cause, cause.change
-        )?;
+        let about = cause.change.as_ref();
+        let about = about.map_or("the whole Task".into(), |key| format!("Change {key}"));
+        writeln!(out, "  Cause: {}, {about}, {by}", cause.cause)?;
     }
     for change in &verdict.changes {
         writeln!(out, "  {}", change.change)?;
@@ -114,5 +119,12 @@ pub fn print_verdict(out: &mut impl Write, mark: &Mark, verdict: &Verdict) -> io
         "  Reasons: Attachment {}",
         verdict.reasons_attachment_id
     )?;
-    write!(out, "{}", mark.around(worker, &verdict.reasons.text))
+    write!(out, "{}", mark.around(worker, &verdict.reasons.text))?;
+    if let Some(feedback) = verdict.feedback_attachment_id {
+        writeln!(
+            out,
+            "  Sent back with the feedback in Attachment {feedback}"
+        )?;
+    }
+    Ok(())
 }

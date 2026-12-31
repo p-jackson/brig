@@ -31,8 +31,9 @@ The file is TOML and holds what this Worker recommends, and a table for each Cha
   rounds-exhausted    it used all its rounds
 
 The Coordinator finds the other causes itself: a high Risk Level, a Sensitive Area or a Judgement \
-Call that was declared, a Watched Path that matched, and a Change that is not through. All but the \
-last count for a Change that a later plan dropped too, which has no table here. `open` is \
+Call that was declared, a Watched Path that matched, a Change that is not through, and that the \
+Operator sent the Task back before. What was declared and what matched count for a Change that a \
+later plan dropped too, which has no table here. `open` is \
 refused while there is any cause, and the refusal lists them all. `review-first` is refused when \
 there is none. It can be made once the lowest Change that is not through is built, and the ones \
 above that may be left unbuilt.
@@ -137,8 +138,9 @@ pub fn print_causes(out: &mut impl Write, causes: &[CausesOfChange]) -> io::Resu
         let found = causes.found_by_coordinator();
         let found = found.map(|cause| (cause, "found by the Coordinator"));
         for (cause, by) in said.chain(found) {
-            let (change, cause) = (&causes.change, words(cause.as_str_name(), "CAUSE_"));
-            writeln!(out, "  {change}: {cause}, {by}")?;
+            let about = causes.change.as_deref().unwrap_or("the whole Task");
+            let cause = words(cause.as_str_name(), "CAUSE_");
+            writeln!(out, "  {about}: {cause}, {by}")?;
         }
     }
     Ok(())

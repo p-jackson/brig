@@ -3,7 +3,7 @@ use brig_domain::{
     Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
 };
 
-use crate::{Attachment, StuckReason, Verdict};
+use crate::{Attachment, SentBack, StuckReason, Verdict};
 
 /// What came of adding Tasks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +52,8 @@ pub struct TaskSummary {
     pub depends_on: Vec<TaskId>,
     /// Where it stands.
     pub state: TaskState,
+    /// Whether it is cancelled because the Operator rejected its Changes.
+    pub is_rejected: bool,
     /// The hold a Worker has on it, when one has.
     pub claim: Option<Claim>,
     /// The Tasks it depends on that were cancelled, oldest first. While there are any it stays
@@ -89,6 +91,8 @@ pub struct Claim {
     pub is_worker_silent: bool,
     /// Whether the Worker said that it is stuck and has not carried on since.
     pub is_stuck: bool,
+    /// The last time the Operator sent the Task back under it, when that ever was.
+    pub sent_back: Option<SentBack>,
 }
 
 /// A Task in full.

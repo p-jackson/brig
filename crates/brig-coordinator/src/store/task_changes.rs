@@ -40,7 +40,7 @@ impl Store {
         let after = after.map_err(|reason| refused(reason.into()))?;
         if after != before {
             let last = last_move(&mut call.transaction, worker, task).await?;
-            if last.is_some_and(|last| last.recommendation().is_some()) {
+            if last.is_some_and(|last| last.verdict().is_some()) {
                 return Err(refused(RefusalReason::VerdictAccepted.into()));
             }
             add(&mut call.transaction, claim, declaration, &after, at).await?;

@@ -37,6 +37,8 @@ pub enum AttachmentLabel {
     SelfReview,
     /// Why a Worker recommends what its Verdict says.
     VerdictReasons,
+    /// What the Operator wants revised, given when a Task is sent back.
+    Feedback,
 }
 
 words!(AttachmentLabel {
@@ -48,6 +50,7 @@ words!(AttachmentLabel {
     Checks = "checks",
     SelfReview = "self-review",
     VerdictReasons = "verdict-reasons",
+    Feedback = "feedback",
 });
 
 /// An Attachment a Worker adds. Only the checked conversion makes one.
@@ -78,7 +81,9 @@ impl NewAttachment {
             worker::AttachmentLabel::Checks => AttachmentLabel::Checks,
             worker::AttachmentLabel::SelfReview => AttachmentLabel::SelfReview,
             worker::AttachmentLabel::VerdictReasons => AttachmentLabel::VerdictReasons,
-            worker::AttachmentLabel::Guidance => return Err(Malformed::LabelNotTaken),
+            worker::AttachmentLabel::Guidance | worker::AttachmentLabel::Feedback => {
+                return Err(Malformed::LabelNotTaken);
+            }
         };
         let change = request
             .change
@@ -273,14 +278,19 @@ mod tests {
                 Err(Malformed::Unspecified { field })
             );
         }
-        let request = AddAttachmentRequest {
-            task_id: 1,
-            label: worker::AttachmentLabel::Guidance.into(),
-            text: "x".into(),
-            change: None,
-        };
-        let refused = NewAttachment::checked(request, MOST);
-        assert_eq!(refused, Err(Malformed::LabelNotTaken));
+        for of_the_host_side in [
+            worker::AttachmentLabel::Guidance,
+            worker::AttachmentLabel::Feedback,
+        ] {
+            let request = AddAttachmentRequest {
+                task_id: 1,
+                label: of_the_host_side.into(),
+                text: "x".into(),
+                change: None,
+            };
+            let refused = NewAttachment::checked(request, MOST);
+            assert_eq!(refused, Err(Malformed::LabelNotTaken));
+        }
         for &word in AttachmentLabel::WORDS {
             assert_eq!(word.parse().map(AttachmentLabel::as_str), Ok(word));
         }

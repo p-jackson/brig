@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use brig_domain::{
-    ChangeProgress, ChangeValues, ChecksRound, CommitId, DroppedChange, Move, Progress,
-    RecordedCommits, Review, Reviewer, TaskKind,
+    ChangeProgress, ChangeValues, ChecksRound, CommitId, DroppedChange, LastVerdict, Move,
+    Progress, RecordedCommits, Review, Reviewer, TaskKind,
 };
 use sqlx::query;
 use sqlx::sqlite::SqliteConnection;
@@ -16,22 +16,26 @@ pub async fn progress_of(
     kind: TaskKind,
 ) -> Result<Option<Progress>, sqlx::Error> {
     let last = query!(
-        "SELECT kind, recommendation FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1",
+        r#"SELECT kind, recommendation,
+               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')
+                   AS "is_sent_back!: bool"
+           FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1"#,
         claim
     )
     .fetch_optional(&mut *connection)
     .await?;
-    let (last, recommendation) = last.map(|last| (last.kind, last.recommendation)).unzip();
-    let last = last.map(|kind| kind.parse::<Move>().map_err(undecodable));
-    let recommendation = recommendation.flatten();
-    let recommendation = recommendation.map(|word| word.parse().map_err(undecodable));
+    let (mut made, mut verdict) = (None, None);
+    if let Some(last) = last {
+        made = Some(last.kind.parse::<Move>().map_err(undecodable)?);
+        if let Some(recommendation) = last.recommendation {
+            verdict = Some(LastVerdict {
+                recommendation: recommendation.parse().map_err(undecodable)?,
+                is_sent_back: last.is_sent_back,
+            });
+        }
+    }
     let changes = changes_of_claim(connection, claim).await?;
-    Ok(Progress::of(
-        kind,
-        last.transpose()?,
-        recommendation.transpose()?,
-        &changes,
-    ))
+    Ok(Progress::of(kind, made, verdict, &changes))
 }
 
 pub async fn changes_of_claim(
@@ -114,7 +118,10 @@ async fn last_checks(
     let checks = Move::Checks.as_str();
     query!(
         r#"SELECT change_key AS "change!", head AS "commit!", checks_result AS "result!",
-               round AS "round!: u32"
+               round AS "round!: u32",
+               EXISTS (SELECT 1 FROM decisions JOIN moves AS verdicts ON verdicts.id = verdict_id
+                       WHERE verdicts.claim_id = ?1 AND verdict_id > moves.id)
+                   AS "is_before_send_back!: bool"
            FROM moves WHERE id IN
                (SELECT max(id) FROM moves WHERE claim_id = ?1 AND kind = ?2 GROUP BY change_key)"#,
         claim,
@@ -125,6 +132,7 @@ async fn last_checks(
             commit: row.commit.parse().map_err(undecodable)?,
             result: row.result.parse().map_err(undecodable)?,
             round: row.round,
+            is_before_send_back: row.is_before_send_back,
         };
         Ok((row.change, checks))
     })

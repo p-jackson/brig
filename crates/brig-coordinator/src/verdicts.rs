@@ -1,21 +1,27 @@
-use brig_domain::{AttachmentId, CausesOfChange, ChangeInVerdict, ChangeKey, Recommendation};
+use brig_domain::{
+    AttachmentId, CausesOfChange, ChangeInVerdict, ChangeKey, Recommendation, VerdictId,
+};
 
 use crate::Coordinator;
 
 /// What a Worker recommended to do with the Changes of a Task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verdict {
+    /// Its number, which a Decision names it by.
+    pub id: VerdictId,
     /// The name of the Worker.
     pub worker: String,
     /// What it recommended.
     pub recommendation: Recommendation,
     /// What it says of each Change, the lowest first.
     pub changes: Vec<(ChangeKey, ChangeInVerdict)>,
-    /// Every cause for the Operator's review there was when it was accepted, the lowest Change
-    /// first.
+    /// Every cause for the Operator's review there was when it was accepted: those of the Task as a
+    /// whole, and then the lowest Change first.
     pub causes: Vec<CausesOfChange>,
     /// The Attachment with its reasons.
     pub reasons: AttachmentId,
+    /// The Attachment with the feedback it was sent back with, when it was.
+    pub feedback: Option<AttachmentId>,
 }
 
 impl Coordinator {
@@ -52,7 +58,7 @@ pub mod tests {
     use crate::waiting::tests::{held, say_stuck, wait};
     use crate::{ChangeError, Clock, Door};
 
-    const MINUTE: Duration = Duration::from_secs(60);
+    pub const MINUTE: Duration = Duration::from_secs(60);
     const WAITING: (TaskState, Option<Stage>) = (TaskState::WaitingForReview, None);
 
     pub fn says(change: &str, commit: Option<&str>) -> worker::ChangeInVerdict {
@@ -64,7 +70,7 @@ pub mod tests {
         }
     }
 
-    fn verdict(
+    pub fn verdict(
         task_id: i64,
         recommendation: worker::Recommendation,
         changes: Vec<worker::ChangeInVerdict>,
@@ -103,7 +109,7 @@ pub mod tests {
             self.coordinator().make_move(self.worker, made).await
         }
 
-        async fn waits(clock: Clock) -> Self {
+        pub async fn waits(clock: Clock) -> Self {
             let building = Self::planning(clock, &["schema", "api"]).await;
             let head = building.commits(&[("a", "a\n")]);
             building.implement_first(&head).await.unwrap();
@@ -112,7 +118,7 @@ pub mod tests {
             building
         }
 
-        async fn standing(&self) -> (TaskState, Option<Stage>) {
+        pub async fn standing(&self) -> (TaskState, Option<Stage>) {
             standing(self.coordinator(), self.task).await
         }
 
@@ -149,6 +155,7 @@ pub mod tests {
             change: None,
             round: None,
             accepted_next: vec![Move::Opened],
+            is_sent_back: false,
         };
         for _ in 0..2 {
             let made = verdict(task, OPEN, changes.clone(), reasons);
@@ -190,6 +197,7 @@ pub mod tests {
         assert_eq!(shown.recommendation, Recommendation::Open);
         assert_eq!(shown.causes, []);
         assert_eq!(shown.reasons, AttachmentId(reasons));
+        assert_eq!(shown.feedback, None);
         let covered = shown.changes.into_iter().map(|(key, said)| {
             let commit = said.commit.unwrap().as_str().to_owned();
             (key.as_str().to_owned(), commit, said.files)
@@ -232,12 +240,12 @@ pub mod tests {
         let cause = |cause: worker::Cause| vec![cause.into()];
         let expected = [
             worker::CausesOfChange {
-                change: "schema".into(),
+                change: Some("schema".into()),
                 said_by_worker: cause(worker::Cause::JudgementCall),
                 found_by_coordinator: cause(worker::Cause::WatchedPath),
             },
             worker::CausesOfChange {
-                change: "api".into(),
+                change: Some("api".into()),
                 said_by_worker: cause(worker::Cause::FindingOpen),
                 found_by_coordinator: vec![],
             },

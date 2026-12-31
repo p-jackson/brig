@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT feedback_id AS \"feedback!\", is_standing AS \"is_standing!: bool\"\n           FROM claims_sent_back WHERE claim_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "feedback!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "feedback_id"
+          }
+        }
+      },
+      {
+        "name": "is_standing!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "b5633065d7d4d71045f560ebc6bbdbbccb0f52a92a48d44416e9aa241c1313de"
+}

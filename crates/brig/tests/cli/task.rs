@@ -327,6 +327,7 @@ Project: web
 {
 ...
   "state": "cancelled",
+  "is_rejected": false,
   "cancelled_dependencies": [],
   "cancel_reason": "We use none/nof them",
 ...
@@ -667,7 +668,7 @@ Priority: normal
 {
 ...
       "is_holder_silent": true,
-      "is_stuck": false
+      "is_stuck": false,
 ...
 "#]]);
 

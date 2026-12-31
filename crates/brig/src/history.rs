@@ -9,8 +9,8 @@ use brig_proto::host::{
     self, DefaultWatchedPathSwitchedOff, DefaultWatchedPathSwitchedOn, Door, FollowUpMarked,
     FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse, GuidanceAdded, HostSideChange,
     ProjectCreated, ProjectRenamed, RepositoryAdded, RepositoryEdited, TaskAdded, TaskCancelled,
-    TaskEdited, TaskReleased, TextEdit, WatchedPathAdded, WatchedPathRemoved, WorkerConfirmed,
-    WorkerRemoved,
+    TaskEdited, TaskRejected, TaskReleased, TaskSentBack, TextEdit, WatchedPathAdded,
+    WatchedPathRemoved, WorkerConfirmed, WorkerRemoved,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -69,6 +69,19 @@ enum Change {
     },
     TaskReleased {
         task_id: i64,
+        worker: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    TaskSentBack {
+        task_id: i64,
+        verdict_id: i64,
+        worker: String,
+        attachment_id: i64,
+    },
+    TaskRejected {
+        task_id: i64,
+        verdict_id: i64,
         worker: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
@@ -319,6 +332,28 @@ impl From<Option<host_side_change::Change>> for Change {
                 worker,
                 reason,
             },
+            Some(Sent::TaskSentBack(TaskSentBack {
+                task_id,
+                verdict_id,
+                worker,
+                attachment_id,
+            })) => Self::TaskSentBack {
+                task_id,
+                verdict_id,
+                worker,
+                attachment_id,
+            },
+            Some(Sent::TaskRejected(TaskRejected {
+                task_id,
+                verdict_id,
+                worker,
+                reason,
+            })) => Self::TaskRejected {
+                task_id,
+                verdict_id,
+                worker,
+                reason,
+            },
             Some(Sent::FollowUpMarked(FollowUpMarked {
                 follow_up_id,
                 task_id,
@@ -557,6 +592,28 @@ impl fmt::Display for Change {
                 reason,
             } => {
                 write!(formatter, "released Task {task_id} from {worker}")?;
+                write_reason(formatter, reason.as_deref())
+            }
+            Self::TaskSentBack {
+                task_id,
+                verdict_id,
+                worker,
+                attachment_id,
+            } => write!(
+                formatter,
+                "sent Task {task_id} back to {worker} for Verdict {verdict_id}: \
+                 Attachment {attachment_id}"
+            ),
+            Self::TaskRejected {
+                task_id,
+                verdict_id,
+                worker,
+                reason,
+            } => {
+                write!(
+                    formatter,
+                    "rejected Task {task_id}, held by {worker}, for Verdict {verdict_id}"
+                )?;
                 write_reason(formatter, reason.as_deref())
             }
             Self::FollowUpMarked {

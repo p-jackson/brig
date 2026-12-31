@@ -1,0 +1,158 @@
+use brig_domain::{
+    AttachmentId, AttachmentLabel, DecisionKind, NewRejection, NewSendBack, TaskId, VerdictId,
+};
+use jiff::Timestamp;
+use sqlx::query;
+use sqlx::sqlite::SqliteConnection;
+
+use super::Store;
+use super::attachments::{NewRow, insert};
+use super::changes::record_change;
+use super::claims::end_claim;
+use super::tasks::{end_as_cancelled, summary};
+use crate::claims::ClaimEnd;
+use crate::decisions::{AnsweredWorker, SentBack};
+use crate::silence::Silence;
+use crate::{Change, ChangeError, Door};
+
+struct NewDecision {
+    kind: DecisionKind,
+    feedback: Option<AttachmentId>,
+    reason: Option<String>,
+}
+
+impl Store {
+    pub async fn send_back(
+        &self,
+        sent: &NewSendBack,
+        silence: &Silence<'_>,
+        door: Door,
+    ) -> Result<(AnsweredWorker, AttachmentId), ChangeError> {
+        let (task, verdict, at) = (sent.task, sent.verdict, silence.now);
+        let mut transaction = self.begin_change().await?;
+        let answered = waiting_on(&mut transaction, silence, task, verdict).await?;
+        let new = NewRow {
+            task,
+            claim: None,
+            label: AttachmentLabel::Feedback,
+            change: None,
+            text_hash: &sent.feedback_hash(),
+            text: &sent.feedback,
+        };
+        let feedback = AttachmentId(insert(&mut transaction, &new, at).await?);
+        let decision = NewDecision {
+            kind: DecisionKind::SendBack,
+            feedback: Some(feedback),
+            reason: None,
+        };
+        keep(&mut transaction, verdict, &decision, at, door).await?;
+        let change = Change::TaskSentBack {
+            task_id: task.0,
+            verdict_id: verdict.0,
+            worker: answered.name.clone(),
+            attachment_id: feedback.0,
+        };
+        record_change(&mut transaction, at, door, change).await?;
+        transaction.commit().await?;
+        Ok((answered, feedback))
+    }
+
+    pub async fn reject(
+        &self,
+        rejection: &NewRejection,
+        silence: &Silence<'_>,
+        door: Door,
+    ) -> Result<AnsweredWorker, ChangeError> {
+        let (task, verdict, at) = (rejection.task, rejection.verdict, silence.now);
+        let mut transaction = self.begin_change().await?;
+        let answered = waiting_on(&mut transaction, silence, task, verdict).await?;
+        let decision = NewDecision {
+            kind: DecisionKind::Reject,
+            feedback: None,
+            reason: rejection.reason.clone(),
+        };
+        keep(&mut transaction, verdict, &decision, at, door).await?;
+        end_claim(&mut transaction, task, Some(ClaimEnd::Rejected), at).await?;
+        end_as_cancelled(&mut transaction, task, rejection.reason.as_deref(), at).await?;
+        let change = Change::TaskRejected {
+            task_id: task.0,
+            verdict_id: verdict.0,
+            worker: answered.name.clone(),
+            reason: decision.reason,
+        };
+        record_change(&mut transaction, at, door, change).await?;
+        transaction.commit().await?;
+        Ok(answered)
+    }
+}
+
+async fn waiting_on(
+    connection: &mut SqliteConnection,
+    silence: &Silence<'_>,
+    task: TaskId,
+    answered: VerdictId,
+) -> Result<AnsweredWorker, ChangeError> {
+    let state = summary(connection, silence, task).await?.state;
+    let waiting = query!(
+        "SELECT verdict_id, worker_id, workers.name AS worker
+         FROM claims_waiting_for_review JOIN workers ON workers.id = worker_id
+         WHERE task_id = ?1",
+        task.0
+    )
+    .fetch_optional(connection)
+    .await?;
+    let waiting = waiting.ok_or(ChangeError::TaskNotWaitingForReview { task, state })?;
+    let current = VerdictId(waiting.verdict_id);
+    if answered != current {
+        return Err(ChangeError::NotTheCurrentVerdict {
+            task,
+            answered,
+            current,
+        });
+    }
+    Ok(AnsweredWorker {
+        id: waiting.worker_id,
+        name: waiting.worker,
+    })
+}
+
+async fn keep(
+    connection: &mut SqliteConnection,
+    verdict: VerdictId,
+    decision: &NewDecision,
+    at: Timestamp,
+    door: Door,
+) -> Result<(), sqlx::Error> {
+    let (kind, at) = (decision.kind.as_str(), at.as_millisecond());
+    let feedback = decision.feedback.map(|feedback| feedback.0);
+    query!(
+        "INSERT INTO decisions (verdict_id, kind, door, made_at_ms, feedback_id, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        verdict.0,
+        kind,
+        door,
+        at,
+        feedback,
+        decision.reason
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn sent_back(
+    connection: &mut SqliteConnection,
+    claim: i64,
+) -> Result<Option<SentBack>, sqlx::Error> {
+    query!(
+        r#"SELECT feedback_id AS "feedback!", is_standing AS "is_standing!: bool"
+           FROM claims_sent_back WHERE claim_id = ?1"#,
+        claim
+    )
+    .map(|row| SentBack {
+        feedback: AttachmentId(row.feedback),
+        is_taken_up: !row.is_standing,
+    })
+    .fetch_optional(connection)
+    .await
+}

@@ -128,7 +128,8 @@ Ticket: ENG-1
       "holder": "ada",
       "stage": "plan",
       "is_holder_silent": false,
-      "is_stuck": false
+      "is_stuck": false,
+      "is_sent_back": false
     }
   ]
 }

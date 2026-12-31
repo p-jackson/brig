@@ -211,6 +211,21 @@ enum TaskCommand {
         #[arg(help = "What to tell it, read from stdin when left out")]
         message: Option<String>,
     },
+    #[command(about = "Answer the Verdict a Task waits on by sending it back with feedback")]
+    SendBack {
+        id: i64,
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        #[arg(value_parser = task::parse_message)]
+        #[arg(help = "What its Worker has to revise, read from stdin when left out")]
+        message: Option<String>,
+    },
+    #[command(about = "Answer the Verdict a Task waits on by rejecting it, which ends the Task")]
+    Reject {
+        id: i64,
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        #[arg(value_parser = task::parse_reason, help = "Why, kept on the record")]
+        reason: Option<String>,
+    },
     #[command(about = "List the Tasks and where each stands")]
     List {
         #[command(flatten)]
@@ -358,6 +373,8 @@ fn run(command: Command) -> Result<()> {
             TaskCommand::Cancel { id, reason } => task::cancel(&paths, id, reason),
             TaskCommand::Release { id, reason } => task::release(&paths, id, reason),
             TaskCommand::Guide { id, message } => task::guide(&paths, id, message),
+            TaskCommand::SendBack { id, message } => task::send_back(&paths, id, message),
+            TaskCommand::Reject { id, reason } => task::reject(&paths, id, reason),
             TaskCommand::List { filter, output } => task::list(&paths, filter, output.json),
             TaskCommand::Show { id, output } => task::show(&paths, id, output.json),
             TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),

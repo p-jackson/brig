@@ -314,7 +314,7 @@ impl TryFrom<ListTasksRequest> for TaskFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Move, NotAName, Recommendation};
+    use crate::{LastVerdict, Move, NotAName, Recommendation};
 
     fn sent() -> host::NewTask {
         host::NewTask {
@@ -478,13 +478,18 @@ mod tests {
     fn a_task_is_blocked_only_while_a_dependency_is_not_complete() {
         assert_eq!(TaskState::of(None, None, true), TaskState::Blocked);
         assert_eq!(TaskState::of(None, None, false), TaskState::Ready);
+        let verdict = |recommendation, is_sent_back| {
+            Some(LastVerdict {
+                recommendation,
+                is_sent_back,
+            })
+        };
+        let review_first = Recommendation::ReviewFirst;
         for (verdict, expected) in [
             (None, TaskState::Claimed),
-            (Some(Recommendation::Open), TaskState::Claimed),
-            (
-                Some(Recommendation::ReviewFirst),
-                TaskState::WaitingForReview,
-            ),
+            (verdict(Recommendation::Open, false), TaskState::Claimed),
+            (verdict(review_first, false), TaskState::WaitingForReview),
+            (verdict(review_first, true), TaskState::Claimed),
         ] {
             let last = Some(Move::Verdict);
             let progress = Progress::of(TaskKind::PullRequest, last, verdict, &[]);

@@ -99,6 +99,15 @@ service HostService {
   // there is no such Task, and FAILED_PRECONDITION when it is complete or
   // cancelled.
   rpc AddGuidance(AddGuidanceRequest) returns (AddGuidanceResponse);
+  // Answers the Verdict a Task waits on by sending it back, with feedback for the
+  // Worker that holds it, which revises its Changes and gives another Verdict.
+  // NOT_FOUND when there is no such Task, and FAILED_PRECONDITION when it is not
+  // waiting for review or waits on another Verdict than the one named.
+  rpc SendBack(SendBackRequest) returns (SendBackResponse);
+  // Answers the Verdict a Task waits on by rejecting its Changes, which cancels the
+  // Task for good and ends the Claim on it. NOT_FOUND and FAILED_PRECONDITION as for
+  // SendBack.
+  rpc Reject(RejectRequest) returns (RejectResponse);
   // Lists Tasks, oldest first. NOT_FOUND when there is no such Project.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   // Reads one Task in full. NOT_FOUND when there is no such Task.
@@ -656,6 +665,48 @@ message AddGuidanceResponse {
   int64 attachment_id = 1;
 }
 
+// The Task to send back, and why.
+message SendBackRequest {
+  // The id of the Task.
+  int64 id = 1;
+  // The id of the Verdict it answers, as GetTask gave it.
+  int64 verdict_id = 2;
+  // The feedback, which is never changed afterwards. It is not blank, has no control
+  // character but newline and tab, and is at most 1 MiB unless the Coordinator is
+  // configured otherwise.
+  string text = 3;
+}
+
+// The Task was sent back.
+message SendBackResponse {
+  // The id of the Attachment that holds the feedback.
+  int64 attachment_id = 1;
+  // Whether a Session was listening, so that it was told at once. When none was, the
+  // next one is told when it asks for work.
+  bool is_listening = 2;
+  // The name of the Worker that holds the Task.
+  string worker = 3;
+}
+
+// The Task to reject.
+message RejectRequest {
+  // The id of the Task.
+  int64 id = 1;
+  // The id of the Verdict it answers, as GetTask gave it.
+  int64 verdict_id = 2;
+  // Why, when a reason is given: 1 to 2,000 bytes, not only spaces.
+  optional string reason = 3;
+}
+
+// The Task was rejected.
+message RejectResponse {
+  // Whether a Session was listening, so that it was told at once. When none was, the
+  // next one is told when it checks in.
+  bool is_listening = 1;
+  // The name of the Worker that held the Task.
+  string worker = 2;
+}
+
 // Which Tasks to list.
 message ListTasksRequest {
   // Leaves out the Tasks of every other Project.
@@ -686,7 +737,7 @@ message GetTaskResponse {
   repeated TaskSummary dependencies = 3;
   // Its Attachments, oldest first.
   repeated Attachment attachments = 4;
-  // Why it was cancelled, when it was and a reason was given.
+  // Why it was cancelled or rejected, when it was and a reason was given.
   optional string cancel_reason = 5;
   // Every reason a Worker gave for being stuck on it, oldest first.
   repeated StuckReason stuck_reasons = 6;
@@ -745,12 +796,17 @@ message Verdict {
   Recommendation recommendation = 2;
   // What it says of each Change, the lowest first.
   repeated ChangeInVerdict changes = 3;
-  // Every cause for the Operator's review there was when it was accepted: the lowest
-  // Change first, and after them those that a later plan had dropped. Empty when it is
-  // to open.
+  // Every cause for the Operator's review there was when it was accepted: those of the
+  // Task as a whole, then the lowest Change first, and after them those that a later
+  // plan had dropped. Empty when it is to open.
   repeated CausesOfChange causes = 4;
   // The id of the Attachment with its reasons.
   int64 reasons_attachment_id = 5;
+  // Its id, which no other Verdict has. SendBack and Reject name it.
+  int64 id = 6;
+  // The id of the Attachment with the feedback it was sent back with. Absent when it
+  // was not.
+  optional int64 feedback_attachment_id = 7;
 }
 
 // What a Verdict says of one Change.
@@ -804,7 +860,7 @@ message LatestChecks {
   // The result.
   ChecksResult result = 1;
   // The number of the round, which is that of checks Moves on the Change up to
-  // that one.
+  // that one. It starts at 1 again after the Task is sent back.
   uint32 round = 2;
   // Whether it is about the head the Change has now.
   bool is_current = 3;
@@ -899,6 +955,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_SELF_REVIEW = 7;
   // Why a Worker recommends what its Verdict says.
   ATTACHMENT_LABEL_VERDICT_REASONS = 8;
+  // What the Operator wants revised, given when a Task is sent back.
+  ATTACHMENT_LABEL_FEEDBACK = 9;
 }
 
 // Which Follow-ups to list.
@@ -971,6 +1029,8 @@ message TaskSummary {
   // The name of the Repository it must be worked in. Absent when it names none,
   // which only a report Task may.
   optional string repository = 13;
+  // Whether it is cancelled because its Changes were rejected.
+  bool is_rejected = 14;
 }
 
 // A Worker's hold on a Task.
@@ -987,9 +1047,12 @@ message Claim {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 5;
-  // The number of that Change's last round: how many checks Moves it has had. Absent
-  // before the first.
+  // The number of that Change's last round: how many checks Moves it has had since
+  // the Task was last sent back, if it was. Absent before the first.
   optional uint32 stage_round = 6;
+  // Whether the Task was sent back and no Move was accepted since. It shows the
+  // implement Stage then, about no one Change.
+  bool is_sent_back = 7;
 }
 
 // What a Task is expected to produce.
@@ -1153,6 +1216,8 @@ enum Cause {
   CAUSE_WATCHED_PATH = 7;
   // The Coordinator found that the Change is not through.
   CAUSE_NOT_THROUGH = 8;
+  // The Coordinator knows that the Task was sent back before under this Claim.
+  CAUSE_SENT_BACK = 9;
 }
 
 // What a Worker recommends to do with the Changes of its Task.
@@ -1165,10 +1230,10 @@ enum Recommendation {
   RECOMMENDATION_REVIEW_FIRST = 2;
 }
 
-// The causes that one Change gives, by who said so.
+// The causes that one Change gives, or the Task as a whole, by who said so.
 message CausesOfChange {
-  // The key of the Change.
-  string change = 1;
+  // The key of the Change. Absent for those of the Task as a whole.
+  optional string change = 1;
   // Those the Worker said, by what it declared or in its Verdict.
   repeated Cause said_by_worker = 2;
   // Those the Coordinator found.
@@ -1274,6 +1339,10 @@ message HostSideChange {
     RepositoryEdited repository_edited = 20;
     // A Repository was removed.
     RepositoryRemoved repository_removed = 21;
+    // A Task was sent back.
+    TaskSentBack task_sent_back = 22;
+    // A Task was rejected.
+    TaskRejected task_rejected = 23;
   }
 }
 
@@ -1578,6 +1647,30 @@ message GuidanceAdded {
   int64 task_id = 1;
   // The id of the Attachment that holds it.
   int64 attachment_id = 2;
+}
+
+// A Task was sent back.
+message TaskSentBack {
+  // Its id.
+  int64 task_id = 1;
+  // The id of the Verdict that was answered.
+  int64 verdict_id = 2;
+  // The name of the Worker that holds it.
+  string worker = 3;
+  // The id of the Attachment that holds the feedback.
+  int64 attachment_id = 4;
+}
+
+// A Task was rejected.
+message TaskRejected {
+  // Its id.
+  int64 task_id = 1;
+  // The id of the Verdict that was answered.
+  int64 verdict_id = 2;
+  // The name of the Worker that held it.
+  string worker = 3;
+  // Why, when a reason was given.
+  optional string reason = 4;
 }
 
 // A Worker was registered, and was pending from then on.

@@ -111,7 +111,32 @@ mod tests {
                  "github_token_command":{"before":"pass a","after":"pass b"}}'),
              (20, 'socket', '{"kind":"repository_removed","name":"brig"}'),
              (21, 'socket', '{"kind":"task_edited","task_id":1,
-                 "repository":{"before":"brig","after":null}}')"#;
+                 "repository":{"before":"brig","after":null}}'),
+             (22, 'socket', '{"kind":"task_sent_back","task_id":1,"verdict_id":9,"worker":"ada",
+                 "attachment_id":2}'),
+             (23, 'board', '{"kind":"task_rejected","task_id":1,"verdict_id":9,"worker":"ada",
+                 "reason":null}')"#;
+
+    fn guidance_and_decisions() -> [Change; 3] {
+        let guided = Change::GuidanceAdded {
+            task_id: 1,
+            attachment_id: 2,
+        };
+        let worker = || "ada".to_owned();
+        let sent_back = Change::TaskSentBack {
+            task_id: 1,
+            verdict_id: 9,
+            worker: worker(),
+            attachment_id: 2,
+        };
+        let rejected = Change::TaskRejected {
+            task_id: 1,
+            verdict_id: 9,
+            worker: worker(),
+            reason: None,
+        };
+        [guided, sent_back, rejected]
+    }
 
     fn watched_path_changes() -> [Change; 4] {
         let repository = || "brig".to_owned();
@@ -255,10 +280,7 @@ mod tests {
             worker: None,
             reason: Some("No".into()),
         };
-        let guided = Change::GuidanceAdded {
-            task_id: 1,
-            attachment_id: 2,
-        };
+        let [guided, sent_back, rejected] = guidance_and_decisions();
         let edited_in_nothing_known = EditedTask {
             task_id: 1,
             ..EditedTask::default()
@@ -313,6 +335,8 @@ mod tests {
                 entry(19, Door::Socket, repository_edited),
                 entry(20, Door::Socket, repository_removed),
                 entry(21, Door::Socket, task_moved),
+                entry(22, Door::Socket, sent_back),
+                entry(23, Door::Board, rejected),
             ]
         );
     }

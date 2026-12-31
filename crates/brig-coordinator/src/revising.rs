@@ -231,7 +231,11 @@ async fn what_a_dropped_change_gave_to_review_stays_until_the_task_is_released()
         panic!("{refused:?}");
     };
     assert_eq!(refusal.reason(), RefusalReason::CauseForReview);
-    let named: Vec<_> = refusal.causes.iter().map(|on| &*on.change).collect();
+    let named: Vec<_> = refusal
+        .causes
+        .iter()
+        .map(worker::CausesOfChange::change)
+        .collect();
     assert_eq!(named, ["web", "jobs", "api"]);
     let with_a_dropped_one = vec![says("schema", Some(&schema)), says("api", Some(&api))];
     let refused = building.recommends(REVIEW_FIRST, with_a_dropped_one).await;
@@ -242,7 +246,7 @@ async fn what_a_dropped_change_gave_to_review_stays_until_the_task_is_released()
     assert_eq!(verdict.recommendation, Recommendation::ReviewFirst);
     let causes = verdict.causes.into_iter().map(|on| {
         let causes: Vec<_> = on.causes.into_iter().collect();
-        (on.change.to_string(), causes)
+        (on.change.unwrap().to_string(), causes)
     });
     let causes: Vec<_> = causes.collect();
     let expected = [

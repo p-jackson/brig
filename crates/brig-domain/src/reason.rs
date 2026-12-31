@@ -16,15 +16,19 @@ pub struct TaskAndReason {
 
 impl TaskAndReason {
     fn checked(task: i64, reason: Option<String>) -> Result<Self, Malformed> {
-        let is_reason = |text: &str| text.len() <= LONGEST_REASON && !text.trim().is_empty();
-        if reason.as_deref().is_some_and(|text| !is_reason(text)) {
-            return Err(Malformed::Reason);
-        }
         Ok(Self {
             task: TaskId(task),
-            reason,
+            reason: reason_given(reason)?,
         })
     }
+}
+
+pub fn reason_given(reason: Option<String>) -> Result<Option<String>, Malformed> {
+    let is_reason = |text: &str| text.len() <= LONGEST_REASON && !text.trim().is_empty();
+    if reason.as_deref().is_some_and(|text| !is_reason(text)) {
+        return Err(Malformed::Reason);
+    }
+    Ok(reason)
 }
 
 impl TryFrom<CancelTaskRequest> for TaskAndReason {

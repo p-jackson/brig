@@ -203,3 +203,20 @@ fn bad_usage_of_watched_path_exits_2() {
         home.brig(arguments).assert().code(2).stdout_eq("");
     }
 }
+
+#[test]
+fn a_verdict_is_sent_back_or_rejected_by_id_and_no_command_approves_one() {
+    let home = new_home().unwrap();
+    for arguments in [
+        &["task", "reject"][..],
+        &["task", "send-back"],
+        &["task", "approve", "1"],
+        &["approve", "1"],
+    ] {
+        home.brig(arguments).assert().code(2).stdout_eq("");
+    }
+    let help = home.brig(["task", "--help"]).assert().code(0);
+    let help = String::from_utf8(help.get_output().stdout.clone()).unwrap();
+    assert!(help.contains("send-back") && help.contains("reject"));
+    assert!(!help.to_ascii_lowercase().contains("approve"));
+}
