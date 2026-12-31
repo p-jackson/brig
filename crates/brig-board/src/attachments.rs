@@ -60,6 +60,11 @@ impl Texts {
         listed.collect()
     }
 
+    pub fn is_as_written(&self) -> bool {
+        let document = self.document.as_ref();
+        document.is_some_and(RenderedMarkdown::is_as_written)
+    }
+
     pub fn document(&self) -> Unescaped<String> {
         let document = self.document.as_ref();
         let html = document.map_or("", RenderedMarkdown::as_str);
@@ -166,6 +171,7 @@ pub async fn document(
     cx: &Cx,
     document: &Document,
     html: Unescaped<String>,
+    is_as_written: bool,
     address: &Address,
 ) -> Result<impl View> {
     let Document {
@@ -199,11 +205,20 @@ pub async fn document(
             (title)
         </p>
         <h2>(in_words(attachment.label))</h2>
+        if is_as_written {
+            <p class="hint">
+                "This document is too long or too deeply nested to lay out, so this is its text as \
+                 it was written."
+            </p>
+        }
         <article
             class="document"
             aria-label=(format!("Written by {writer}"))
             if attachment.worker.is_some() {
                 data-untrusted=""
+            }
+            if is_as_written {
+                data-as-written=""
             }
         >
             (html)
@@ -332,7 +347,10 @@ mod tests {
             let page = pages.read(&at(ids[1])).await;
             let shown = panel(&page);
             let document = part(shown, "<article", "</article>");
-            assert!(document.contains("<h4>Two</h4><p>&lt;b&gt;"), "{document}");
+            assert!(
+                document.contains("<h4 id=\"d1\">Two</h4><p id=\"d2\">&lt;b&gt;"),
+                "{document}"
+            );
             assert!(!document.contains("data-untrusted"), "{document}");
             for expected in [
                 "Written by <strong>the host side</strong>",

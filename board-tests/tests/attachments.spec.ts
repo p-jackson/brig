@@ -76,7 +76,8 @@ test("an https image is asked for without saying where from", async ({ home, pag
   const id = await home.attach(1, "report", "![a view](https://a.example/view.png)");
   await home.signIn(page);
   await page.goto(`${url}/tasks?task=1&attachment=${id.toString()}`);
-  await expect(document(page).getByRole("img", { name: "a view" })).toBeVisible();
+  await expect(document(page).locator("img")).toBeVisible();
+  await expect(document(page)).toHaveText("a view (https://a.example/view.png)");
   expect((await (await asked).allHeaders())["referer"]).toBeUndefined();
 });
 
@@ -156,6 +157,45 @@ test("a new Attachment is listed at once and moves nothing in an open one", asyn
   expect(loads()).toBe(0);
 });
 
+test("going back to the Task shows the row that was opened", async ({ home, page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const { url } = await home.startCoordinator();
+  let last = 0;
+  for (let at = 0; at < 20; at += 1) {
+    last = await home.attach(1, "report", `- Report ${at.toString()}`);
+  }
+  await home.signIn(page);
+  await openLive(page, `${url}/tasks?task=1`);
+  const row = page.locator(`#attachment-${last.toString()}`);
+  await expect(row).not.toBeInViewport();
+  await row.click();
+  await expect(panel(page)).toContainText("22 of 22");
+  await link(page, "Back to Task 1").click();
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport({ ratio: 1 });
+  expect(await scrollOf(page)).toBeGreaterThan(0);
+});
+
+test("a document of very many elements does not stop the page", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.attach(1, "report", "a\n\n".repeat(20_000));
+  const list = await home.attach(1, "report", "- *b*\n".repeat(9_999));
+  const tooLong = `${"*c* ".repeat(20_001)}end`;
+  await home.attach(1, "report", tooLong);
+  await home.signIn(page);
+  await openLive(page, `${url}/tasks?task=1&attachment=${list.toString()}`);
+  await expect(document(page).getByRole("listitem")).toHaveCount(9_999);
+  await link(page, "Previous").click();
+  await expect(document(page).getByRole("paragraph")).toHaveCount(20_000);
+  await home.attach(1, "follow-up", "- Later");
+  await expect(panel(page)).toContainText("3 of 6");
+  await link(page, "Next").click();
+  await expect(document(page).getByRole("listitem")).toHaveCount(9_999);
+  await link(page, "Next").click();
+  await expect(panel(page)).toContainText("too long or too deeply nested to lay out");
+  expect(await document(page).textContent()).toBe(tooLong);
+});
+
 test("an open Attachment comes back with a lost connection", async ({ home, page }) => {
   const first = await home.startCoordinator();
   await home.signIn(page);
@@ -186,5 +226,26 @@ test("a wide document scrolls inside its own frame", async ({ home, page }) => {
     await expect(document(page).getByRole("table")).toBeVisible();
     const overflow = await panel(page).evaluate((panel) => panel.scrollWidth - panel.clientWidth);
     expect(overflow).toBe(0);
+  }
+});
+
+test("the deepest text of a document can be scrolled to and read", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  const deepest = [`${">".repeat(32)} the deepest`, `${"- ".repeat(16)}the deepest`];
+  const ids: number[] = [];
+  for (const text of deepest) ids.push(await home.attach(1, "report", text));
+  await home.signIn(page);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const id of ids) {
+      await page.goto(`${url}/tasks?task=1&attachment=${id.toString()}`);
+      const text = document(page).getByText("the deepest");
+      await text.evaluate((element) => {
+        element.scrollIntoView({ inline: "end" });
+      });
+      await expect(text).toBeInViewport({ ratio: 1 });
+      const overflow = await panel(page).evaluate((panel) => panel.scrollWidth - panel.clientWidth);
+      expect(overflow).toBe(0);
+    }
   }
 });

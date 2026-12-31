@@ -7,7 +7,7 @@ use ammonia::{Builder, UrlRelative};
 use brig_domain::{RenderedMarkdown, summary_line};
 use libfuzzer_sys::fuzz_target;
 
-const IMAGE: &str = "<img src=\"";
+const IMAGE: &str = " src=\"";
 const LONGEST_LINE: usize = 161;
 
 static ALLOWED: LazyLock<Builder<'static>> = LazyLock::new(|| {
@@ -29,6 +29,7 @@ static ALLOWED: LazyLock<Builder<'static>> = LazyLock::new(|| {
             "ol",
             "p",
             "pre",
+            "small",
             "strong",
             "table",
             "tbody",
@@ -38,12 +39,14 @@ static ALLOWED: LazyLock<Builder<'static>> = LazyLock::new(|| {
             "tr",
             "ul",
         ]))
+        .generic_attributes(HashSet::from(["id"]))
         .tag_attributes(HashMap::from([("ol", HashSet::from(["start"]))]))
         .tag_attribute_values(HashMap::from([
             (
                 "img",
                 HashMap::from([("referrerpolicy", HashSet::from(["no-referrer"]))]),
             ),
+            ("ol", HashMap::from([("data-wide", HashSet::from([""]))])),
             (
                 "td",
                 HashMap::from([("align", HashSet::from(["left", "center", "right"]))]),
@@ -67,9 +70,55 @@ fn with_the_same_address_on_every_image(html: &str) -> String {
         let (address, rest) = part.split_once('"').unwrap_or_default();
         assert!(address.to_ascii_lowercase().starts_with("https://"));
         assert!(!address.contains(|each: char| each.is_whitespace() || each.is_control()));
+        assert!(rest.starts_with(" alt=\"\" referrerpolicy=\"no-referrer\">"));
         replaced.extend([IMAGE, "https://a.example/\"", rest]);
     }
     replaced
+}
+
+fn without_ids(html: &str) -> String {
+    let mut parts = html.split(" id=\"d");
+    let mut left = parts.next().unwrap_or_default().to_owned();
+    for (at, part) in parts.enumerate() {
+        let (number, rest) = part.split_once('"').unwrap_or_default();
+        assert_eq!(number, (at + 1).to_string());
+        assert!(left.ends_with(|each: char| each.is_ascii_alphanumeric()));
+        left.push_str(rest);
+    }
+    let elements = left.matches('<').count() - left.matches("</").count();
+    assert_eq!(elements, html.matches(" id=\"d").count());
+    left
+}
+
+fn text_of(html: &str) -> String {
+    let mut parts = html.split('<');
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        text.push_str(part.split_once('>').unwrap_or_default().1);
+    }
+    with_quotes_unescaped(&text)
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn assert_no_letter_is_lost(text: &str, html: &str) {
+    let has_letters_that_are_marks = ["&", "][", "[x]", "[X]"];
+    if has_letters_that_are_marks
+        .iter()
+        .any(|each| text.contains(each))
+    {
+        return;
+    }
+    let mut shown = HashMap::<char, usize>::new();
+    for letter in text_of(html).chars() {
+        *shown.entry(letter).or_default() += 1;
+    }
+    for letter in text.chars().filter(|each| each.is_alphabetic()) {
+        let left = shown.entry(letter).or_default();
+        assert!(*left > 0, "a letter of the document is not shown");
+        *left -= 1;
+    }
 }
 
 fn with_quotes_unescaped(html: &str) -> String {
@@ -80,7 +129,8 @@ fn with_quotes_unescaped(html: &str) -> String {
 
 fuzz_target!(|text: &str| {
     let rendered = RenderedMarkdown::of(text);
-    let rendered = with_the_same_address_on_every_image(rendered.as_str());
+    assert_no_letter_is_lost(text, rendered.as_str());
+    let rendered = with_the_same_address_on_every_image(&without_ids(rendered.as_str()));
     let cleaned = ALLOWED.clean(&rendered).to_string();
     assert_eq!(
         with_quotes_unescaped(&cleaned),

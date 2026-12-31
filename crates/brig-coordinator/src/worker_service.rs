@@ -32,6 +32,7 @@ use crate::refusals::{AboutTask, Recorder};
 use crate::server::hold;
 use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
+use crate::workers::to_its_end;
 use crate::{
     Attachment, Coordinator, Dependency, DroppedTaskChange, OpenedPullRequest, Task, TaskChange,
     TaskSummary,
@@ -400,8 +401,9 @@ impl AttachmentService for Caller {
         let most_bytes = self.coordinator.config.attachment_bytes;
         let attachment = NewAttachment::checked(request.into_inner(), most_bytes);
         let attachment = attachment.map_err(|error| malformed(&error))?;
-        let added = self.coordinator.add_attachment(self.worker, &attachment);
-        Ok(Response::new(match unless_lost(added.await)? {
+        let (coordinator, worker) = (Arc::clone(&self.coordinator), self.worker);
+        let added = async move { coordinator.add_attachment(worker, &attachment).await };
+        Ok(Response::new(match unless_lost(to_its_end(added).await)? {
             Ok(id) => AddAttachmentResponse {
                 is_held_by_caller: true,
                 attachment_id: id.0,
@@ -718,7 +720,7 @@ mod tests {
 
     use super::*;
     use crate::server::tests::{Served, new_worker, register_repository};
-    use crate::{Clock, Config, Door, Registration};
+    use crate::{Clock, Config, Door, Registration, Update};
 
     const HELLO: &str = "/brig.worker.v1.WorkerService/Hello";
     const NO_SUCH_METHOD: &str = "/brig.worker.v1.WorkerService/Goodbye";
@@ -1452,6 +1454,33 @@ mod tests {
             metadata.insert("authorization", authorization.clone());
             send_protocol_version(request)
         })
+    }
+
+    #[tokio::test]
+    async fn the_board_hears_of_an_attachment_whose_worker_stopped_waiting() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let next = client(&ada).await.next_task(NextTaskRequest {}).await;
+        next.unwrap();
+        let coordinator = Arc::clone(&served.coordinator);
+        let mut workers = coordinator.store.workers().await.unwrap();
+        let ada = workers.remove(0);
+        let caller = Caller {
+            coordinator,
+            worker: ada.id,
+            worker_name: ada.name,
+            repository_name: None,
+            stopped: watch::channel(()).1,
+        };
+        let mut updates = served.coordinator.updates();
+        let plan = document(1, worker::AttachmentLabel::Plan, "- How");
+        let mut call = caller.add_attachment(Request::new(plan));
+        let answered = poll_fn(|context| Poll::Ready(call.as_mut().poll(context))).await;
+        assert!(answered.is_pending());
+        drop(call);
+        while updates.next().await != Some(Update::Task(TaskId(1))) {}
+        let task = served.coordinator.task(TaskId(1)).await.unwrap();
+        assert_eq!(task.attachments.len(), 1);
     }
 
     fn document(task_id: i64, label: worker::AttachmentLabel, text: &str) -> AddAttachmentRequest {

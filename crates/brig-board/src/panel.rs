@@ -166,7 +166,12 @@ pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
                         overview_of(overview: overview, address: &address)
                     },
                     Shown::Document(shown) => {
-                        document(document: shown, html: texts.document(), address: &address)
+                        document(
+                            document: shown,
+                            html: texts.document(),
+                            is_as_written: texts.is_as_written(),
+                            address: &address,
+                        )
                     },
                     Shown::NoTask(picked) => {
                         close(address: &address, place: None)
