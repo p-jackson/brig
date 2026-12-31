@@ -16,6 +16,7 @@ use super::in_line::PullRequestDependencies;
 use super::moves::undecodable;
 use super::progress::progress_of;
 use super::projects::project_id;
+use super::pull_requests::pull_requests_of;
 use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
 use super::task_changes::{changes_of, dropped_changes_of};
@@ -507,6 +508,7 @@ pub async fn summaries(
     )
     .fetch_all(&mut *connection)
     .await?;
+    let mut pull_requests = pull_requests_of(connection, project, task).await?;
     let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         let kind = row.kind.parse().map_err(undecodable)?;
@@ -521,6 +523,7 @@ pub async fn summaries(
         };
         tasks.push(TaskSummary {
             id: TaskId(row.id),
+            pull_requests: pull_requests.remove(&row.id).unwrap_or_default(),
             project: row.project,
             kind,
             repository: row.repository,

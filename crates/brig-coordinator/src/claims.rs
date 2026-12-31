@@ -332,6 +332,13 @@ pub mod tests {
                 recommendation: Recommendation::Open,
                 changes: [].into(),
             }),
+            Move::Opened => {
+                return NewMove {
+                    task: TaskId(task),
+                    values: MoveValues::Opened([].into()),
+                    attachment: None,
+                };
+            }
         };
         NewMove {
             task: TaskId(task),
@@ -384,7 +391,7 @@ pub mod tests {
         worker: i64,
         task: i64,
         attachment: i64,
-    ) -> [Result<(), WorkerCallError>; 13] {
+    ) -> [Result<(), WorkerCallError>; 14] {
         let id = TaskId(task);
         let read = coordinator.task_in_held_project(worker, id).await;
         let plan = AttachmentLabel::Plan;
@@ -411,6 +418,10 @@ pub mod tests {
                 .map(drop),
             coordinator
                 .make_move(worker, made(Move::Verdict, task, attachment))
+                .await
+                .map(drop),
+            coordinator
+                .make_move(worker, made(Move::Opened, task, attachment))
                 .await
                 .map(drop),
             coordinator

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO pull_requests (move_id, change_key, url, branch, head)\n             VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "e4e11642fd95b5bf2cd63d8c191bba88f8ee8d34c4790a0c8f7cfe6d05efa9c0"
+}

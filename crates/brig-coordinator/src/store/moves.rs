@@ -17,6 +17,7 @@ use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
 use super::implementing::{base_of, below_is_not_implemented};
 use super::progress::{changes_of_claim, dropped_of_claim, progress_of};
+use super::pull_requests::{self, opened_by, repository_on_github};
 use super::stuck::end_being_stuck;
 use super::task_changes::revise_changes;
 use crate::claims::WorkerCallError;
@@ -119,10 +120,11 @@ pub async fn check(
     }
     let changes = changes_of_claim(connection, held.claim).await?;
     let dropped = dropped_of_claim(connection, held.claim).await?;
-    let recommendation = last.and_then(NewMove::recommendation);
+    let verdict = last.and_then(NewMove::verdict);
+    let recommendation = verdict.map(|verdict| verdict.recommendation);
     let last = last.map(NewMove::kind);
     let progress = Progress::of(held.kind, last, recommendation, &changes);
-    if recommendation.is_some() {
+    if recommendation.is_some() && made.kind() != Move::Opened {
         let accepted_next = progress.map_or_else(Vec::new, |progress| progress.accepted_next);
         let accepted_next = accepted_next.into_iter().map(worker::Move::from);
         let refusal = Refusal::from(RefusalReason::VerdictAccepted).accepting(accepted_next);
@@ -143,7 +145,9 @@ pub async fn check(
         | MoveValues::Checks(_)
         | MoveValues::SelfReview(_)
         | MoveValues::Verdict(_) => !changes.is_empty(),
-        MoveValues::Plan(_) | MoveValues::Report => accepted_next.contains(&made.kind()),
+        MoveValues::Plan(_) | MoveValues::Report | MoveValues::Opened(_) => {
+            accepted_next.contains(&made.kind())
+        }
     };
     if let Some(below) = change.and_then(|change| not_implemented_below(&changes, change)) {
         return Err(refusing(below_is_not_implemented(below)));
@@ -155,7 +159,7 @@ pub async fn check(
         }
         refused = if !is_of_claim(connection, attachment.id, held.claim).await? {
             Some(RefusalReason::AttachmentOfAnotherClaim)
-        } else if attachment.label != made.kind().rests_on() {
+        } else if Some(attachment.label) != made.kind().rests_on() {
             Some(RefusalReason::AttachmentLabel)
         } else if is_used(connection, attachment.id).await? {
             Some(RefusalReason::AttachmentUsed)
@@ -163,9 +167,15 @@ pub async fn check(
             None
         };
     }
-    let grounds = match refused {
-        Some(reason) => Err(Refusal::from(reason).into()),
-        None => for_its_values(held, &changes, &dropped, made),
+    let grounds = match (refused, &made.values, verdict) {
+        (Some(reason), _, _) => Err(Refusal::from(reason).into()),
+        (None, MoveValues::Opened(opened), Some(verdict)) => {
+            let repository = repository_on_github(connection, held.task).await;
+            let repository = repository.map_err(|error| refused_about_the_task(error.into()))?;
+            let allowed = verdict.allows(opened, &repository);
+            allowed.map(|()| Grounds::default())
+        }
+        (None, _, _) => for_its_values(held, &changes, &dropped, made),
     };
     let Grounds {
         base,
@@ -218,6 +228,7 @@ fn for_its_values(
             change()?.takes_reviews_of(|reviewer| reviews.contains_key(&reviewer))?;
         }
         MoveValues::Verdict(verdict) => grounds.causes = verdict.judged_on(changes, dropped)?,
+        MoveValues::Opened(_) => return Err(Refusal::from(RefusalReason::MoveOutOfOrder).into()),
     }
     Ok(grounds)
 }
@@ -319,6 +330,7 @@ pub async fn last_move(
                 changes: changes.unwrap_or_default(),
             })
         }
+        Move::Opened => MoveValues::Opened(opened_by(connection, row.id).await?),
     };
     Ok(Some(NewMove {
         task,
@@ -392,7 +404,7 @@ pub async fn insert(
     let (mut round, mut verdict) = (None, None);
     let last_round = about.and_then(ChangeProgress::round);
     match &made.values {
-        MoveValues::Plan(_) | MoveValues::Report => {}
+        MoveValues::Plan(_) | MoveValues::Report | MoveValues::Opened(_) => {}
         MoveValues::Implement(built) => {
             base = built.base.as_ref().map(CommitId::as_str);
             head = Some(built.head.as_str());
@@ -450,6 +462,9 @@ pub async fn insert(
         )
         .execute(&mut *connection)
         .await?;
+    }
+    if let MoveValues::Opened(opened) = &made.values {
+        pull_requests::insert(connection, id, opened).await?;
     }
     if let MoveValues::SelfReview(reviewed) = &made.values {
         for (reviewer, review) in &reviewed.reviews {

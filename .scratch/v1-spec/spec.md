@@ -180,7 +180,7 @@ A Session is signed in as the Operator, and sbx signs every request a Sandbox se
 - Every decoder for a Worker request with its checked conversion, and the token check.
 - The lenient decoder for the Usage export with its conversion into a row.
 - The markdown renderer: its output never holds a tag or attribute outside the allow list.
-- The validators for the commit ids and pull request URLs a Worker reports.
+- The validators for the commit ids, pull request URLs and branch names a Worker reports.
 - A stateful test that sends random sequences of Worker calls and asserts that nothing outside the caller's claimed Task ever changes and no host-side transition ever happens.
 - The path matcher.
 
@@ -1279,7 +1279,7 @@ Eighteen commands over nineteen calls.
 - **Exit codes.** The host CLI's four and one more: 0 accepted, 1 refused, 2 bad usage (a TOML file that does not parse included), 3 Coordinator not reachable after the retries, 4 no longer held. The 4 is there so that a chain such as `implement … && checks …` stops and the Bash tool shows a failure. `wait` exits 0 for every answer, "nothing yet" included. `check-in` exits as [the check-in hook](#93-the-check-in-hook) says.
 - **`next` prints the Task in full:** the host-written fields, each dependency and what it produced, the standing, and the Moves accepted next. On a newly claimed Task it also says the clone was reset.
 - **`--head` and `--commit` default to the clone's current `HEAD`.**
-- **Text another Worker wrote**, printed by `task` and `attachment`, is marked the same way as on the host side.
+- **Text another Worker wrote**, printed by `next`, `tasks`, `task` and `attachment`, is marked the same way as on the host side.
 - **Its address and token** come from `BRIG_COORDINATOR_URL` and `BRIG_WORKER_TOKEN`.
 
 ### 9.2 `brig-worker wait`

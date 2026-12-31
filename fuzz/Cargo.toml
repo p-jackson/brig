@@ -25,6 +25,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "branch_name"
+path = "fuzz_targets/branch_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "changed_files"
 path = "fuzz_targets/changed_files.rs"
 test = false
@@ -88,8 +95,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "opened_request"
+path = "fuzz_targets/opened_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plan_request"
 path = "fuzz_targets/plan_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pull_request_url"
+path = "fuzz_targets/pull_request_url.rs"
 test = false
 doc = false
 bench = false

@@ -15,6 +15,7 @@ mod origin;
 mod output;
 mod pane;
 mod project;
+mod pull_requests;
 mod refusal;
 mod repo;
 mod sbx;

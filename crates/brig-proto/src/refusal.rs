@@ -137,7 +137,10 @@ impl RefusalReason {
             | Self::NoCauseForReview
             | Self::ValueLeftOut
             | Self::ChangeDropped
-            | Self::BaseHoldsAnotherChange => RefusalKind::OutOfOrder,
+            | Self::BaseHoldsAnotherChange
+            | Self::ChangeNotOpened
+            | Self::HeadNotJudged
+            | Self::PullRequestElsewhere => RefusalKind::OutOfOrder,
             Self::Stopping | Self::NotFetched => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -149,6 +152,7 @@ impl RefusalReason {
         Refusal::from(self).status()
     }
 
+    #[expect(clippy::too_many_lines, reason = "it is one arm for each reason")]
     fn in_words(self) -> &'static str {
         match self {
             Self::Unspecified => "no reason was given",
@@ -248,6 +252,13 @@ impl RefusalReason {
                  of the last one, or say you are stuck"
             }
             Self::BaseHoldsAnotherChange => "the base holds commits of another Change",
+            Self::ChangeNotOpened => "every Change the Verdict named needs its pull request",
+            Self::HeadNotJudged => {
+                "the pull request has to end at the commit the Verdict named for the Change"
+            }
+            Self::PullRequestElsewhere => {
+                "the pull request is not in the Repository of the Task on github.com"
+            }
         }
     }
 }
@@ -408,7 +419,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::BaseHoldsAnotherChange));
+        assert_eq!(last, Some(RefusalReason::PullRequestElsewhere));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));

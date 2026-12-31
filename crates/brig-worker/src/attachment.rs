@@ -3,11 +3,11 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use brig_proto::Mark;
 use brig_proto::worker::{AddAttachmentRequest, AttachmentLabel, GetAttachmentRequest};
 use clap::ValueEnum;
 
 use crate::client::{Coordinator, UsageError, still_held};
+use crate::opened::new_mark;
 use crate::tasks::label_in_words;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -75,9 +75,7 @@ pub async fn show(attachment_id: i64) -> Result<()> {
         write!(stdout, ", Change {change}")?;
     }
     if let Some(worker) = &attachment.worker {
-        let mut bits = [0; 16];
-        getrandom::fill(&mut bits).context("could not mark the text as a Worker's")?;
-        let text = Mark::from_random_bits(bits).around(worker, &answer.text);
+        let text = new_mark()?.around(worker, &answer.text);
         write!(stdout, "\n{text}")?;
     } else {
         let text = answer.text.trim_end();

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT change_key, url, branch, head FROM pull_requests WHERE move_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "change_key",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "branch",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "name": "head",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c5131d671c682b30dc017b476e63f1a930c4b071c9bc4c495886428ea8ce5545"
+}

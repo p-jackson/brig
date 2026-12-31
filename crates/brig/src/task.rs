@@ -23,6 +23,7 @@ use crate::batch;
 use crate::changes::{Change, DroppedChange, print_change, print_dropped_changes, risk_in_words};
 use crate::client::{call, new_value};
 use crate::output::{local_time, print_json, warn};
+use crate::pull_requests::{PullRequest, print_pull_requests};
 use crate::verdict::{Verdict, print_verdict, with_its_reasons};
 
 pub const UNKNOWN: &str = "unknown";
@@ -327,6 +328,7 @@ struct Task {
     dropped_changes: Vec<DroppedChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verdict: Option<Verdict>,
+    pull_requests: Vec<PullRequest>,
     attachments: Vec<Attachment>,
     stuck_reasons: Vec<StuckReason>,
 }
@@ -541,6 +543,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         changes: answer.changes.into_iter().map(Into::into).collect(),
         dropped_changes: answer.dropped_changes.into_iter().map(Into::into).collect(),
         summary: answer.summary.unwrap_or_default().into(),
+        pull_requests: answer.pull_requests.into_iter().map(Into::into).collect(),
         cancel_reason: answer.cancel_reason,
         description: answer.description,
         dependencies: answer.dependencies.into_iter().map(Into::into).collect(),
@@ -610,6 +613,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     if let Some(verdict) = &task.verdict {
         print_verdict(&mut stdout, &mark, verdict)?;
     }
+    print_pull_requests(&mut stdout, &mark, &task.pull_requests)?;
     print_attachments(&mut stdout, task.attachments)?;
     if !task.stuck_reasons.is_empty() {
         writeln!(stdout, "Said to be stuck:")?;

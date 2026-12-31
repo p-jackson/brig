@@ -7,6 +7,7 @@ use brig_proto::worker::{
 };
 
 use crate::client::{Coordinator, still_held};
+use crate::opened::print_pull_requests;
 
 const HEADINGS: [&str; 9] = [
     "ID",
@@ -46,6 +47,12 @@ pub async fn list() -> Result<()> {
             .collect();
         writeln!(stdout, "{}", cells.join("  ").trim_end())?;
     }
+    for TaskSummary {
+        id, pull_requests, ..
+    } in &answer.tasks
+    {
+        print_pull_requests(&mut stdout, &format!(" of Task {id}"), pull_requests)?;
+    }
     Ok(())
 }
 
@@ -75,6 +82,7 @@ pub async fn show(task_id: i64) -> Result<()> {
     if !summary.depends_on.is_empty() {
         writeln!(stdout, "Depends on: {}", ids(&summary.depends_on))?;
     }
+    print_pull_requests(&mut stdout, "", &summary.pull_requests)?;
     if !answer.attachments.is_empty() {
         writeln!(stdout, "Attachments:")?;
     }
@@ -120,6 +128,10 @@ pub fn print_dependencies(out: &mut impl Write, dependencies: &[Dependency]) -> 
             let (id, worker) = (report.id, report.worker());
             writeln!(out, "     Report: Attachment {id}, by {worker}")?;
         }
+    }
+    for task in dependencies.iter().filter_map(|each| each.task.as_ref()) {
+        let of = format!(" of Task {}", task.id);
+        print_pull_requests(out, &of, &task.pull_requests)?;
     }
     Ok(())
 }

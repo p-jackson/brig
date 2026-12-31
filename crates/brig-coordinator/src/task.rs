@@ -57,6 +57,24 @@ pub struct TaskSummary {
     /// The Tasks it depends on that were cancelled, oldest first. While there are any it stays
     /// blocked.
     pub cancelled_dependencies: Vec<TaskId>,
+    /// The pull requests it was completed with, those of the lowest Change first. Empty while it is
+    /// not complete, and for a report Task.
+    pub pull_requests: Vec<OpenedPullRequest>,
+}
+
+/// A pull request that a Task was completed with. GitHub was never asked about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedPullRequest {
+    /// The name of the Worker that opened it.
+    pub worker: String,
+    /// The key of the Change it is for.
+    pub change: String,
+    /// Its address, which is in the Task's Repository on `github.com`.
+    pub url: String,
+    /// The name of the branch it was opened from.
+    pub branch: String,
+    /// The commit that branch ended at.
+    pub head: String,
 }
 
 /// A Worker's hold on a Task.

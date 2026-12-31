@@ -15,6 +15,7 @@ mod moves;
 mod name;
 mod progress;
 mod project;
+mod pull_request;
 mod reason;
 mod refusal;
 mod repository;
@@ -48,6 +49,9 @@ pub use moves::{BuiltChange, CheckedChange, Move, MoveValues, NewMove, ReviewedC
 pub use name::NotAName;
 pub use progress::{ChangeProgress, ChecksRound, Progress, RecordedCommits, Review};
 pub use project::{ProjectName, ProjectRename};
+pub use pull_request::{
+    BranchName, NotABranchName, NotAPullRequestUrl, PullRequest, PullRequestUrl,
+};
 pub use reason::TaskAndReason;
 pub use refusal::{RefusalGroup, RefusalRowKind};
 pub use repository::{GitHubRepository, NewRepository, RepositoryEdit, RepositoryName};

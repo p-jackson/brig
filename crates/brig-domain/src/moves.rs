@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
 
 use brig_proto::worker::{
-    self, ChecksRequest, ImplementRequest, PlanRequest, ReportRequest, SelfReviewRequest,
-    VerdictRequest,
+    self, ChecksRequest, ImplementRequest, OpenedRequest, PlanRequest, ReportRequest,
+    SelfReviewRequest, VerdictRequest,
 };
 
 use crate::change::planned_changes;
+use crate::pull_request::opened_changes;
 use crate::review::given_reviews;
 use crate::verdict::changes_in_verdict;
 use crate::words::words;
 use crate::{
     AttachmentId, AttachmentLabel, ChangeKey, ChecksResult, CommitId, GivenReview, GivenVerdict,
-    Malformed, PlannedChange, Recommendation, Reviewer, TaskId, TaskKind,
+    Malformed, PlannedChange, PullRequest, Recommendation, Reviewer, TaskId, TaskKind,
 };
 
 /// A Worker's statement that a Stage has ended.
@@ -29,6 +30,8 @@ pub enum Move {
     SelfReview,
     /// What to do with the Changes is recommended.
     Verdict,
+    /// The pull requests are open, which completes the Task.
+    Opened,
 }
 
 words!(only Move {
@@ -38,20 +41,22 @@ words!(only Move {
     Checks = "checks",
     SelfReview = "self-review",
     Verdict = "verdict",
+    Opened = "opened",
 });
 
 impl Move {
-    /// The label of the Attachments the Move rests on.
+    /// The label of the Attachments the Move rests on. None for one that rests on none.
     #[must_use]
-    pub const fn rests_on(self) -> AttachmentLabel {
-        match self {
+    pub const fn rests_on(self) -> Option<AttachmentLabel> {
+        Some(match self {
+            Self::Opened => return None,
             Self::Plan => AttachmentLabel::Plan,
             Self::Report => AttachmentLabel::Report,
             Self::Implement => AttachmentLabel::Evidence,
             Self::Checks => AttachmentLabel::Checks,
             Self::SelfReview => AttachmentLabel::SelfReview,
             Self::Verdict => AttachmentLabel::VerdictReasons,
-        }
+        })
     }
 }
 
@@ -64,6 +69,7 @@ impl From<Move> for worker::Move {
             Move::Checks => Self::Checks,
             Move::SelfReview => Self::SelfReview,
             Move::Verdict => Self::Verdict,
+            Move::Opened => Self::Opened,
         }
     }
 }
@@ -83,6 +89,8 @@ pub enum MoveValues {
     SelfReview(ReviewedChange),
     /// Those of a Verdict Move.
     Verdict(GivenVerdict),
+    /// Those of an `Opened` Move: the pull request each Change became.
+    Opened(BTreeMap<ChangeKey, PullRequest>),
 }
 
 /// What a Worker says of a Change it built.
@@ -123,7 +131,8 @@ pub struct NewMove {
     pub task: TaskId,
     /// Which Move it is, with its values.
     pub values: MoveValues,
-    /// The Attachment it rests on. None for a Self-review, which has one with each review.
+    /// The Attachment it rests on. None for a Self-review, which has one with each review, and for
+    /// an `Opened` Move.
     pub attachment: Option<AttachmentId>,
 }
 
@@ -138,6 +147,7 @@ impl NewMove {
             MoveValues::Checks(_) => Move::Checks,
             MoveValues::SelfReview(_) => Move::SelfReview,
             MoveValues::Verdict(_) => Move::Verdict,
+            MoveValues::Opened(_) => Move::Opened,
         }
     }
 
@@ -170,7 +180,10 @@ impl NewMove {
     #[must_use]
     pub const fn change(&self) -> Option<&ChangeKey> {
         match &self.values {
-            MoveValues::Plan(_) | MoveValues::Report | MoveValues::Verdict(_) => None,
+            MoveValues::Plan(_)
+            | MoveValues::Report
+            | MoveValues::Verdict(_)
+            | MoveValues::Opened(_) => None,
             MoveValues::Implement(built) => Some(&built.change),
             MoveValues::Checks(checked) => Some(&checked.change),
             MoveValues::SelfReview(reviewed) => Some(&reviewed.change),
@@ -188,9 +201,15 @@ impl NewMove {
 
     /// What it recommends to do with the Changes. None for every Move but a Verdict.
     #[must_use]
-    pub const fn recommendation(&self) -> Option<Recommendation> {
+    pub fn recommendation(&self) -> Option<Recommendation> {
+        self.verdict().map(|verdict| verdict.recommendation)
+    }
+
+    /// The Verdict it gives. None for every other Move.
+    #[must_use]
+    pub const fn verdict(&self) -> Option<&GivenVerdict> {
         match &self.values {
-            MoveValues::Verdict(verdict) => Some(verdict.recommendation),
+            MoveValues::Verdict(verdict) => Some(verdict),
             _ => None,
         }
     }
@@ -297,6 +316,18 @@ impl TryFrom<VerdictRequest> for NewMove {
                 changes: changes_in_verdict(request.changes)?,
             }),
             attachment: Some(AttachmentId(request.reasons_attachment_id)),
+        })
+    }
+}
+
+impl TryFrom<OpenedRequest> for NewMove {
+    type Error = Malformed;
+
+    fn try_from(request: OpenedRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            task: TaskId(request.task_id),
+            values: MoveValues::Opened(opened_changes(request.changes)?),
+            attachment: None,
         })
     }
 }

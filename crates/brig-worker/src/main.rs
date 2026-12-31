@@ -7,6 +7,7 @@ mod hello;
 mod moves;
 mod next;
 mod notes;
+mod opened;
 mod sandbox;
 mod tasks;
 mod verdict;
@@ -27,6 +28,7 @@ use crate::changes::{AREAS_HELP, DECLARE_HELP, PLAN_HELP, Values};
 use crate::check_in::StopWork;
 use crate::client::{CallError, NoLongerHeld, UsageError};
 use crate::moves::{CHECKS_HELP, Checked, IMPLEMENT_HELP, SELF_REVIEW_HELP};
+use crate::opened::OPENED_HELP;
 use crate::tasks::print_accepted_next;
 use crate::verdict::{VERDICT_HELP, print_causes};
 
@@ -188,6 +190,14 @@ enum Command {
         #[arg(help = "A TOML file with the recommendation and what it says of each Change")]
         file: PathBuf,
     },
+    #[command(about = "Say that the pull requests are open, which completes the Task")]
+    #[command(after_long_help = OPENED_HELP)]
+    Opened {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(help = "A TOML file with the pull request of each Change")]
+        file: PathBuf,
+    },
     #[command(about = "Hand in the report, which completes the Task")]
     Report {
         #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
@@ -274,6 +284,7 @@ fn run(command: &Command) -> Result<()> {
                 moves::self_review(*task, change, file).await
             }
             Command::Verdict { task, file } => verdict::make(*task, file).await,
+            Command::Opened { task, file } => opened::make(*task, file).await,
             Command::Report {
                 task,
                 report,

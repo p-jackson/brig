@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.task_id, workers.name AS worker, pull_requests.change_key AS change,\n               pull_requests.url, pull_requests.branch, pull_requests.head\n           FROM pull_requests JOIN moves ON moves.id = pull_requests.move_id\n               JOIN claims ON claims.id = moves.claim_id\n               JOIN workers ON workers.id = claims.worker_id\n               JOIN tasks ON tasks.id = claims.task_id\n               JOIN changes ON changes.claim_id = claims.id\n                   AND changes.key = pull_requests.change_key\n           WHERE (?1 IS NULL OR tasks.project_id = ?1)\n               AND (?2 IS NULL OR tasks.id = ?2 OR tasks.id IN\n                   (SELECT dependency_id FROM task_dependencies WHERE task_id = ?2))\n           ORDER BY changes.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "change",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "url",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "branch",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "name": "head",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "pull_requests",
+            "name": "head"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b4bd16c931eb8a6578a886a05a69f7a1b4b76e15983c48a436cdbae22e3083fe"
+}

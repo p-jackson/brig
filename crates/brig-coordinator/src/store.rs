@@ -8,6 +8,7 @@ mod in_line;
 mod moves;
 mod progress;
 mod projects;
+mod pull_requests;
 mod refusals;
 mod repositories;
 mod stuck;

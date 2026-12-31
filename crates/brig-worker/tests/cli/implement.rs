@@ -91,7 +91,7 @@ impl Builder {
         home.brig(arguments).assert().code(0).stderr_eq("")
     }
 
-    fn hidden_refs(&self) -> Result<String> {
+    pub fn hidden_refs(&self) -> Result<String> {
         let output = Command::new("git")
             .current_dir(self.checkout())
             .args(["for-each-ref", "--format=%(refname)", "refs/brig"])

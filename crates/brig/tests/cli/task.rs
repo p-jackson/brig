@@ -169,6 +169,7 @@ Depends on:
   ],
   "changes": [],
   "dropped_changes": [],
+  "pull_requests": [],
   "attachments": [],
   "stuck_reasons": []
 }

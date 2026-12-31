@@ -700,6 +700,25 @@ message GetTaskResponse {
   // The Changes that a later plan under that Claim dropped and that still give a cause
   // for the Operator's review, the first dropped first.
   repeated DroppedChange dropped_changes = 10;
+  // The pull requests it was completed with, one for each Change, the lowest first.
+  // Empty while it is not complete, and for a report Task.
+  repeated PullRequest pull_requests = 11;
+}
+
+// A pull request that a complete Task was completed with. The Coordinator checked its
+// shape and that it is in the Task's Repository, and never asked GitHub about it.
+message PullRequest {
+  // The name of the Worker that opened it.
+  string worker = 1;
+  // The key of the Change it is for.
+  string change = 2;
+  // Its address on github.com.
+  string url = 3;
+  // The name of the branch it was opened from. It is the Worker's own word and not to
+  // be trusted.
+  string branch = 4;
+  // The commit that branch ended at.
+  string head = 5;
 }
 
 // A Change that a later plan left out. Every cause it gave for the Operator's review

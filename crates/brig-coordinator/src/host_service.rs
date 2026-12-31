@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::mem;
 use std::sync::Arc;
 
 use brig_domain::{
@@ -39,9 +40,9 @@ use crate::server::hold;
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
     DependenciesNotInLine, Door, DroppedTaskChange, Edited, EditedRepository, EditedTask, FollowUp,
-    HoldPaneError, HostSideChange, OpenBoardError, PaneStanding, Project, ReadError, RefusalRow,
-    RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task, TaskChange, TaskSummary,
-    Unknown, Verdict, Worker, WorkerStanding,
+    HoldPaneError, HostSideChange, OpenBoardError, OpenedPullRequest, PaneStanding, Project,
+    ReadError, RefusalRow, RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task,
+    TaskChange, TaskSummary, Unknown, Verdict, Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -606,13 +607,15 @@ impl From<Claim> for host::Claim {
 }
 
 impl From<Task> for GetTaskResponse {
-    fn from(task: Task) -> Self {
+    fn from(mut task: Task) -> Self {
         let risk_level = task.risk_level();
+        let pull_requests = mem::take(&mut task.summary.pull_requests);
         Self {
             risk_level: risk_level.map(|level| host::RiskLevel::from(level).into()),
             changes: task.changes.into_iter().map(Into::into).collect(),
             dropped_changes: task.dropped_changes.into_iter().map(Into::into).collect(),
             verdict: task.verdict.map(Into::into),
+            pull_requests: pull_requests.into_iter().map(Into::into).collect(),
             summary: Some(task.summary.into()),
             description: task.description,
             dependencies: task
@@ -705,6 +708,18 @@ impl From<Verdict> for host::Verdict {
                 .collect(),
             causes: verdict.causes.into_iter().map(Into::into).collect(),
             reasons_attachment_id: verdict.reasons.0,
+        }
+    }
+}
+
+impl From<OpenedPullRequest> for host::PullRequest {
+    fn from(opened: OpenedPullRequest) -> Self {
+        Self {
+            worker: opened.worker,
+            change: opened.change,
+            url: opened.url,
+            branch: opened.branch,
+            head: opened.head,
         }
     }
 }

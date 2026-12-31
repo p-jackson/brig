@@ -81,9 +81,17 @@ service WorkerService {
   // requests, or have the Operator review them first. Opening is refused while there
   // is a cause for a review, whether the caller said it or the Coordinator found it,
   // and the Refusal lists every one. A review is refused when there is none. It is
-  // refused as Plan is, and can be made again as Plan can. Once it is accepted no
-  // other Move is, and Declare adds nothing more.
+  // refused as Plan is, and can be made again as Plan can. Once it is accepted
+  // Declare adds nothing more. Opened is the only Move accepted after one to open,
+  // and none is after one that asks for a review.
   rpc Verdict(VerdictRequest) returns (VerdictResponse);
+  // Makes the Move that says the pull requests are open. It completes the Task and
+  // ends the caller's Claim. It needs no Attachment. It is accepted only after a
+  // Verdict to open, with one pull request for each Change that Verdict named, each in
+  // the Repository of the Task and at the commit the Verdict named. The Coordinator
+  // makes no call to GitHub to look at them. Otherwise it is refused as Plan is, and
+  // can be made again as Plan can.
+  rpc Opened(OpenedRequest) returns (OpenedResponse);
   // Makes the Move that hands in the report. It completes the Task and ends the
   // caller's Claim. It is refused as Plan is, and can be made again as Plan can.
   rpc Report(ReportRequest) returns (ReportResponse);
@@ -662,6 +670,37 @@ message VerdictResponse {
   optional LostTask no_longer_held = 4;
 }
 
+// The Move that says the pull requests are open.
+message OpenedRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // The pull request of every Change the Verdict named, none of them twice.
+  repeated OpenedChange changes = 2;
+}
+
+// The pull request that a Change became.
+message OpenedChange {
+  // The key of the Change.
+  string change = 1;
+  // Its address, which is https://github.com/<owner>/<repo>/pull/<number> and nothing
+  // more, at most 300 bytes. No other Change of the request has it.
+  string url = 2;
+  // The name of the branch it is opened from, without refs/heads/: at most 200 bytes
+  // that git takes as the name of a branch. No other Change of the request has it.
+  string branch = 3;
+  // The commit that branch ends at: 40 lower-case hex digits.
+  string head = 4;
+}
+
+// The pull requests were taken, and the Task is complete.
+message OpenedResponse {
+  // Whether the caller holds the Task, which it no longer does.
+  bool is_held_by_caller = 1;
+  // Set when the host side ended the caller's Claim on the Task. The Move was not
+  // accepted then.
+  optional LostTask no_longer_held = 2;
+}
+
 // The report Move.
 message ReportRequest {
   // The id of the Task the caller holds.
@@ -729,6 +768,25 @@ message TaskSummary {
   // The name of the Repository it must be worked in. Absent when it names none,
   // which only a report Task may.
   optional string repository = 11;
+  // The pull requests it was completed with, one for each Change, the lowest first.
+  // Empty while it is not complete, and for a report Task.
+  repeated PullRequest pull_requests = 12;
+}
+
+// A pull request that a complete Task was completed with. The Coordinator checked its
+// shape and that it is in the Task's Repository, and never asked GitHub about it.
+message PullRequest {
+  // The name of the Worker that opened it.
+  string worker = 1;
+  // The key of the Change it is for.
+  string change = 2;
+  // Its address on github.com.
+  string url = 3;
+  // The name of the branch it was opened from. It is that Worker's own word and not to
+  // be trusted.
+  string branch = 4;
+  // The commit that branch ended at.
+  string head = 5;
 }
 
 // What a Task is expected to produce.
@@ -992,6 +1050,8 @@ enum Move {
   MOVE_SELF_REVIEW = 5;
   // What to do with the Changes is recommended.
   MOVE_VERDICT = 6;
+  // The pull requests are open.
+  MOVE_OPENED = 7;
 }
 
 // Why a call was refused. It travels as the details of the gRPC error status,
@@ -1132,4 +1192,10 @@ enum RefusalReason {
   // The base of the first Change holds commits that an implement Move gave to another
   // Change of the Claim, which no Change's own diff would show.
   REFUSAL_REASON_BASE_HOLDS_ANOTHER_CHANGE = 50;
+  // A Change the Verdict named has no pull request in the call.
+  REFUSAL_REASON_CHANGE_NOT_OPENED = 51;
+  // The head of a pull request is not the commit the Verdict named for its Change.
+  REFUSAL_REASON_HEAD_NOT_JUDGED = 52;
+  // The pull request is not in the Repository of the Task.
+  REFUSAL_REASON_PULL_REQUEST_ELSEWHERE = 53;
 }
