@@ -189,9 +189,18 @@ const fn examined(examination: Examination) -> &'static str {
 const fn outcome_in_words(outcome: Outcome) -> &'static str {
     match outcome {
         Outcome::Passed => "passed",
+        Outcome::NoneFound => "none found",
+        Outcome::CouldNotRun => "could not run",
         Outcome::Missing => "not done",
         Outcome::NotPassed => "not passed",
     }
+}
+
+const fn is_told_by_its_sign(outcome: Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Passed | Outcome::Missing | Outcome::NotPassed
+    )
 }
 
 fn by_project(tasks: &[TaskSummary]) -> Vec<Project> {
@@ -250,7 +259,7 @@ async fn kanbans(cx: &Cx, address: Address) -> Result<impl View> {
                 }
                 for project in &projects {
                     <section class="project" id=(project_id(project.oldest))>
-                        <h2>
+                        <h2 tabindex="-1">
                             (&project.name)
                             " "
                             <a
@@ -352,7 +361,10 @@ async fn card(cx: &Cx, card: &Card, address: &Address) -> Result<impl View> {
                         for (&examination, &outcome) in &card.marks {
                             <span data-outcome=(outcome_in_words(outcome))>
                                 (examined(examination))
-                                <span class="unseen">" " (outcome_in_words(outcome))</span>
+                                <span class=(if is_told_by_its_sign(outcome) { "unseen" } else { "said" })>
+                                    " "
+                                    (outcome_in_words(outcome))
+                                </span>
                             </span>
                             " "
                         }
@@ -566,16 +578,16 @@ mod tests {
             pages.add("api", "Ready", &[]).await;
             let page = pages.read("/in-progress").await;
             assert!(!page.contains("class=\"column"), "{page}");
-            assert!(page.find("<h2>api") < page.find("<h2>web"));
+            assert!(page.find("<h2 tabindex=\"-1\">api") < page.find("<h2 tabindex=\"-1\">web"));
 
             let ada = pages.worker("ada").await;
             pages.confirm("ada").await;
             pages.coordinator.next_task(ada).await.unwrap().unwrap();
             let page = pages.read(&format!("/in-progress?task={waits}")).await;
-            let web = part(&page, "<h2>web", "</section>");
+            let web = part(&page, "<h2 tabindex=\"-1\">web", "</section>");
             assert!(web.contains("0 ready, 1 blocked, 0 complete"), "{web}");
             assert!(!web.contains("Nothing in progress."), "{web}");
-            let api_section = part(&page, "<h2>api", "</h2>");
+            let api_section = part(&page, "<h2 tabindex=\"-1\">api", "</h2>");
             assert!(api_section.contains("2 ready, 0 blocked"), "{page}");
             let link = format!("/tasks?task={waits}#project-{api}");
             assert!(api_section.contains(&link), "{api_section}");

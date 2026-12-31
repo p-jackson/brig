@@ -1,6 +1,14 @@
 {
   let focused = null;
+  let id = "";
+  let project = "";
   let scrolled = 0;
+
+  const remember = ({ target }) => {
+    focused = target.closest("main") === null ? null : target;
+    id = target.id;
+    project = target.closest(".project")?.id ?? "";
+  };
 
   const forget = ({ target }) => {
     setTimeout(() => {
@@ -10,7 +18,17 @@
 
   const isMoved = ({ removedNodes }) => [...removedNodes].some((node) => node.contains(focused));
 
-  addEventListener("focusin", ({ target }) => (focused = target));
+  const place = () => {
+    if (id === "" && focused.isConnected) return focused;
+    const list = document.querySelector("main");
+    return (
+      document.getElementById(id) ??
+      document.getElementById(project)?.querySelector("h2") ??
+      list
+    );
+  };
+
+  addEventListener("focusin", remember);
   addEventListener("focusout", forget);
   addEventListener(
     "scroll",
@@ -21,9 +39,11 @@
   );
 
   new MutationObserver((changes) => {
-    const list = focused?.isConnected ? focused.closest("main") : null;
-    if (list === null || !changes.some(isMoved)) return;
-    if (document.activeElement === document.body) focused.focus({ preventScroll: true });
-    if (document.activeElement === focused) list.scrollTop = scrolled;
-  }).observe(document, { childList: true, subtree: true });
+    if (focused === null || (focused.id === id && !changes.some(isMoved))) return;
+    if (![document.body, focused].includes(document.activeElement)) return;
+    const next = place();
+    if (next === null) return;
+    if (next !== document.activeElement) next.focus({ preventScroll: true });
+    document.querySelector("main").scrollTop = scrolled;
+  }).observe(document, { attributeFilter: ["id"], childList: true, subtree: true });
 }

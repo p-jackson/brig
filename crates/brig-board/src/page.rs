@@ -65,7 +65,7 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                     counts(address: counted)
                     status()
                 </header>
-                <main>(child)</main>
+                <main tabindex="-1">(child)</main>
                 <aside
                     id=(PANEL)
                     aria-label="Picked Task"

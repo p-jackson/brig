@@ -176,11 +176,21 @@ impl Coordinator {
     }
 
     /// Makes a pending Worker live and records it. Confirming it again changes nothing.
-    pub async fn confirm_worker(&self, name: &WorkerName, door: Door) -> Result<(), ChangeError> {
-        let at = self.clock.now();
-        self.store.confirm_worker(name, at, door).await?;
-        self.feed.tell(Update::Workers);
-        Ok(())
+    ///
+    /// Once begun this runs to its end, also when the caller stops waiting for it.
+    pub async fn confirm_worker(
+        self: &Arc<Self>,
+        name: &WorkerName,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let (coordinator, name) = (Arc::clone(self), name.clone());
+        to_its_end(async move {
+            let at = coordinator.clock.now();
+            coordinator.store.confirm_worker(&name, at, door).await?;
+            coordinator.feed.tell(Update::Workers);
+            Ok(())
+        })
+        .await
     }
 
     /// Removes a Worker, releases the Task it holds and records it. A Worker that holds one is
@@ -216,10 +226,17 @@ impl Coordinator {
     }
 
     /// Frees the name of a removed Worker, once nothing is left of its Sandbox.
-    pub async fn free_worker_name(&self, id: i64) -> Result<(), ChangeError> {
-        self.store.free_worker_name(id, self.clock.now()).await?;
-        self.feed.tell(Update::Workers);
-        Ok(())
+    ///
+    /// Once begun this runs to its end, also when the caller stops waiting for it.
+    pub async fn free_worker_name(self: &Arc<Self>, id: i64) -> Result<(), ChangeError> {
+        let coordinator = Arc::clone(self);
+        to_its_end(async move {
+            let at = coordinator.clock.now();
+            coordinator.store.free_worker_name(id, at).await?;
+            coordinator.feed.tell(Update::Workers);
+            Ok(())
+        })
+        .await
     }
 
     /// Every Worker whose name is taken, by name.
@@ -554,14 +571,38 @@ mod tests {
         assert_eq!(free(&served.coordinator).await, [""; 0]);
     }
 
+    async fn begin_and_leave(call: &mut (dyn Future<Output = ()> + Unpin)) {
+        let answered = poll_fn(|context| Poll::Ready(Pin::new(&mut *call).poll(context)));
+        assert!(answered.await.is_pending());
+    }
+
+    #[tokio::test]
+    async fn the_feed_hears_of_a_confirmed_worker_whose_caller_stopped_waiting() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let registered = coordinator.register_worker(new_worker("ada"), Door::Socket);
+        let id = registered.await.unwrap().worker;
+        let mut updates = coordinator.updates();
+        begin_and_leave(&mut Box::pin(async {
+            let _ = coordinator.confirm_worker(&name("ada"), Door::Socket).await;
+        }))
+        .await;
+        while updates.next().await != Some(Update::Workers) {}
+        assert_eq!(free(coordinator).await, ["ada"]);
+        remove(coordinator, "ada").await.unwrap();
+        updates.skip_to_now();
+        begin_and_leave(&mut Box::pin(async {
+            let _ = coordinator.free_worker_name(id).await;
+        }))
+        .await;
+        while updates.next().await != Some(Update::Workers) {}
+        assert_eq!(standings(coordinator).await, []);
+    }
+
     #[tokio::test]
     async fn a_caller_that_stops_waiting_does_not_part_a_worker_from_its_port() {
         let served = Served::new(Clock::system()).await;
         let coordinator = &served.coordinator;
-        let begin_and_leave = async |call: &mut (dyn Future<Output = ()> + Unpin)| {
-            let answered = poll_fn(|context| Poll::Ready(Pin::new(&mut *call).poll(context)));
-            assert!(answered.await.is_pending());
-        };
         begin_and_leave(&mut Box::pin(async {
             let _ = coordinator
                 .register_worker(new_worker("ada"), Door::Socket)

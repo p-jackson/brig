@@ -140,7 +140,7 @@ async fn list(cx: &Cx, address: Address) -> Result<impl View> {
                     let is_unfolded = address.unfolded.contains(&project.oldest);
                     let fold = fold_id(project.oldest);
                     <section class="project" id=(project_id(project.oldest))>
-                        <h2>(&project.name)</h2>
+                        <h2 tabindex="-1">(&project.name)</h2>
                         rows(rows: &project.rows, address: &address)
                         if !project.folded.is_empty() {
                             <h3 class="fold">
@@ -328,11 +328,17 @@ pub mod tests {
                 (0, second),
             ];
             assert_eq!(listed(&page), rows);
-            assert!(page.find("<h2>api</h2>") < page.find("<h2>web</h2>"));
+            assert!(
+                page.find("<h2 tabindex=\"-1\">api</h2>")
+                    < page.find("<h2 tabindex=\"-1\">web</h2>")
+            );
             assert!(page.contains("after #1, #4"), "{page}");
             let blocked = pages.read("/tasks?filter=blocked").await;
             assert_eq!(listed(&blocked), [(0, under), (1, under_both)]);
-            assert!(!blocked.contains("<h2>api</h2>"), "{blocked}");
+            assert!(
+                !blocked.contains("<h2 tabindex=\"-1\">api</h2>"),
+                "{blocked}"
+            );
         })
         .await;
     }

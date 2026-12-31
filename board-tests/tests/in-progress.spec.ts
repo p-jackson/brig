@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, type Home, openLive, test } from "./coordinator.ts";
+import { expect, expectSeen, type Home, openLive, test } from "./coordinator.ts";
 
 const card = (page: Page, task: number): Locator => page.locator(`#task-${task.toString()}`);
 const column = (page: Page, task: number): Locator =>
@@ -56,10 +56,18 @@ test.describe("with a card in every column", () => {
       "task-5|Checks and Self-review|Change cart-bundle, round 1|checks not passed",
       "task-10|Checks and Self-review|Verdict|checks passed code passed",
       "task-6|Waiting for you||checks not passed code not done security passed",
-      "task-9|Opening||checks passed code passed",
+      "task-9|Opening||checks none found code passed interface could not run",
     ]);
     await expect(card(page, 6)).toContainText("Review first: a Change is not through");
     await expect(card(page, 6)).toContainText("Holds up #7, #8");
+    for (const [words, isSeen] of [
+      ["checks none found", true],
+      ["interface could not run", true],
+      ["code passed", false],
+    ] as const) {
+      const mark = card(page, 9).locator(".marks > span", { hasText: words });
+      await expect(mark.locator(".said")).toHaveCount(isSeen ? 1 : 0);
+    }
     await expect(card(page, 6)).toContainText("#6 \u00b7 shop-4 \u00b7 ada/shop#12");
     const docs = page.locator(".project", { hasText: "docs" });
     await expect(docs).toContainText("Nothing in progress.");
@@ -166,6 +174,71 @@ test.describe("with a card in every column", () => {
     await openLive(page, `${url}/in-progress?task=99`);
     await close.click();
     await expect(page.getByRole("link", { name: "In progress" })).toBeFocused();
+  });
+
+  test("what has the focus after a close is not behind the names of the columns", async ({
+    home,
+    page,
+  }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await page.setViewportSize({ width: 1280, height: 400 });
+    for (const [task, focused] of [
+      [7, "counts-3"],
+      [3, "task-3"],
+    ] as const) {
+      await openLive(page, `${url}/in-progress?task=${task.toString()}`);
+      await page.locator("main").evaluate((main) => {
+        main.scrollTop = main.scrollHeight;
+      });
+      await page.getByRole("link", { name: "Close" }).click();
+      const link = page.locator(`#${focused}`);
+      await expect(link).toBeFocused();
+      await expectSeen(link);
+    }
+  });
+
+  test("a focused card that goes away leaves the focus on its Project's name", async ({
+    home,
+    page,
+  }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await openLive(page, url);
+    await page.locator("main").evaluate((main) => {
+      main.scrollTop = 100;
+    });
+    const name = (project: string) => page.getByRole("heading", { name: project });
+    for (const [task, project] of [
+      [5, "shop"],
+      [6, "shop"],
+      [2, "research"],
+    ] as const) {
+      await card(page, task).evaluate((card) => {
+        card.focus({ preventScroll: true });
+      });
+      await home.brig("task", "cancel", task.toString());
+      await expect(card(page, task)).toHaveCount(0);
+      await expect(name(project)).toBeFocused();
+      expect(await scrollOf(page)).toBe(100);
+    }
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "0 ready, 0 blocked, 1 complete" })).toBeFocused();
+  });
+
+  test("a card that is sent back is in Implement at once, and has no marks", async ({
+    home,
+    page,
+  }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await openLive(page, url);
+    await home.brig("task", "send-back", "6", "--message", "- Try again");
+    await expect(column(page, 6)).toHaveAttribute("data-column", "implement");
+    await expect(card(page, 6)).toContainText("Sent back");
+    await expect(card(page, 6).locator(".marks")).toHaveCount(0);
+    await expect(counts(page)).toContainText("Nothing is waiting for you");
   });
 
   test("the counts of a Project lead to its Tasks in the list", async ({ home, page }) => {
