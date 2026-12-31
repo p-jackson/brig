@@ -46,6 +46,7 @@ fn bad_usage_exits_2() {
         &["repo", "add"],
         &["repo", "add", "brig"],
         &["repo", "check"],
+        &["repo", "refresh-token"],
         &["skill"],
         &["skill", "remove"],
         &["task"],
@@ -179,6 +180,8 @@ fn bad_usage_of_worker_exits_2() {
         &["worker", "add", "--name"],
         &["worker", "add", "--repo"],
         &["worker", "adopt", "ada"],
+        &["worker", "recreate"],
+        &["worker", "recreate", "ada", "--kit", "one"],
     ] {
         home.brig(arguments).assert().code(2).stdout_eq("");
     }

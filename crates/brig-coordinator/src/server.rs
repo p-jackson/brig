@@ -336,6 +336,7 @@ pub mod tests {
             repository: None,
             brig_worker_version: "0.1.0".into(),
             kit_hash: "c0ffee".into(),
+            kits: Vec::new(),
         }
     }
 

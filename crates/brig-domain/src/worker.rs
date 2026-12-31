@@ -4,6 +4,7 @@ use std::str::FromStr;
 use brig_proto::host::{ConfirmWorkerRequest, RegisterWorkerRequest, RemoveWorkerRequest};
 
 use crate::name::{NotAName, checked_name};
+use crate::repository::kits;
 use crate::{Malformed, RepositoryName};
 
 pub const LONGEST_VERSION: usize = 48;
@@ -91,6 +92,9 @@ pub struct NewWorker {
     pub brig_worker_version: String,
     /// The hash of the `brig-worker` kit its Sandbox is made with.
     pub kit_hash: String,
+    /// The kits its Sandbox is made with besides those every Worker gets and those of its
+    /// Repository. Nothing here reads them.
+    pub kits: Vec<String>,
 }
 
 impl TryFrom<RegisterWorkerRequest> for NewWorker {
@@ -102,6 +106,7 @@ impl TryFrom<RegisterWorkerRequest> for NewWorker {
             brig_worker_version,
             kit_hash,
             repository,
+            kits: sent_kits,
         } = request;
         let is_version = (1..=LONGEST_VERSION).contains(&brig_worker_version.len())
             && brig_worker_version
@@ -126,6 +131,7 @@ impl TryFrom<RegisterWorkerRequest> for NewWorker {
                 .transpose()?,
             brig_worker_version,
             kit_hash,
+            kits: kits(sent_kits)?,
         })
     }
 }
@@ -140,6 +146,7 @@ mod tests {
             brig_worker_version: "0.1.0".into(),
             kit_hash: "0f".repeat(32),
             repository: Some("web".into()),
+            kits: vec!["org/one:1".into()],
         }
     }
 
@@ -148,6 +155,7 @@ mod tests {
         let worker = NewWorker::try_from(request()).unwrap();
         assert_eq!(worker.name.unwrap().as_str(), "ada");
         assert_eq!(worker.repository.unwrap().as_str(), "web");
+        assert_eq!(worker.kits, ["org/one:1"]);
         let least = RegisterWorkerRequest {
             name: None,
             repository: None,
@@ -185,6 +193,12 @@ mod tests {
             ..request()
         };
         assert_eq!(refused(request_for_web).field(), "repository");
+        let kits = vec!["org/one:1".into(), String::new()];
+        let request_with_kits = RegisterWorkerRequest { kits, ..request() };
+        assert_eq!(
+            refused(request_with_kits),
+            Malformed::Line { field: "kits" }
+        );
         for version in ["", "0.1 0", "0.1\n", "é", &"1".repeat(49)] {
             let brig_worker_version = version.into();
             let request = RegisterWorkerRequest {

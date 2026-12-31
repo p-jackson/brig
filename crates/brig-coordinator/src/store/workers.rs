@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use brig_domain::{NewWorker, RepositoryName, TaskId, TokenHash, WorkerName, WorkerRemoval};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
+use sqlx::types::Json;
 use sqlx::{query, query_scalar};
 
 use super::Store;
@@ -20,6 +21,7 @@ pub struct StoredWorker {
     pub port: u16,
     pub brig_worker_version: String,
     pub kit_hash: String,
+    pub kits: Vec<String>,
     pub is_confirmed: bool,
     pub is_removed: bool,
     pub last_check_in_at: Option<Timestamp>,
@@ -56,16 +58,19 @@ impl Store {
         let name = free_name(&mut transaction, worker).await?;
         let text = name.as_str();
         let token_hash = &token_hash.as_bytes()[..];
+        let kits = Json(&worker.kits);
         let inserted = query!(
             "INSERT INTO workers
-                 (name, repository_id, checkout, token_hash, port, brig_worker_version, kit_hash)
-             VALUES (?1, ?2, (SELECT path FROM repositories WHERE id = ?2), ?3, ?4, ?5, ?6)",
+                 (name, repository_id, checkout, token_hash, port, brig_worker_version, kit_hash,
+                  kits)
+             VALUES (?1, ?2, (SELECT path FROM repositories WHERE id = ?2), ?3, ?4, ?5, ?6, ?7)",
             text,
             repository,
             token_hash,
             port,
             worker.brig_worker_version,
-            worker.kit_hash
+            worker.kit_hash,
+            kits
         )
         .execute(&mut *transaction)
         .await?;
@@ -166,11 +171,23 @@ impl Store {
         Ok(())
     }
 
+    pub async fn last_port_of(&self, name: &WorkerName) -> Result<Option<u16>, StoreError> {
+        let name = name.as_str();
+        query_scalar!(
+            r#"SELECT port AS "port: u16" FROM workers WHERE name = ?1 ORDER BY id DESC LIMIT 1"#,
+            name
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+
     pub async fn workers(&self) -> Result<Vec<StoredWorker>, StoreError> {
         query!(
             r#"SELECT workers.id AS "id!", workers.name, repositories.name AS "repository_name?",
                    token_hash AS "token_hash: [u8; 32]", port AS "port: u16", brig_worker_version,
-                   workers.kit_hash, confirmed_at_ms, last_check_in_at_ms,
+                   workers.kit_hash,
+                   workers.kits AS "kits: Json<Vec<String>>", confirmed_at_ms, last_check_in_at_ms,
                    workers.removed_at_ms IS NOT NULL AS "is_removed!: bool",
                    (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
                        AS "held_task: i64",
@@ -193,6 +210,7 @@ impl Store {
                 port: row.port,
                 brig_worker_version: row.brig_worker_version,
                 kit_hash: row.kit_hash,
+                kits: row.kits.0,
                 is_confirmed: row.confirmed_at_ms.is_some(),
                 is_removed: row.is_removed,
                 last_check_in_at: time(row.last_check_in_at_ms)?,

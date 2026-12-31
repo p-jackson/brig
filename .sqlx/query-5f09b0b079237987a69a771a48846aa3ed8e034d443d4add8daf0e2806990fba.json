@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO workers\n                 (name, repository_id, checkout, token_hash, port, brig_worker_version, kit_hash,\n                  kits)\n             VALUES (?1, ?2, (SELECT path FROM repositories WHERE id = ?2), ?3, ?4, ?5, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "5f09b0b079237987a69a771a48846aa3ed8e034d443d4add8daf0e2806990fba"
+}

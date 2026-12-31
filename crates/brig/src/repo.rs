@@ -12,6 +12,7 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::client::{CallError, GIT_CALL_LIMIT, call, call_within, new_value};
+use crate::github_token;
 use crate::output::print_json;
 
 #[derive(Args)]
@@ -96,11 +97,17 @@ pub fn add(paths: &Paths, repository: Add) -> Result<()> {
     Ok(())
 }
 
-pub fn edit(paths: &Paths, name: String, edit: Edit) -> Result<()> {
+pub fn edit(paths: &Paths, name: &str, edit: Edit) -> Result<()> {
     let has_new_kits = edit.no_kits || !edit.kits.is_empty();
     let kits = kits_from_anywhere(edit.kits)?;
+    let gives_a_command = edit.no_github_token_command || edit.github_token_command.is_some();
+    let command_before = if gives_a_command {
+        find(paths, name)?.and_then(|repository| repository.github_token_command)
+    } else {
+        None
+    };
     let request = EditRepositoryRequest {
-        name,
+        name: name.into(),
         path: edit.path.as_deref().map(from_the_root).transpose()?,
         kits: has_new_kits.then_some(Kits { kits }),
         new_setup_script: new_value(
@@ -120,6 +127,13 @@ pub fn edit(paths: &Paths, name: String, edit: Edit) -> Result<()> {
     call_within(GIT_CALL_LIMIT, paths, async |client| {
         client.edit_repository(request).await
     })?;
+    if gives_a_command {
+        let edited = registered(paths, name)?;
+        if edited.github_token_command != command_before {
+            github_token::refresh_for_each_worker(paths, &edited)
+                .with_context(|| format!("the Repository {name} is edited"))?;
+        }
+    }
     Ok(())
 }
 
@@ -140,13 +154,15 @@ pub fn check_checkout(paths: &Paths, name: &str) -> Result<(), CallError> {
 }
 
 pub fn registered(paths: &Paths, name: &str) -> Result<host::Repository> {
+    find(paths, name)?.with_context(|| format!("there is no Repository named `{name}`"))
+}
+
+fn find(paths: &Paths, name: &str) -> Result<Option<host::Repository>, CallError> {
     let answer = call(paths, async |client| {
         client.list_repositories(ListRepositoriesRequest {}).await
     })?;
     let mut repositories = answer.repositories.into_iter();
-    repositories
-        .find(|repository| repository.name == name)
-        .with_context(|| format!("there is no Repository named `{name}`"))
+    Ok(repositories.find(|repository| repository.name == name))
 }
 
 pub fn check(paths: &Paths, name: &str) -> Result<()> {
@@ -196,7 +212,7 @@ fn from_the_root(path: &Path) -> Result<String> {
         .map_err(|path| anyhow::anyhow!("the path {} is not UTF-8", path.display()))
 }
 
-fn kits_from_anywhere(kits: Vec<String>) -> Result<Vec<String>> {
+pub fn kits_from_anywhere(kits: Vec<String>) -> Result<Vec<String>> {
     kits.into_iter().map(kit_from_anywhere).collect()
 }
 

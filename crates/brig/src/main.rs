@@ -6,6 +6,7 @@ mod client;
 mod coordinator;
 mod embedded;
 mod follow_up;
+mod github_token;
 mod history;
 mod origin;
 mod output;
@@ -64,7 +65,7 @@ enum Command {
     Refusal(RefusalCommand),
     #[command(
         subcommand,
-        about = "Register, edit, remove, list and check Repositories"
+        about = "Register, edit, remove, list and check Repositories, and refresh their tokens"
     )]
     Repo(RepoCommand),
     #[command(subcommand, about = "Install the Lead's skills")]
@@ -79,7 +80,7 @@ enum Command {
         about = "Choose the file path patterns a Repository is watched by"
     )]
     WatchedPath(WatchedPathCommand),
-    #[command(subcommand, about = "Make, list and remove Workers")]
+    #[command(subcommand, about = "Make, list, recreate and remove Workers")]
     Worker(WorkerCommand),
 }
 
@@ -148,6 +149,11 @@ enum RepoCommand {
     Remove { name: String },
     #[command(about = "Check that a Repository's checkout is still clean")]
     Check { name: String },
+    #[command(
+        name = "refresh-token",
+        about = "Have a new GitHub token reach a Repository's Workers at once"
+    )]
+    RefreshToken { name: String },
     #[command(about = "List the Repositories and what each was registered with")]
     List(Output),
 }
@@ -261,6 +267,15 @@ enum WorkerCommand {
         )]
         force: bool,
     },
+    #[command(about = "Remove a Worker and make it again, with what its Repository has now")]
+    Recreate {
+        name: String,
+        #[arg(
+            long,
+            help = "Also when it holds a Task: work it has not pushed is lost"
+        )]
+        force: bool,
+    },
 }
 
 #[derive(Args)]
@@ -307,9 +322,10 @@ fn run(command: Command) -> Result<()> {
         Command::Refusal(RefusalCommand::List(output)) => refusal::list(&paths, output.json),
         Command::Repo(command) => match command {
             RepoCommand::Add(repository) => repo::add(&paths, repository),
-            RepoCommand::Edit { name, edit } => repo::edit(&paths, name, edit),
+            RepoCommand::Edit { name, edit } => repo::edit(&paths, &name, edit),
             RepoCommand::Remove { name } => repo::remove(&paths, name),
             RepoCommand::Check { name } => repo::check(&paths, &name),
+            RepoCommand::RefreshToken { name } => github_token::refresh(&paths, &name),
             RepoCommand::List(output) => repo::list(&paths, output.json),
         },
         Command::Skill(SkillCommand::Install) => skill::install(),
@@ -338,6 +354,7 @@ fn run(command: Command) -> Result<()> {
             WorkerCommand::Add(worker) => worker::add(&paths, worker),
             WorkerCommand::List(output) => worker_list::list(&paths, output.json),
             WorkerCommand::Remove { name, force } => worker::remove(&paths, &name, force),
+            WorkerCommand::Recreate { name, force } => worker::recreate(&paths, &name, force),
         },
     }
 }

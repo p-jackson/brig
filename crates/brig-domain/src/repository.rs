@@ -149,7 +149,7 @@ impl TryFrom<EditRepositoryRequest> for RepositoryEdit {
     }
 }
 
-fn kits(sent: Vec<String>) -> Result<Vec<String>, Malformed> {
+pub fn kits(sent: Vec<String>) -> Result<Vec<String>, Malformed> {
     sent.into_iter().map(|kit| line("kits", kit)).collect()
 }
 

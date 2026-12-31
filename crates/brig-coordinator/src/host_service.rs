@@ -466,6 +466,7 @@ impl From<Worker> for host::Worker {
             task_id: worker.task.map(|task| task.0),
             brig_worker_version: worker.brig_worker_version,
             kit_hash: worker.kit_hash,
+            kits: worker.kits,
             last_check_in_at_ms: worker.last_check_in_at.map(Timestamp::as_millisecond),
             is_silent: worker.is_silent,
             idle_ms: worker
@@ -1002,6 +1003,7 @@ mod tests {
             brig_worker_version: "0.1.0".into(),
             kit_hash: "0f".repeat(32),
             repository: None,
+            kits: vec!["org/one:1".into()],
         }
     }
 
@@ -1056,6 +1058,7 @@ mod tests {
             name: "ada".into(),
             brig_worker_version: "0.1.0".into(),
             kit_hash: "0f".repeat(32),
+            kits: vec!["org/one:1".into()],
             idle_ms: Some(0),
             standing: host::WorkerStanding::Live.into(),
             port: ada.port,

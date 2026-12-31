@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT port AS \"port: u16\" FROM workers WHERE name = ?1 ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "port: u16",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "port"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5c7937e3568112046d100326c1eed58331c39c15dc56cba60fe6823207f56767"
+}

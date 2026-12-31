@@ -1,3 +1,4 @@
+use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
@@ -96,6 +97,11 @@ fn expect_steps(stand_in: &SbxStandIn, steps: &[&[&str]]) -> Result<()> {
         stand_in.expect(*step, &answer)?;
     }
     Ok(())
+}
+
+pub fn from_here(path: &str) -> String {
+    let here = env::current_dir().unwrap_or_default();
+    here.join(path).to_string_lossy().into()
 }
 
 pub fn is(call: &Call, command: &str) -> bool {
@@ -277,7 +283,7 @@ Next: brig worker open research-1
             "--kit",
             kit,
             "--kit",
-            "./one",
+            &from_here("one"),
             "--kit",
             "org/two:1",
             "--env",
@@ -679,11 +685,14 @@ fn what_the_host_cannot_give_is_found_before_a_worker_is_registered() {
     assert_history(&home, "");
 }
 
-fn worker(home: &BrigHome, stand_in: &SbxStandIn, arguments: &[&str]) -> OutputAssert {
+pub fn worker(home: &BrigHome, stand_in: &SbxStandIn, arguments: &[&str]) -> OutputAssert {
     home.brig(["worker"])
         .args(arguments)
         .envs(stand_in.environment())
         .env("GIT_DIR", "/nowhere")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_CONFIG_HOME", home.path())
+        .env_remove("GIT_CONFIG_GLOBAL")
         .env("TZ", "UTC")
         .assert()
 }
@@ -694,7 +703,10 @@ fn expect_removal(stand_in: &SbxStandIn, sandbox: &str) -> Result<()> {
 }
 
 fn home_with_a_held_task() -> Result<(BrigHome, LiveWorker)> {
-    let home = new_home()?;
+    with_a_held_task(new_home()?)
+}
+
+fn with_a_held_task(home: BrigHome) -> Result<(BrigHome, LiveWorker)> {
     let held = Runtime::new()?.block_on(with_coordinator(
         home.paths(),
         Clock::system(),
@@ -857,6 +869,85 @@ error: the Coordinator refused: the Worker `ada` holds Task 1, and work in its c
         .stderr_eq("");
     assert_eq!(stand_in.calls().unwrap().len(), 2);
     assert!(TcpStream::connect(("127.0.0.1", ada.port)).is_err());
+    home.brig(["task", "history", "1"]).assert().stdout_eq(
+        "[..]  socket  added Task 1 [..]\n[..]  socket  removed Worker ada, which held Task 1\n",
+    );
+}
+
+#[test]
+fn a_worker_that_cannot_be_made_again_is_not_removed() {
+    let (home, ada) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    for (name, stderr) in [
+        (
+            "ada",
+            "error: this brig carries no brig-worker to put in a Sandbox: [..]\n",
+        ),
+        ("grace", "error: there is no Worker named `grace`\n"),
+    ] {
+        worker(&home, &stand_in, &["recreate", name, "--force"])
+            .code(1)
+            .stdout_eq("")
+            .stderr_eq(stderr);
+    }
+    assert!(stand_in.calls().unwrap().is_empty());
+    TcpStream::connect(("127.0.0.1", ada.port)).unwrap();
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn a_worker_that_holds_a_task_is_recreated_only_by_force() {
+    let (home, ada) = with_a_held_task(built_home().unwrap()).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["version"], &saying(VERSION)).unwrap();
+    worker(&home, &stand_in, &["recreate", "ada"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Coordinator refused: the Worker `ada` holds Task 1, and work in its clone that is not pushed is lost with it: `--force` removes it all the same
+
+"#]]);
+    assert_eq!(stand_in.calls().unwrap().len(), 1);
+    TcpStream::connect(("127.0.0.1", ada.port)).unwrap();
+
+    expect_removal(&stand_in, "brig-ada").unwrap();
+    let steps = STEPS.map(|step| step.iter().map(|word| word.replace("research-1", "ada")));
+    let steps = steps.map(Iterator::collect::<Vec<_>>);
+    stand_in.expect(["version"], &saying(VERSION)).unwrap();
+    for step in &steps {
+        let is_read = step.iter().any(|word| word == "cat");
+        let answer = if is_read { STOCK_SETTINGS } else { "" };
+        stand_in.expect(step, &saying(answer)).unwrap();
+    }
+    worker(&home, &stand_in, &["recreate", "ada", "--force"])
+        .code(0)
+        .stdout_eq(str![[r#"
+Made the Worker ada in the Sandbox brig-ada
+Next: brig worker open ada
+
+"#]])
+        .stderr_eq("");
+    let calls = stand_in.calls().unwrap();
+    let (port, token) = port_and_token(&calls).unwrap();
+    assert_ne!(port, ada.port);
+    assert!(TcpStream::connect(("127.0.0.1", ada.port)).is_err());
+    if cfg!(target_os = "linux") {
+        let program = Path::new(&kit(&calls).unwrap()).join("bin/brig-worker");
+        for (token, code, answer) in [
+            (ada.token, 1, "refused: identity: [..]\n"),
+            (token, 0, "accepted\nWorker: ada\nRepository: none\n"),
+        ] {
+            home.command(&program)
+                .env("BRIG_COORDINATOR_URL", format!("http://127.0.0.1:{port}"))
+                .env("BRIG_WORKER_TOKEN", token)
+                .arg("hello")
+                .assert()
+                .code(code)
+                .stdout_eq(answer);
+        }
+    }
     home.brig(["task", "history", "1"]).assert().stdout_eq(
         "[..]  socket  added Task 1 [..]\n[..]  socket  removed Worker ada, which held Task 1\n",
     );

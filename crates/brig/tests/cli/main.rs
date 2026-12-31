@@ -3,6 +3,7 @@ mod board;
 mod command_line;
 mod configuration;
 mod coordinator;
+mod github_token;
 mod history;
 mod one_file;
 mod project;
