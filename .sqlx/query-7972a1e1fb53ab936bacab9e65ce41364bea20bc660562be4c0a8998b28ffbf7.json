@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT fetched_bytes FROM claims WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "fetched_bytes",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "fetched_bytes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7972a1e1fb53ab936bacab9e65ce41364bea20bc660562be4c0a8998b28ffbf7"
+}

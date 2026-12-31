@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT pattern, label, files AS \"files: Json<Vec<String>>\", matches\n           FROM watched_path_matches WHERE claim_id = ?1 AND change_key = ?2 ORDER BY id",
+  "query": "SELECT pattern, label, all_files AS \"files: Json<Vec<String>>\", all_matches AS matches\n           FROM watched_path_matches WHERE claim_id = ?1 AND change_key = ?2 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -32,7 +32,7 @@
         "origin": {
           "Table": {
             "table": "watched_path_matches",
-            "name": "files"
+            "name": "all_files"
           }
         }
       },
@@ -43,7 +43,7 @@
         "origin": {
           "Table": {
             "table": "watched_path_matches",
-            "name": "matches"
+            "name": "all_matches"
           }
         }
       }
@@ -58,5 +58,5 @@
       false
     ]
   },
-  "hash": "a2025316e87dc1b210ef9267ca73b836029909265c241308e5516ac8c5ac586c"
+  "hash": "902147bf313d813b4d52ab60ad7ca31ce761f9b76b3dd61af628d6ba41dd53ed"
 }

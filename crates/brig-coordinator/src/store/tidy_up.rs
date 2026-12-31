@@ -17,6 +17,17 @@ pub struct Untidied {
 }
 
 impl Store {
+    pub async fn checkouts(&self) -> Result<Vec<PathBuf>, StoreError> {
+        query!(
+            r#"SELECT path AS "path!" FROM repositories
+               UNION SELECT checkout FROM workers WHERE checkout IS NOT NULL"#
+        )
+        .map(|row| PathBuf::from(row.path))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+
     pub async fn untidied(&self, task: Option<TaskId>) -> Result<Vec<Untidied>, StoreError> {
         let task = task.map(|task| task.0);
         query!(

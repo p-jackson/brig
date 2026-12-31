@@ -230,6 +230,7 @@ dependencies = [
  "prost",
  "rustix",
  "serde",
+ "sha2 0.11.3",
  "sqlx",
  "tempfile",
  "thiserror",

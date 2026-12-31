@@ -73,7 +73,6 @@ impl Coordinator {
             opened,
             open_ports: Mutex::default(),
         };
-        coordinator.tidy_up(None).await;
         let workers = coordinator.store.workers().await?;
         for worker in workers.into_iter().filter(|worker| !worker.is_removed) {
             let (name, port) = (worker.name.clone(), worker.port);

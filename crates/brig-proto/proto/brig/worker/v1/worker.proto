@@ -785,6 +785,8 @@ enum RefusalReason {
   REFUSAL_REASON_BASE_NOT_THE_HEAD_BELOW = 34;
   // The Change below has no implement Move yet.
   REFUSAL_REASON_CHANGE_BELOW_NOT_IMPLEMENTED = 35;
-  // The Change's own diff touches more files than the Coordinator reads.
-  REFUSAL_REASON_TOO_MANY_FILES = 36;
+  // The Change's own diff is larger than the Coordinator reads, or reads in time.
+  REFUSAL_REASON_CHANGE_TOO_LARGE = 36;
+  // The head would take what the Coordinator fetched for the Claim over 1 GiB.
+  REFUSAL_REASON_TOO_MANY_BYTES = 37;
 }

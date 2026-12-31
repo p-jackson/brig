@@ -725,13 +725,14 @@ message WatchedPathMatch {
   string pattern = 1;
   // Its label, as it was then.
   string label = 2;
-  // Files it matched, by their paths from the repository's root, in the last
-  // implement Move in which it matched any. They are a Worker's own words and not
+  // Files it matched, by their paths from the repository's root, in any
+  // implement Move on the Change. They are a Worker's own words and not
   // to be trusted. In a path that is not plain text the odd characters and bytes
   // are written as escapes, and one that is too long ends in an ellipsis. There are
   // at most 200 among all the Watched Paths of a Change.
   repeated string files = 3;
-  // How many files it matched in that Move in all.
+  // How many files it matched in all of them, each counted once. When one Move
+  // matched more files than are listed it is at least this many.
   uint64 matches = 4;
 }
 

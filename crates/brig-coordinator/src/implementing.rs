@@ -13,6 +13,7 @@ pub enum Begun {
 }
 
 pub struct ToFetch {
+    pub room: u64,
     pub base: CommitId,
     pub worker_name: String,
     pub checkout: PathBuf,
@@ -57,8 +58,10 @@ impl Coordinator {
             return Err(WorkerCallError::from(RefusalReason::NotFetched).about(task));
         };
         let checkout = RegisteredCheckout::at(&self.clock, &found.checkout);
-        let fetched = checkout.fetch(&found.worker_name, &found.base, &head).await;
-        let fetched = fetched.map_err(|error| refused(task, &error).about(task))?;
+        let fetched = checkout.fetch(&found.worker_name, task, &found.base, &head, found.room);
+        let fetched = fetched
+            .await
+            .map_err(|error| refused(task, &error).about(task))?;
         let keep = checkout.keep(task, &change, &head);
         let at = self.clock.now();
         self.store
@@ -71,7 +74,8 @@ fn refused(task: TaskId, error: &FetchError) -> WorkerCallError {
     let reason = match error {
         FetchError::HeadNotACommit => RefusalReason::HeadNotACommit,
         FetchError::BaseNotAnAncestor => RefusalReason::BaseNotAnAncestor,
-        FetchError::TooManyFiles => RefusalReason::TooManyFiles,
+        FetchError::TooLarge => RefusalReason::ChangeTooLarge,
+        FetchError::TooManyBytes => RefusalReason::TooManyBytes,
         FetchError::Git(error) => return not_fetched(task, error),
     };
     reason.into()
@@ -84,8 +88,9 @@ pub fn not_fetched(task: TaskId, error: &GitError) -> WorkerCallError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fmt::Write;
-    use std::fs::{self, Permissions};
+    use std::fs::{self, File, Permissions};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::process::Command;
@@ -106,7 +111,7 @@ mod tests {
         standing, start,
     };
     use crate::declarations::tests::{plan, planned};
-    use crate::git::LONGEST_FETCH;
+    use crate::git::{LONGEST_FETCH, MOST_FETCHED_FOR_A_CLAIM};
     use crate::server::tests::{Served, register_repository};
     use crate::{Clock, Door, ImplementedChange};
 
@@ -612,6 +617,67 @@ mod tests {
         assert_eq!(recorded().await, [envrc, own]);
     }
 
+    #[tokio::test]
+    async fn the_files_of_an_earlier_match_stay_when_the_pattern_matches_others() {
+        let building = Building::of(&["schema"]).await;
+        building.commits(&[("a.key", "a\n")]);
+        let sandbox = building.sandbox();
+        let first = git(&sandbox, &["rev-parse", "HEAD"]);
+        building.implement_first(&first).await.unwrap();
+        fs::remove_file(sandbox.join("a.key")).unwrap();
+        let second = building.commits(&[("b.key", "b\n")]);
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let made = building.made("schema", Some(&building.start), &second, evidence);
+        for _ in 0..2 {
+            let coordinator = building.coordinator();
+            let implemented = coordinator.implement(building.worker, made.clone()).await;
+            let of_this_move = files_of(&implemented.unwrap().watched_paths);
+            assert_eq!(of_this_move, [found("**/*.key", &["b.key"])]);
+        }
+        let changes = building.changes().await;
+        let recorded = &changes[0].as_ref().unwrap().watched_paths;
+        assert_eq!(files_of(recorded), [found("**/*.key", &["a.key", "b.key"])]);
+        assert_eq!(recorded[0].matches, 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_diff_that_takes_too_long_to_read_is_too_large_and_not_tried_again() {
+        let (time, clock) = Clock::set_at(jiff::Timestamp::UNIX_EPOCH);
+        let building = Building::planning(clock, &["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let made = building.made("schema", Some(&building.start), &head, evidence);
+        let info = building.checkout().join(".git/info");
+        fs::create_dir_all(&info).unwrap();
+        let pipe = info.join("attributes");
+        building.sandbox_runs(&format!(
+            "git upload-pack \"$SANDBOX\"\nmkfifo '{}'",
+            pipe.display()
+        ));
+        let coordinator = std::sync::Arc::clone(&building.served.coordinator);
+        let worker = building.worker;
+        let call = tokio::spawn(async move { coordinator.implement(worker, made).await });
+        until(|| pipe.exists()).await;
+        let read = building.directory.path().join("read");
+        let hold = "exec 3> \"$1\"; touch \"$2\"; exec sleep 1000";
+        let mut holder = Command::new("sh")
+            .args(["-c", hold, "sh"])
+            .args([&pipe, &read])
+            .spawn()
+            .unwrap();
+        until(|| read.exists()).await;
+        until(|| {
+            time.pass(Duration::from_secs(1));
+            call.is_finished()
+        })
+        .await;
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        assert_eq!(reason(call.await.unwrap()), RefusalReason::ChangeTooLarge);
+        assert_eq!(building.refs(), [""; 0]);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+    }
+
     fn slice<T: Clone>(one: &T) -> [T; 1] {
         [one.clone()]
     }
@@ -621,12 +687,15 @@ mod tests {
         let building = Building::of(&["schema"]).await;
         let sandbox = building.sandbox();
         let mut fingerprints = Vec::new();
+        let late = |text: &str| "line\n".repeat(2_000) + "run\0" + text + "\n";
         for (base, files) in [
             ("Start\n", [("a", "one\n")]),
             ("Other\n", [("a", "one\n")]),
             ("Start\n", [("a", "one \n")]),
             ("Start\n", [("a", "\0one\n")]),
             ("Start\n", [("a", "\0two\n")]),
+            ("Start\n", [("a", &*late("one"))]),
+            ("Start\n", [("a", &late("two"))]),
         ] {
             git(&sandbox, &["checkout", "--quiet", &building.start]);
             let base = building.commits(&[("base", base)]);
@@ -642,7 +711,7 @@ mod tests {
         fingerprints.remove(1);
         fingerprints.sort();
         fingerprints.dedup();
-        assert_eq!(fingerprints.len(), 4);
+        assert_eq!(fingerprints.len(), 6);
     }
 
     #[tokio::test]
@@ -764,7 +833,7 @@ mod tests {
                 let commit = ["commit-tree", id.trim_end(), "-p", "HEAD", "-m", "Big"];
                 let head = git(&sandbox, &commit);
                 let refused = building.implement_first(&head).await;
-                assert_eq!(reason(refused), RefusalReason::TooManyFiles);
+                assert_eq!(reason(refused), RefusalReason::ChangeTooLarge);
                 break;
             }
             tree.clear();
@@ -844,9 +913,168 @@ mod tests {
         let Building {
             served, directory, ..
         } = building;
-        let _served = served.restart(async || {}).await;
-        let left = git(&directory.path().join("checkout"), &["for-each-ref"]);
-        assert_eq!(names(&left).len(), 1);
+        let served = served.restart(async || {}).await;
+        let checkout = directory.path().join("checkout");
+        let refs = || names(&git(&checkout, &["for-each-ref"])).len();
+        assert_eq!(refs(), 2);
+        served.coordinator.tidy_up_after_the_last_run().await;
+        assert_eq!(refs(), 1);
+    }
+
+    #[tokio::test]
+    async fn only_abandoned_fetches_of_brigs_own_are_deleted_after_a_restart() {
+        let building = Building::of(&["schema"]).await;
+        let objects = building.checkout().join(".git/objects");
+        let made = |name: &str, has_a_lock: bool| {
+            let directory = objects.join(name);
+            fs::create_dir_all(directory.join("pack")).unwrap();
+            fs::write(directory.join("pack/tmp_pack_a"), "a").unwrap();
+            has_a_lock.then(|| File::create(directory.join("brig.lock")).unwrap())
+        };
+        made("tmp_objdir-brig-0123456789abcdef", true);
+        let running = made("tmp_objdir-brig-1123456789abcdef", true).unwrap();
+        running.lock().unwrap();
+        made("tmp_objdir-brig-2123456789abcdef", false);
+        made("tmp_objdir-incoming-a", true);
+        made("tmp_objdir-brig-mine", true);
+        building.coordinator().tidy_up_after_the_last_run().await;
+        let entries = fs::read_dir(&objects).unwrap();
+        let mut left: Vec<_> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("tmp_"))
+            .collect();
+        left.sort();
+        let expected = [
+            "tmp_objdir-brig-1123456789abcdef",
+            "tmp_objdir-brig-2123456789abcdef",
+            "tmp_objdir-brig-mine",
+            "tmp_objdir-incoming-a",
+        ];
+        assert_eq!(left, expected);
+    }
+
+    #[tokio::test]
+    async fn a_commit_the_checkout_has_is_accepted_only_from_a_sandbox_that_has_it() {
+        let building = Building::of(&["schema"]).await;
+        let checkout = building.checkout();
+        let tree = format!("{}^{{tree}}", building.start);
+        let commit = ["commit-tree", &tree, "-p", &building.start, "-m", "Other"];
+        let of_another = git(&checkout, &commit);
+        let hidden = format!("refs/brig/{}1/schema", building.task);
+        git(&checkout, &["update-ref", &hidden, &of_another]);
+        let refused = building.implement_first(&of_another).await;
+        assert_eq!(reason(refused), RefusalReason::NotFetched);
+        assert_eq!(building.refs().len(), 1);
+
+        let sandbox = building.sandbox();
+        let from = checkout.to_str().unwrap();
+        git(&sandbox, &["fetch", "--quiet", from, &of_another]);
+        building.implement_first(&of_another).await.unwrap();
+        assert_eq!(building.refs().len(), 2);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+        assert!(!checkout.join(".git/shallow").exists());
+    }
+
+    #[tokio::test]
+    async fn the_sandbox_is_not_told_the_commits_of_other_tasks() {
+        let building = Building::of(&["schema"]).await;
+        let checkout = building.checkout();
+        let tree = format!("{}^{{tree}}", building.start);
+        let commit = ["commit-tree", &tree, "-p", &building.start, "-m", "Other"];
+        let of_another = git(&checkout, &commit);
+        git(&checkout, &["update-ref", "refs/brig/99/a", &of_another]);
+        building.sandbox_runs("tee \"$HERE/heard\" | git upload-pack \"$SANDBOX\"");
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        let request = fs::read(building.directory.path().join("heard")).unwrap();
+        let request = String::from_utf8_lossy(&request);
+        assert!(request.contains(&format!("have {}", building.start)));
+        assert!(!request.contains(&of_another));
+    }
+
+    #[tokio::test]
+    async fn what_one_claim_can_leave_in_the_checkout_is_limited() {
+        let building = Building::of(&["schema"]).await;
+        let pool = building.coordinator().store.pool();
+        let fetched = async || {
+            let sql = "SELECT fetched_bytes FROM claims";
+            let bytes = sqlx::query_scalar::<_, i64>(sql).fetch_one(pool).await;
+            u64::try_from(bytes.unwrap()).unwrap()
+        };
+        let packs = building.checkout().join(".git/objects/pack");
+        let kept = || {
+            let packs = fs::read_dir(&packs).unwrap();
+            packs
+                .map(|pack| pack.unwrap().metadata().unwrap().len())
+                .sum::<u64>()
+        };
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        assert!(fetched().await > 0);
+        assert_eq!(fetched().await, kept());
+        let head = building.commits(&[("b", "b\n")]);
+        building.implement_first(&head).await.unwrap();
+        assert_eq!(fetched().await, kept());
+
+        let room = 64 * 1024;
+        let left = i64::try_from(MOST_FETCHED_FOR_A_CLAIM - room).unwrap();
+        let update = sqlx::query("UPDATE claims SET fetched_bytes = ?1").bind(left);
+        update.execute(pool).await.unwrap();
+        let before = kept();
+        let mut random = vec![0; 256 * 1024];
+        getrandom::fill(&mut random).unwrap();
+        for (name, bytes) in [("big", &random[..]), ("just", &random[..64_900])] {
+            git(&building.sandbox(), &["checkout", "--quiet", &head]);
+            fs::write(building.sandbox().join(name), bytes).unwrap();
+            let refused = building.implement_first(&building.commits_all()).await;
+            assert_eq!(reason(refused), RefusalReason::TooManyBytes, "{name}");
+        }
+        assert_eq!(kept(), before);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+        building.implement_first(&head).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn git_that_is_stopped_removes_its_own_locks_and_no_others() {
+        let building = Building::of(&["schema"]).await;
+        let (checkout, clock) = (building.checkout(), Clock::system());
+        let git_directory = checkout.join(".git");
+        let head = building.start.parse::<CommitId>().unwrap();
+        let task = TaskId(building.task);
+        git(&checkout, &["pack-refs", "--all"]);
+        let of_the_operator = git_directory.join("refs/heads/main.lock");
+        fs::write(&of_the_operator, "").unwrap();
+        let hook = git_directory.join("hooks/reference-transaction");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let begun = building.directory.path().join("begun");
+        let script = format!(
+            "#!/bin/sh\ntest $1 = prepared || exit 0\ntouch '{}'\nexec sleep 1000\n",
+            begun.display()
+        );
+        fs::write(&hook, script).unwrap();
+        fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
+
+        let mut update = Command::new("git");
+        update
+            .current_dir(&checkout)
+            .args(["update-ref", "refs/brig/1/schema", head.as_str()]);
+        let lock = git_directory.join("refs/brig/1/schema.lock");
+        let running = crate::git::finish(update, &b""[..], 1_024);
+        {
+            let mut running = std::pin::pin!(running);
+            let is_locked = until(|| begun.exists() && lock.exists());
+            tokio::select! {
+                _ = &mut running => panic!("the hook did not hold it"),
+                () = is_locked => {}
+            }
+        }
+        assert!(!lock.exists());
+        assert!(of_the_operator.exists());
+        fs::remove_file(&hook).unwrap();
+        let checkout = RegisteredCheckout::at(&clock, &checkout);
+        let key = "schema".to_owned().try_into().unwrap();
+        checkout.keep(task, &key, &head).await.unwrap();
+        checkout.forget(task, &BTreeSet::new()).await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
