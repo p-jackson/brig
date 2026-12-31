@@ -21,6 +21,7 @@ pub struct Decided {
 }
 
 pub struct AnsweredWorker {
+    pub claim: i64,
     pub id: i64,
     pub name: String,
 }
@@ -77,12 +78,12 @@ mod tests {
     use super::*;
     use crate::attachments::tests::guide;
     use crate::claims::tests::{
-        add, cancel, everything_that_names_a_task, live, lost, lost_task, out_of_order, reason,
-        release, standing, start,
+        add, cancel, everything_that_names_a_task, live, lost, lost_task, reason, release,
+        standing, start,
     };
     use crate::claims::{ClaimEnd, Standing, WorkerCallError};
     use crate::declarations::tests::declare;
-    use crate::implementing::tests::Building;
+    use crate::implementing::tests::{Building, until};
     use crate::moves::tests::{PASS, SAFE};
     use crate::verdicts::tests::{MINUTE, OPEN, REVIEW_FIRST, says, verdict};
     use crate::waiting::Waited;
@@ -119,6 +120,16 @@ mod tests {
             reason: Some("- Not needed".into()),
         };
         coordinator.reject(&request.try_into().unwrap(), door).await
+    }
+
+    fn refused_for_feedback<T: std::fmt::Debug>(call: Result<T, WorkerCallError>) -> AttachmentId {
+        let Err(WorkerCallError::Refused { refusal, .. }) = call else {
+            panic!("{call:?}");
+        };
+        assert_eq!(refusal.reason(), RefusalReason::SentBack);
+        let accepted_next: Vec<_> = refusal.accepted_next().collect();
+        assert_eq!(accepted_next, [worker::Move::Implement, worker::Move::Plan]);
+        AttachmentId(refusal.feedback_attachment_id.unwrap())
     }
 
     impl Building {
@@ -181,9 +192,7 @@ mod tests {
             building.check("schema", &head, ChecksResult::Pass).await,
             building.review("schema", &[PASS]).await,
         ] {
-            let accepted_next = vec![worker::Move::Implement, worker::Move::Plan];
-            let expected = (RefusalReason::MoveOutOfOrder, accepted_next);
-            assert_eq!(out_of_order(refused), expected);
+            assert_eq!(refused_for_feedback(refused), feedback);
         }
         let raise = |request: &mut worker::DeclareRequest| {
             request.touches_interface = false;
@@ -415,6 +424,62 @@ mod tests {
         building.plans(&["schema", "api"]).await;
         let after = wait(&coordinator, worker, task, MINUTE).await;
         assert_eq!(after.unwrap(), Waited::NotWaiting);
+    }
+
+    #[tokio::test]
+    async fn a_send_back_answers_a_worker_that_said_it_was_stuck_before() {
+        let building = Building::waits(Clock::system()).await;
+        let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
+        let is_stuck = async || building.claim().await.is_stuck;
+        let says_stuck = async || say_stuck(coordinator, worker, task, "No access").await;
+        says_stuck().await.unwrap();
+        assert!(is_stuck().await);
+        let feedback = building.is_sent_back().await;
+        assert!(!is_stuck().await);
+        let read = coordinator.attachment_for_worker(worker, feedback).await;
+        read.unwrap();
+        for _ in 0..2 {
+            let waited = wait(coordinator, worker, task, MINUTE).await;
+            assert_eq!(waited.unwrap(), Waited::SentBack(feedback));
+        }
+        says_stuck().await.unwrap();
+        assert!(is_stuck().await);
+        let waited = wait(coordinator, worker, task, MOMENT).await;
+        assert_eq!(waited.unwrap(), Waited::NothingYet);
+        let shown = coordinator.task(TaskId(task)).await.unwrap();
+        assert_eq!(shown.stuck_reasons.len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_implement_move_begun_before_a_send_back_does_not_take_it_up() {
+        let building = Building::of(&["schema", "api"]).await;
+        let first = building.commits(&[("a", "a\n")]);
+        building.implement_first(&first).await.unwrap();
+        let second = building.commits(&[("a", "b\n")]);
+        building.sandbox_runs(
+            "touch \"$HERE/begun\"\n\
+             until test -e \"$HERE/go\"; do sleep 0.01; done\n\
+             exec git upload-pack \"$SANDBOX\"",
+        );
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let made = || building.made("schema", Some(&building.start), &second, evidence);
+        let (worker, late) = (building.worker, made());
+        let coordinator = Arc::clone(&building.served.coordinator);
+        let call = tokio::spawn(async move { coordinator.implement(worker, late).await });
+        let here = building.directory.path();
+        until(|| here.join("begun").exists()).await;
+        let changes = vec![says("schema", Some(&first)), says("api", None)];
+        building.recommends(REVIEW_FIRST, changes).await.unwrap();
+        let feedback = building.is_sent_back().await;
+        std::fs::write(here.join("go"), "").unwrap();
+        assert_eq!(refused_for_feedback(call.await.unwrap()), feedback);
+        assert!(!building.claim().await.sent_back.unwrap().is_taken_up);
+        let head = building.shows().await[0].implemented.clone().unwrap().head;
+        assert_eq!(head, first);
+
+        let again = building.coordinator().implement(worker, made()).await;
+        again.unwrap();
+        assert!(building.claim().await.sent_back.unwrap().is_taken_up);
     }
 
     #[tokio::test]

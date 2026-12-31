@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use brig_domain::{ChangeKey, CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId};
+use brig_domain::{
+    AttachmentId, ChangeKey, CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId,
+};
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
 use crate::Coordinator;
@@ -20,6 +22,7 @@ pub struct EarlierBuild {
 }
 
 pub struct ToFetch {
+    pub feedback: Option<AttachmentId>,
     pub claim: i64,
     pub room: u64,
     pub base: CommitId,

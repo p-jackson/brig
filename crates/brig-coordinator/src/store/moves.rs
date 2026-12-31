@@ -175,16 +175,20 @@ pub async fn check(
         let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
         refused_about_the_task(refusal.accepting(accepted_next).into())
     };
+    let feedback = sent_back.as_ref().map(|sent_back| sent_back.feedback);
+    if let Some(feedback) =
+        feedback.filter(|_| is_sent_back && !accepted_next.contains(&made.kind()))
+    {
+        return Err(refusing(after_a_send_back(feedback)));
+    }
     let is_in_order = match &made.values {
         MoveValues::Implement(_)
         | MoveValues::Checks(_)
         | MoveValues::SelfReview(_)
-        | MoveValues::Verdict(_)
-            if !is_sent_back =>
-        {
-            !changes.is_empty()
+        | MoveValues::Verdict(_) => !changes.is_empty(),
+        MoveValues::Plan(_) | MoveValues::Report | MoveValues::Opened(_) => {
+            accepted_next.contains(&made.kind())
         }
-        _ => accepted_next.contains(&made.kind()),
     };
     if let Some(below) = change.and_then(|change| not_implemented_below(&changes, change)) {
         return Err(refusing(below_is_not_implemented(below)));
@@ -230,6 +234,10 @@ pub async fn check(
         causes,
         planned,
     })
+}
+
+pub fn after_a_send_back(feedback: AttachmentId) -> Refusal {
+    Refusal::from(RefusalReason::SentBack).with_feedback(feedback.0)
 }
 
 fn not_implemented_below<'a>(

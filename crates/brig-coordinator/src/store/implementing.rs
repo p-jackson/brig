@@ -10,7 +10,8 @@ use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::claims::{Held, holding};
-use super::moves::{check, insert, last_move, undecodable};
+use super::decisions::sent_back;
+use super::moves::{after_a_send_back, check, insert, last_move, undecodable};
 use super::progress::progress_of;
 use super::stuck::end_being_stuck;
 use crate::claims::WorkerCallError;
@@ -44,7 +45,9 @@ impl Store {
                 .await?;
         let fetched_bytes = u64::try_from(fetched_bytes).unwrap_or_default();
         let builds = builds_of_others(&mut call.transaction, held.claim, made).await?;
+        let sent_back = sent_back(&mut call.transaction, held.claim).await?;
         Ok(Begun::ToFetch(ToFetch {
+            feedback: sent_back.map(|sent_back| sent_back.feedback),
             claim: held.claim,
             is_lowest: allowed.is_lowest,
             builds_of_others: builds,
@@ -89,6 +92,14 @@ impl Store {
         check(&mut call.transaction, held, last.as_ref(), made).await?;
         let made = &made.on(&found.base);
         let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
+        let sent_back = sent_back(&mut call.transaction, claim).await?;
+        let unanswered = sent_back.filter(|sent_back| !sent_back.is_taken_up);
+        let feedback = unanswered.map(|sent_back| sent_back.feedback);
+        if let Some(feedback) = feedback.filter(|_| feedback != found.feedback) {
+            let refusal = after_a_send_back(feedback);
+            let refusal = refusal.accepting(allowed.accepted_next.iter().copied());
+            return Err(WorkerCallError::from(refusal).about(made.task));
+        }
         if allowed.is_lowest && !found.is_lowest {
             is_not_on_what_was_below(found)
                 .map_err(|refusal| WorkerCallError::from(*refusal).about(made.task))?;

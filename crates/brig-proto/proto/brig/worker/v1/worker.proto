@@ -34,7 +34,7 @@ service WorkerService {
   // nothing more. RESOURCE_EXHAUSTED when the Claim has as many reasons as it may.
   rpc Stuck(StuckRequest) returns (StuckResponse);
   // Says that the caller carries on, which ends being stuck. So does its next
-  // accepted Move. It changes nothing when the Task is not stuck.
+  // accepted Move, and so does the Operator by sending the Task back. It changes nothing when the Task is not stuck.
   rpc Resume(ResumeRequest) returns (ResumeResponse);
   // Lists every Task in the Project of the Task the caller holds.
   rpc ListProjectTasks(ListProjectTasksRequest) returns (ListProjectTasksResponse);
@@ -89,7 +89,9 @@ service WorkerService {
   //
   // Once the Operator has sent the Task back, Declare is accepted again, and of the
   // Moves Plan and Implement are. What was said of a Change stands until it moves. The
-  // same Verdict is not made again then: it is refused until one of those is accepted.
+  // same Verdict is not made again then: like every other Move, and an Implement begun
+  // before the Task was sent back, it is refused until one of those is accepted, and the
+  // Refusal names the feedback.
   // That the Task was sent back is a cause for a review from then on, for as long as
   // the caller's Claim lasts.
   rpc Verdict(VerdictRequest) returns (VerdictResponse);
@@ -1114,6 +1116,9 @@ message Refusal {
   repeated CausesOfChange causes = 7;
   // The base to give, when the one given holds commits of the Change named.
   optional string base = 8;
+  // The id of the Attachment with the Operator's feedback, when the call was refused
+  // because the Task was sent back.
+  optional int64 feedback_attachment_id = 9;
 }
 
 // Every reason a Refusal can give.
@@ -1234,4 +1239,7 @@ enum RefusalReason {
   REFUSAL_REASON_PULL_REQUEST_ELSEWHERE = 53;
   // The name of a branch starts with refs/heads/, and is given without it.
   REFUSAL_REASON_BRANCH_IS_A_WHOLE_REF = 54;
+  // The Operator answered the last Verdict by sending the Task back, and only a plan
+  // or an implement Move begun after that is accepted.
+  REFUSAL_REASON_SENT_BACK = 55;
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT verdict_id, worker_id, workers.name AS worker\n         FROM claims_waiting_for_review JOIN workers ON workers.id = worker_id\n         WHERE task_id = ?1",
+  "query": "SELECT verdict_id, claim_id, worker_id, workers.name AS worker\n         FROM claims_waiting_for_review JOIN workers ON workers.id = worker_id\n         WHERE task_id = ?1",
   "describe": {
     "columns": [
       {
@@ -15,8 +15,19 @@
         }
       },
       {
-        "name": "worker_id",
+        "name": "claim_id",
         "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "worker_id",
+        "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "worker",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -43,8 +54,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "882f2ed6aabb1a6f501ef678ee22b0a97750444bd149a24e3d02b0a0a0d63846"
+  "hash": "0d06a683c2a728323c7693c5882464bdb2aa030c2bbb5d3d47557d7380ee5242"
 }
