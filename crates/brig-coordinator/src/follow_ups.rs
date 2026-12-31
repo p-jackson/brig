@@ -1,6 +1,6 @@
 use brig_domain::{AttachmentId, FollowUpFilter, TaskId};
 
-use crate::{ChangeError, Coordinator, Door, ReadError};
+use crate::{ChangeError, Coordinator, Door, ReadError, Update};
 
 /// Further work a Worker noticed, without its text, and the mark beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +32,11 @@ impl Coordinator {
         door: Door,
     ) -> Result<(), ChangeError> {
         let at = self.clock.now();
-        self.store.mark_follow_up(id, is_dealt_with, at, door).await
+        let marked = self.store.mark_follow_up(id, is_dealt_with, at, door);
+        if let Some(task) = marked.await? {
+            self.feed.tell(Update::Task(task));
+        }
+        Ok(())
     }
 }
 

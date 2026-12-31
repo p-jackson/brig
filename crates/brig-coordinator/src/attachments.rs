@@ -1,7 +1,7 @@
 use brig_domain::{AttachmentId, AttachmentLabel, NewAttachment, NewGuidance, TaskId};
 
 use crate::claims::WorkerCallError;
-use crate::{ChangeError, Coordinator, Door, ReadError};
+use crate::{ChangeError, Coordinator, Door, ReadError, Update};
 
 /// A text document on a Task, without its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +34,7 @@ impl Coordinator {
         let silence = self.silence();
         let id = self.store.add_guidance(guidance, &silence, door).await?;
         self.waits.look_again();
+        self.feed.tell(Update::Task(guidance.task));
         Ok(id)
     }
 

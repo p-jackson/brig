@@ -330,10 +330,9 @@ pub mod tests {
         assert_eq!(building.stages().await, expected);
         let coordinator = building.coordinator();
         let count = async |state| {
-            let state = Some(state);
             let filter = TaskFilter {
-                project: None,
-                state,
+                state: Some(state),
+                ..TaskFilter::default()
             };
             coordinator.tasks(&filter).await.unwrap().len()
         };

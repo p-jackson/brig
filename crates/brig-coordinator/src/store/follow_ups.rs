@@ -53,11 +53,11 @@ impl Store {
         is_dealt_with: bool,
         at: Timestamp,
         door: Door,
-    ) -> Result<(), ChangeError> {
+    ) -> Result<Option<TaskId>, ChangeError> {
         let mut transaction = self.begin_change().await?;
         let follow_up = follow_up(&mut transaction, id).await?;
         if is_marked(&mut transaction, id).await? == is_dealt_with {
-            return Ok(());
+            return Ok(None);
         }
         if is_dealt_with {
             mark(&mut transaction, &follow_up, None, at, door).await?;
@@ -72,7 +72,7 @@ impl Store {
             record_change(&mut transaction, at, door, change).await?;
         }
         transaction.commit().await?;
-        Ok(())
+        Ok(Some(follow_up.task))
     }
 }
 

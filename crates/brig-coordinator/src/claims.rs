@@ -2,7 +2,7 @@ use brig_domain::TaskId;
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::coordinator::Coordinator;
-use crate::{StoreError, Task, TaskSummary};
+use crate::{StoreError, Task, TaskSummary, Update};
 
 /// The Task a Worker is to work on.
 #[derive(Debug)]
@@ -122,8 +122,9 @@ impl Coordinator {
         let next = self
             .answer(worker, self.store.next_task(worker, &silence))
             .await?;
-        if next.as_ref().is_some_and(|next| next.is_newly_claimed) {
+        if let Some(next) = next.as_ref().filter(|next| next.is_newly_claimed) {
             self.waits.look_again();
+            self.feed.tell(Update::Task(next.task.summary.id));
         }
         Ok(next)
     }

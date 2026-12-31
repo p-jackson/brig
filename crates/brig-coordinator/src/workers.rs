@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::coordinator::Coordinator;
 use crate::store::StoredWorker;
 use crate::worker_port::{WorkerPort, listen_on_free_port};
-use crate::{ChangeError, Door, PaneStanding, StoreError};
+use crate::{ChangeError, Door, PaneStanding, StoreError, Update};
 
 /// What a Worker needs to reach the Coordinator. The token is shown here and never again.
 #[derive(Debug, Clone)]
@@ -191,7 +191,10 @@ impl Coordinator {
         door: Door,
     ) -> Result<RemovedWorker, ChangeError> {
         let at = self.clock.now();
-        let removed = self.store.remove_worker(removal, at, door).await?;
+        let (removed, released) = self.store.remove_worker(removal, at, door).await?;
+        if let Some(task) = released {
+            self.feed.tell(Update::Task(task));
+        }
         self.close(removed.id).await;
         self.waits.look_again();
         self.tidy_up(None).await;

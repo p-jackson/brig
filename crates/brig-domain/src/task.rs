@@ -290,6 +290,8 @@ pub struct TaskFilter {
     pub project: Option<ProjectName>,
     /// Leaves out the Tasks in every other state.
     pub state: Option<TaskState>,
+    /// Leaves out the Tasks that ended long enough ago to be folded away.
+    pub leaves_out_folded: bool,
 }
 
 impl TryFrom<ListTasksRequest> for TaskFilter {
@@ -307,7 +309,11 @@ impl TryFrom<ListTasksRequest> for TaskFilter {
             .project
             .map(|name| ProjectName::from_field("project", &name))
             .transpose()?;
-        Ok(Self { project, state })
+        Ok(Self {
+            project,
+            state,
+            leaves_out_folded: request.leaves_out_folded,
+        })
     }
 }
 
@@ -455,9 +461,10 @@ mod tests {
             assert_eq!(refused, unspecified("priority"));
             let refused = refusal(|task| task.minimum_risk = Some(value));
             assert_eq!(refused, unspecified("minimum_risk"));
-            let project = None;
-            let state = Some(value);
-            let filter = TaskFilter::try_from(ListTasksRequest { project, state });
+            let filter = TaskFilter::try_from(ListTasksRequest {
+                state: Some(value),
+                ..Default::default()
+            });
             assert_eq!(filter.err(), unspecified("state"));
         }
         let not_a_name = |field| {
@@ -472,6 +479,21 @@ mod tests {
         assert_eq!(refused, not_a_name("depends_on_keys"));
         let refused = refusal(|task| task.repository = Some("a/b".into()));
         assert_eq!(refused, not_a_name("repository"));
+    }
+
+    #[test]
+    fn a_list_leaves_out_the_folded_tasks_only_when_it_is_asked_to() {
+        for leaves_out_folded in [false, true] {
+            let filter = TaskFilter::try_from(ListTasksRequest {
+                leaves_out_folded,
+                ..Default::default()
+            });
+            let expected = TaskFilter {
+                leaves_out_folded,
+                ..TaskFilter::default()
+            };
+            assert_eq!(filter, Ok(expected));
+        }
     }
 
     #[test]

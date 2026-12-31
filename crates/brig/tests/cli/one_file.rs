@@ -19,11 +19,12 @@ fn unpacked(home: &BrigHome) -> io::Result<Vec<PathBuf>> {
     Ok(directories)
 }
 
-fn addresses(page: &str) -> Vec<&str> {
+fn assets_of(page: &str) -> Vec<&str> {
     [" href=\"", " src=\""]
         .into_iter()
         .flat_map(|attribute| page.split(attribute).skip(1))
         .filter_map(|rest| rest.split('"').next())
+        .filter(|address| address.starts_with("/_topcoat/assets/"))
         .collect()
 }
 
@@ -37,8 +38,8 @@ fn the_one_brig_copied_alone_has_everything_it_needs() {
 
     let coordinator = home.start_coordinator().unwrap();
     let board = coordinator.board_address().unwrap();
-    let page = get(board, "/", &sign_in(&home, board).unwrap()).unwrap();
-    let assets = addresses(&page);
+    let page = get(board, "/tasks", &sign_in(&home, board).unwrap()).unwrap();
+    let assets = assets_of(&page);
     assert_eq!(assets.len(), 3, "{page}");
     for asset in assets {
         let answer = get(board, asset, "").unwrap();

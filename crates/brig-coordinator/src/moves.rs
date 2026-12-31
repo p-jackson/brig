@@ -1,7 +1,7 @@
 use brig_domain::{Move, NewMove, Progress};
 
-use crate::Coordinator;
 use crate::claims::WorkerCallError;
+use crate::{Coordinator, Update};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Accepted {
@@ -23,6 +23,7 @@ impl Coordinator {
             self.answer(worker, accepted).await?
         };
         self.waits.look_again();
+        self.feed.tell(Update::Task(made.task));
         if matches!(made.kind(), Move::Plan | Move::Report | Move::Opened) {
             self.tidy_up(Some(made.task)).await;
         }

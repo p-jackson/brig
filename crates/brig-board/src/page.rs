@@ -1,16 +1,92 @@
 use topcoat::Result;
 use topcoat::asset::{Asset, asset};
 use topcoat::context::Cx;
-use topcoat::view::{View, component, view};
+use topcoat::runtime::{PrefetchMode, link_attrs, script};
+use topcoat::view::{Child, View as Markup, component, view};
+
+use crate::address::{ALL_TASKS, Address, PANEL};
+use crate::panel::panel;
+use crate::status::status;
 
 pub const STYLE: Asset = asset!("assets/board.css");
+pub const LOST_CONNECTION: Asset = asset!("assets/lost-connection.js");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    AllTasks,
+}
+
+impl View {
+    const EVERY: [Self; 1] = [Self::AllTasks];
+
+    const fn path(self) -> &'static str {
+        match self {
+            Self::AllTasks => ALL_TASKS,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::AllTasks => "All Tasks",
+        }
+    }
+}
 
 #[component]
-pub async fn head_of_every_page(cx: &Cx) -> Result<impl View> {
+pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
     Ok(view! {
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>"Brig"</title>
         <link rel="stylesheet" href=(STYLE)>
+    })
+}
+
+#[component]
+pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> Result<impl Markup> {
+    let shown = view;
+    let is_empty = address.picked.is_none();
+    Ok(view! {
+        <!DOCTYPE html>
+        <html lang="en">
+            <head>
+                head_of_every_page()
+                <script src=(LOST_CONNECTION)></script>
+                script()
+            </head>
+            <body class="board">
+                <p id="lost-connection" role="alert" hidden="">
+                    "The Coordinator is not answering. This is how things stood at "
+                    <time></time>
+                    "."
+                </p>
+                <header>
+                    <nav aria-label="Views">
+                        for view in View::EVERY {
+                            <a
+                                (link_attrs(cx, view.path(), PrefetchMode::Never))
+                                if view == shown {
+                                    aria-current="page"
+                                }
+                            >
+                                (view.name())
+                            </a>
+                        }
+                    </nav>
+                    status()
+                </header>
+                <main>(child)</main>
+                <aside
+                    id=(PANEL)
+                    aria-label="Picked Task"
+                    tabindex="-1"
+                    if is_empty {
+                        class="empty"
+                    }
+                >
+                    panel(address: address)
+                </aside>
+            </body>
+        </html>
     })
 }

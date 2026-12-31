@@ -119,7 +119,7 @@ impl Store {
         removal: &WorkerRemoval,
         at: Timestamp,
         door: Door,
-    ) -> Result<RemovedWorker, ChangeError> {
+    ) -> Result<(RemovedWorker, Option<TaskId>), ChangeError> {
         let name = &removal.name;
         let mut transaction = self.begin_change().await?;
         let worker = standing(&mut transaction, name).await?;
@@ -132,7 +132,7 @@ impl Store {
             checkout: worker.checkout,
         };
         if worker.is_removed {
-            return Ok(removed);
+            return Ok((removed, None));
         }
         if let Some(task) = worker.held_task {
             if !removal.is_forced {
@@ -155,7 +155,7 @@ impl Store {
         };
         record_change(&mut transaction, at, door, change).await?;
         transaction.commit().await?;
-        Ok(removed)
+        Ok((removed, worker.held_task))
     }
 
     pub async fn free_worker_name(&self, id: i64, at: Timestamp) -> Result<(), ChangeError> {

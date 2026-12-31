@@ -503,6 +503,7 @@ pub async fn summaries(
                tasks.minimum_risk, tasks.priority,
                tasks.completed_at_ms IS NOT NULL AS "is_complete!: bool",
                tasks.cancelled_at_ms IS NOT NULL AS "is_cancelled!: bool",
+               COALESCE(tasks.completed_at_ms, tasks.cancelled_at_ms) AS "ended_at_ms?: i64",
                EXISTS (SELECT 1 FROM claims
                        WHERE claims.task_id = tasks.id AND claims.lost_as = 'rejected')
                    AS "is_rejected!: bool",
@@ -567,6 +568,7 @@ pub async fn summaries(
             priority: row.priority.parse().map_err(undecodable)?,
             depends_on: row.depends_on.0.into_iter().map(TaskId).collect(),
             is_rejected: row.is_rejected,
+            ended_at: time_of(row.ended_at_ms)?,
             state: TaskState::of(end, progress.as_ref(), row.has_incomplete_dependency),
             claim: row
                 .holder
@@ -588,6 +590,11 @@ pub async fn summaries(
         });
     }
     Ok(tasks)
+}
+
+fn time_of(at_ms: Option<i64>) -> Result<Option<Timestamp>, sqlx::Error> {
+    let at = at_ms.map(Timestamp::from_millisecond).transpose();
+    at.map_err(|error| sqlx::Error::Decode(error.into()))
 }
 
 #[cfg(test)]

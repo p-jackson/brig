@@ -126,7 +126,7 @@ fn a_session_survives_a_restart_and_ends_with_sign_out() {
     fs::write(home.paths().config_file(), config).unwrap();
     let _coordinator = home.start_coordinator().unwrap();
     for session in &sessions {
-        let page = get(address, "/", session).unwrap();
+        let page = get(address, "/tasks", session).unwrap();
         assert!(page.starts_with("HTTP/1.1 200 "), "{page}");
     }
     home.brig(["board", "sign-out"])
@@ -135,7 +135,7 @@ fn a_session_survives_a_restart_and_ends_with_sign_out() {
         .stdout_eq("")
         .stderr_eq("");
     for session in &sessions {
-        assert!(is_signed_out(&get(address, "/", session).unwrap()));
+        assert!(is_signed_out(&get(address, "/tasks", session).unwrap()));
     }
 }
 

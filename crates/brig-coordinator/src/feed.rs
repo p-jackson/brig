@@ -1,5 +1,6 @@
 use std::future::pending;
 
+use brig_domain::TaskId;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -14,6 +15,11 @@ pub enum Update {
     BoardSessions,
     /// Which Workers are silent.
     Silence,
+    /// A Task: its fields, where it stands or its history. What is shown of other Tasks may have
+    /// changed with it, as of one that depends on it.
+    Task(TaskId),
+    /// The name of a Project.
+    Project,
 }
 
 /// The feed of updates from the moment it was asked for.
@@ -30,6 +36,12 @@ impl Updates {
             Err(RecvError::Closed) => pending().await,
         }
     }
+
+    /// Passes over every update that is there already. For a reader that is about to read again,
+    /// and so sees what they were about.
+    pub fn skip_to_now(&mut self) {
+        self.0 = self.0.resubscribe();
+    }
 }
 
 pub struct Feed(broadcast::Sender<Update>);
@@ -45,5 +57,164 @@ impl Feed {
 
     pub fn tell(&self, update: Update) {
         let _ = self.0.send(update);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::iter::from_fn;
+
+    use brig_domain::{AttachmentId, AttachmentLabel, NewSendBack, ProjectRename, WorkerRemoval};
+    use brig_proto::host::{EditTaskRequest, Priority, RejectRequest, SendBackRequest};
+    use brig_proto::worker::{ChecksResult, DeclareRequest};
+
+    use super::*;
+    use crate::attachments::tests::{attach, guide};
+    use crate::claims::tests::{add, cancel, hand_in_a_report, live, next, release, served, start};
+    use crate::declarations::tests::declare;
+    use crate::implementing::tests::Building;
+    use crate::verdicts::tests::{REVIEW_FIRST, says};
+    use crate::waiting::tests::say_stuck;
+    use crate::{Clock, Door};
+
+    fn told(updates: &mut Updates) -> Vec<Update> {
+        let mut told: Vec<_> = from_fn(|| updates.0.try_recv().ok()).collect();
+        told.retain(|update| *update != Update::Silence);
+        told
+    }
+
+    #[tokio::test]
+    async fn every_change_to_a_task_is_told() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let mut updates = coordinator.updates();
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let changed = vec![Update::Task(TaskId(task))];
+        assert_eq!(told(&mut updates), changed);
+
+        let edit = EditTaskRequest {
+            id: task,
+            title: Some("Look again".into()),
+            ..Default::default()
+        };
+        let edit = edit.try_into().unwrap();
+        coordinator.edit_task(&edit, Door::Socket).await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+        guide(coordinator, task, "- Mind this").await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(told(&mut updates), []);
+        start(coordinator, ada).await;
+        assert_eq!(told(&mut updates), changed);
+        assert_eq!(next(coordinator, ada).await, Some((task, false)));
+        assert_eq!(told(&mut updates), []);
+        say_stuck(coordinator, ada, task, "Why?").await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+        coordinator.resume(ada, TaskId(task)).await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+        release(coordinator, task).await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+
+        start(coordinator, ada).await;
+        let label = AttachmentLabel::FollowUp;
+        let follow_up = attach(coordinator, ada, task, label, "- Later").await;
+        let follow_up = AttachmentId(follow_up.unwrap());
+        told(&mut updates);
+        hand_in_a_report(coordinator, ada, task).await;
+        assert_eq!(told(&mut updates), changed.repeat(2));
+        for expected in [&changed[..], &[]] {
+            let marked = coordinator.mark_follow_up(follow_up, true, Door::Socket);
+            marked.await.unwrap();
+            assert_eq!(told(&mut updates), expected);
+        }
+
+        let other = add(coordinator, "web", Priority::Normal, &[]).await;
+        let changed = vec![Update::Task(TaskId(other))];
+        start(coordinator, ada).await;
+        assert_eq!(told(&mut updates), changed.repeat(2));
+        let removal = WorkerRemoval {
+            name: "ada".parse().unwrap(),
+            id: None,
+            is_forced: true,
+        };
+        coordinator
+            .remove_worker(removal, Door::Socket)
+            .await
+            .unwrap();
+        assert_eq!(told(&mut updates), changed);
+        cancel(coordinator, other).await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+        cancel(coordinator, other).await.unwrap_err();
+        assert_eq!(told(&mut updates), []);
+
+        let rename = ProjectRename {
+            old_name: "web".parse().unwrap(),
+            new_name: "site".parse().unwrap(),
+        };
+        coordinator
+            .rename_project(&rename, Door::Socket)
+            .await
+            .unwrap();
+        assert_eq!(told(&mut updates), [Update::Project]);
+    }
+
+    #[tokio::test]
+    async fn every_step_of_a_change_and_every_decision_is_told() {
+        let building = Building::of(&["schema"]).await;
+        let (coordinator, task) = (building.coordinator(), building.task);
+        let changed = [Update::Task(TaskId(task))];
+        let mut updates = coordinator.updates();
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+        let raise = |request: &mut DeclareRequest| {
+            request.touches_interface = true;
+        };
+        let declared = declare(coordinator, building.worker, task, "schema", raise);
+        declared.await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+        let checked = building.check("schema", &head, ChecksResult::Pass);
+        checked.await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+
+        let judged = vec![says("schema", Some(&head))];
+        building.recommends(REVIEW_FIRST, judged).await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+        let verdict_id = building.verdict().await.unwrap().id.0;
+        let request = SendBackRequest {
+            id: task,
+            verdict_id,
+            text: "- Name it".into(),
+        };
+        let sent = NewSendBack::checked(request, 1_024).unwrap();
+        coordinator.send_back(&sent, Door::Socket).await.unwrap();
+        assert_eq!(told(&mut updates), changed);
+
+        let building = Building::waits(Clock::system()).await;
+        let coordinator = building.coordinator();
+        let mut updates = coordinator.updates();
+        let rejection = RejectRequest {
+            id: building.task,
+            verdict_id: building.verdict().await.unwrap().id.0,
+            reason: None,
+        };
+        let rejection = rejection.try_into().unwrap();
+        coordinator.reject(&rejection, Door::Board).await.unwrap();
+        let changed = [Update::Task(TaskId(building.task))];
+        assert_eq!(told(&mut updates), changed);
+    }
+
+    #[tokio::test]
+    async fn a_reader_about_to_read_again_passes_over_what_is_there() {
+        let feed = Feed::new();
+        let mut updates = feed.follow();
+        for _ in 0..=KEPT_FOR_A_SLOW_READER {
+            feed.tell(Update::Status);
+        }
+        assert_eq!(updates.next().await, None);
+        updates.skip_to_now();
+        feed.tell(Update::Project);
+        assert_eq!(told(&mut updates), [Update::Project]);
     }
 }

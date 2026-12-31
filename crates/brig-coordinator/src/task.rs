@@ -2,6 +2,7 @@ use brig_domain::{
     ChangeProgress, ChangeValues, ChecksResult, MatchedPath, Priority, Progress, ReviewResult,
     Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
 };
+use jiff::Timestamp;
 
 use crate::{Attachment, SentBack, StuckReason, Verdict};
 
@@ -54,6 +55,8 @@ pub struct TaskSummary {
     pub state: TaskState,
     /// Whether it is cancelled because the Operator rejected its Changes.
     pub is_rejected: bool,
+    /// When it was completed or cancelled, when it was.
+    pub ended_at: Option<Timestamp>,
     /// The hold a Worker has on it, when one has.
     pub claim: Option<Claim>,
     /// The Tasks it depends on that were cancelled, oldest first. While there are any it stays

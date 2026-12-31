@@ -286,10 +286,7 @@ impl Driven {
     }
 
     async fn compare_tasks(&self, world: &World) {
-        let everything = TaskFilter {
-            project: None,
-            state: None,
-        };
+        let everything = TaskFilter::default();
         let tasks = self.served.coordinator.tasks(&everything).await.unwrap();
         assert_eq!(tasks.len(), world.tasks.len());
         for task in tasks {

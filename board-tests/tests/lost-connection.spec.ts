@@ -12,7 +12,7 @@ async function addButtons(page: Page): Promise<void> {
     form.innerHTML = "<button>Approve</button><button disabled>Reject</button>";
     const search = document.createElement("form");
     search.innerHTML = "<button>Search</button>";
-    document.querySelector("main")?.append(form, search);
+    document.documentElement.append(form, search);
   });
 }
 

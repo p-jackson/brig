@@ -22,7 +22,7 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
   |
 2 | colour = "red"
   | ^^^^^^
-unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`, `browser_command`, `silent_after_minutes`
+unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`, `browser_command`, `silent_after_minutes`, `fold_ended_after_days`
 
 "#]]);
     assert!(!home.paths().data_directory().exists());
@@ -42,6 +42,24 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
 1 | attachment_bytes = 65535
   |                    ^^^^^
 65535 is not from 65536 to 3145728
+
+"#]]);
+}
+
+#[test]
+fn a_fold_of_no_days_refuses_the_start_and_names_the_key() {
+    let home = new_home().unwrap();
+    write_config(&home, "fold_ended_after_days = 0\n").unwrap();
+    home.brig(["coordinator", "run"])
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: [HOME]/config.toml is not a valid configuration: TOML parse error at line 1, column 25
+  |
+1 | fold_ended_after_days = 0
+  |                         ^
+0 is not from 1 to 4294967295
 
 "#]]);
 }

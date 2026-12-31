@@ -15,7 +15,7 @@ use crate::review_worktree::{
 use crate::store::{KeptCommit, StoredWorktree, ToReview};
 use crate::tidy_up::TidyUpError;
 use crate::workers::to_its_end;
-use crate::{Change, Coordinator, Door, StoreError, Unknown};
+use crate::{Change, Coordinator, Door, StoreError, Unknown, Update};
 
 /// A Task's work, laid out in a worktree for the Operator to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,6 +290,7 @@ impl Coordinator {
         let coordinator = Arc::clone(self);
         to_its_end(async move {
             let (task, remaining_ref) = coordinator.delete(id, door).await?;
+            coordinator.feed.tell(Update::Task(task));
             coordinator.tidy_up_refs(Some(task)).await;
             coordinator.tidy_up_worktrees(Some(task)).await;
             let mut left = coordinator.leftovers().await?.into_iter();

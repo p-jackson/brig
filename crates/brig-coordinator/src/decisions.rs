@@ -1,6 +1,6 @@
-use brig_domain::{AttachmentId, NewRejection, NewSendBack};
+use brig_domain::{AttachmentId, NewRejection, NewSendBack, TaskId};
 
-use crate::{ChangeError, Coordinator, Door};
+use crate::{ChangeError, Coordinator, Door, Update};
 
 /// The last time the Operator sent a claimed Task back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl Coordinator {
     ) -> Result<(Decided, AttachmentId), ChangeError> {
         let silence = self.silence();
         let (answered, feedback) = self.store.send_back(sent, &silence, door).await?;
-        Ok((self.tell(answered), feedback))
+        Ok((self.tell(answered, sent.task), feedback))
     }
 
     /// Rejects the Changes of a Task, which cancels it for good, and records it.
@@ -47,15 +47,16 @@ impl Coordinator {
     ) -> Result<Decided, ChangeError> {
         let silence = self.silence();
         let answered = self.store.reject(rejection, &silence, door).await?;
-        let decided = self.tell(answered);
+        let decided = self.tell(answered, rejection.task);
         self.tidy_up(Some(rejection.task)).await;
         Ok(decided)
     }
 
-    fn tell(&self, answered: AnsweredWorker) -> Decided {
+    fn tell(&self, answered: AnsweredWorker, task: TaskId) -> Decided {
         self.stop_waiting(Some(answered.id));
         let is_listening = self.waits.is_held(answered.id);
         self.waits.look_again();
+        self.feed.tell(Update::Task(task));
         self.heard.notify_one();
         Decided {
             worker: answered.name,
@@ -69,9 +70,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use brig_domain::{
-        AttachmentLabel, Cause, HistoryFilter, Move, Stage, TaskId, TaskState, VerdictId,
-    };
+    use brig_domain::{AttachmentLabel, Cause, HistoryFilter, Move, Stage, TaskState, VerdictId};
     use brig_proto::host::{Priority, RejectRequest, SendBackRequest};
     use brig_proto::worker::{self, ChecksResult, RefusalReason};
 

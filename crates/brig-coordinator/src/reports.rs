@@ -71,7 +71,7 @@ mod tests {
     use crate::implementing::tests::{Building, git, until};
     use crate::{
         Change, DeleteLeftoverError, DeletedLeftover, Door, Edit, HostSideChange, Leftover,
-        OpenReviewError, RemainingRef,
+        OpenReviewError, RemainingRef, Update,
     };
 
     impl Building {
@@ -168,7 +168,10 @@ mod tests {
         assert!(path.exists());
         assert_eq!(building.all_leftovers().await, kept);
 
+        let mut updates = building.coordinator().updates();
         building.deletes_leftover(kept[0].id).await.unwrap();
+        let changed = Update::Task(TaskId(building.task));
+        assert_eq!(updates.next().await, Some(changed));
         assert!(!path.exists());
         assert_eq!(building.refs(), [""; 0]);
         assert_eq!(building.all_leftovers().await, []);

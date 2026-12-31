@@ -1,7 +1,7 @@
 use brig_domain::NewDeclaration;
 
 use crate::claims::WorkerCallError;
-use crate::{Coordinator, TaskChange};
+use crate::{Coordinator, TaskChange, Update};
 
 impl Coordinator {
     pub(crate) async fn declare(
@@ -10,8 +10,10 @@ impl Coordinator {
         declaration: &NewDeclaration,
     ) -> Result<TaskChange, WorkerCallError> {
         let at = self.clock.now();
-        self.answer(worker, self.store.declare(worker, declaration, at))
-            .await
+        let declared = self.answer(worker, self.store.declare(worker, declaration, at));
+        let declared = declared.await?;
+        self.feed.tell(Update::Task(declaration.task));
+        Ok(declared)
     }
 }
 

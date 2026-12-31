@@ -176,6 +176,12 @@ pub struct Filter {
     #[arg(long, value_parser = one_of::<TaskState>(TaskState::WORDS))]
     #[arg(help = "Only the Tasks in this state")]
     state: Option<TaskState>,
+    #[arg(long)]
+    #[arg(
+        help = "Also the Tasks that ended more than two weeks ago, or as long as \
+                  `fold_ended_after_days` in the configuration says"
+    )]
+    all: bool,
 }
 
 fn parse_description(text: &str) -> Result<String, &'static str> {
@@ -594,6 +600,7 @@ pub fn list(paths: &Paths, filter: Filter, json: bool) -> Result<()> {
         state: filter
             .state
             .map(|state| host::TaskState::from(state).into()),
+        leaves_out_folded: !filter.all,
     };
     let answer = call(paths, async |client| client.list_tasks(request).await)?;
     let tasks = answer.tasks.into_iter().map(Summary::from).collect();

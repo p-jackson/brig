@@ -93,7 +93,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       signIn: async (page) => {
         const link = await openBoard();
         await page.goto(link);
-        await page.waitForURL(new URL("/", link).href);
+        await page.waitForURL(new URL("/tasks", link).href);
         await expect(page.locator("#status")).toBeVisible();
       },
       startCoordinator: () => start("brig", "coordinator", "run"),

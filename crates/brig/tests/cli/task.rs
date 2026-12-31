@@ -13,10 +13,14 @@ const REPORT: [&str; 6] = ["task", "add", "--project", "web", "--kind", "report"
 fn home_with_projects() -> Result<(BrigHome, RunningCoordinator)> {
     let home = new_home()?;
     let coordinator = home.start_coordinator()?;
+    add_projects(&home);
+    Ok((home, coordinator))
+}
+
+fn add_projects(home: &BrigHome) {
     for name in ["web", "api"] {
         home.brig(["project", "add", name]).assert().code(0);
     }
-    Ok((home, coordinator))
 }
 
 fn add_report(home: &BrigHome, more: &[&str]) -> OutputAssert {
@@ -25,11 +29,12 @@ fn add_report(home: &BrigHome, more: &[&str]) -> OutputAssert {
 
 fn home_with_tasks() -> Result<(BrigHome, RunningCoordinator)> {
     let (home, coordinator) = home_with_projects()?;
-    add_report(
-        &home,
-        &["--title", "Look into caching", "--ticket", "ENG-1"],
-    )
-    .code(0);
+    add_tasks(&home)?;
+    Ok((home, coordinator))
+}
+
+fn add_tasks(home: &BrigHome) -> Result<()> {
+    add_report(home, &["--title", "Look into caching", "--ticket", "ENG-1"]).code(0);
     home.brig(["task", "add", "--project", "api", "--kind", "report"])
         .args(["--title", "List the endpoints", "--description", "All."])
         .assert()
@@ -45,7 +50,7 @@ fn home_with_tasks() -> Result<(BrigHome, RunningCoordinator)> {
         .code(0)
         .stdout_eq("3\n")
         .stderr_eq("");
-    Ok((home, coordinator))
+    Ok(())
 }
 
 #[test]
@@ -112,6 +117,37 @@ fn the_list_shows_where_each_task_stands() {
     }
   ]
 }
+
+"#]]);
+}
+
+#[test]
+fn a_task_that_ended_two_weeks_ago_is_listed_only_with_all() {
+    let home = new_home().unwrap();
+    let mut coordinator = home.start_coordinator_with_set_clock().unwrap();
+    add_projects(&home);
+    add_tasks(&home).unwrap();
+    home.brig(["task", "cancel", "1"]).assert().code(0);
+    let list = |more: &[&str]| home.brig(["task", "list"]).args(more).assert().code(0);
+    let everything = str![[r#"
+1  cancelled                    web  -  Look into caching
+2  ready                        api  -  List the endpoints
+3  blocked by cancelled Task 1  web  -  Compare the two
+
+"#]];
+    let almost_two_weeks = Duration::from_mins(14 * 24 * 60 - 1);
+    coordinator.pass(almost_two_weeks).unwrap();
+    list(&[]).stdout_eq(everything.clone());
+    coordinator.pass(Duration::from_mins(2)).unwrap();
+    list(&[]).stdout_eq(str![[r#"
+2  ready                        api  -  List the endpoints
+3  blocked by cancelled Task 1  web  -  Compare the two
+
+"#]]);
+    list(&["--all"]).stdout_eq(everything);
+    list(&["--state", "cancelled"]).stdout_eq("");
+    list(&["--state", "cancelled", "--all"]).stdout_eq(str![[r#"
+1  cancelled  web  -  Look into caching
 
 "#]]);
 }
