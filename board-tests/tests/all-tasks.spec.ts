@@ -4,7 +4,7 @@ import { setTimeout } from "node:timers/promises";
 
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, openLive, test } from "./coordinator.ts";
+import { expect, type Home, openLive, test } from "./coordinator.ts";
 
 const DAY = 24 * 60 * 60;
 
@@ -14,6 +14,12 @@ const fold = (page: Page): Locator => page.getByRole("link", { name: /ended more
 const listScroll = (page: Page): Promise<number> =>
   page.locator("main").evaluate((main) => main.scrollTop);
 
+async function openTasks(home: Home, page: Page): Promise<void> {
+  await home.signIn(page);
+  await page.getByRole("link", { name: "All Tasks" }).click();
+  await expect(page.locator("h1")).toHaveText("All Tasks");
+}
+
 function countLoads(page: Page): () => number {
   let loads = 0;
   page.on("load", () => (loads += 1));
@@ -22,8 +28,8 @@ function countLoads(page: Page): () => number {
 
 test("a Task added with brig task add appears without a reload", async ({ home, page }) => {
   const { url } = await home.startCoordinator();
-  await home.signIn(page);
-  await openLive(page, url);
+  await openTasks(home, page);
+  await openLive(page, `${url}/tasks`);
   await expect(page.getByText("There are no Tasks yet.")).toBeVisible();
   const loads = countLoads(page);
   await home.brig("project", "add", "web");
@@ -41,7 +47,7 @@ test.describe("with Tasks in every state", () => {
 
   test("every Task is listed with its state in words", async ({ home, page }) => {
     await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     const rows = await page.locator(".row").evaluateAll((rows) =>
       rows.map((row) => {
         const text = (part: string) => row.querySelector(part)?.textContent.trim();
@@ -80,7 +86,7 @@ test.describe("with Tasks in every state", () => {
 
   test("the panel is always there and says a Worker's words only as an Attachment's", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     const box = await panel(page).boundingBox();
     expect(box?.width).toBeCloseTo(1280 * 0.4, 0);
     const written = /written by a worker|named-by-a-worker/i;
@@ -104,7 +110,7 @@ test.describe("with Tasks in every state", () => {
     page,
   }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await page.setViewportSize({ width: 1280, height: 300 });
     await openLive(page, `${url}/tasks?task=2&unfolded=1`);
     await row(page, 11).focus();
@@ -128,7 +134,7 @@ test.describe("with Tasks in every state", () => {
 
   test("a live update keeps the filter", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await openLive(page, `${url}/tasks?filter=ready&task=11`);
     await expect(page.locator(".row")).toHaveCount(1);
     await home.brig("task", "cancel", "11", "--reason", "Not worth it");
@@ -144,8 +150,8 @@ test.describe("with Tasks in every state", () => {
 
   test("a Task folds away as time passes", async ({ home, page }) => {
     const coordinator = await home.startCoordinatorWithSetClock();
-    await home.signIn(page);
-    await openLive(page, coordinator.url);
+    await openTasks(home, page);
+    await openLive(page, `${coordinator.url}/tasks`);
     await expect(row(page, 3)).toBeVisible();
     await expect(fold(page)).toHaveText("2 Tasks ended more than 14 days ago");
     coordinator.moveClock(5 * DAY);
@@ -165,8 +171,8 @@ test.describe("with Tasks in every state", () => {
 
   test("the board is used from the keyboard", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
-    await openLive(page, url);
+    await openTasks(home, page);
+    await openLive(page, `${url}/tasks`);
     const loads = countLoads(page);
 
     await fold(page).focus();
@@ -195,9 +201,9 @@ test.describe("with Tasks in every state", () => {
 
   test("picking a Task leaves the list where it was", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await page.setViewportSize({ width: 1280, height: 300 });
-    await openLive(page, url);
+    await openLive(page, `${url}/tasks`);
     await row(page, 11).focus();
     const scroll = await listScroll(page);
     expect(scroll).toBeGreaterThan(0);
@@ -208,7 +214,7 @@ test.describe("with Tasks in every state", () => {
 
   test("the panel leads to the Tasks it names", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await page.goto(`${url}/tasks?task=4`);
     const link = (name: string) => panel(page).getByRole("link", { name });
     await expect(link("#1 Measure how many webhooks fail")).toBeVisible();
@@ -221,7 +227,7 @@ test.describe("with Tasks in every state", () => {
   test("in a narrow window the picked Task takes the place of the list", async ({ home, page }) => {
     await page.setViewportSize({ width: 600, height: 700 });
     await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await expect(panel(page)).toBeHidden();
     await row(page, 11).click();
     await expect(panel(page)).toBeVisible();
@@ -240,7 +246,7 @@ test.describe("with Tasks in every state", () => {
     page,
   }) => {
     const first = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await openLive(page, `${first.url}/tasks?task=10&unfolded=1`);
     await first.kill();
     const banner = page.getByRole("alert");
@@ -277,7 +283,7 @@ test.describe("with Tasks in every state", () => {
       }
     });
     const first = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     const loads = countLoads(page);
     await row(page, 10).click();
     await expect(panel(page)).toContainText("Alert when a webhook gives up");
@@ -320,7 +326,7 @@ test.describe("with Tasks in every state", () => {
     page,
   }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await page.setViewportSize({ width: 1280, height: 300 });
     await openLive(page, `${url}/tasks?task=10`);
     const scrollToTheEnd = () =>
@@ -346,7 +352,7 @@ test.describe("with Tasks in every state", () => {
 
   test("a title can be read in a window of any width", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     await page.goto(`${url}/tasks?unfolded=1`);
     for (const width of [390, 600, 900, 901, 960, 1024, 1100, 1200, 1240, 1280, 1920]) {
       await page.setViewportSize({ width, height: 800 });
@@ -366,7 +372,7 @@ test.describe("with Tasks in every state", () => {
     page,
   }) => {
     const { url } = await home.startCoordinator();
-    await home.signIn(page);
+    await openTasks(home, page);
     const close = page.getByRole("link", { name: "Close" });
     await openLive(page, `${url}/tasks?task=1`);
     await close.click();

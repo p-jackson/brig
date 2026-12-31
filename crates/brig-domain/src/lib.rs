@@ -12,6 +12,7 @@ mod hex;
 mod history;
 mod malformed;
 mod markdown;
+mod marks;
 mod matched_files;
 mod moves;
 mod name;
@@ -48,6 +49,7 @@ pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
 pub use markdown::{RenderedMarkdown, summary_line};
+pub use marks::{Examination, Outcome};
 pub use matched_files::{MOST_FILES_NAMED, MatchedPath, cut_files};
 pub use moves::{
     BuiltChange, CheckedChange, Move, MoveValues, NewMove, ReportedWork, ReviewedChange,

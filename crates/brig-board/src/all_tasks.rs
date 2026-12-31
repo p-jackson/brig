@@ -4,38 +4,33 @@ use brig_coordinator::{TaskSummary, Update};
 use brig_domain::{TaskFilter, TaskId, TaskState};
 use topcoat::Result;
 use topcoat::context::Cx;
-use topcoat::router::error::{SeeOther, see_other};
+use topcoat::router::page;
 use topcoat::router::request::uri;
-use topcoat::router::{page, route};
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
 use topcoat::view::{View, component, emit, live, view};
 
-use crate::address::{ALL_TASKS, Address, Filter, filter_id, fold_id, row_id};
-use crate::page::{View as BoardView, frame};
+use crate::address::{Address, Filter, View as BoardView, filter_id, fold_id, project_id, row_id};
+use crate::page::frame;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{Standing, numbered};
 use crate::tree::{Branch, indented};
 
 const DEEPEST_INDENT: usize = 6;
 
-#[route(GET "/")]
-async fn first_view(cx: &Cx) -> Result<SeeOther> {
-    Ok(see_other(ALL_TASKS))
-}
-
 #[page("/tasks")]
 async fn all_tasks(cx: &Cx) -> Result<impl View> {
-    let address = Address::from_query(uri(cx).query().unwrap_or_default());
+    let query = uri(cx).query().unwrap_or_default();
+    let address = Address::from_query(BoardView::AllTasks, query);
     let shown = address.clone();
     Ok(view! {
-        frame(view: BoardView::AllTasks, address: address, list(address: shown))
+        frame(address: address, list(address: shown))
     })
 }
 
 pub const fn changes_a_task(update: Update) -> bool {
     match update {
         Update::Task(_) | Update::Project | Update::Silence | Update::Status => true,
-        Update::BoardSessions => false,
+        Update::Workers | Update::BoardSessions => false,
     }
 }
 
@@ -137,18 +132,14 @@ async fn list(cx: &Cx, address: Address) -> Result<impl View> {
                     }
                 </ul>
                 if listed.tasks.is_empty() {
-                    <p class="none">
-                        "There are no Tasks yet. Add the first with "
-                        <code>"brig task add"</code>
-                        "."
-                    </p>
+                    no_tasks_yet()
                 } else if listed.projects.is_empty() {
                     <p class="none">"No Task matches this filter."</p>
                 }
                 for project in &listed.projects {
                     let is_unfolded = address.unfolded.contains(&project.oldest);
                     let fold = fold_id(project.oldest);
-                    <section class="project" id=(format!("project-{}", project.oldest))>
+                    <section class="project" id=(project_id(project.oldest))>
                         <h2>(&project.name)</h2>
                         rows(rows: &project.rows, address: &address)
                         if !project.folded.is_empty() {
@@ -180,6 +171,17 @@ async fn list(cx: &Cx, address: Address) -> Result<impl View> {
             }
             updates.wait_for(changes_a_task).await?;
         }
+    })
+}
+
+#[component]
+pub async fn no_tasks_yet(cx: &Cx) -> Result<impl View> {
+    Ok(view! {
+        <p class="none">
+            "There are no Tasks yet. Add the first with "
+            <code>"brig task add"</code>
+            "."
+        </p>
     })
 }
 

@@ -1,6 +1,8 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use brig_domain::{
-    ChangeProgress, ChangeValues, ChecksResult, MatchedPath, Priority, Progress, ReviewResult,
-    Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
+    Cause, ChangeProgress, ChangeValues, ChecksResult, Examination, MatchedPath, Outcome, Priority,
+    Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
 };
 use jiff::Timestamp;
 
@@ -89,6 +91,11 @@ pub struct Claim {
     pub worker: String,
     /// Where it stands: its Stage and what the Coordinator accepts next.
     pub progress: Progress,
+    /// What the checks and the reviews came to, as far as they still count.
+    pub marks: BTreeMap<Examination, Outcome>,
+    /// The causes for the Operator's review that its Verdict was accepted with, on whichever
+    /// Change. Empty while it does not wait for that review.
+    pub causes: BTreeSet<Cause>,
     /// Whether the Worker is silent: the Coordinator has not heard from it for the time the
     /// configuration sets.
     pub is_worker_silent: bool,

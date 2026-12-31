@@ -53,7 +53,8 @@ export class Coordinator {
 export interface Home {
   readonly path: string;
   readonly brig: (...args: string[]) => Promise<string>;
-  readonly attach: (task: number, label: string, text: string) => Promise<number>;
+  readonly work: (worker: string, ...args: string[]) => Promise<string>;
+  readonly attach: (task: number, label: string, text: string, worker?: string) => Promise<number>;
   readonly openBoard: () => Promise<string>;
   readonly signIn: (page: Page) => Promise<void>;
   readonly startCoordinator: () => Promise<Coordinator>;
@@ -80,14 +81,16 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
     };
     const brig = async (...args: string[]) =>
       (await run(join(PROGRAMS, "brig"), args, { env: { BRIG_HOME: path } })).stdout;
-    const attach = async (task: number, label: string, text: string) => {
+    const work = async (worker: string, ...args: string[]) => {
+      const access = await readFile(join(path, "access", `${worker}.json`), "utf8");
+      const env = { ...(JSON.parse(access) as NodeJS.ProcessEnv), HOME: path };
+      return (await run(join(PROGRAMS, "brig-worker"), args, { env })).stdout;
+    };
+    const attach = async (task: number, label: string, text: string, worker = "ada") => {
       const file = join(path, "attached.md");
       await writeFile(file, text);
-      const access = JSON.parse(await readFile(join(path, "worker.json"), "utf8")) as NodeJS.ProcessEnv;
       const args = ["attach", "--task", task.toString(), "--label", label, file];
-      const { stdout } = await run(join(PROGRAMS, "brig-worker"), args, {
-        env: { ...access, HOME: path },
-      });
+      const stdout = await work(worker, ...args);
       const id = /^Attachment: (\d+)$/m.exec(stdout)?.[1];
       if (id === undefined) throw new Error(`nothing was attached:\n${stdout}`);
       return Number(id);
@@ -102,12 +105,13 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
     await use({
       path,
       brig,
+      work,
       attach,
       openBoard,
       signIn: async (page) => {
         const link = await openBoard();
         await page.goto(link);
-        await page.waitForURL(new URL("/tasks", link).href);
+        await page.waitForURL(new URL("/in-progress", link).href);
         await expect(page.locator("#status")).toBeVisible();
       },
       startCoordinator: () => start("brig", "coordinator", "run"),
