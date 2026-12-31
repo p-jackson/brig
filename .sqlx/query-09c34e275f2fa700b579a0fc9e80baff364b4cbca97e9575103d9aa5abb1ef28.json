@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE changes SET built_as_lowest = 0\n         WHERE claim_id = ?1 AND key <> ?2\n             AND (SELECT built_as_lowest FROM changes WHERE claim_id = ?1 AND key = ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "09c34e275f2fa700b579a0fc9e80baff364b4cbca97e9575103d9aa5abb1ef28"
+}

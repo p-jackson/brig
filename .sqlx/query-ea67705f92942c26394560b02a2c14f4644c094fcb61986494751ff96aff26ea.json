@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT change_key AS \"change!\", base AS \"base!\", head AS \"head!\" FROM moves\n           WHERE claim_id = ?1 AND kind = ?2 AND change_key IS NOT ?3 ORDER BY id DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "change!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "base!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "base"
+          }
+        }
+      },
+      {
+        "name": "head!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "head"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "ea67705f92942c26394560b02a2c14f4644c094fcb61986494751ff96aff26ea"
+}

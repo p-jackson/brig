@@ -173,8 +173,10 @@ pub struct DroppedTaskChange {
     pub key: String,
     /// What was declared about it.
     pub values: ChangeValues,
-    /// The Watched Paths that matched a file of it in any implement Move.
+    /// The first of the Watched Paths that matched a file of it in any implement Move.
     pub watched_paths: Vec<MatchedPath>,
+    /// How many matched in all.
+    pub all_watched_paths: usize,
 }
 
 /// What the last checks Move on a Change said.
@@ -209,7 +211,7 @@ pub struct ImplementedChange {
     /// The commit it ends at.
     pub head: String,
     /// Whether it needs another implement Move, because its base is not the head that the Change
-    /// below it has now, or because it is the lowest now and was not when it was built.
+    /// below it has now, or because it is the lowest now and another was built as the lowest last.
     pub is_due_again: bool,
     /// The Watched Paths that matched a file of its own diff in any implement Move on it.
     pub watched_paths: Vec<MatchedPath>,

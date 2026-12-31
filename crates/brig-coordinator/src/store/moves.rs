@@ -87,6 +87,7 @@ fn about<'a>(changes: &'a [ChangeProgress], made: &NewMove) -> Option<&'a Change
 
 pub struct Allowed {
     pub base: Option<CommitId>,
+    pub is_lowest: bool,
     pub accepted_next: Vec<worker::Move>,
     change: Option<ChangeProgress>,
     causes: Vec<CausesOfChange>,
@@ -171,10 +172,12 @@ pub async fn check(
         causes,
         planned,
     } = grounds.map_err(|refusal| refusing(*refusal))?;
+    let is_lowest = changes.first().map(|lowest| &lowest.key) == made.change();
     let change = change.cloned();
     let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
     Ok(Allowed {
         base,
+        is_lowest,
         accepted_next: accepted_next.collect(),
         change,
         causes,

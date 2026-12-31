@@ -19,7 +19,8 @@ pub struct RecordedCommits {
     /// What tells that diff from another one.
     pub fingerprint: String,
     /// Whether the Change needs another implement Move, because its base is not the head that the
-    /// one below has now, or because it is the lowest now and was not when it was built.
+    /// one below has now, or because it is the lowest now and another was built as the
+    /// lowest last.
     pub is_due_again: bool,
 }
 

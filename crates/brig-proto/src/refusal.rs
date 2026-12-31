@@ -136,7 +136,8 @@ impl RefusalReason {
             | Self::CauseForReview
             | Self::NoCauseForReview
             | Self::ValueLeftOut
-            | Self::ChangeDropped => RefusalKind::OutOfOrder,
+            | Self::ChangeDropped
+            | Self::BaseHoldsAnotherChange => RefusalKind::OutOfOrder,
             Self::Stopping | Self::NotFetched => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -246,6 +247,7 @@ impl RefusalReason {
                 "the plans for the Task have had as many Changes in all as they may: keep to those \
                  of the last one, or say you are stuck"
             }
+            Self::BaseHoldsAnotherChange => "the base holds commits of another Change",
         }
     }
 }
@@ -260,6 +262,7 @@ impl From<RefusalReason> for Refusal {
             change: None,
             missing_reviews: Vec::new(),
             causes: Vec::new(),
+            base: None,
         }
     }
 }
@@ -285,6 +288,15 @@ impl Refusal {
     pub fn of_change(self, key: impl Into<String>) -> Self {
         Self {
             change: Some(key.into()),
+            ..self
+        }
+    }
+
+    /// The same Refusal, naming the base to give.
+    #[must_use]
+    pub fn with_base(self, base: impl Into<String>) -> Self {
+        Self {
+            base: Some(base.into()),
             ..self
         }
     }
@@ -368,6 +380,9 @@ impl fmt::Display for Refusal {
         if let Some(change) = &self.change {
             write!(formatter, ": Change `{change}`")?;
         }
+        if let Some(base) = &self.base {
+            write!(formatter, ": the base to give is {base}")?;
+        }
         if let Some(wait_ms) = self.wait_ms {
             write!(formatter, ": wait {wait_ms} ms")?;
         }
@@ -393,7 +408,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::TooManyChanges));
+        assert_eq!(last, Some(RefusalReason::BaseHoldsAnotherChange));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));
@@ -437,6 +452,16 @@ mod tests {
             read.to_string(),
             "a field does not hold what it should: `chosen`: Change `api`"
         );
+    }
+
+    #[test]
+    fn the_base_to_give_is_carried_and_named() {
+        let refusal = Refusal::from(RefusalReason::BaseHoldsAnotherChange).of_change("api");
+        let refusal = refusal.with_base("0".repeat(40));
+        let read = Refusal::from_status(&refusal.status()).unwrap();
+        assert_eq!(read, refusal);
+        let expected = format!(": Change `api`: the base to give is {}", "0".repeat(40));
+        assert!(read.to_string().ends_with(&expected), "{read}");
     }
 
     #[test]

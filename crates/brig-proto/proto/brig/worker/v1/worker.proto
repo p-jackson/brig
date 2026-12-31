@@ -179,8 +179,8 @@ message Change {
   // The commit that Move named as its head. Absent before the first.
   optional string head = 4;
   // Whether it needs another implement Move, because its base is not the head that
-  // the Change below it has now, or because it is the lowest now and was not when it
-  // was built.
+  // the Change below it has now, or because it is the lowest now and another was built
+  // as the lowest last.
   bool is_due_again = 5;
   // The Stage it is at by itself. Absent once it is through, which is when nothing
   // but the Verdict is left for it.
@@ -1018,6 +1018,8 @@ message Refusal {
   // Every cause for the Operator's review, when a Verdict to open was refused for them:
   // the lowest Change first, and after them those that a later plan dropped.
   repeated CausesOfChange causes = 7;
+  // The base to give, when the one given holds commits of the Change named.
+  optional string base = 8;
 }
 
 // Every reason a Refusal can give.
@@ -1127,4 +1129,7 @@ enum RefusalReason {
   REFUSAL_REASON_CHANGE_DROPPED = 48;
   // The plans of the Claim have had as many Changes in all as they may.
   REFUSAL_REASON_TOO_MANY_CHANGES = 49;
+  // The base of the first Change holds commits that an implement Move gave to another
+  // Change of the Claim, which no Change's own diff would show.
+  REFUSAL_REASON_BASE_HOLDS_ANOTHER_CHANGE = 50;
 }

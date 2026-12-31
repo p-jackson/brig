@@ -52,11 +52,60 @@ impl Building {
         (building, heads)
     }
 
+    async fn refuses_base(&self, base: &str, head: &str) -> (String, String) {
+        let refused = self.implement("api", Some(base), head).await;
+        holds_another(refused.map(drop))
+    }
+
+    async fn counted_bytes(&self) -> u64 {
+        let sql = "SELECT fetched_bytes FROM claims";
+        let bytes = sqlx::query_scalar::<_, i64>(sql);
+        let bytes = bytes.fetch_one(self.coordinator().store.pool()).await;
+        bytes.unwrap().try_into().unwrap()
+    }
+
+    fn kept_bytes(&self) -> u64 {
+        let packs = fs::read_dir(self.checkout().join(".git/objects/pack")).unwrap();
+        let sizes = packs.map(|pack| pack.unwrap().metadata().unwrap().len());
+        sizes.sum()
+    }
+
+    async fn plans_during_a_fetch(
+        &self,
+        base: Option<&str>,
+        head: &str,
+        split: &[&str],
+    ) -> Result<(), WorkerCallError> {
+        self.sandbox_runs(
+            "touch \"$HERE/begun\"\n\
+             until test -e \"$HERE/go\"; do sleep 0.01; done\n\
+             exec git upload-pack \"$SANDBOX\"",
+        );
+        let evidence = self.attach(AttachmentLabel::Evidence).await;
+        let made = self.made("api", base, head, evidence);
+        let coordinator = Arc::clone(&self.served.coordinator);
+        let worker = self.worker;
+        let call = tokio::spawn(async move { coordinator.implement(worker, made).await });
+        let here = self.directory.path();
+        until(|| here.join("begun").exists()).await;
+        self.splits_into(split).await;
+        fs::write(here.join("go"), "").unwrap();
+        call.await.unwrap().map(drop)
+    }
+
     async fn builds(&self, change: &str, base: Option<&str>, head: &str) {
         self.implement(change, base, head).await.unwrap();
         let checked = self.check(change, head, ChecksResult::Pass).await;
         checked.unwrap();
     }
+}
+
+fn holds_another(refused: Result<(), WorkerCallError>) -> (String, String) {
+    let Err(WorkerCallError::Refused { refusal, .. }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(refusal.reason(), RefusalReason::BaseHoldsAnotherChange);
+    (refusal.change.unwrap(), refusal.base.unwrap())
 }
 
 fn hidden(building: &Building, key: &str, head: &str) -> String {
@@ -300,23 +349,112 @@ async fn an_implement_move_on_a_change_that_a_plan_moved_or_dropped_meanwhile_is
         let building = Building::of(&["schema", "api"]).await;
         let schema = building.gets_through("schema", &[("a", "a\n")]).await;
         let api = building.commits(&[("b", "b\n")]);
-        building.sandbox_runs(
-            "touch \"$HERE/begun\"\n\
-             until test -e \"$HERE/go\"; do sleep 0.01; done\n\
-             exec git upload-pack \"$SANDBOX\"",
-        );
-        let evidence = building.attach(AttachmentLabel::Evidence).await;
-        let made = building.made("api", None, &api, evidence);
-        let coordinator = Arc::clone(&building.served.coordinator);
-        let worker = building.worker;
-        let call = tokio::spawn(async move { coordinator.implement(worker, made).await });
-        let here = building.directory.path();
-        until(|| here.join("begun").exists()).await;
-        building.splits_into(split).await;
-        fs::write(here.join("go"), "").unwrap();
-        assert_eq!(reason(call.await.unwrap()), expected);
+        let refused = building.plans_during_a_fetch(None, &api, split).await;
+        assert_eq!(reason(refused), expected);
+        assert_eq!(building.counted_bytes().await, building.kept_bytes());
         let kept = split.contains(&"schema");
         let kept = kept.then(|| hidden(&building, "schema", &schema));
         assert_eq!(building.refs(), Vec::from_iter(kept));
     }
+}
+
+#[tokio::test]
+async fn the_commits_of_a_dropped_change_are_not_left_below_the_first_one() {
+    let building = Building::of(&["schema", "types", "api"]).await;
+    let start = building.start.clone();
+    let inside = building.commits(&[("schema", "a\n")]);
+    let schema = building.commits(&[("schema", "b\n")]);
+    building.builds("schema", Some(&start), &schema).await;
+    let types = building.commits(&[("types", "a\n")]);
+    building.builds("types", None, &types).await;
+    let of_api = building.commits(&[("api", "a\n")]);
+    let api = building.commits(&[("api", "b\n")]);
+    building.builds("api", None, &api).await;
+    building.splits_into(&["schema", "api"]).await;
+    building.splits_into(&["api"]).await;
+
+    let kept = building.kept_bytes();
+    for (base, held) in [
+        (&inside, "schema"),
+        (&schema, "schema"),
+        (&types, "types"),
+        (&of_api, "types"),
+    ] {
+        let expected = (held.to_owned(), start.clone());
+        assert_eq!(building.refuses_base(base, &api).await, expected);
+    }
+    assert_eq!(building.kept_bytes(), kept);
+    assert_eq!(building.stages().await, [Some(Stage::Implement)]);
+    building.builds("api", Some(&start), &api).await;
+    assert_eq!(building.stages().await, [Some(Stage::SelfReview)]);
+}
+
+#[tokio::test]
+async fn an_earlier_build_of_a_dropped_change_counts_and_a_corrected_base_does_not() {
+    let building = Building::of(&["schema", "api"]).await;
+    let start = building.start.clone();
+    let main = building.commits(&[("main", "a\n")]);
+    let schema = building.commits(&[("schema", "a\n")]);
+    building.builds("schema", Some(&start), &schema).await;
+    building.builds("schema", Some(&main), &schema).await;
+    let api = building.commits(&[("api", "a\n")]);
+    building.builds("api", None, &api).await;
+    git(&building.sandbox(), &["checkout", "--quiet", &main]);
+    let again = building.commits(&[("schema", "b\n")]);
+    building.builds("schema", Some(&main), &again).await;
+    building.splits_into(&["api"]).await;
+    let expected = ("schema".to_owned(), main.clone());
+    assert_eq!(building.refuses_base(&schema, &api).await, expected);
+    building.builds("api", Some(&main), &api).await;
+}
+
+#[tokio::test]
+async fn the_commits_of_a_change_that_moved_up_are_not_left_below_the_first_one() {
+    let (building, heads) = Building::has_a_stack(&["schema", "api"]).await;
+    building.splits_into(&["api", "schema"]).await;
+    let expected = ("schema".to_owned(), building.start.clone());
+    assert_eq!(building.refuses_base(&heads[0], &heads[1]).await, expected);
+    building
+        .builds("api", Some(&building.start), &heads[1])
+        .await;
+    building.splits_into(&["schema"]).await;
+    let due = [Some(Stage::Implement)];
+    assert_eq!(building.stages().await, due, "another was the first since");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_base_that_a_plan_left_without_its_change_during_the_fetch_is_refused() {
+    let building = Building::of(&["schema", "types", "api"]).await;
+    building.gets_through("schema", &[("a", "a\n")]).await;
+    let types = building.gets_through("types", &[("b", "b\n")]).await;
+    let api = building.commits(&[("c", "c\n")]);
+    let refused = building.plans_during_a_fetch(Some(&types), &api, &["api"]);
+    let expected = ("types".to_owned(), building.start.clone());
+    assert_eq!(holds_another(refused.await), expected);
+    assert_eq!(building.stages().await, [Some(Stage::Implement)]);
+    assert_eq!(building.counted_bytes().await, building.kept_bytes());
+}
+
+#[tokio::test]
+async fn a_dropped_change_shows_a_few_of_its_watched_paths_and_how_many_there_are() {
+    let building = Building::of(&["schema", "api"]).await;
+    building.gets_through("schema", &[("a", "a\n")]).await;
+    let files = [
+        ".envrc",
+        "Dockerfile",
+        "CLAUDE.md",
+        ".github/workflows/a.yml",
+        "migrations/a.sql",
+        "schema.prisma",
+        "structure.sql",
+    ];
+    let files = files.map(|file| (file, "a\n"));
+    building.gets_through("api", &files).await;
+    let of_api = building.shows().await.remove(1);
+    let matched = of_api.implemented.unwrap().watched_paths;
+    assert!(matched.len() > 5, "{matched:?}");
+    building.splits_into(&["schema"]).await;
+    let shown = building.shown().await.dropped_changes.remove(0);
+    assert_eq!(shown.watched_paths, matched[..5]);
+    assert_eq!(shown.all_watched_paths, matched.len());
 }

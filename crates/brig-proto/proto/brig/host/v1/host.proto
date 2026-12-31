@@ -711,9 +711,11 @@ message DroppedChange {
   string key = 2;
   // What was declared about it.
   ChangeValues values = 3;
-  // The Watched Paths that matched a file of it in any implement Move. They have at
-  // most 200 files among all the dropped Changes.
+  // The first 5 of the Watched Paths that matched a file of it in any implement Move.
+  // They have at most 200 files among all the dropped Changes.
   repeated WatchedPathMatch watched_paths = 4;
+  // How many Watched Paths matched in all.
+  uint32 all_watched_paths = 5;
 }
 
 // What a Worker recommended to do with the Changes of a Task.
@@ -761,8 +763,8 @@ message Change {
   // The commit that Move named as its head. Absent before the first.
   optional string head = 5;
   // Whether it needs another implement Move, because its base is not the head that
-  // the Change below it has now, or because it is the lowest now and was not when it
-  // was built.
+  // the Change below it has now, or because it is the lowest now and another was built
+  // as the lowest last.
   bool is_due_again = 6;
   // The Watched Paths that matched a file of its own diff in any implement Move on
   // it.

@@ -643,6 +643,7 @@ impl From<DroppedTaskChange> for host::DroppedChange {
             key: change.key,
             values: Some(change.values.into()),
             watched_paths: change.watched_paths.into_iter().map(on_the_wire).collect(),
+            all_watched_paths: change.all_watched_paths.try_into().unwrap_or(u32::MAX),
         }
     }
 }

@@ -30,6 +30,7 @@ pub struct DroppedChange {
     #[serde(flatten)]
     values: Values,
     watched_paths: Vec<WatchedPath>,
+    all_watched_paths: u32,
 }
 
 #[derive(Serialize)]
@@ -167,6 +168,7 @@ impl From<host::DroppedChange> for DroppedChange {
         Self {
             values: Values::of(&change.worker, change.values.unwrap_or_default()),
             watched_paths: watched_paths(&change.worker, change.watched_paths),
+            all_watched_paths: change.all_watched_paths,
             key: change.key,
         }
     }
@@ -222,6 +224,11 @@ pub fn print_dropped_changes(
         print_areas_and_calls(out, mark, &change.values)?;
         for path in &change.watched_paths {
             print_watched_path(out, mark, path)?;
+        }
+        let shown = u32::try_from(change.watched_paths.len()).unwrap_or(u32::MAX);
+        let more = change.all_watched_paths.saturating_sub(shown);
+        if more > 0 {
+            writeln!(out, "    Watched Paths not shown: {more}")?;
         }
     }
     Ok(())

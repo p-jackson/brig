@@ -1,6 +1,6 @@
 use brig_domain::{
-    BuiltChange, ChangeKey, ChangeProgress, CommitId, MatchedPath, MoveValues, NewMove, TaskId,
-    WatchedPath, WatchedPaths, cut_files,
+    BuiltChange, ChangeKey, ChangeProgress, CommitId, MatchedPath, Move, MoveValues, NewMove,
+    TaskId, WatchedPath, WatchedPaths, cut_files,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -15,7 +15,9 @@ use super::progress::progress_of;
 use super::stuck::end_being_stuck;
 use crate::claims::WorkerCallError;
 use crate::git::{Fetched, GitError, MOST_FETCHED_FOR_A_CLAIM};
-use crate::implementing::{Begun, Implemented, ToFetch, not_fetched, refused};
+use crate::implementing::{
+    Begun, EarlierBuild, Implemented, ToFetch, base_below, base_holds, not_fetched, refused,
+};
 
 impl Store {
     pub async fn begin_implement(
@@ -41,7 +43,11 @@ impl Store {
                 .fetch_one(&mut *call.transaction)
                 .await?;
         let fetched_bytes = u64::try_from(fetched_bytes).unwrap_or_default();
+        let builds = builds_of_others(&mut call.transaction, held.claim, made).await?;
         Ok(Begun::ToFetch(ToFetch {
+            claim: held.claim,
+            is_lowest: allowed.is_lowest,
+            builds_of_others: builds,
             room: MOST_FETCHED_FOR_A_CLAIM.saturating_sub(fetched_bytes),
             base: allowed.base.ok_or(sqlx::Error::RowNotFound)?,
             accepted_next: allowed.accepted_next,
@@ -50,12 +56,24 @@ impl Store {
         }))
     }
 
+    pub async fn count_fetched(&self, claim: i64, bytes: u64) -> Result<(), WorkerCallError> {
+        let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+        query!(
+            "UPDATE claims SET fetched_bytes = fetched_bytes + ?1 WHERE id = ?2",
+            bytes,
+            claim
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn finish_implement(
         &self,
         worker: i64,
         made: &NewMove,
-        base: &CommitId,
-        fetched: &Fetched,
+        found: &ToFetch,
+        fetched: &Fetched<'_>,
         at: Timestamp,
         keep: impl Future<Output = Result<(), GitError>>,
     ) -> Result<Implemented, WorkerCallError> {
@@ -69,8 +87,12 @@ impl Store {
             return Ok(implemented);
         }
         check(&mut call.transaction, held, last.as_ref(), made).await?;
-        let made = &made.on(base);
+        let made = &made.on(&found.base);
         let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
+        if allowed.is_lowest && !found.is_lowest {
+            is_not_on_what_was_below(found)
+                .map_err(|refusal| WorkerCallError::from(*refusal).about(made.task))?;
+        }
         let MoveValues::Implement(built) = &made.values else {
             return Err(sqlx::Error::RowNotFound.into());
         };
@@ -90,6 +112,45 @@ impl Store {
         call.transaction.commit().await?;
         Ok(implemented)
     }
+}
+
+fn is_not_on_what_was_below(found: &ToFetch) -> Result<(), Box<Refusal>> {
+    let builds = &found.builds_of_others;
+    let below = builds.iter().find(|build| build.head == found.base);
+    match below {
+        Some(below) if *base_below(&found.base, builds) != found.base => {
+            let refusal = base_holds(below, builds);
+            Err(Box::new(
+                refusal.accepting(found.accepted_next.iter().copied()),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn builds_of_others(
+    connection: &mut SqliteConnection,
+    claim: i64,
+    made: &NewMove,
+) -> Result<Vec<EarlierBuild>, sqlx::Error> {
+    let change = made.change().map(ChangeKey::as_str);
+    let implement = Move::Implement.as_str();
+    query!(
+        r#"SELECT change_key AS "change!", base AS "base!", head AS "head!" FROM moves
+           WHERE claim_id = ?1 AND kind = ?2 AND change_key IS NOT ?3 ORDER BY id DESC"#,
+        claim,
+        implement,
+        change
+    )
+    .try_map(|row| {
+        Ok(EarlierBuild {
+            change: row.change.try_into().map_err(undecodable)?,
+            base: row.base.parse().map_err(undecodable)?,
+            head: row.head.parse().map_err(undecodable)?,
+        })
+    })
+    .fetch_all(connection)
+    .await
 }
 
 pub fn base_of(changes: &[ChangeProgress], built: &BuiltChange) -> Result<CommitId, Box<Refusal>> {
@@ -140,16 +201,8 @@ async fn record(
     connection: &mut SqliteConnection,
     claim: i64,
     built: &BuiltChange,
-    fetched: &Fetched,
+    fetched: &Fetched<'_>,
 ) -> Result<(), sqlx::Error> {
-    let bytes = i64::try_from(fetched.bytes).unwrap_or(i64::MAX);
-    query!(
-        "UPDATE claims SET fetched_bytes = fetched_bytes + ?1 WHERE id = ?2",
-        bytes,
-        claim
-    )
-    .execute(&mut *connection)
-    .await?;
     let base = built.base.as_ref().map(CommitId::as_str);
     let (head, key) = (built.head.as_str(), built.change.as_str());
     query!(
@@ -162,6 +215,15 @@ async fn record(
         base,
         head,
         fetched.fingerprint,
+        claim,
+        key
+    )
+    .execute(&mut *connection)
+    .await?;
+    query!(
+        "UPDATE changes SET built_as_lowest = 0
+         WHERE claim_id = ?1 AND key <> ?2
+             AND (SELECT built_as_lowest FROM changes WHERE claim_id = ?1 AND key = ?2)",
         claim,
         key
     )

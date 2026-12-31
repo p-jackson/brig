@@ -16,6 +16,7 @@ use tokio::process::{Child, ChildStdin, Command};
 
 use crate::Clock;
 use crate::checkout::{git_in, path_of};
+use crate::implementing::EarlierBuild;
 
 pub const LONGEST_FETCH: Duration = Duration::from_secs(60);
 const LONGEST_READ: Duration = Duration::from_secs(20);
@@ -82,6 +83,8 @@ pub enum FetchError {
     HeadNotACommit,
     #[error("the base is not an ancestor of the head")]
     BaseNotAnAncestor,
+    #[error("the base holds commits of the Change {}", .0.change)]
+    BaseHoldsAnotherChange(EarlierBuild),
     #[error("the diff is too large to read")]
     TooLarge,
     #[error("the Claim has no room for what it holds")]
@@ -90,10 +93,17 @@ pub enum FetchError {
     Git(#[from] GitError),
 }
 
-pub struct Fetched {
+pub struct Fetched<'a> {
     pub fingerprint: String,
     pub files: Vec<u8>,
     pub bytes: u64,
+    quarantine: Quarantine<'a>,
+}
+
+impl Fetched<'_> {
+    pub fn let_out(&self) -> Result<(), GitError> {
+        Ok(self.quarantine.let_out()?)
+    }
 }
 
 #[derive(Default)]
@@ -137,7 +147,8 @@ impl<'a> RegisteredCheckout<'a> {
         base: &CommitId,
         head: &CommitId,
         room: u64,
-    ) -> Result<Fetched, FetchError> {
+        builds_of_others: &[EarlierBuild],
+    ) -> Result<Fetched<'a>, FetchError> {
         let quarantine = self.within(LONGEST_SMALL_STEP, self.quarantine()).await?;
         let fetch = quarantine.fetch(worker, task, head, room);
         let fetched = self.within(LONGEST_FETCH, fetch).await;
@@ -146,13 +157,17 @@ impl<'a> RegisteredCheckout<'a> {
             return Err(FetchError::TooManyBytes);
         }
         fetched?;
-        let read = quarantine.read(base, head, bytes);
-        let fetched = tokio::select! {
-            fetched = read => fetched?,
+        let read = quarantine.read(base, head, builds_of_others);
+        let (fingerprint, files) = tokio::select! {
+            read = read => read?,
             () = self.clock.sleep(LONGEST_READ) => return Err(FetchError::TooLarge),
         };
-        quarantine.let_out().map_err(GitError::from)?;
-        Ok(fetched)
+        Ok(Fetched {
+            fingerprint,
+            files,
+            bytes,
+            quarantine,
+        })
     }
 
     pub async fn delete_abandoned_fetches(&self) -> Result<(), GitError> {
@@ -358,13 +373,16 @@ impl<'a> Quarantine<'a> {
         &self,
         base: &CommitId,
         head: &CommitId,
-        bytes: u64,
-    ) -> Result<Fetched, FetchError> {
+        builds_of_others: &[EarlierBuild],
+    ) -> Result<(String, Vec<u8>), FetchError> {
         if !self.is_a_commit(head).await? {
             return Err(FetchError::HeadNotACommit);
         }
         if !self.is_a_commit(base).await? || !self.is_ancestor(base, head).await? {
             return Err(FetchError::BaseNotAnAncestor);
+        }
+        if let Some(held) = self.first_held_by(base, builds_of_others).await? {
+            return Err(FetchError::BaseHoldsAnotherChange(held.clone()));
         }
         let mut git = self.git();
         git.args(DIFF)
@@ -374,11 +392,49 @@ impl<'a> Quarantine<'a> {
             files => files?,
         };
         let fingerprint = self.fingerprint(base, head).await?;
-        Ok(Fetched {
-            fingerprint,
-            files,
-            bytes,
-        })
+        Ok((fingerprint, files))
+    }
+
+    async fn first_held_by<'b>(
+        &self,
+        base: &CommitId,
+        builds: &'b [EarlierBuild],
+    ) -> Result<Option<&'b EarlierBuild>, GitError> {
+        let mut starts_above = BTreeSet::new();
+        for build in builds {
+            if starts_above.contains(build.base.as_str()) {
+                continue;
+            }
+            if self.is_known_ancestor(base.as_str(), &build.base).await? {
+                starts_above.insert(build.base.as_str());
+                continue;
+            }
+            let latest = builds.iter().find(|latest| latest.change == build.change);
+            let latest_base = latest.map_or(&build.base, |latest| &latest.base);
+            for shared in self.last_shared(base, &build.head).await? {
+                if !self.is_known_ancestor(&shared, &build.base).await?
+                    && !self.is_known_ancestor(&shared, latest_base).await?
+                {
+                    return Ok(Some(build));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    async fn last_shared(&self, one: &CommitId, other: &CommitId) -> Result<Vec<String>, GitError> {
+        let mut git = self.git();
+        git.args(["merge-base", "--all", one.as_str(), other.as_str()]);
+        let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
+        let shared = String::from_utf8_lossy(&done.stdout);
+        Ok(shared.lines().map(Into::into).collect())
+    }
+
+    async fn is_known_ancestor(&self, one: &str, other: &CommitId) -> Result<bool, GitError> {
+        let mut git = self.git();
+        git.args(["merge-base", "--is-ancestor", one, other.as_str()]);
+        let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
+        Ok(done.status.success())
     }
 
     async fn is_a_commit(&self, id: &CommitId) -> Result<bool, GitError> {
