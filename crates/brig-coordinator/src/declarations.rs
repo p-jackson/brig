@@ -273,6 +273,27 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_declaration_that_changes_nothing_is_answered_and_not_kept() {
+        let held = holding_a_pull_request_task(Clock::system()).await;
+        held.hand_in_the_plan().await;
+        let area = |request: &mut DeclareRequest| {
+            request.custom_sensitive_areas = vec!["tax-rules".into()];
+        };
+        let raise = |request: &mut DeclareRequest| {
+            request.risk_level = Some(worker::RiskLevel::High.into());
+        };
+        held.declare("api", area).await.unwrap();
+        let values = held.declare("api", raise).await.unwrap();
+        let kept = held.declarations().await;
+        assert_eq!(kept.len(), 2);
+        for _ in 0..3 {
+            assert_eq!(held.declare("api", area).await.unwrap(), values);
+            assert_eq!(held.declare("api", raise).await.unwrap(), values);
+        }
+        assert_eq!(held.declarations().await, kept);
+    }
+
+    #[tokio::test]
     async fn a_release_takes_the_changes_away_and_a_cancel_does_not() {
         let held = holding_a_pull_request_task(Clock::system()).await;
         let (coordinator, ada, task) = (&held.served.coordinator, held.ada, held.task);

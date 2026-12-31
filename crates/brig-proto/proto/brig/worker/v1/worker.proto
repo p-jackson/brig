@@ -47,8 +47,8 @@ service WorkerService {
   // not a Move and needs no Attachment. FAILED_PRECONDITION when the Task has no
   // such Change, or for a Risk Level lower than the Change has.
   // RESOURCE_EXHAUSTED when the Change has as many values of a kind as it may. What
-  // the Change has already is not added again, and making the last accepted call
-  // again is answered in the same way.
+  // the Change has already is not added again. A call that changes nothing, such as
+  // the last accepted one made again, is answered in the same way and not kept.
   rpc Declare(DeclareRequest) returns (DeclareResponse);
   // Makes the Move that ends the plan Stage. FAILED_PRECONDITION when the Stage
   // of the Task does not accept it or it cannot rest on the Attachment it names.

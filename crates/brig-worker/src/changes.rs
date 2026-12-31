@@ -30,6 +30,10 @@ Task. A report Task has no file.
   chosen = \"...\"             one line of at most 500 bytes
   rejected = \"...\"           one line of at most 500 bytes
 
+All the Changes together may take 64 KiB, which is less than every Judgement Call at its longest. \
+Shorten a plan that is refused for its size, or leave Judgement Calls out and add them with \
+`brig-worker declare` once the plan is accepted.
+
 ";
 
 pub const DECLARE_HELP: &str = "\
@@ -60,7 +64,8 @@ A Sensitive Area is one of these, by what the Change does and not by the name of
   weakened-verification  the bar the Change is measured against, lowered
 
 Any other name is one that the repository's own instructions give: 1 to 48 bytes of lower-case \
-letters, digits and `-`, starting with a letter, and at most 8 for each Change.";
+letters, digits and `-`, starting with a letter, and at most 8 for each Change. The answer lists it under Custom Sensitive \
+Areas, and so it does a name from the list that is misspelt.";
 
 #[derive(Clone, Copy, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -239,17 +244,38 @@ pub fn print_changes(out: &mut impl Write, changes: &[Change]) -> io::Result<()>
             "no"
         };
         writeln!(out, "    Touches the interface: {interface}")?;
-        let areas = values.sensitive_areas().map(area_in_words);
-        let areas: Vec<_> = areas.chain(values.custom_sensitive_areas.clone()).collect();
-        if !areas.is_empty() {
-            writeln!(out, "    Sensitive Areas: {}", areas.join(", "))?;
-        }
+        print_areas(out, values)?;
         for call in &values.judgement_calls {
             let kind = words(call.kind().as_str_name(), "JUDGEMENT_CALL_KIND_");
             writeln!(out, "    Judgement Call: {kind}")?;
             writeln!(out, "      Chosen: {}", call.chosen)?;
             writeln!(out, "      Rejected: {}", call.rejected)?;
         }
+    }
+    Ok(())
+}
+
+pub fn print_planned_areas(out: &mut impl Write, changes: &[PlannedChange]) -> io::Result<()> {
+    if !changes.is_empty() {
+        writeln!(out, "Changes:")?;
+    }
+    for change in changes {
+        writeln!(out, "  {}", change.key)?;
+        if let Some(values) = &change.values {
+            print_areas(out, values)?;
+        }
+    }
+    Ok(())
+}
+
+fn print_areas(out: &mut impl Write, values: &ChangeValues) -> io::Result<()> {
+    let listed: Vec<_> = values.sensitive_areas().map(area_in_words).collect();
+    if !listed.is_empty() {
+        writeln!(out, "    Sensitive Areas: {}", listed.join(", "))?;
+    }
+    let custom = &values.custom_sensitive_areas;
+    if !custom.is_empty() {
+        writeln!(out, "    Custom Sensitive Areas: {}", custom.join(", "))?;
     }
     Ok(())
 }

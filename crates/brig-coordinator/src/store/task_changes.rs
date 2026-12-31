@@ -1,4 +1,4 @@
-use brig_domain::{AddedValues, ChangeKey, ChangeValues, NewDeclaration, PlannedChange, TaskId};
+use brig_domain::{ChangeKey, ChangeValues, NewDeclaration, PlannedChange, TaskId};
 use brig_proto::worker::{Move, Refusal, RefusalReason};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
@@ -32,12 +32,12 @@ impl Store {
             let accepted_next = accepted_next.iter().copied().map(Move::from);
             return Err(refused(refusal.accepting(accepted_next)));
         };
-        if is_last(&mut call.transaction, claim, declaration).await? {
+        let after = before.with(&declaration.added);
+        let after = after.map_err(|reason| refused(reason.into()))?;
+        if after == before {
             call.transaction.commit().await?;
             return Ok(before);
         }
-        let after = before.with(&declaration.added);
-        let after = after.map_err(|reason| refused(reason.into()))?;
         let (key, at) = (key.as_str(), at.as_millisecond());
         let (declared, added) = (Json(&after), Json(&declaration.added));
         query!(
@@ -61,23 +61,6 @@ impl Store {
         call.transaction.commit().await?;
         Ok(after)
     }
-}
-
-async fn is_last(
-    connection: &mut SqliteConnection,
-    claim: i64,
-    declaration: &NewDeclaration,
-) -> Result<bool, sqlx::Error> {
-    let last = query!(
-        r#"SELECT change_key, added AS "added: Json<AddedValues>" FROM declarations
-           WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1"#,
-        claim
-    )
-    .fetch_optional(connection)
-    .await?;
-    Ok(last.is_some_and(|last| {
-        last.change_key == declaration.change.as_str() && last.added.0 == declaration.added
-    }))
 }
 
 async fn values(
