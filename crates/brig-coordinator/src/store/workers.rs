@@ -11,7 +11,7 @@ use super::changes::record_change;
 use super::claims::end_claim;
 use super::repositories::repository_id;
 use crate::claims::ClaimEnd;
-use crate::{Change, ChangeError, Door, RemovedWorker, StoreError, Unknown};
+use crate::{Change, ChangeError, Door, HoldPaneError, RemovedWorker, StoreError, Unknown};
 
 pub struct StoredWorker {
     pub id: i64,
@@ -90,6 +90,7 @@ impl Store {
     ) -> Result<(), ChangeError> {
         let mut transaction = self.begin_change().await?;
         let worker = standing(&mut transaction, name).await?;
+        let worker = worker.ok_or_else(|| Unknown::Worker(name.clone()))?;
         if worker.is_removed {
             return Err(Unknown::Worker(name.clone()).into());
         }
@@ -121,6 +122,7 @@ impl Store {
         let name = &removal.name;
         let mut transaction = self.begin_change().await?;
         let worker = standing(&mut transaction, name).await?;
+        let worker = worker.ok_or_else(|| Unknown::Worker(name.clone()))?;
         if removal.id.is_some_and(|id| id != worker.id) {
             return Err(Unknown::Worker(name.clone()).into());
         }
@@ -169,6 +171,17 @@ impl Store {
             return Err(Unknown::RemovedWorker(id).into());
         }
         Ok(())
+    }
+
+    pub async fn worker_to_open(&self, name: &WorkerName) -> Result<i64, HoldPaneError> {
+        let mut connection = self.pool.acquire().await?;
+        let worker = standing(&mut connection, name).await?;
+        let worker = worker.ok_or_else(|| Unknown::Worker(name.clone()))?;
+        if worker.is_confirmed || worker.is_removed {
+            Ok(worker.id)
+        } else {
+            Err(HoldPaneError::Unfinished(name.clone()))
+        }
     }
 
     pub async fn last_port_of(&self, name: &WorkerName) -> Result<Option<u16>, StoreError> {
@@ -265,7 +278,7 @@ async fn free_name(
 async fn standing(
     connection: &mut SqliteConnection,
     name: &WorkerName,
-) -> Result<Standing, ChangeError> {
+) -> Result<Option<Standing>, sqlx::Error> {
     let text = name.as_str();
     query!(
         r#"SELECT workers.id AS "id!", confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool",
@@ -277,13 +290,14 @@ async fn standing(
         text
     )
     .fetch_optional(connection)
-    .await?
-    .map(|row| Standing {
-        id: row.id,
-        is_confirmed: row.is_confirmed,
-        is_removed: row.is_removed,
-        held_task: row.task_id.map(TaskId),
-        checkout: row.checkout,
+    .await
+    .map(|found| {
+        found.map(|row| Standing {
+            id: row.id,
+            is_confirmed: row.is_confirmed,
+            is_removed: row.is_removed,
+            held_task: row.task_id.map(TaskId),
+            checkout: row.checkout,
+        })
     })
-    .ok_or_else(|| Unknown::Worker(name.clone()).into())
 }

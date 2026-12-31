@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
-    NewGuidance, NewRepository, NewTasks, NewWorker, ProjectName, ProjectRename, RepositoryEdit,
-    RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter, TaskId, WorkerName,
-    WorkerRemoval,
+    NewGuidance, NewRepository, NewTasks, NewWorker, PaneHold, ProjectName, ProjectRename,
+    RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter, TaskId,
+    WorkerName, WorkerRemoval,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -16,31 +16,37 @@ use brig_proto::host::{
     EditTaskRequest, EditTaskResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
     FreeWorkerNameRequest, FreeWorkerNameResponse, GetAttachmentRequest, GetAttachmentResponse,
     GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
-    GetTaskResponse, ListFollowUpsRequest, ListFollowUpsResponse, ListProjectsRequest,
-    ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest,
-    ListRepositoriesResponse, ListTasksRequest, ListTasksResponse, ListWorkersRequest,
-    ListWorkersResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
-    OpenBoardResponse, RegisterWorkerRequest, RegisterWorkerResponse, ReleaseTaskRequest,
-    ReleaseTaskResponse, RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest,
-    RemoveWorkerResponse, RenameProjectRequest, RenameProjectResponse, WorkerConfirmed,
-    WorkerRegistered, host_side_change,
+    GetTaskResponse, HoldPaneRequest, HoldPaneResponse, ListFollowUpsRequest,
+    ListFollowUpsResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
+    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
+    ListTasksResponse, ListWorkersRequest, ListWorkersResponse, MarkFollowUpRequest,
+    MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse, RegisterWorkerRequest,
+    RegisterWorkerResponse, ReleaseTaskRequest, ReleaseTaskResponse, RemoveRepositoryRequest,
+    RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
+    RenameProjectResponse, WorkerConfirmed, WorkerRegistered, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
 use jiff::Timestamp;
+use tokio::sync::watch;
 use tonic::body::Body;
 use tonic::codegen::http;
 use tonic::{Code, Request, Response, Status};
 
+use crate::connection::Caller;
 use crate::gate::{Check, Gate, check_grpc};
+use crate::server::hold;
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
-    DependenciesNotInLine, Door, Edited, EditedRepository, EditedTask, FollowUp, HostSideChange,
-    OpenBoardError, Project, ReadError, RefusalRow, RegisterWorkerError, RemovedWorker, Repository,
-    StuckReason, Task, TaskSummary, Unknown, Worker, WorkerStanding,
+    DependenciesNotInLine, Door, Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError,
+    HostSideChange, OpenBoardError, Project, ReadError, RefusalRow, RegisterWorkerError,
+    RemovedWorker, Repository, StuckReason, Task, TaskSummary, Unknown, Worker, WorkerStanding,
 };
 
-pub struct Host(Arc<Coordinator>);
+pub struct Host {
+    coordinator: Arc<Coordinator>,
+    stopped: watch::Receiver<()>,
+}
 
 #[tonic::async_trait]
 #[deny(clippy::missing_trait_methods)]
@@ -49,7 +55,7 @@ impl HostService for Host {
         &self,
         _: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
-        let status = self.0.status();
+        let status = self.coordinator.status();
         Ok(Response::new(GetStatusResponse {
             version: status.version.into(),
             commit: status.commit.into(),
@@ -63,7 +69,7 @@ impl HostService for Host {
         request: Request<CreateProjectRequest>,
     ) -> Result<Response<CreateProjectResponse>, Status> {
         let name: ProjectName = checked(request)?;
-        self.0
+        self.coordinator
             .create_project(&name, Door::Socket)
             .await
             .map_err(refused)?;
@@ -75,7 +81,7 @@ impl HostService for Host {
         request: Request<RenameProjectRequest>,
     ) -> Result<Response<RenameProjectResponse>, Status> {
         let rename: ProjectRename = checked(request)?;
-        self.0
+        self.coordinator
             .rename_project(&rename, Door::Socket)
             .await
             .map_err(refused)?;
@@ -86,7 +92,7 @@ impl HostService for Host {
         &self,
         _: Request<ListProjectsRequest>,
     ) -> Result<Response<ListProjectsResponse>, Status> {
-        let projects = self.0.projects().await.map_err(failed)?;
+        let projects = self.coordinator.projects().await.map_err(failed)?;
         Ok(Response::new(ListProjectsResponse {
             projects: projects.into_iter().map(Into::into).collect(),
         }))
@@ -97,7 +103,7 @@ impl HostService for Host {
         request: Request<RegisterWorkerRequest>,
     ) -> Result<Response<RegisterWorkerResponse>, Status> {
         let worker: NewWorker = checked(request)?;
-        let registered = self.0.register_worker(worker, Door::Socket).await;
+        let registered = self.coordinator.register_worker(worker, Door::Socket).await;
         let registration = registered.map_err(not_registered)?;
         Ok(Response::new(RegisterWorkerResponse {
             name: registration.name.to_string(),
@@ -112,7 +118,7 @@ impl HostService for Host {
         request: Request<ConfirmWorkerRequest>,
     ) -> Result<Response<ConfirmWorkerResponse>, Status> {
         let name: WorkerName = checked(request)?;
-        self.0
+        self.coordinator
             .confirm_worker(&name, Door::Socket)
             .await
             .map_err(refused)?;
@@ -124,7 +130,7 @@ impl HostService for Host {
         request: Request<RemoveWorkerRequest>,
     ) -> Result<Response<RemoveWorkerResponse>, Status> {
         let removal: WorkerRemoval = checked(request)?;
-        let removed = self.0.remove_worker(removal, Door::Socket).await;
+        let removed = self.coordinator.remove_worker(removal, Door::Socket).await;
         let RemovedWorker { id, checkout } = removed.map_err(refused)?;
         Ok(Response::new(RemoveWorkerResponse { checkout, id }))
     }
@@ -134,7 +140,10 @@ impl HostService for Host {
         request: Request<FreeWorkerNameRequest>,
     ) -> Result<Response<FreeWorkerNameResponse>, Status> {
         let id = request.into_inner().id;
-        self.0.free_worker_name(id).await.map_err(refused)?;
+        self.coordinator
+            .free_worker_name(id)
+            .await
+            .map_err(refused)?;
         Ok(Response::new(FreeWorkerNameResponse {}))
     }
 
@@ -142,9 +151,24 @@ impl HostService for Host {
         &self,
         _: Request<ListWorkersRequest>,
     ) -> Result<Response<ListWorkersResponse>, Status> {
-        let workers = self.0.workers().await.map_err(failed)?;
+        let workers = self.coordinator.workers().await.map_err(failed)?;
         Ok(Response::new(ListWorkersResponse {
             workers: workers.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn hold_pane(
+        &self,
+        request: Request<HoldPaneRequest>,
+    ) -> Result<Response<HoldPaneResponse>, Status> {
+        let caller = request.extensions().get::<Caller>().cloned();
+        let caller = caller.ok_or_else(|| RefusalReason::CoordinatorFailed.status())?;
+        let wanted: PaneHold = checked(request)?;
+        let answer = self.coordinator.hold_pane(&wanted, &caller);
+        let standing = hold(self.stopped.clone(), answer).await?;
+        let standing = standing.map_err(not_held)?;
+        Ok(Response::new(HoldPaneResponse {
+            standing: host::WorkStanding::from(standing).into(),
         }))
     }
 
@@ -153,7 +177,7 @@ impl HostService for Host {
         request: Request<AddRepositoryRequest>,
     ) -> Result<Response<AddRepositoryResponse>, Status> {
         let repository: NewRepository = checked(request)?;
-        self.0
+        self.coordinator
             .add_repository(&repository, Door::Socket)
             .await
             .map_err(refused)?;
@@ -165,7 +189,7 @@ impl HostService for Host {
         request: Request<EditRepositoryRequest>,
     ) -> Result<Response<EditRepositoryResponse>, Status> {
         let edit: RepositoryEdit = checked(request)?;
-        let edited = self.0.edit_repository(&edit, Door::Socket).await;
+        let edited = self.coordinator.edit_repository(&edit, Door::Socket).await;
         edited.map_err(refused)?;
         Ok(Response::new(EditRepositoryResponse {}))
     }
@@ -175,7 +199,7 @@ impl HostService for Host {
         request: Request<RemoveRepositoryRequest>,
     ) -> Result<Response<RemoveRepositoryResponse>, Status> {
         let name: RepositoryName = checked(request)?;
-        self.0
+        self.coordinator
             .remove_repository(&name, Door::Socket)
             .await
             .map_err(refused)?;
@@ -186,7 +210,7 @@ impl HostService for Host {
         &self,
         _: Request<ListRepositoriesRequest>,
     ) -> Result<Response<ListRepositoriesResponse>, Status> {
-        let repositories = self.0.repositories().await.map_err(failed)?;
+        let repositories = self.coordinator.repositories().await.map_err(failed)?;
         Ok(Response::new(ListRepositoriesResponse {
             repositories: repositories.into_iter().map(Into::into).collect(),
         }))
@@ -197,7 +221,7 @@ impl HostService for Host {
         request: Request<CheckRepositoryRequest>,
     ) -> Result<Response<CheckRepositoryResponse>, Status> {
         let name: RepositoryName = checked(request)?;
-        self.0
+        self.coordinator
             .check_repository(&name)
             .await
             .map_err(|error| match error {
@@ -218,7 +242,7 @@ impl HostService for Host {
         request: Request<AddTasksRequest>,
     ) -> Result<Response<AddTasksResponse>, Status> {
         let tasks: NewTasks = checked(request)?;
-        let added = self.0.add_tasks(&tasks, Door::Socket).await;
+        let added = self.coordinator.add_tasks(&tasks, Door::Socket).await;
         let AddedTasks { ids, not_in_line } = added.map_err(refused)?;
         Ok(Response::new(AddTasksResponse {
             ids: ids.into_iter().map(|id| id.0).collect(),
@@ -231,7 +255,7 @@ impl HostService for Host {
         request: Request<EditTaskRequest>,
     ) -> Result<Response<EditTaskResponse>, Status> {
         let edit: TaskEdit = checked(request)?;
-        let edited = self.0.edit_task(&edit, Door::Socket).await;
+        let edited = self.coordinator.edit_task(&edit, Door::Socket).await;
         edited.map_err(refused)?;
         Ok(Response::new(EditTaskResponse {}))
     }
@@ -241,7 +265,7 @@ impl HostService for Host {
         request: Request<CancelTaskRequest>,
     ) -> Result<Response<CancelTaskResponse>, Status> {
         let cancel: TaskAndReason = checked(request)?;
-        let cancelled = self.0.cancel_task(&cancel, Door::Socket).await;
+        let cancelled = self.coordinator.cancel_task(&cancel, Door::Socket).await;
         cancelled.map_err(refused)?;
         Ok(Response::new(CancelTaskResponse {}))
     }
@@ -251,7 +275,7 @@ impl HostService for Host {
         request: Request<ReleaseTaskRequest>,
     ) -> Result<Response<ReleaseTaskResponse>, Status> {
         let release: TaskAndReason = checked(request)?;
-        let released = self.0.release_task(&release, Door::Socket).await;
+        let released = self.coordinator.release_task(&release, Door::Socket).await;
         released.map_err(refused)?;
         Ok(Response::new(ReleaseTaskResponse {}))
     }
@@ -260,10 +284,10 @@ impl HostService for Host {
         &self,
         request: Request<AddGuidanceRequest>,
     ) -> Result<Response<AddGuidanceResponse>, Status> {
-        let most_bytes = self.0.config.attachment_bytes;
+        let most_bytes = self.coordinator.config.attachment_bytes;
         let guidance = NewGuidance::checked(request.into_inner(), most_bytes);
         let guidance = guidance.map_err(|malformed| not_accepted(&malformed))?;
-        let added = self.0.add_guidance(&guidance, Door::Socket).await;
+        let added = self.coordinator.add_guidance(&guidance, Door::Socket).await;
         let id = added.map_err(refused)?;
         Ok(Response::new(AddGuidanceResponse {
             attachment_id: id.0,
@@ -275,7 +299,7 @@ impl HostService for Host {
         request: Request<ListTasksRequest>,
     ) -> Result<Response<ListTasksResponse>, Status> {
         let filter: TaskFilter = checked(request)?;
-        let tasks = self.0.tasks(&filter).await.map_err(unread)?;
+        let tasks = self.coordinator.tasks(&filter).await.map_err(unread)?;
         Ok(Response::new(ListTasksResponse {
             tasks: tasks.into_iter().map(Into::into).collect(),
         }))
@@ -286,7 +310,7 @@ impl HostService for Host {
         request: Request<GetTaskRequest>,
     ) -> Result<Response<GetTaskResponse>, Status> {
         let id = TaskId(request.into_inner().id);
-        let task = self.0.task(id).await.map_err(unread)?;
+        let task = self.coordinator.task(id).await.map_err(unread)?;
         Ok(Response::new(task.into()))
     }
 
@@ -295,7 +319,7 @@ impl HostService for Host {
         request: Request<GetAttachmentRequest>,
     ) -> Result<Response<GetAttachmentResponse>, Status> {
         let id = AttachmentId(request.into_inner().id);
-        let (attachment, text) = self.0.attachment(id).await.map_err(unread)?;
+        let (attachment, text) = self.coordinator.attachment(id).await.map_err(unread)?;
         Ok(Response::new(GetAttachmentResponse {
             attachment: Some(attachment.into()),
             text,
@@ -307,7 +331,7 @@ impl HostService for Host {
         request: Request<ListFollowUpsRequest>,
     ) -> Result<Response<ListFollowUpsResponse>, Status> {
         let filter: FollowUpFilter = checked(request)?;
-        let follow_ups = self.0.follow_ups(&filter).await.map_err(unread)?;
+        let follow_ups = self.coordinator.follow_ups(&filter).await.map_err(unread)?;
         Ok(Response::new(ListFollowUpsResponse {
             follow_ups: follow_ups.into_iter().map(Into::into).collect(),
         }))
@@ -318,7 +342,7 @@ impl HostService for Host {
         request: Request<MarkFollowUpRequest>,
     ) -> Result<Response<MarkFollowUpResponse>, Status> {
         let MarkFollowUpRequest { id, is_dealt_with } = request.into_inner();
-        self.0
+        self.coordinator
             .mark_follow_up(AttachmentId(id), is_dealt_with, Door::Socket)
             .await
             .map_err(refused)?;
@@ -330,7 +354,7 @@ impl HostService for Host {
         request: Request<GetHistoryRequest>,
     ) -> Result<Response<GetHistoryResponse>, Status> {
         let filter: HistoryFilter = checked(request)?;
-        let changes = self.0.history(&filter).await.map_err(unread)?;
+        let changes = self.coordinator.history(&filter).await.map_err(unread)?;
         Ok(Response::new(GetHistoryResponse {
             changes: changes.into_iter().map(Into::into).collect(),
         }))
@@ -340,7 +364,7 @@ impl HostService for Host {
         &self,
         _: Request<ListRefusalsRequest>,
     ) -> Result<Response<ListRefusalsResponse>, Status> {
-        let rows = self.0.refusals().await.map_err(failed)?;
+        let rows = self.coordinator.refusals().await.map_err(failed)?;
         Ok(Response::new(ListRefusalsResponse {
             rows: rows.into_iter().map(Into::into).collect(),
         }))
@@ -350,7 +374,7 @@ impl HostService for Host {
         &self,
         _: Request<OpenBoardRequest>,
     ) -> Result<Response<OpenBoardResponse>, Status> {
-        self.0.open_board().await.map_err(not_opened)?;
+        self.coordinator.open_board().await.map_err(not_opened)?;
         Ok(Response::new(OpenBoardResponse {}))
     }
 
@@ -358,7 +382,10 @@ impl HostService for Host {
         &self,
         _: Request<EndBoardSessionsRequest>,
     ) -> Result<Response<EndBoardSessionsResponse>, Status> {
-        self.0.end_board_sessions().await.map_err(failed)?;
+        self.coordinator
+            .end_board_sessions()
+            .await
+            .map_err(failed)?;
         Ok(Response::new(EndBoardSessionsResponse {}))
     }
 }
@@ -407,6 +434,16 @@ fn code_of(error: &ChangeError) -> Code {
         ChangeError::TooManyWatchedPaths(_) => Code::ResourceExhausted,
         ChangeError::InTask { reason, .. } => code_of(reason),
         ChangeError::Store(_) => Code::Internal,
+    }
+}
+
+fn not_held(error: HoldPaneError) -> Status {
+    match error {
+        HoldPaneError::Unknown(unknown) => not_found(&unknown),
+        HoldPaneError::Unfinished(_) | HoldPaneError::AlreadyOpen(_) => {
+            Status::failed_precondition(error.to_string())
+        }
+        HoldPaneError::Store(error) => failed(error),
     }
 }
 
@@ -460,6 +497,11 @@ impl From<Worker> for host::Worker {
             WorkerStanding::Live => host::WorkerStanding::Live,
             WorkerStanding::Removed => host::WorkerStanding::Removed,
         };
+        let pane = if worker.is_pane_open {
+            host::PaneStanding::PaneOpen
+        } else {
+            host::PaneStanding::NoPane
+        };
         Self {
             name: worker.name,
             repository: worker.repository_name,
@@ -475,7 +517,7 @@ impl From<Worker> for host::Worker {
             is_listening: worker.is_listening,
             standing: standing.into(),
             port: worker.port.into(),
-            pane: host::PaneStanding::NoPane.into(),
+            pane: pane.into(),
         }
     }
 }
@@ -809,8 +851,15 @@ impl From<Edited<Option<String>>> for host::TextEdit {
     }
 }
 
-pub fn host_service(coordinator: Arc<Coordinator>) -> Gate<HostServiceServer<Host>, impl Check> {
-    Gate::new(HostServiceServer::new(Host(coordinator)), check)
+pub fn host_service(
+    coordinator: Arc<Coordinator>,
+    stopped: watch::Receiver<()>,
+) -> Gate<HostServiceServer<Host>, impl Check> {
+    let host = Host {
+        coordinator,
+        stopped,
+    };
+    Gate::new(HostServiceServer::new(host), check)
 }
 
 fn check(request: &http::Request<Body>) -> Result<(), Status> {

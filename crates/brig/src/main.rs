@@ -10,6 +10,7 @@ mod github_token;
 mod history;
 mod origin;
 mod output;
+mod pane;
 mod project;
 mod refusal;
 mod repo;
@@ -17,9 +18,11 @@ mod sbx;
 mod skill;
 mod status;
 mod task;
+mod terminal;
 mod watched_path;
 mod worker;
 mod worker_list;
+mod worker_open;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -80,7 +83,7 @@ enum Command {
         about = "Choose the file path patterns a Repository is watched by"
     )]
     WatchedPath(WatchedPathCommand),
-    #[command(subcommand, about = "Make, list, recreate and remove Workers")]
+    #[command(subcommand, about = "Make, open, list, recreate and remove Workers")]
     Worker(WorkerCommand),
 }
 
@@ -256,6 +259,8 @@ enum WatchedPathCommand {
 enum WorkerCommand {
     #[command(about = "Make a Worker, for a Repository or for none, in a new Sandbox of its own")]
     Add(worker::Add),
+    #[command(about = "Open a Worker in this pane: one Session, when there is a Task for it")]
+    Open { name: String },
     #[command(about = "List the Workers, how each is and the state of its Sandbox")]
     List(Output),
     #[command(about = "Take a Worker away, with its token and its Sandbox")]
@@ -352,6 +357,7 @@ fn run(command: Command) -> Result<()> {
         },
         Command::Worker(command) => match command {
             WorkerCommand::Add(worker) => worker::add(&paths, worker),
+            WorkerCommand::Open { name } => worker_open::open(&paths, &name),
             WorkerCommand::List(output) => worker_list::list(&paths, output.json),
             WorkerCommand::Remove { name, force } => worker::remove(&paths, &name, force),
             WorkerCommand::Recreate { name, force } => worker::recreate(&paths, &name, force),

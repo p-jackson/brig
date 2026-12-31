@@ -47,6 +47,8 @@ pub struct Worker {
     pub last_check_in_at: Option<Timestamp>,
     /// Whether one of its Sessions is listening, because a `Wait` is held for the Worker.
     pub is_listening: bool,
+    /// Whether a pane is open on it, because a `HoldPane` is held for the Worker.
+    pub is_pane_open: bool,
     /// The Worker's own port on `127.0.0.1`.
     pub port: u16,
     /// The Task it holds, when it holds one.
@@ -210,6 +212,7 @@ impl Coordinator {
             .map(|worker| Worker {
                 standing: self.standing(&worker),
                 is_listening: self.waits.is_held(worker.id),
+                is_pane_open: self.panes.is_open(worker.id),
                 is_silent: worker.held_task.is_some() && silence.is_silent(worker.id),
                 idle_for: worker.idle_since.map(|since| {
                     let idle = silence.now.duration_since(since);
@@ -340,6 +343,7 @@ mod tests {
             standing: WorkerStanding::Live,
             last_check_in_at: None,
             is_listening: false,
+            is_pane_open: false,
             port: first.port,
             task: None,
             is_silent: false,

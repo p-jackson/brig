@@ -1,0 +1,85 @@
+use std::io::{self, IsTerminal, Write};
+use std::os::fd::AsFd;
+
+use rustix::termios::{OptionalActions, Termios, tcgetattr, tcsetattr};
+
+const LEAVE_THE_ALTERNATE_SCREEN: &[u8] = b"\x1b[?1049l";
+
+pub struct Terminal {
+    modes: Option<Termios>,
+}
+
+impl Terminal {
+    pub fn save() -> Self {
+        Self::save_of(io::stdin())
+    }
+
+    pub fn restore(&self) {
+        let stdout = io::stdout();
+        if stdout.is_terminal() {
+            self.restore_to(io::stdin(), stdout);
+        } else {
+            self.restore_to(io::stdin(), io::sink());
+        }
+    }
+
+    fn save_of(input: impl AsFd) -> Self {
+        Self {
+            modes: tcgetattr(input).ok(),
+        }
+    }
+
+    fn restore_to(&self, input: impl AsFd, mut output: impl Write) {
+        let _ = output
+            .write_all(LEAVE_THE_ALTERNATE_SCREEN)
+            .and_then(|()| output.flush());
+        if let Some(modes) = &self.modes {
+            let _ = tcsetattr(input, OptionalActions::Flush, modes);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::io::Read;
+    use std::thread::yield_now;
+
+    use rustix::fs::{Mode, OFlags, open};
+    use rustix::io::ioctl_fionread;
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::LocalModes;
+
+    use super::*;
+
+    #[test]
+    fn a_terminal_gets_its_modes_and_its_main_screen_back_and_loses_what_was_typed() {
+        let mut screen = File::from(openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap());
+        grantpt(&screen).unwrap();
+        unlockpt(&screen).unwrap();
+        let name = ptsname(&screen, Vec::new()).unwrap();
+        let flags = OFlags::RDWR | OFlags::NOCTTY;
+        let mut program = File::from(open(name, flags, Mode::empty()).unwrap());
+        let terminal = Terminal::save_of(&program);
+
+        let mut raw = tcgetattr(&program).unwrap();
+        raw.make_raw();
+        tcsetattr(&program, OptionalActions::Now, &raw).unwrap();
+        screen.write_all(b"a stray reply\n").unwrap();
+        while ioctl_fionread(&program).unwrap() == 0 {
+            yield_now();
+        }
+        let output = program.try_clone().unwrap();
+        terminal.restore_to(&program, output);
+
+        let modes = tcgetattr(&program).unwrap().local_modes;
+        assert!(modes.contains(LocalModes::ISIG | LocalModes::ICANON | LocalModes::ECHO));
+        let mut shown = vec![0; LEAVE_THE_ALTERNATE_SCREEN.len()];
+        screen.read_exact(&mut shown).unwrap();
+        assert_eq!(shown, LEAVE_THE_ALTERNATE_SCREEN);
+        screen.write_all(b"ls\n").unwrap();
+        let mut typed = [0; 16];
+        let length = program.read(&mut typed).unwrap();
+        assert_eq!(&typed[..length], b"ls\n");
+    }
+}

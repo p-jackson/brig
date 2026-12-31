@@ -45,5 +45,5 @@ pub use watched_path::{
     WatchedPathMatch, WatchedPaths,
 };
 pub use words::NotAWord;
-pub use worker::{NewWorker, WorkerName, WorkerRemoval};
+pub use worker::{NewWorker, PaneHold, WorkStanding, WorkerName, WorkerRemoval};
 pub use worker_token::{TokenHash, WorkerToken};

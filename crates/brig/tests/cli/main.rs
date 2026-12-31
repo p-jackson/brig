@@ -16,6 +16,7 @@ mod task;
 mod task_repository;
 mod watched_path;
 mod worker;
+mod worker_open;
 mod worker_repository;
 
 use std::env;

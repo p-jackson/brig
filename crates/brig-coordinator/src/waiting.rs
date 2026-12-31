@@ -53,6 +53,10 @@ impl Waits {
         self.changes.send_replace(());
     }
 
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.changes.subscribe()
+    }
+
     fn hold(&self, worker: i64) -> HeldWait<'_> {
         let is_replaced = Arc::new(Notify::new());
         let older = self.lock().insert(worker, Arc::clone(&is_replaced));
@@ -101,7 +105,7 @@ impl Coordinator {
     }
 
     pub(crate) async fn wait(&self, worker: i64, wait: NewWait) -> Result<Waited, WorkerCallError> {
-        let mut changes = self.waits.changes.subscribe();
+        let mut changes = self.waits.changes();
         let at = self.clock.now();
         let waiting = self.store.waiting_claim(worker, wait.task, at);
         let Some(claim) = self.answer(worker, waiting).await? else {

@@ -71,6 +71,7 @@ impl Admission {
         let mut cut = self.cut.clone();
         Some(Connection {
             io,
+            caller: Caller(Arc::new(())),
             handshake_time_is_up: Some(Box::pin(async move {
                 clock
                     .sleep_since(admitted_at, TIME_TO_FINISH_THE_HANDSHAKE)
@@ -90,8 +91,12 @@ impl Admission {
     }
 }
 
+#[derive(Clone)]
+pub struct Caller(pub Arc<()>);
+
 pub struct Connection<C> {
     io: C,
+    caller: Caller,
     handshake_time_is_up: Option<Moment>,
     incoming: Option<FrameReader>,
     outgoing: FrameReader,
@@ -169,11 +174,11 @@ impl<C> Connection<C> {
     }
 }
 
-impl<C: Connected> Connected for Connection<C> {
-    type ConnectInfo = C::ConnectInfo;
+impl<C> Connected for Connection<C> {
+    type ConnectInfo = Caller;
 
     fn connect_info(&self) -> Self::ConnectInfo {
-        self.io.connect_info()
+        self.caller.clone()
     }
 }
 

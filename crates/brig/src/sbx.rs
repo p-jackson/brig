@@ -3,6 +3,8 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::git_in;
@@ -12,6 +14,8 @@ use serde_json::Value;
 pub const SSH_AGENT: &str = "SSH_AUTH_SOCK";
 const PROGRAM: &str = "sbx";
 const TESTED_VERSION: &str = "v0.57.0";
+const STOPPED: &str = "stopped";
+const TIME_TO_SEND_ITS_USAGE: Duration = Duration::from_secs(1);
 const NO_SECRET: &str = "no secret found for service";
 
 pub struct Sandbox {
@@ -149,6 +153,18 @@ impl Sandbox {
         written.context("could not send all of it to `sbx exec`")
     }
 
+    pub fn session(&self) -> Command {
+        sbx(["run", "--name", &self.name])
+    }
+
+    pub fn end_what_runs_in_it(&self) -> Result<()> {
+        if self.run(&["pkill", "-TERM", "-x", "claude"]).is_ok() {
+            thread::sleep(TIME_TO_SEND_ITS_USAGE);
+        }
+        answer_of(&mut sbx(["stop", &self.name]))?;
+        Ok(())
+    }
+
     pub fn holds(&self, (name, value): (&str, &str)) -> bool {
         self.run(&["printenv", name])
             .is_ok_and(|answer| answer.trim_end() == value)
@@ -157,6 +173,16 @@ impl Sandbox {
     pub fn remove(&self) -> Result<()> {
         answer_of(&mut sbx(["rm", "--force", &self.name]))?;
         Ok(())
+    }
+}
+
+impl State {
+    pub fn may_be_running(&self) -> bool {
+        match self {
+            Self::Missing => false,
+            Self::Unknown => true,
+            Self::Is(state) => !state.eq_ignore_ascii_case(STOPPED),
+        }
     }
 }
 
@@ -277,6 +303,15 @@ mod tests {
             let sandbox = Sandbox::of_worker(worker);
             assert_eq!(sandbox.state(Some(&listing)), state, "{worker}");
             assert_eq!(sandbox.state(None), State::Unknown);
+        }
+        for (state, may_be_running) in [
+            (is("running"), true),
+            (is("Stopped"), false),
+            (is("starting"), true),
+            (State::Unknown, true),
+            (State::Missing, false),
+        ] {
+            assert_eq!(state.may_be_running(), may_be_running, "{state:?}");
         }
         assert!(Listing::parse("No sandboxes found").is_err());
     }

@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 
-use brig_domain::{TaskId, TaskKind, TaskState};
+use brig_domain::{TaskId, TaskKind, TaskState, WorkStanding};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
@@ -141,6 +141,31 @@ impl Store {
         }
         call.transaction.commit().await?;
         Ok((task, is_held))
+    }
+
+    pub async fn work_standing(
+        &self,
+        worker: i64,
+        silence: &Silence<'_>,
+    ) -> Result<WorkStanding, StoreError> {
+        let mut transaction = self.pool.begin().await?;
+        let found = query!(
+            r#"SELECT removed_at_ms IS NOT NULL AS "is_removed!: bool",
+                   EXISTS (SELECT 1 FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
+                       AS "is_holding!: bool"
+               FROM workers WHERE id = ?1"#,
+            worker
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        if found.is_removed {
+            return Ok(WorkStanding::Removed);
+        }
+        if found.is_holding {
+            return Ok(WorkStanding::HoldingTask);
+        }
+        let claimable = first_claimable(&mut transaction, worker, silence).await?;
+        Ok(claimable.map_or(WorkStanding::NothingToDo, |_| WorkStanding::TaskClaimable))
     }
 
     pub async fn holders(&self) -> Result<Vec<Holder>, StoreError> {

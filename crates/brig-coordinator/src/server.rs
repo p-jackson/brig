@@ -50,7 +50,7 @@ pub async fn serve<B: Future<Output = ()>>(
         cut,
     };
     let host = listeners.clone().serve(
-        host_service(Arc::clone(&coordinator)),
+        host_service(Arc::clone(&coordinator), listeners.stopped.clone()),
         UnixListenerStream::new(socket),
         None,
     );

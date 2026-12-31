@@ -15,6 +15,7 @@ use tokio::sync::watch;
 
 use crate::board_sessions::BoardLinks;
 use crate::feed::Feed;
+use crate::panes::Panes;
 use crate::refusals::Refusals;
 use crate::silence::Listening;
 use crate::store::Store;
@@ -39,6 +40,7 @@ pub struct Coordinator {
     pub(crate) listening: Listening,
     pub(crate) heard: Notify,
     pub(crate) waits: Waits,
+    pub(crate) panes: Panes,
     opened: UnboundedSender<OpenPort>,
     open_ports: Mutex<BTreeMap<i64, watch::Sender<()>>>,
     started_at: Timestamp,
@@ -57,6 +59,7 @@ impl Coordinator {
             listening: Listening::start(&clock),
             heard: Notify::new(),
             waits: Waits::new(),
+            panes: Panes::new(),
             store,
             clock,
             config,
@@ -129,13 +132,17 @@ impl Coordinator {
 
     /// Adds Tasks, all or none, and records each.
     pub async fn add_tasks(&self, tasks: &NewTasks, door: Door) -> Result<AddedTasks, ChangeError> {
-        self.store.add_tasks(tasks, self.clock.now(), door).await
+        let added = self.store.add_tasks(tasks, self.clock.now(), door).await?;
+        self.waits.look_again();
+        Ok(added)
     }
 
     /// Edits a Task that no Worker holds, and records what changed. An edit that changes nothing is
     /// not recorded.
     pub async fn edit_task(&self, edit: &TaskEdit, door: Door) -> Result<(), ChangeError> {
-        self.store.edit_task(edit, &self.silence(), door).await
+        self.store.edit_task(edit, &self.silence(), door).await?;
+        self.waits.look_again();
+        Ok(())
     }
 
     /// Ends a Task for good, and the Claim on it when there is one, and records it.

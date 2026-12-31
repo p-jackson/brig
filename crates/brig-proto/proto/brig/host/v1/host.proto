@@ -35,6 +35,14 @@ service HostService {
   rpc FreeWorkerName(FreeWorkerNameRequest) returns (FreeWorkerNameResponse);
   // Lists every Worker whose name is taken, by name.
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+  // Holds a Worker's pane and answers with what there is for it to do, once that is
+  // not what the caller already knows. It has no time limit. The pane belongs to
+  // the caller's connection: it stays held between one call and the next, and is
+  // let go of when the connection closes or a call is given up. NOT_FOUND when
+  // there is no such Worker, FAILED_PRECONDITION when another connection holds the
+  // pane or the Worker is not confirmed, and UNAVAILABLE when the Coordinator is
+  // stopping, after which the same call may be made again.
+  rpc HoldPane(HoldPaneRequest) returns (HoldPaneResponse);
   // Registers a Repository, after the check that CheckRepository makes.
   // ALREADY_EXISTS when the name is taken, FAILED_PRECONDITION when the check
   // refuses the checkout, and INVALID_ARGUMENT when the setup script is missing
@@ -301,6 +309,37 @@ enum PaneStanding {
   PANE_STANDING_UNSPECIFIED = 0;
   // None is.
   PANE_STANDING_NO_PANE = 1;
+  // One is.
+  PANE_STANDING_PANE_OPEN = 2;
+}
+
+// The Worker whose pane to hold.
+message HoldPaneRequest {
+  // Its name.
+  string name = 1;
+  // What the caller was answered last. The call is held for as long as this is so.
+  // When absent, it is answered at once.
+  optional WorkStanding known = 2;
+}
+
+// What there is for the Worker to do.
+message HoldPaneResponse {
+  // Never the one the caller knew.
+  WorkStanding standing = 1;
+}
+
+// What there is for a Worker to do.
+enum WorkStanding {
+  // No standing. Never sent.
+  WORK_STANDING_UNSPECIFIED = 0;
+  // It holds no Task, and there is none it may claim.
+  WORK_STANDING_NOTHING_TO_DO = 1;
+  // It holds no Task, and there is one it may claim.
+  WORK_STANDING_TASK_CLAIMABLE = 2;
+  // It holds a Task.
+  WORK_STANDING_HOLDING_TASK = 3;
+  // It is removed.
+  WORK_STANDING_REMOVED = 4;
 }
 
 // The Repository to register. Every text is one line of 1 to 4,096 bytes.

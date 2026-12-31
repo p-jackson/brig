@@ -1,10 +1,13 @@
 use std::fmt;
 use std::str::FromStr;
 
-use brig_proto::host::{ConfirmWorkerRequest, RegisterWorkerRequest, RemoveWorkerRequest};
+use brig_proto::host::{
+    ConfirmWorkerRequest, HoldPaneRequest, RegisterWorkerRequest, RemoveWorkerRequest,
+};
 
 use crate::name::{NotAName, checked_name};
 use crate::repository::kits;
+use crate::words::words;
 use crate::{Malformed, RepositoryName};
 
 pub const LONGEST_VERSION: usize = 48;
@@ -77,6 +80,52 @@ impl TryFrom<RemoveWorkerRequest> for WorkerRemoval {
             name: WorkerName::from_field("name", &request.name)?,
             is_forced: request.is_forced,
             id: request.id,
+        })
+    }
+}
+
+/// What there is for a Worker to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkStanding {
+    /// It holds no Task, and there is none it may claim.
+    NothingToDo,
+    /// It holds no Task, and there is one it may claim.
+    TaskClaimable,
+    /// It holds a Task.
+    HoldingTask,
+    /// It is removed.
+    Removed,
+}
+
+words!(host WorkStanding {
+    NothingToDo = "nothing_to_do",
+    TaskClaimable = "task_claimable",
+    HoldingTask = "holding_task",
+    Removed = "removed",
+});
+
+/// Which Worker's pane to hold, and until when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneHold {
+    /// The Worker's name.
+    pub name: WorkerName,
+    /// What the holder knows. It is answered once this is no longer so.
+    pub known: Option<WorkStanding>,
+}
+
+impl TryFrom<HoldPaneRequest> for PaneHold {
+    type Error = Malformed;
+
+    fn try_from(request: HoldPaneRequest) -> Result<Self, Malformed> {
+        let field = "known";
+        Ok(Self {
+            name: WorkerName::from_field("name", &request.name)?,
+            known: request
+                .known
+                .map(|_| {
+                    WorkStanding::from_wire(request.known()).ok_or(Malformed::Unspecified { field })
+                })
+                .transpose()?,
         })
     }
 }
@@ -163,6 +212,23 @@ mod tests {
         };
         let least = NewWorker::try_from(least).unwrap();
         assert_eq!((least.name, least.repository), (None, None));
+    }
+
+    #[test]
+    fn a_hold_that_knows_something_says_what() {
+        use brig_proto::host;
+
+        let hold = |known| {
+            let name = "ada".into();
+            PaneHold::try_from(HoldPaneRequest { name, known })
+        };
+        assert_eq!(hold(None).unwrap().known, None);
+        let removed = host::WorkStanding::Removed.into();
+        let known = hold(Some(removed)).unwrap().known;
+        assert_eq!(known, Some(WorkStanding::Removed));
+        for unknown in [0, 99] {
+            assert_eq!(hold(Some(unknown)).unwrap_err().field(), "known");
+        }
     }
 
     #[test]

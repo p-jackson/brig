@@ -7,6 +7,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 use std::{env, iter, path, thread};
 
 use anyhow::{Context, Result, bail};
@@ -15,6 +16,8 @@ use tempfile::TempDir;
 use crate::program::built_program;
 
 const PROGRAM: &str = "sbx-stand-in";
+const LET_GO: &str = "let-go";
+const PAUSE: Duration = Duration::from_millis(5);
 
 #[derive(Clone, Debug, Default)]
 pub struct Answer {
@@ -22,6 +25,7 @@ pub struct Answer {
     pub stderr: Vec<u8>,
     pub status: u8,
     pub variable_of_create: String,
+    pub lasts_until_let_go: bool,
 }
 
 pub struct Call {
@@ -72,6 +76,14 @@ impl SbxStandIn {
         fs::write(entry.join("stderr"), &answer.stderr)?;
         fs::write(entry.join("status"), [answer.status])?;
         fs::write(entry.join("variable"), &answer.variable_of_create)?;
+        if answer.lasts_until_let_go {
+            File::create(entry.join("lasts"))?;
+        }
+        Ok(())
+    }
+
+    pub fn let_go(&self) -> Result<()> {
+        File::create(self.directory.path().join(LET_GO))?;
         Ok(())
     }
 
@@ -125,6 +137,11 @@ pub fn answer_sbx_call() -> Result<ExitCode> {
     };
     send(io::stdout(), &answer.stdout)?;
     send(io::stderr(), &answer.stderr)?;
+    if answer.lasts_until_let_go {
+        while root.exists() && !root.join(LET_GO).exists() {
+            thread::sleep(PAUSE);
+        }
+    }
     Ok(ExitCode::from(answer.status))
 }
 
@@ -240,6 +257,7 @@ fn read_answer(entry: &Path) -> Result<Answer> {
         stderr: fs::read(entry.join("stderr"))?,
         status: *status.first().context("a scripted answer has no status")?,
         variable_of_create: fs::read_to_string(entry.join("variable"))?,
+        lasts_until_let_go: entry.join("lasts").exists(),
     })
 }
 

@@ -117,8 +117,13 @@ impl Coordinator {
     pub async fn next_task(&self, worker: i64) -> Result<Option<NextTask>, WorkerCallError> {
         self.listening.hear(worker, &self.clock);
         let silence = self.silence();
-        self.answer(worker, self.store.next_task(worker, &silence))
-            .await
+        let next = self
+            .answer(worker, self.store.next_task(worker, &silence))
+            .await?;
+        if next.as_ref().is_some_and(|next| next.is_newly_claimed) {
+            self.waits.look_again();
+        }
+        Ok(next)
     }
 
     pub(crate) async fn confirm_start(

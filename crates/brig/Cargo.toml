@@ -16,12 +16,13 @@ brig-proto.workspace = true
 clap.workspace = true
 getrandom.workspace = true
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
+rustix = { workspace = true, features = ["termios"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "signal", "time"] }
 toml.workspace = true
 tonic = { workspace = true, features = ["channel"] }
 tracing.workspace = true
@@ -30,6 +31,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 brig-domain.workspace = true
 brig-testkit.workspace = true
+rustix = { workspace = true, features = ["fs", "process", "pty"] }
 snapbox.workspace = true
 sqlx.workspace = true
 tokio-stream.workspace = true
