@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT tasks.completed_at_ms IS NOT NULL AS \"is_complete!: bool\",\n                   tasks.cancelled_at_ms IS NOT NULL AS \"is_cancelled!: bool\",\n                   claims.id AS \"claim?\", workers.checkout\n               FROM tasks\n                   LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL\n                   LEFT JOIN workers ON workers.id = claims.worker_id\n               WHERE tasks.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "is_complete!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "is_cancelled!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "claim?",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "checkout",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "checkout"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "480e861b84ed8ca7b69a0e39d04b0ebcf347888cb3fe20922d810c6d08beb704"
+}

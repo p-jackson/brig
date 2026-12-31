@@ -108,6 +108,20 @@ service HostService {
   // Task for good and ends the Claim on it. NOT_FOUND and FAILED_PRECONDITION as for
   // SendBack.
   rpc Reject(RejectRequest) returns (RejectResponse);
+  // Lays the newest commits of a claimed Task out in a worktree for the Operator to
+  // read, at the head of its topmost implemented Change. There is one worktree for
+  // each Task: calling again moves it, unless the Operator edited it. NOT_FOUND when
+  // there is no such Task, and FAILED_PRECONDITION when it has ended or has no
+  // implemented Change, when something else is where the worktree goes, and when git
+  // could not make it.
+  rpc OpenReview(OpenReviewRequest) returns (OpenReviewResponse);
+  // Lists what is kept of ended Tasks because deleting it could lose work, oldest
+  // first.
+  rpc ListLeftovers(ListLeftoversRequest) returns (ListLeftoversResponse);
+  // Deletes a Leftover, with what the Operator changed in it. NOT_FOUND when there
+  // is no such Leftover, and FAILED_PRECONDITION when git was told to keep its
+  // worktree or it could not be deleted.
+  rpc DeleteLeftover(DeleteLeftoverRequest) returns (DeleteLeftoverResponse);
   // Lists Tasks, oldest first. NOT_FOUND when there is no such Project.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   // Reads one Task in full. NOT_FOUND when there is no such Task.
@@ -1710,3 +1724,62 @@ message FollowUpUnmarked {
   // The id of the Task it is on.
   int64 task_id = 2;
 }
+
+// Names the Task to read.
+message OpenReviewRequest {
+  // The id of the Task.
+  int64 task_id = 1;
+}
+
+// Where the Task's work is, and how to read each Change alone.
+message OpenReviewResponse {
+  // The absolute path of the worktree.
+  string path = 1;
+  // The commit that the Coordinator last put the worktree at.
+  string commit = 2;
+  // Whether the worktree holds changes of the Operator's, and so was left as it is.
+  bool is_edited = 3;
+  // Every implemented Change, lowest first.
+  repeated ReviewedChange changes = 4;
+}
+
+// The newest commits of a Change. The diff between them is that Change alone.
+message ReviewedChange {
+  // The Change's key.
+  string key = 1;
+  // The commit it starts from.
+  string base = 2;
+  // Its newest commit.
+  string head = 3;
+}
+
+// Carries nothing: every Leftover is listed.
+message ListLeftoversRequest {}
+
+// The Leftovers.
+message ListLeftoversResponse {
+  // Each Leftover, oldest first.
+  repeated Leftover leftovers = 1;
+}
+
+// Something of an ended Task that is kept until the Operator deletes it: a review
+// worktree that the Operator edited.
+message Leftover {
+  // Its id.
+  int64 id = 1;
+  // The id of the Task it is of.
+  int64 task_id = 2;
+  // The absolute path of the worktree.
+  string path = 3;
+  // When it was kept, in milliseconds since 1970.
+  int64 kept_at_ms = 4;
+}
+
+// Names the Leftover to delete.
+message DeleteLeftoverRequest {
+  // The id of the Leftover.
+  int64 id = 1;
+}
+
+// The Leftover is gone.
+message DeleteLeftoverResponse {}

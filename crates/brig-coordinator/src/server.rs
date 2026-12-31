@@ -256,10 +256,12 @@ pub mod tests {
                 ..config
             };
             let board = configured_address(config.board_port);
-            let store = Store::open(&Paths::under(directory.path())).await.unwrap();
-            let (coordinator, worker_ports) = Coordinator::start(store, clock, config, board)
-                .await
-                .unwrap();
+            let paths = Paths::under(directory.path());
+            let store = Store::open(&paths).await.unwrap();
+            let (coordinator, worker_ports) =
+                Coordinator::start(store, &paths, clock, config, board)
+                    .await
+                    .unwrap();
             let coordinator = Arc::new(coordinator);
             let socket = UnixListener::bind(directory.path().join("s")).unwrap();
             let (stop, stopped) = oneshot::channel();

@@ -1,0 +1,233 @@
+use std::path::PathBuf;
+
+use brig_domain::{CommitId, TaskId, TaskState};
+use jiff::Timestamp;
+use sqlx::query;
+
+use super::Store;
+use super::moves::undecodable;
+use super::progress::changes_of_claim;
+use crate::reviews::{OpenReviewError, ReviewedChange};
+use crate::{StoreError, Unknown};
+
+pub struct ToReview {
+    pub claim: i64,
+    pub checkout: PathBuf,
+    pub changes: Vec<ReviewedChange>,
+    pub head: CommitId,
+}
+
+pub struct StoredWorktree {
+    pub id: i64,
+    pub checkout: PathBuf,
+    pub head: Option<CommitId>,
+    pub next_head: Option<CommitId>,
+    pub is_leftover: bool,
+    pub is_over: bool,
+}
+
+pub struct StoredLeftover {
+    pub id: i64,
+    pub task: TaskId,
+    pub kept_at: Timestamp,
+}
+
+impl StoredWorktree {
+    pub fn commits(&self) -> Vec<CommitId> {
+        self.head.iter().chain(&self.next_head).cloned().collect()
+    }
+}
+
+impl Store {
+    pub async fn to_review(&self, task: TaskId) -> Result<ToReview, OpenReviewError> {
+        let mut transaction = self.pool.begin().await.map_err(StoreError::Read)?;
+        let found = query!(
+            r#"SELECT tasks.completed_at_ms IS NOT NULL AS "is_complete!: bool",
+                   tasks.cancelled_at_ms IS NOT NULL AS "is_cancelled!: bool",
+                   claims.id AS "claim?", workers.checkout
+               FROM tasks
+                   LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL
+                   LEFT JOIN workers ON workers.id = claims.worker_id
+               WHERE tasks.id = ?1"#,
+            task.0
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(StoreError::Read)?;
+        let found = found.ok_or(Unknown::Task(task))?;
+        for (has_ended, state) in [
+            (found.is_complete, TaskState::Complete),
+            (found.is_cancelled, TaskState::Cancelled),
+        ] {
+            if has_ended {
+                return Err(OpenReviewError::TaskEnded { task, state });
+            }
+        }
+        let nothing = OpenReviewError::NothingImplemented(task);
+        let Some((claim, checkout)) = found.claim.zip(found.checkout) else {
+            return Err(nothing);
+        };
+        let changes = changes_of_claim(&mut transaction, claim).await;
+        let changes = changes.map_err(StoreError::Read)?.into_iter();
+        let changes: Vec<_> = changes
+            .filter_map(|change| {
+                let commits = change.commits?;
+                Some(ReviewedChange {
+                    key: change.key,
+                    base: commits.base,
+                    head: commits.head,
+                })
+            })
+            .collect();
+        let Some(topmost) = changes.last() else {
+            return Err(nothing);
+        };
+        Ok(ToReview {
+            claim,
+            checkout: checkout.into(),
+            head: topmost.head.clone(),
+            changes,
+        })
+    }
+
+    pub async fn review_worktree_of(
+        &self,
+        task: TaskId,
+    ) -> Result<Option<StoredWorktree>, StoreError> {
+        query!(
+            r#"SELECT review_worktrees.id, workers.checkout AS "checkout!", head, next_head,
+                   leftover_id IS NOT NULL AS "is_leftover!: bool",
+                   claims.ended_at_ms IS NOT NULL AS "is_over!: bool"
+               FROM review_worktrees
+                   JOIN claims ON claims.id = review_worktrees.claim_id
+                   JOIN workers ON workers.id = claims.worker_id
+               WHERE review_worktrees.task_id = ?1 AND deleted_at_ms IS NULL"#,
+            task.0
+        )
+        .try_map(|row| {
+            let commit = |id: Option<String>| id.map(|id| id.parse()).transpose();
+            Ok(StoredWorktree {
+                id: row.id,
+                checkout: row.checkout.into(),
+                head: commit(row.head).map_err(undecodable)?,
+                next_head: commit(row.next_head).map_err(undecodable)?,
+                is_leftover: row.is_leftover,
+                is_over: row.is_over,
+            })
+        })
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+
+    pub async fn begin_review_worktree(
+        &self,
+        task: TaskId,
+        wanted: &ToReview,
+        at: Timestamp,
+    ) -> Result<i64, StoreError> {
+        let (head, at) = (wanted.head.as_str(), at.as_millisecond());
+        let begun = query!(
+            r#"INSERT INTO review_worktrees (task_id, claim_id, next_head, opened_at_ms)
+                   VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT (task_id) WHERE deleted_at_ms IS NULL
+                   DO UPDATE SET next_head = excluded.next_head
+               RETURNING id AS "id!""#,
+            task.0,
+            wanted.claim,
+            head,
+            at
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(begun.id)
+    }
+
+    pub async fn finish_review_worktree(
+        &self,
+        id: i64,
+        claim: i64,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let at = at.as_millisecond();
+        query!(
+            "UPDATE review_worktrees
+             SET head = next_head, next_head = NULL, claim_id = ?1, opened_at_ms = ?2,
+                 leftover_id = NULL
+             WHERE id = ?3",
+            claim,
+            at,
+            id
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn record_deleted_worktree(&self, id: i64, at: Timestamp) -> Result<(), StoreError> {
+        let at = at.as_millisecond();
+        query!(
+            "UPDATE review_worktrees SET deleted_at_ms = ?1 WHERE id = ?2",
+            at,
+            id
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn keep_as_leftover(&self, id: i64, at: Timestamp) -> Result<(), StoreError> {
+        let at = at.as_millisecond();
+        let mut transaction = self.begin_change().await?;
+        let kept = query!("INSERT INTO leftovers (kept_at_ms) VALUES (?1)", at)
+            .execute(&mut *transaction)
+            .await?;
+        let leftover = kept.last_insert_rowid();
+        query!(
+            "UPDATE review_worktrees SET leftover_id = ?1 WHERE id = ?2",
+            leftover,
+            id
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn tasks_with_worktrees_to_tidy(
+        &self,
+        task: Option<TaskId>,
+    ) -> Result<Vec<TaskId>, StoreError> {
+        let task = task.map(|task| task.0);
+        query!(
+            "SELECT review_worktrees.task_id FROM review_worktrees
+                 JOIN claims ON claims.id = review_worktrees.claim_id
+             WHERE deleted_at_ms IS NULL AND claims.ended_at_ms IS NOT NULL
+                 AND (?1 IS NULL OR review_worktrees.task_id = ?1)
+             ORDER BY review_worktrees.id",
+            task
+        )
+        .map(|row| TaskId(row.task_id))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+
+    pub async fn leftovers(&self) -> Result<Vec<StoredLeftover>, StoreError> {
+        query!(
+            r#"SELECT leftovers.id AS "id!", task_id, kept_at_ms
+               FROM leftovers JOIN review_worktrees ON leftover_id = leftovers.id
+               WHERE deleted_at_ms IS NULL ORDER BY leftovers.id"#
+        )
+        .try_map(|row| {
+            Ok(StoredLeftover {
+                id: row.id,
+                task: TaskId(row.task_id),
+                kept_at: Timestamp::from_millisecond(row.kept_at_ms).map_err(undecodable)?,
+            })
+        })
+        .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+}

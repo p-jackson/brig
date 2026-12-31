@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -18,13 +19,14 @@ use crate::feed::Feed;
 use crate::git::Fetches;
 use crate::panes::Panes;
 use crate::refusals::Refusals;
+use crate::reviews::Reviewing;
 use crate::silence::Listening;
 use crate::store::Store;
 use crate::waiting::Waits;
 use crate::worker_port::{OpenPort, WorkerPort};
 use crate::{
-    AddedTasks, COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Project, ReadError,
-    Status, StoreError, Task, TaskSummary, Update, Updates, VERSION,
+    AddedTasks, COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Paths, Project,
+    ReadError, Status, StoreError, Task, TaskSummary, Update, Updates, VERSION,
 };
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
@@ -39,6 +41,8 @@ pub struct Coordinator {
     pub(crate) board_links: BoardLinks,
     pub(crate) feed: Feed,
     pub(crate) fetches: Fetches,
+    pub(crate) reviewing: Reviewing,
+    pub(crate) review_worktrees: PathBuf,
     pub(crate) listening: Listening,
     pub(crate) heard: Notify,
     pub(crate) waits: Waits,
@@ -51,6 +55,7 @@ pub struct Coordinator {
 impl Coordinator {
     pub(crate) async fn start(
         store: Store,
+        paths: &Paths,
         clock: Clock,
         config: Config,
         board_address: SocketAddr,
@@ -70,6 +75,8 @@ impl Coordinator {
             board_links: BoardLinks::default(),
             feed: Feed::new(),
             fetches: Fetches::default(),
+            reviewing: Reviewing::default(),
+            review_worktrees: paths.review_worktrees(),
             opened,
             open_ports: Mutex::default(),
         };

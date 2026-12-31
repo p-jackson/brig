@@ -28,6 +28,8 @@ mod paths;
 mod project;
 mod refusals;
 mod repositories;
+mod review_worktree;
+mod reviews;
 #[cfg(test)]
 mod revising;
 mod run;
@@ -65,6 +67,7 @@ pub use paths::{Paths, PathsError};
 pub use project::Project;
 pub use refusals::RefusalRow;
 pub use repositories::{CheckRepositoryError, Repository};
+pub use reviews::{DeleteLeftoverError, Leftover, OpenReviewError, Review, ReviewedChange};
 pub use run::{RunError, run, with_coordinator};
 pub use server::Stop;
 pub use socket::SocketError;

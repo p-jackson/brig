@@ -63,6 +63,10 @@ impl Paths {
             .join(format!("brig-before-{migration:04}.db"))
     }
 
+    pub(crate) fn review_worktrees(&self) -> PathBuf {
+        self.data_directory.join("review")
+    }
+
     pub(crate) fn lock_file(&self) -> PathBuf {
         self.data_directory.join("coordinator.lock")
     }

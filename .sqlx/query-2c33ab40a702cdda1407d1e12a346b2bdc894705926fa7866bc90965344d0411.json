@@ -1,0 +1,76 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT review_worktrees.id, workers.checkout AS \"checkout!\", head, next_head,\n                   leftover_id IS NOT NULL AS \"is_leftover!: bool\",\n                   claims.ended_at_ms IS NOT NULL AS \"is_over!: bool\"\n               FROM review_worktrees\n                   JOIN claims ON claims.id = review_worktrees.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n               WHERE review_worktrees.task_id = ?1 AND deleted_at_ms IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "checkout!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "checkout"
+          }
+        }
+      },
+      {
+        "name": "head",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "head"
+          }
+        }
+      },
+      {
+        "name": "next_head",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "next_head"
+          }
+        }
+      },
+      {
+        "name": "is_leftover!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "is_over!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "2c33ab40a702cdda1407d1e12a346b2bdc894705926fa7866bc90965344d0411"
+}

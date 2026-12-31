@@ -827,6 +827,8 @@ The Coordinator runs git against a Repository's registered checkout, and nothing
 - **Review worktrees.** `brig review <task>` (`OpenReview`) makes one worktree for each Task, at the head of its topmost built Change, with a detached HEAD, under `~/.local/share/brig/review/<task>`.
   - The answer gives the path and each Change's key, base and head, so `git diff <base>..<head>` shows one Change alone. The hidden refs are readable from inside the worktree.
   - Running it again moves the worktree to the newest reported commits, unless the Operator edited it. An edited one is left alone and the answer says so.
+  - Edited means anything but what Brig checked out: a changed, new or ignored file, another commit, a branch, or `git worktree lock`. The Worker writes `.gitignore`, so an ignored file counts.
+  - Brig checks out without the attributes in the commit, and no filter or hook runs, whoever configured it.
   - The worktree belongs to the registered checkout, whose `.git` no Worker can write, so running git in it is safe. The files in it are still Worker-written.
   - It works before the Verdict as well as after, and on a report's kept commit.
 - **Tidy-up.** When a Task ends (pull requests reported, rejected, cancelled or released) the Coordinator deletes its hidden refs and its review worktree. The commits themselves go with git's ordinary garbage collection.
