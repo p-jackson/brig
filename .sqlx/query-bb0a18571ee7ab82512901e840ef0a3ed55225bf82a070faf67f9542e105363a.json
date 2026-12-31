@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.task_id, move_attachments.attachment_id, moves.head, moves.branch\n         FROM moves JOIN claims ON claims.id = moves.claim_id\n             JOIN move_attachments ON move_attachments.move_id = moves.id\n         WHERE moves.kind = 'report'\n             AND (claims.task_id = ?1 OR claims.task_id IN\n                 (SELECT dependency_id FROM task_dependencies WHERE task_id = ?1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "attachment_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "move_attachments",
+            "name": "attachment_id"
+          }
+        }
+      },
+      {
+        "name": "head",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "head"
+          }
+        }
+      },
+      {
+        "name": "branch",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "branch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "bb0a18571ee7ab82512901e840ef0a3ed55225bf82a070faf67f9542e105363a"
+}

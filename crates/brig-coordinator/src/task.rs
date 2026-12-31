@@ -118,6 +118,9 @@ pub struct Task {
     pub dropped_changes: Vec<DroppedTaskChange>,
     /// The last Verdict accepted under that Claim, when there is one.
     pub verdict: Option<Verdict>,
+    /// The report it was completed with. None while it is not complete, for a pull-request Task,
+    /// and for a Worker that may not read it.
+    pub report: Option<Report>,
 }
 
 impl Task {
@@ -245,5 +248,16 @@ pub struct Dependency {
     /// The Task.
     pub task: TaskSummary,
     /// The report it was completed with, when it was.
-    pub report: Option<Attachment>,
+    pub report: Option<Report>,
+}
+
+/// A report that a Task was completed with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// The document.
+    pub attachment: Attachment,
+    /// The commit handed in with it, which is a Leftover until it is deleted.
+    pub commit: Option<String>,
+    /// The name of the prototype branch that the Worker pushed with it.
+    pub branch: Option<String>,
 }

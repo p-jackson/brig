@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use brig_domain::{
-    AttachmentId, BuiltChange, CausesOfChange, ChangeInVerdict, ChangeKey, ChangeProgress,
-    CheckedChange, CommitId, DroppedChange, GivenReview, GivenVerdict, LastVerdict, Move,
-    MoveValues, NewMove, PlannedChange, Progress, ReviewedChange, Reviewer, TaskId, TaskKind,
-    revised_by,
+    AttachmentId, BranchName, BuiltChange, CausesOfChange, ChangeInVerdict, ChangeKey,
+    ChangeProgress, CheckedChange, CommitId, DroppedChange, GivenReview, GivenVerdict, LastVerdict,
+    Move, MoveValues, NewMove, PlannedChange, Progress, ReportedWork, ReviewedChange, Reviewer,
+    TaskId, TaskKind, revised_by,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -20,9 +20,12 @@ use super::decisions::sent_back;
 use super::implementing::{base_of, below_is_not_implemented};
 use super::progress::{changes_of_claim, dropped_of_claim, progress_of};
 use super::pull_requests::{self, opened_by, repository_on_github};
+use super::reports::keep_commit;
 use super::stuck::end_being_stuck;
 use super::task_changes::revise_changes;
 use crate::claims::WorkerCallError;
+use crate::git::GitError;
+use crate::implementing::{not_fetched, refused};
 use crate::moves::Accepted;
 
 impl Store {
@@ -31,6 +34,16 @@ impl Store {
         worker: i64,
         made: &NewMove,
         at: Timestamp,
+    ) -> Result<Accepted, WorkerCallError> {
+        self.make_move_and(worker, made, at, async { Ok(()) }).await
+    }
+
+    pub async fn make_move_and(
+        &self,
+        worker: i64,
+        made: &NewMove,
+        at: Timestamp,
+        keep: impl Future<Output = Result<(), GitError>>,
     ) -> Result<Accepted, WorkerCallError> {
         let mut call = self.begin_call_about(made.task, worker, at).await?;
         let last = last_move(&mut call.transaction, worker, made.task).await?;
@@ -47,6 +60,7 @@ impl Store {
             is_repeated = is_repeated
                 && about(&changes, made).is_some_and(|change| change.still_counts(reviewed));
         }
+        let mut accepted_next = Vec::new();
         if !is_repeated {
             let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
             let about = allowed.change.as_ref();
@@ -55,11 +69,21 @@ impl Store {
             if made.kind() == Move::Plan {
                 revise_changes(&mut call.transaction, held.claim, id, &allowed.planned).await?;
             }
+            if made.commit_to_keep().is_some() {
+                keep_commit(&mut call.transaction, id, at).await?;
+            }
             end_being_stuck(&mut call.transaction, held.claim, at).await?;
+            accepted_next = allowed.accepted_next;
         }
         let accepted = accepted(&mut call.transaction, held, made).await?;
         if accepted.progress.is_none() {
             complete(&mut call.transaction, made.task, at).await?;
+        }
+        if !is_repeated {
+            keep.await.map_err(|error| {
+                let reason = not_fetched(made.task, &error);
+                refused(made.task, reason, &accepted_next)
+            })?;
         }
         call.transaction.commit().await?;
         Ok(accepted)
@@ -186,7 +210,7 @@ pub async fn check(
         | MoveValues::Checks(_)
         | MoveValues::SelfReview(_)
         | MoveValues::Verdict(_) => !changes.is_empty(),
-        MoveValues::Plan(_) | MoveValues::Report | MoveValues::Opened(_) => {
+        MoveValues::Plan(_) | MoveValues::Report(_) | MoveValues::Opened(_) => {
             accepted_next.contains(&made.kind())
         }
     };
@@ -266,7 +290,7 @@ fn for_its_values(
             for_its_changes(held, made)?;
             grounds.planned = revised_by(planned, changes, dropped)?;
         }
-        MoveValues::Report => for_its_changes(held, made)?,
+        MoveValues::Report(_) => for_its_changes(held, made)?,
         MoveValues::Implement(built) => grounds.base = Some(base_of(changes, built)?),
         MoveValues::Checks(checked) => change()?.takes_commit(&checked.commit)?,
         MoveValues::SelfReview(reviewed) => {
@@ -313,7 +337,7 @@ pub async fn last_move(
     task: TaskId,
 ) -> Result<Option<LastMove>, sqlx::Error> {
     let row = query!(
-        r#"SELECT id, kind, change_key, base, head, checks_result, recommendation,
+        r#"SELECT id, kind, change_key, base, head, branch, checks_result, recommendation,
                verdict_changes AS "verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
                planned_changes AS "planned_changes: Json<Vec<PlannedChange>>",
                (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)
@@ -338,7 +362,7 @@ pub async fn last_move(
         key.try_into().map_err(undecodable)
     };
     let head = || {
-        let head = row.head.unwrap_or_default();
+        let head = row.head.clone().unwrap_or_default();
         head.parse().map_err(undecodable)
     };
     let mut attachment = row.attachment.map(AttachmentId);
@@ -347,7 +371,16 @@ pub async fn last_move(
             let changes = row.planned_changes.map(|Json(changes)| changes);
             MoveValues::Plan(changes.unwrap_or_default())
         }
-        Move::Report => MoveValues::Report,
+        Move::Report => MoveValues::Report(ReportedWork {
+            commit: row
+                .head
+                .map(|commit| commit.parse().map_err(undecodable))
+                .transpose()?,
+            branch: row
+                .branch
+                .map(|branch| branch.parse().map_err(undecodable))
+                .transpose()?,
+        }),
         Move::Implement => MoveValues::Implement(BuiltChange {
             change: change()?,
             base: row
@@ -454,10 +487,14 @@ pub async fn insert(
 ) -> Result<i64, sqlx::Error> {
     let (mut base, mut head, mut result) = (None, None, None);
     let (mut fingerprint, mut values) = (None, None);
-    let (mut round, mut verdict) = (None, None);
+    let (mut round, mut verdict, mut branch) = (None, None, None);
     let last_round = about.and_then(ChangeProgress::round);
     match &made.values {
-        MoveValues::Plan(_) | MoveValues::Report | MoveValues::Opened(_) => {}
+        MoveValues::Plan(_) | MoveValues::Opened(_) => {}
+        MoveValues::Report(work) => {
+            head = work.commit.as_ref().map(CommitId::as_str);
+            branch = work.branch.as_ref().map(BranchName::as_str);
+        }
         MoveValues::Implement(built) => {
             base = built.base.as_ref().map(CommitId::as_str);
             head = Some(built.head.as_str());
@@ -487,8 +524,8 @@ pub async fn insert(
         "INSERT INTO moves
              (claim_id, kind, accepted_at_ms, planned_changes, change_key, base, head,
               checks_result, round, reviewed_fingerprint, reviewed_values, recommendation,
-              verdict_changes, causes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+              verdict_changes, causes, branch)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         claim,
         kind,
         at,
@@ -502,7 +539,8 @@ pub async fn insert(
         values,
         recommendation,
         verdict_changes,
-        causes
+        causes,
+        branch
     )
     .execute(&mut *connection)
     .await?

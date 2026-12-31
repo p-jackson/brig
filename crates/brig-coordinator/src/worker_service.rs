@@ -381,7 +381,8 @@ impl WorkerService for Caller {
     ) -> Result<Response<ReportResponse>, Status> {
         let made = NewMove::try_from(request.into_inner());
         let made = made.map_err(|error| malformed(&error))?;
-        let accepted = self.coordinator.make_move(self.worker, made).await;
+        let accepted = self.coordinator.make_move(self.worker, made);
+        let accepted = hold(self.stopped.clone(), accepted).await?;
         Ok(Response::new(ReportResponse {
             is_held_by_caller: false,
             no_longer_held: unless_lost(accepted)?.err(),
@@ -574,9 +575,15 @@ impl From<Option<Progress>> for Shown {
 
 impl From<Dependency> for worker::Dependency {
     fn from(dependency: Dependency) -> Self {
+        let (attachment, commit, branch) = match dependency.report {
+            None => (None, None, None),
+            Some(report) => (Some(report.attachment), report.commit, report.branch),
+        };
         Self {
             task: Some(dependency.task.into()),
-            report: dependency.report.map(Into::into),
+            report: attachment.map(Into::into),
+            report_commit: commit,
+            report_branch: branch,
         }
     }
 }
@@ -1175,6 +1182,8 @@ mod tests {
                     ..summary(1, "One")
                 }),
                 report: None,
+                report_commit: None,
+                report_branch: None,
             }],
             stage: Some(worker::Stage::Plan.into()),
             accepted_next: vec![worker::Move::Plan.into()],
@@ -1557,6 +1566,7 @@ mod tests {
             task_id: 1,
             report_attachment_id: 2,
             commit: None,
+            branch: None,
         };
         let refused = client.report(report.clone()).await.unwrap_err();
         let expected = (Code::FailedPrecondition, RefusalReason::MoveOutOfOrder);
@@ -1920,6 +1930,7 @@ mod tests {
                 task_id,
                 report_attachment_id: 1,
                 commit: None,
+                branch: None,
             };
             let expected = ReportResponse {
                 is_held_by_caller: false,

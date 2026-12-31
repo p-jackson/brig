@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use brig_domain::{
     AttachmentId, ChangeKey, CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId,
 };
@@ -8,6 +6,7 @@ use brig_proto::worker::{self, Refusal, RefusalReason};
 use crate::Coordinator;
 use crate::claims::WorkerCallError;
 use crate::git::{FetchError, GitError, RegisteredCheckout};
+use crate::store::Source;
 
 pub enum Begun {
     Accepted(Implemented),
@@ -23,14 +22,11 @@ pub struct EarlierBuild {
 
 pub struct ToFetch {
     pub feedback: Option<AttachmentId>,
-    pub claim: i64,
-    pub room: u64,
+    pub source: Source,
     pub base: CommitId,
     pub is_lowest: bool,
     pub builds_of_others: Vec<EarlierBuild>,
     pub accepted_next: Vec<worker::Move>,
-    pub worker_name: String,
-    pub checkout: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,10 +67,17 @@ impl Coordinator {
             let reason = RefusalReason::NotFetched;
             return Err(refused(task, reason, &found.accepted_next));
         };
-        let checkout = RegisteredCheckout::at(&self.clock, &found.checkout);
+        let checkout = RegisteredCheckout::at(&self.clock, &found.source.checkout);
         let (base, builds) = (&found.base, &found.builds_of_others[..]);
         let not_below = if found.is_lowest { builds } else { &[] };
-        let fetched = checkout.fetch(&found.worker_name, task, base, &head, found.room, not_below);
+        let fetched = checkout.fetch(
+            &found.source.worker_name,
+            task,
+            base,
+            &head,
+            found.source.room,
+            not_below,
+        );
         let refusing = |refusal: Refusal| {
             let refusal = refusal.accepting(found.accepted_next.iter().copied());
             WorkerCallError::from(refusal).about(task)
@@ -83,10 +86,11 @@ impl Coordinator {
             FetchError::BaseHoldsAnotherChange(other) => refusing(base_holds(&other, builds)),
             error => refusing(reason_for(task, &error).into()),
         })?;
-        self.store.count_fetched(found.claim, fetched.bytes).await?;
-        let let_out = fetched.let_out();
+        let (claim, bytes) = (found.source.claim, fetched.head.bytes);
+        self.store.count_fetched(claim, bytes).await?;
+        let let_out = fetched.head.let_out();
         let_out.map_err(|error| refusing(not_fetched(task, &error).into()))?;
-        let keep = checkout.keep(task, &change, &head);
+        let keep = checkout.keep(task, change.as_str(), &head);
         let at = self.clock.now();
         let store = &self.store;
         Box::pin(store.finish_implement(worker, &made, &found, &fetched, at, keep)).await
@@ -117,7 +121,7 @@ pub fn base_below<'a>(base: &'a CommitId, builds: &'a [EarlierBuild]) -> &'a Com
     base
 }
 
-fn reason_for(task: TaskId, error: &FetchError) -> RefusalReason {
+pub fn reason_for(task: TaskId, error: &FetchError) -> RefusalReason {
     match error {
         FetchError::HeadNotACommit => RefusalReason::HeadNotACommit,
         FetchError::BaseNotAnAncestor => RefusalReason::BaseNotAnAncestor,
@@ -129,7 +133,7 @@ fn reason_for(task: TaskId, error: &FetchError) -> RefusalReason {
 }
 
 pub fn not_fetched(task: TaskId, error: &GitError) -> RefusalReason {
-    tracing::warn!(%task, %error, "could not fetch a Change from its Worker");
+    tracing::warn!(%task, %error, "could not fetch a commit from its Worker");
     RefusalReason::NotFetched
 }
 
@@ -139,7 +143,7 @@ pub mod tests {
     use std::fmt::Write;
     use std::fs::{self, File, Permissions};
     use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::Duration;
 
@@ -188,6 +192,14 @@ pub mod tests {
 
     impl Building {
         pub async fn planning(clock: Clock, changes: &[&str]) -> Self {
+            Self::a_task_of(clock, TaskKind::PullRequest, changes).await
+        }
+
+        pub async fn a_report() -> Self {
+            Self::a_task_of(Clock::system(), TaskKind::Report, &[]).await
+        }
+
+        async fn a_task_of(clock: Clock, kind: TaskKind, changes: &[&str]) -> Self {
             let served = served(clock).await;
             let coordinator = &served.coordinator;
             register_repository(coordinator, "brig").await;
@@ -207,7 +219,7 @@ pub mod tests {
                 .execute(coordinator.store.pool())
                 .await
                 .unwrap();
-            let task = add_in(coordinator, "brig", TaskKind::PullRequest, Priority::Normal);
+            let task = add_in(coordinator, "brig", kind, Priority::Normal);
             let task = task.await;
             let worker = live_in(coordinator, "ada", "brig").await;
             let building = Self {
@@ -346,7 +358,7 @@ pub mod tests {
                 .collect()
         }
 
-        fn objects_of_failed_fetches(&self) -> usize {
+        pub fn objects_of_failed_fetches(&self) -> usize {
             let entries = fs::read_dir(self.checkout().join(".git/objects")).unwrap();
             let names = entries.map(|entry| entry.unwrap().file_name());
             names.filter(|name| name.len() > 4).count()
@@ -1132,8 +1144,7 @@ pub mod tests {
         assert!(of_the_operator.exists());
         fs::remove_file(&hook).unwrap();
         let checkout = RegisteredCheckout::at(&clock, &checkout);
-        let key = "schema".to_owned().try_into().unwrap();
-        checkout.keep(task, &key, &head).await.unwrap();
+        checkout.keep(task, "schema", &head).await.unwrap();
         checkout.forget(task, &BTreeSet::new()).await.unwrap();
     }
 

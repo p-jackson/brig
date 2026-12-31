@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT review_worktrees.task_id FROM review_worktrees\n                 JOIN claims ON claims.id = review_worktrees.claim_id\n             WHERE review_worktrees.deleted_at_ms IS NULL\n                 AND claims.ended_at_ms IS NOT NULL\n                 AND NOT EXISTS (SELECT 1 FROM kept_commits\n                                 JOIN moves ON moves.id = kept_commits.move_id\n                                 WHERE moves.claim_id = claims.id\n                                     AND kept_commits.deleted_at_ms IS NULL)\n                 AND (?1 IS NULL OR review_worktrees.task_id = ?1)\n             ORDER BY review_worktrees.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "task_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7e23639bf635e15792ff082a3ed1368b8cf5332d58d851f52f0086887fa7f74e"
+}

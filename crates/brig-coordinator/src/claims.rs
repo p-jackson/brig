@@ -174,7 +174,8 @@ pub mod tests {
     use brig_domain::{
         AttachmentId, AttachmentLabel, BuiltChange, CheckedChange, ChecksResult, GivenReview,
         GivenVerdict, HistoryFilter, Move, MoveValues, NewMove, NewWorker, Progress,
-        Recommendation, ReviewResult, ReviewedChange, Reviewer, Stage, TaskFilter, TaskState,
+        Recommendation, ReportedWork, ReviewResult, ReviewedChange, Reviewer, Stage, TaskFilter,
+        TaskState,
     };
     use brig_proto::host::{
         self, AddTasksRequest, CancelTaskRequest, EditTaskRequest, Priority, ReleaseTaskRequest,
@@ -305,7 +306,7 @@ pub mod tests {
     pub fn made(kind: Move, task: i64, attachment: i64) -> NewMove {
         let values = match kind {
             Move::Plan => MoveValues::Plan(vec![]),
-            Move::Report => MoveValues::Report,
+            Move::Report => MoveValues::Report(ReportedWork::default()),
             Move::Implement => MoveValues::Implement(BuiltChange {
                 change: "api".to_owned().try_into().unwrap(),
                 base: None,
@@ -777,6 +778,7 @@ pub mod tests {
         assert!(next.is_newly_claimed);
         assert_eq!(next.task.summary.id.0, second);
         let handed_in = next.task.dependencies[0].report.as_ref().unwrap();
+        let handed_in = &handed_in.attachment;
         assert_eq!((handed_in.id.0, handed_in.task.0), (report, first));
         assert_eq!(handed_in.worker.as_deref(), Some("ada"));
     }

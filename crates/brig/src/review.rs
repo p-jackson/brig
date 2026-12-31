@@ -67,13 +67,19 @@ pub fn open(paths: &Paths, task_id: i64, json: bool) -> Result<()> {
     }
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{}", review.path)?;
+    if review.changes.is_empty() {
+        writeln!(stdout, "commit  {}", review.commit)?;
+    }
     let width = widest(review.changes.iter().map(|change| change.key.clone()));
     for Change { key, base, head } in &review.changes {
         writeln!(stdout, "{key:<width$}  git diff {base}..{head}")?;
     }
     if let Some(edit) = &review.edit {
         let commit = &review.commit;
-        let is_newest = review.changes.last().map(|change| &change.head) == Some(commit);
+        let is_newest = review
+            .changes
+            .last()
+            .is_none_or(|change| change.head == *commit);
         warn(&if is_newest {
             format!("you changed the worktree ({edit}), so it was left as it is")
         } else {

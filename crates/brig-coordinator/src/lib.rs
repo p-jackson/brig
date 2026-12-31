@@ -28,6 +28,7 @@ mod panes;
 mod paths;
 mod project;
 mod refusals;
+mod reports;
 mod repositories;
 mod review_worktree;
 mod reviews;
@@ -77,7 +78,7 @@ pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
 pub use task::{
     AddedTasks, Claim, DependenciesNotInLine, Dependency, DroppedTaskChange, ImplementedChange,
-    LatestChecks, LatestReview, OpenedPullRequest, Task, TaskChange, TaskSummary,
+    LatestChecks, LatestReview, OpenedPullRequest, Report, Task, TaskChange, TaskSummary,
 };
 pub use verdicts::Verdict;
 pub use waiting::StuckReason;

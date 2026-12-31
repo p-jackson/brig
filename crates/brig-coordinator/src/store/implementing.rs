@@ -4,18 +4,19 @@ use brig_domain::{
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use jiff::Timestamp;
+use sqlx::query;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
-use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::claims::{Held, holding};
 use super::decisions::sent_back;
 use super::moves::{after_a_send_back, check, insert, last_move, undecodable};
 use super::progress::progress_of;
+use super::reports::source_of;
 use super::stuck::end_being_stuck;
 use crate::claims::WorkerCallError;
-use crate::git::{Fetched, GitError, MOST_FETCHED_FOR_A_CLAIM};
+use crate::git::{Fetched, GitError};
 use crate::implementing::{
     Begun, EarlierBuild, Implemented, ToFetch, base_below, base_holds, not_fetched, refused,
 };
@@ -36,33 +37,23 @@ impl Store {
             return Ok(Begun::Accepted(implemented));
         }
         let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
-        let of_worker = query!("SELECT name, checkout FROM workers WHERE id = ?1", worker)
-            .fetch_one(&mut *call.transaction)
-            .await?;
-        let fetched_bytes =
-            query_scalar!("SELECT fetched_bytes FROM claims WHERE id = ?1", held.claim)
-                .fetch_one(&mut *call.transaction)
-                .await?;
-        let fetched_bytes = u64::try_from(fetched_bytes).unwrap_or_default();
+        let source = source_of(&mut call.transaction, held, worker).await?;
         let builds = builds_of_others(&mut call.transaction, held.claim, made).await?;
         let sent_back = sent_back(&mut call.transaction, held.claim).await?;
         Ok(Begun::ToFetch(ToFetch {
             feedback: sent_back.map(|sent_back| sent_back.feedback),
-            claim: held.claim,
+            source: source.ok_or(sqlx::Error::RowNotFound)?,
             is_lowest: allowed.is_lowest,
             builds_of_others: builds,
-            room: MOST_FETCHED_FOR_A_CLAIM.saturating_sub(fetched_bytes),
             base: allowed.base.ok_or(sqlx::Error::RowNotFound)?,
             accepted_next: allowed.accepted_next,
-            worker_name: of_worker.name,
-            checkout: of_worker.checkout.ok_or(sqlx::Error::RowNotFound)?.into(),
         }))
     }
 
     pub async fn count_fetched(&self, claim: i64, bytes: u64) -> Result<(), WorkerCallError> {
         let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
         query!(
-            "UPDATE claims SET fetched_bytes = fetched_bytes + ?1 WHERE id = ?2",
+            "UPDATE claims SET fetched_bytes = fetched_bytes + ?1, has_fetched = 1 WHERE id = ?2",
             bytes,
             claim
         )

@@ -19,6 +19,7 @@ mod project;
 mod pull_requests;
 mod refusal;
 mod repo;
+mod report;
 mod review;
 mod sbx;
 mod signals;

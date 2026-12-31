@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO kept_commits (move_id, leftover_id) VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "590dcd2efb224ba4a495fa2764318ce4ca99fa7c2840d6bb3d92c55a0e7768ad"
+}

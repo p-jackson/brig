@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT review_worktrees.id, workers.checkout AS \"checkout!\", head, next_head,\n                   leftover_id AS leftover,\n                   claims.ended_at_ms IS NOT NULL AS \"is_over!: bool\"\n               FROM review_worktrees\n                   JOIN claims ON claims.id = review_worktrees.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n               WHERE review_worktrees.task_id = ?1 AND deleted_at_ms IS NULL",
+  "query": "SELECT review_worktrees.id, workers.checkout AS \"checkout!\", head, next_head,\n                   leftover_id AS leftover,\n                   claims.ended_at_ms IS NOT NULL\n                       AND NOT EXISTS (SELECT 1 FROM kept_commits\n                                       JOIN moves ON moves.id = kept_commits.move_id\n                                       WHERE moves.claim_id = claims.id\n                                           AND kept_commits.deleted_at_ms IS NULL)\n                       AS \"is_over!: bool\"\n               FROM review_worktrees\n                   JOIN claims ON claims.id = review_worktrees.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n               WHERE review_worktrees.task_id = ?1 AND deleted_at_ms IS NULL",
   "describe": {
     "columns": [
       {
@@ -77,5 +77,5 @@
       false
     ]
   },
-  "hash": "9aed3d59b3ae94b5500d32ccc5ad2676e42bb0c9b318ff21ac1a23571301e991"
+  "hash": "62115a1421d7be12ab53d2f56befd39e552627c6ac7a45f4c4b70523524681c0"
 }

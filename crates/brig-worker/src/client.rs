@@ -549,7 +549,7 @@ mod tests {
         assert_eq!(took, 3);
         let (url, stand_in) = serve(iter::repeat_with(failed).take(20)).await;
         let (result, took) = fetched(url).await;
-        let expected = "refused: try again: the Coordinator could not fetch the head from this \
+        let expected = "refused: try again: the Coordinator could not fetch the commit from this \
                         Sandbox";
         assert_eq!(printed(result), (expected.into(), 3));
         assert_eq!(took, 20);

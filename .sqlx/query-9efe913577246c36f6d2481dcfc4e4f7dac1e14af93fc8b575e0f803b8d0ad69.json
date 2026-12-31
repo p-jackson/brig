@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claims SET fetched_bytes = fetched_bytes + ?1, has_fetched = 1 WHERE id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "9efe913577246c36f6d2481dcfc4e4f7dac1e14af93fc8b575e0f803b8d0ad69"
+}

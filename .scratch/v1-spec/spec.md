@@ -820,7 +820,7 @@ Every value in [the limits](#75-limits) that is not one of the first five keys i
 
 The Coordinator runs git against a Repository's registered checkout, and nothing else of the Operator's.
 
-- **Fetching.** Inside an implement or report Move it fetches the reported commit by id from the Sandbox, through the `sbx` binary, into a hidden ref named by Task and Change (for example `refs/brig/<task>/<change>`). Only a fetch by id leaves no stray refs. A Move whose commit cannot be fetched is refused as "try again".
+- **Fetching.** Inside an implement or report Move it fetches the reported commit by id from the Sandbox, through the `sbx` binary, into a hidden ref named by Task and Change (for example `refs/brig/<task>/<change>`, and `refs/brig/<task>/report` for a report's commit). Only a fetch by id leaves no stray refs. A Move whose commit cannot be fetched is refused as "try again".
 - **Never branches,** and nothing is fetched into the Operator's own working repository.
 - **The fetch works only while the Sandbox runs.** The Worker's request is in flight at that moment, so it does.
 - **Path check.** It lists the paths a Change's own diff touches and matches them against the Watched Paths.
@@ -830,8 +830,8 @@ The Coordinator runs git against a Repository's registered checkout, and nothing
   - Edited means anything but what Brig checked out: a changed, new or ignored file, another commit, a commit made there and stepped back from, a branch, or `git worktree lock`. The Worker writes `.gitignore`, so an ignored file counts. The answer says what was found.
   - Brig checks out without the attributes in the commit, and no filter or hook runs, whoever configured it.
   - The worktree belongs to the registered checkout, whose `.git` no Worker can write. The files in it are Worker-written, so git run in it, even `git status`, can run a Worker's file when the Operator's git config names a hook or a program by a relative path. `brig review` warns, before it gives the path, about each setting that may do so: every program that is not plainly an absolute path or a command on `PATH`. The same diff read in the registered checkout runs nothing of the Worker's.
-  - It works before the Verdict as well as after, and on a report's kept commit.
-- **Tidy-up.** When a Task ends (pull requests reported, rejected, cancelled or released) the Coordinator deletes its hidden refs, and then in the background its review worktree. The commits themselves go with git's ordinary garbage collection.
+  - It works before the Verdict as well as after, and on a report's kept commit. The worktree of a kept commit stays until that commit is deleted, and then goes as at a Task's end.
+- **Tidy-up.** When a Task ends (pull requests reported, rejected, cancelled or released) the Coordinator deletes its hidden refs, and then in the background its review worktree. The ref of a report's kept commit stays until the Operator deletes that Leftover. The commits themselves go with git's ordinary garbage collection.
 - **Leftovers.** Two things outlive their Task until the Operator deletes them: a review worktree the Operator edited, and a report's prototype commit. `brig leftover list` shows them and `brig leftover delete` removes one.
 
 ### Check-ins and silence
@@ -942,7 +942,7 @@ The calls outside the Moves, which [the factory loop](#4-the-factory-loop) sets 
 - **`Hello`** answers with the Worker's name and Repository. It is the call behind the self-check, and the only call a pending Worker is answered.
 - **`NextTask`** claims and resumes. The answer is none, newly claimed or resumed. A Worker that already holds a Task gets that Task as resumed. With a Task the answer carries:
   - the host-written fields: title, description, Task Kind, Repository, priority, Ticket identifier, "part of" mark, minimum Risk Level;
-  - each dependency with what it produced: the pull request, branch and head commit of each Change, or the report;
+  - each dependency with what it produced: the pull request, branch and head commit of each Change, or the report with its commit and branch name;
   - the Task's standing: its Changes with their values and results, the dropped Changes that still give a cause for the Operator's review, whether it is stuck, whether it was sent back before, whether an approval was dropped, and the Decision if there is one;
   - the Moves the Coordinator would accept next, so a resuming Session does not work out for itself where it is.
 - **`ConfirmStart`** is made once the clone reset has succeeded. Until then `NextTask` keeps answering "newly claimed".
@@ -1280,7 +1280,7 @@ Eighteen commands over nineteen calls.
 - **Output is plain text only.** The first line is `accepted`, `refused: <kind>: <reason>` or `no longer held`. The details follow, among them the Moves accepted next.
 - **Exit codes.** The host CLI's four and one more: 0 accepted, 1 refused, 2 bad usage (a TOML file that does not parse included), 3 Coordinator not reachable after the retries, 4 no longer held. The 4 is there so that a chain such as `implement … && checks …` stops and the Bash tool shows a failure. `wait` exits 0 for every answer, "nothing yet" included. `check-in` exits as [the check-in hook](#93-the-check-in-hook) says.
 - **`next` prints the Task in full:** the host-written fields, each dependency and what it produced, the standing, and the Moves accepted next. On a newly claimed Task it also says the clone was reset.
-- **`--head` and `--commit` default to the clone's current `HEAD`.**
+- **`--head`, and `--commit` of `checks`, default to the clone's current `HEAD`.** A report without `--commit` hands in no commit.
 - **Text another Worker wrote**, printed by `next`, `tasks`, `task` and `attachment`, is marked the same way as on the host side.
 - **Its address and token** come from `BRIG_COORDINATOR_URL` and `BRIG_WORKER_TOKEN`.
 

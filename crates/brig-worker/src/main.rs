@@ -206,8 +206,11 @@ enum Command {
         #[arg(help = "The id of an Attachment labelled report")]
         report: i64,
         #[arg(long, value_name = "COMMIT")]
-        #[arg(help = "A commit to keep, refused from a Worker with no Repository")]
+        #[arg(help = "The full id of a commit to keep on the host, for a prototype")]
         commit: Option<String>,
+        #[arg(long, value_name = "NAME")]
+        #[arg(help = "The prototype branch this Worker pushed, when the Task asked for one")]
+        branch: Option<String>,
     },
 }
 
@@ -289,7 +292,8 @@ fn run(command: &Command) -> Result<()> {
                 task,
                 report,
                 commit,
-            } => moves::report(*task, *report, commit.as_deref()).await,
+                branch,
+            } => moves::report(*task, *report, commit.as_deref(), branch.as_deref()).await,
         }
     });
     runtime.shutdown_background();

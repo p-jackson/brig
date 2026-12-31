@@ -18,6 +18,7 @@ use super::moves::undecodable;
 use super::progress::progress_of;
 use super::projects::project_id;
 use super::pull_requests::pull_requests_of;
+use super::reports::reports_of_task_and_its_dependencies;
 use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
 use super::task_changes::{changes_of, dropped_changes_of};
@@ -26,7 +27,7 @@ use crate::claims::ClaimEnd;
 use crate::silence::Silence;
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, Claim, Dependency, Door, EditedTask, ReadError,
-    Task, TaskSummary, Unknown,
+    Report, Task, TaskSummary, Unknown,
 };
 
 struct Origin {
@@ -246,17 +247,27 @@ pub async fn task(
     let dropped_changes = dropped_changes_of(connection, id).await?;
     let verdict = verdict_on(connection, id, &changes).await?;
     let attachments = of_task_and_reports_of_its_dependencies(connection, id).await?;
-    let (attachments, mut reports): (Vec<_>, Vec<_>) = attachments
-        .into_iter()
-        .partition(|attachment| attachment.task == id);
+    let mut reports = reports_of_task_and_its_dependencies(connection, id).await?;
+    let mut report_on = |task: TaskId| {
+        let stored = reports.remove(&task.0)?;
+        let mut its_own = attachments.iter();
+        let attachment = its_own.find(|attachment| attachment.id.0 == stored.attachment)?;
+        Some(Report {
+            attachment: attachment.clone(),
+            commit: stored.commit,
+            branch: stored.branch,
+        })
+    };
+    let report = report_on(id);
     let dependencies = tasks
         .into_iter()
         .map(|task| {
-            let its_own = reports.iter().position(|report| report.task == task.id);
-            let report = its_own.map(|index| reports.swap_remove(index));
+            let report = report_on(task.id);
             Dependency { task, report }
         })
         .collect();
+    let mut attachments = attachments;
+    attachments.retain(|attachment| attachment.task == id);
     Ok(Some(Task {
         summary,
         description: texts.description,
@@ -267,6 +278,7 @@ pub async fn task(
         changes,
         dropped_changes,
         verdict,
+        report,
     }))
 }
 

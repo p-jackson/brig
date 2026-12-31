@@ -103,7 +103,10 @@ service WorkerService {
   // can be made again as Plan can.
   rpc Opened(OpenedRequest) returns (OpenedResponse);
   // Makes the Move that hands in the report. It completes the Task and ends the
-  // caller's Claim. It is refused as Plan is, and can be made again as Plan can.
+  // caller's Claim. With a commit the Coordinator fetches it from the caller's Sandbox
+  // during the call and keeps it until the host side deletes it: allow it 90 seconds.
+  // UNAVAILABLE when the fetch fails or takes too long. Otherwise it is refused as Plan
+  // is, and can be made again as Plan can.
   rpc Report(ReportRequest) returns (ReportResponse);
 }
 
@@ -255,6 +258,12 @@ message Dependency {
   // The report it was completed with, which GetAttachment reads. Absent while it
   // is not complete.
   optional Attachment report = 2;
+  // The commit handed in with that report, which the host side keeps until it deletes
+  // it. Absent when there was none.
+  optional string report_commit = 3;
+  // The name of the prototype branch pushed with that report. It is the word of the
+  // Worker that wrote the report. Absent when there was none.
+  optional string report_branch = 4;
 }
 
 // The Task whose start is confirmed.
@@ -737,8 +746,12 @@ message ReportRequest {
   // The id of an Attachment labelled report, written under this Claim and named
   // by no Move before.
   int64 report_attachment_id = 2;
-  // A commit to keep with the report. Refused from a Worker with no Repository.
+  // A commit to keep with the report: 40 lower-case hex digits. Refused from a Worker
+  // with no Repository.
   optional string commit = 3;
+  // The name of the prototype branch that the caller pushed, without refs/heads/: at
+  // most 200 bytes that git takes as the name of a branch. Absent when it pushed none.
+  optional string branch = 4;
 }
 
 // The report Move was accepted, and the Task is complete.
@@ -1154,7 +1167,7 @@ enum RefusalReason {
   REFUSAL_REASON_TEXT_TOO_LONG = 12;
   // A text has a control character other than newline and tab.
   REFUSAL_REASON_CONTROL_CHARACTER = 13;
-  // The Move carries a commit, and the Coordinator takes none from the caller.
+  // The Move carries a commit, and the caller has no Repository.
   REFUSAL_REASON_COMMIT_NOT_TAKEN = 14;
   // The Claim has as many Attachments as it may.
   REFUSAL_REASON_TOO_MANY_ATTACHMENTS = 15;
@@ -1186,10 +1199,10 @@ enum RefusalReason {
   REFUSAL_REASON_TOO_MANY_SENSITIVE_AREAS = 28;
   // The Change has as many Judgement Calls as it may.
   REFUSAL_REASON_TOO_MANY_JUDGEMENT_CALLS = 29;
-  // The Coordinator could not fetch the head from the Sandbox, or not in time. The
+  // The Coordinator could not fetch the commit from the Sandbox, or not in time. The
   // same call can be made again.
   REFUSAL_REASON_NOT_FETCHED = 30;
-  // The head is not a commit.
+  // The id given for a commit is that of something else.
   REFUSAL_REASON_HEAD_NOT_A_COMMIT = 31;
   // The first Change names no base.
   REFUSAL_REASON_NO_BASE = 32;
@@ -1201,7 +1214,7 @@ enum RefusalReason {
   REFUSAL_REASON_CHANGE_BELOW_NOT_IMPLEMENTED = 35;
   // The Change's own diff is larger than the Coordinator reads, or reads in time.
   REFUSAL_REASON_CHANGE_TOO_LARGE = 36;
-  // The head would take what the Coordinator fetched for the Claim over 1 GiB.
+  // The commit would take what the Coordinator fetched for the Claim over 1 GiB.
   REFUSAL_REASON_TOO_MANY_BYTES = 37;
   // The Change has no implement Move yet, or is due another.
   REFUSAL_REASON_CHANGE_NOT_IMPLEMENTED = 38;

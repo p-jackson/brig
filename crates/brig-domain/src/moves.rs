@@ -11,8 +11,9 @@ use crate::review::given_reviews;
 use crate::verdict::changes_in_verdict;
 use crate::words::words;
 use crate::{
-    AttachmentId, AttachmentLabel, ChangeKey, ChecksResult, CommitId, GivenReview, GivenVerdict,
-    Malformed, PlannedChange, PullRequest, Recommendation, Reviewer, TaskId, TaskKind,
+    AttachmentId, AttachmentLabel, BranchName, ChangeKey, ChecksResult, CommitId, GivenReview,
+    GivenVerdict, Malformed, PlannedChange, PullRequest, Recommendation, Reviewer, TaskId,
+    TaskKind,
 };
 
 /// A Worker's statement that a Stage has ended.
@@ -79,8 +80,8 @@ impl From<Move> for worker::Move {
 pub enum MoveValues {
     /// Those of a plan: its Changes in order, the lowest first. A report Task has none.
     Plan(Vec<PlannedChange>),
-    /// Those of a report, which are none.
-    Report,
+    /// Those of a report.
+    Report(ReportedWork),
     /// Those of an implement Move.
     Implement(BuiltChange),
     /// Those of a checks Move.
@@ -124,6 +125,15 @@ pub struct ReviewedChange {
     pub reviews: BTreeMap<Reviewer, GivenReview>,
 }
 
+/// What a Worker hands in beside its report.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportedWork {
+    /// A commit to keep for the Operator.
+    pub commit: Option<CommitId>,
+    /// The prototype branch it pushed.
+    pub branch: Option<BranchName>,
+}
+
 /// A Move as a Worker makes it. Two that are equal are the same Move made twice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMove {
@@ -142,7 +152,7 @@ impl NewMove {
     pub const fn kind(&self) -> Move {
         match self.values {
             MoveValues::Plan(_) => Move::Plan,
-            MoveValues::Report => Move::Report,
+            MoveValues::Report(_) => Move::Report,
             MoveValues::Implement(_) => Move::Implement,
             MoveValues::Checks(_) => Move::Checks,
             MoveValues::SelfReview(_) => Move::SelfReview,
@@ -181,7 +191,7 @@ impl NewMove {
     pub const fn change(&self) -> Option<&ChangeKey> {
         match &self.values {
             MoveValues::Plan(_)
-            | MoveValues::Report
+            | MoveValues::Report(_)
             | MoveValues::Verdict(_)
             | MoveValues::Opened(_) => None,
             MoveValues::Implement(built) => Some(&built.change),
@@ -214,12 +224,21 @@ impl NewMove {
         }
     }
 
+    /// The commit to keep with a report. None for every other Move.
+    #[must_use]
+    pub const fn commit_to_keep(&self) -> Option<&CommitId> {
+        match &self.values {
+            MoveValues::Report(work) => work.commit.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The kind of Task the Move is for.
     #[must_use]
     pub fn task_kind(&self) -> TaskKind {
         match &self.values {
             MoveValues::Plan(changes) if changes.is_empty() => TaskKind::Report,
-            MoveValues::Report => TaskKind::Report,
+            MoveValues::Report(_) => TaskKind::Report,
             _ => TaskKind::PullRequest,
         }
     }
@@ -336,12 +355,18 @@ impl TryFrom<ReportRequest> for NewMove {
     type Error = Malformed;
 
     fn try_from(request: ReportRequest) -> Result<Self, Malformed> {
-        if request.commit.is_some() {
-            return Err(Malformed::CommitNotTaken);
-        }
+        let commit = request.commit.as_deref();
+        let branch = request.branch.as_deref();
         Ok(Self {
             task: TaskId(request.task_id),
-            values: MoveValues::Report,
+            values: MoveValues::Report(ReportedWork {
+                commit: commit
+                    .map(|commit| CommitId::from_field("commit", commit))
+                    .transpose()?,
+                branch: branch
+                    .map(|branch| branch.parse().map_err(Malformed::BranchName))
+                    .transpose()?,
+            }),
             attachment: Some(AttachmentId(request.report_attachment_id)),
         })
     }
@@ -350,24 +375,44 @@ impl TryFrom<ReportRequest> for NewMove {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NotABranchName;
 
     #[test]
-    fn a_report_with_a_commit_is_refused_and_not_accepted_without_it() {
-        let mut request = ReportRequest {
+    fn a_report_names_its_commit_and_its_branch_in_full() {
+        let request = |commit: Option<&str>, branch: Option<&str>| ReportRequest {
             task_id: 1,
             report_attachment_id: 2,
-            commit: None,
+            commit: commit.map(Into::into),
+            branch: branch.map(Into::into),
         };
-        let expected = NewMove {
-            task: TaskId(1),
-            values: MoveValues::Report,
-            attachment: Some(AttachmentId(2)),
-        };
-        assert_eq!(NewMove::try_from(request.clone()), Ok(expected));
-        for commit in [String::new(), "a".repeat(40)] {
-            request.commit = Some(commit);
-            let refused = NewMove::try_from(request.clone());
-            assert_eq!(refused, Err(Malformed::CommitNotTaken));
+        let made = |commit, branch| NewMove::try_from(request(commit, branch));
+        let bare = made(None, None).unwrap();
+        assert_eq!(bare.values, MoveValues::Report(ReportedWork::default()));
+        assert_eq!(bare.attachment, Some(AttachmentId(2)));
+        let id = "a".repeat(40);
+        let whole = made(Some(&id), Some("try/cache")).unwrap();
+        assert_eq!(whole.task_kind(), TaskKind::Report);
+        assert_eq!(whole.commit_to_keep().map(CommitId::as_str), Some(&*id));
+        assert!(whole.repeats(&whole));
+        for other in [
+            &bare,
+            &made(Some(&id), None).unwrap(),
+            &made(None, Some("try/cache")).unwrap(),
+        ] {
+            assert!(!whole.repeats(other));
+        }
+        let field = "commit";
+        for commit in ["", "HEAD", "aaaa"] {
+            let refused = made(Some(commit), None);
+            assert_eq!(refused, Err(Malformed::CommitId { field }));
+        }
+        for (branch, why) in [
+            ("", NotABranchName::Shape),
+            ("--force", NotABranchName::Shape),
+            ("refs/heads/a", NotABranchName::WholeRef),
+        ] {
+            let refused = made(None, Some(branch));
+            assert_eq!(refused, Err(Malformed::BranchName(why)));
         }
     }
 

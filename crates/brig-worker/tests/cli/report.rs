@@ -2,10 +2,14 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use brig_testkit::{BrigHome, LiveWorker, RunningCoordinator, live_workers_with_no_repository};
+use brig_testkit::{
+    Answer, BrigHome, LiveWorker, RunningCoordinator, SANDBOX_UPLOAD, commit,
+    live_workers_with_no_repository,
+};
 use snapbox::cmd::OutputAssert;
 use snapbox::str;
 
+use crate::implement::Builder;
 use crate::{add_report, brig_worker, new_home, run_as, start_with_a_project};
 
 const PLAN: &str = "- Read the code\n- Measure it\n";
@@ -149,9 +153,11 @@ Attachments:
             "report", "--task", "1", "--report", "2", "--commit", &commit,
         ])
         .code(1)
-        .stdout_eq(
-            "refused: malformed: the Coordinator takes no commit from this Worker: `commit`\n",
-        );
+        .stdout_eq(str![[r#"
+refused: malformed: the Coordinator takes no commit from a Worker with no Repository: `commit`
+Accepted next: report
+
+"#]]);
     for _ in 0..2 {
         started
             .ada(&["report", "--task", "1", "--report", "2"])
@@ -229,6 +235,7 @@ State: complete
 Project: web
 Kind: report
 Priority: normal
+Report: Attachment 2
 Attachments:
   1  plan    by ada
   2  report  by ada
@@ -243,6 +250,9 @@ Attachments:
 ...
   "state": "complete",
 ...
+  "report": {
+    "attachment_id": 2
+  },
   "attachments": [
     {
       "id": 1,
@@ -357,5 +367,160 @@ fn a_file_that_cannot_be_read_as_text_is_bad_usage() {
             .code(2)
             .stdout_eq("")
             .stderr_eq(expected.replace(&started.home.path().display().to_string(), "[HOME]"));
+    }
+}
+
+fn has_handed_in_a_prototype() -> Result<(Builder, String)> {
+    let builder = Builder::with_a_plan_of_a_report()?;
+    let prototype = commit(&builder.agent.clone, &[("cache.rs", "1\n")])?;
+    builder.attach("report")?;
+    let then = ["task", "add", "--project", "web", "--kind", "report"];
+    let about = ["--title", "Measure it", "--description", "- How fast?"];
+    let depends = ["--repo", "brig", "--depends-on", "1"];
+    builder.brig(&[&then[..], &about, &depends].concat());
+    let fails = Answer {
+        status: 1,
+        ..Answer::default()
+    };
+    builder.stand_in.expect(SANDBOX_UPLOAD, &fails)?;
+    builder.uploads()?;
+    let report = ["report", "--task", "1", "--report", "2"];
+    let more = ["--commit", &prototype, "--branch", "try/cache"];
+    for _ in 0..2 {
+        let accepted = builder.runs(&[&report[..], &more].concat()).code(0);
+        accepted.stdout_eq(str![[r#"
+accepted
+Task 1 is complete: `brig-worker next` asks for another
+
+"#]]);
+    }
+    assert_eq!(builder.stand_in.calls()?.len(), 2);
+    Ok((builder, prototype))
+}
+
+#[test]
+fn a_prototype_is_kept_with_its_report_until_the_operator_deletes_it() {
+    let (builder, prototype) = has_handed_in_a_prototype().unwrap();
+    assert_eq!(builder.hidden_refs().unwrap(), "refs/brig/1/report\n");
+    builder.brig(&["repo", "check", "brig"]);
+    let shown = builder.brig(&["task", "show", "1"]);
+    shown.stdout_eq(format!(
+        "Task 1: Cache the answers\n\
+         State: complete\n\
+         ...\n\
+         Report: Attachment 2\n  \
+           Commit: {prototype}\n  \
+           Branch:\n\
+         --- begin text by Worker brig-1, [..] ---\n\
+         try/cache\n\
+         --- end text by Worker brig-1, [..] ---\n\
+         Attachments:\n\
+         ...\n"
+    ));
+    let shown = builder.brig(&["task", "show", "1", "--json"]);
+    shown.stdout_eq(format!(
+        r#"{{
+...
+  "report": {{
+    "attachment_id": 2,
+    "commit": "{prototype}",
+    "branch": {{
+      "worker": "brig-1",
+      "text": "try/cache"
+    }}
+  }},
+...
+"#
+    ));
+    for more in [&[][..], &["--json"]] {
+        let listed = builder.brig(&[&["task", "list"], more].concat());
+        let listed = String::from_utf8_lossy(&listed.get_output().stdout).into_owned();
+        assert!(!listed.contains("try/cache"), "{listed}");
+    }
+
+    let listed = builder.brig(&["leftover", "list"]);
+    listed.stdout_eq(format!(
+        "1  of Task 1  kept [..]  commit {prototype} in [HOME]/checkouts/brig\n"
+    ));
+    let listed = builder.brig(&["leftover", "list", "--json"]);
+    listed.stdout_eq(format!(
+        r#"{{
+  "leftovers": [
+    {{
+      "id": 1,
+      "task_id": 1,
+      "path": "[HOME]/checkouts/brig",
+      "commit": "{prototype}",
+      "kept_at_ms": [..]
+    }}
+  ]
+}}
+"#
+    ));
+    let laid_out = builder.brig(&["review", "1"]);
+    laid_out.stdout_eq(format!("[HOME]/data/review/1\ncommit  {prototype}\n"));
+    let home = &builder.agent.home;
+    let worktree = home.path().join("data/review/1");
+    fs::write(worktree.join("cache.rs"), "Mine\n").unwrap();
+    let edited = home.brig(["review", "1"]).assert().code(0);
+    edited.stderr_eq(str![[r#"
+warning: you changed the worktree (the file `cache.rs` differs), so it was left as it is
+
+"#]]);
+    fs::write(worktree.join("cache.rs"), "1\n").unwrap();
+    builder.brig(&["leftover", "delete", "1"]).stdout_eq("");
+    assert_eq!(builder.hidden_refs().unwrap(), "");
+    assert!(!worktree.exists());
+    builder.brig(&["leftover", "list"]).stdout_eq("");
+    let refused = home.brig(["review", "1"]).assert().code(1);
+    refused.stderr_eq(str![[r#"
+error: the Coordinator refused: Task 1 is complete, so its commits are no longer kept for review
+
+"#]]);
+    let history = builder.brig(&["task", "history", "1"]);
+    let history = String::from_utf8_lossy(&history.get_output().stdout).into_owned();
+    assert!(
+        history.contains("  socket  deleted Leftover 1 of Task 1\n"),
+        "{history}"
+    );
+}
+
+#[test]
+fn the_worker_of_a_dependent_task_is_handed_the_prototype_with_the_report() {
+    let (builder, prototype) = has_handed_in_a_prototype().unwrap();
+    let next = builder.runs(&["next"]).code(0);
+    next.stdout_eq(format!(
+        "accepted\n\
+         ...\n\
+         Depends on:\n  \
+           1  complete  Cache the answers\n     \
+              Report: Attachment 2, by brig-1\n     \
+              Commit: {prototype}\n\
+         Prototype branch of Task 1:\n\
+         --- begin text by Worker brig-1, [..] ---\n\
+         try/cache\n\
+         --- end text by Worker brig-1, [..] ---\n\
+         \n\
+         - How fast?\n"
+    ));
+}
+
+#[test]
+fn a_commit_or_a_branch_of_another_shape_is_refused() {
+    let builder = Builder::with_a_plan_of_a_report().unwrap();
+    builder.attach("report").unwrap();
+    let report = ["report", "--task", "1", "--report", "2"];
+    let shape = "refused: malformed: a field does not hold what it should: ";
+    for (more, expected) in [
+        (["--commit", "HEAD"], format!("{shape}`commit`\n")),
+        (["--branch", "try cache"], format!("{shape}`branch`\n")),
+        (
+            ["--branch", "refs/heads/try"],
+            "refused: malformed: a branch is named without `refs/heads/`: leave it out: `branch`\n"
+                .into(),
+        ),
+    ] {
+        let refused = builder.runs(&[&report[..], &more].concat());
+        refused.code(1).stdout_eq(expected);
     }
 }

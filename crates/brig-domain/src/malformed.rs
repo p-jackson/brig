@@ -217,9 +217,6 @@ pub enum Malformed {
     /// A Verdict states a cause that it does not state.
     #[error("`causes` holds one that a Verdict does not state")]
     CauseNotStated,
-    /// A report Move carries a commit from a Worker the Coordinator takes none from.
-    #[error("`commit` is set and no commit is taken from this Worker")]
-    CommitNotTaken,
     /// The version of `brig-worker` does not have the shape of one.
     #[error(
         "`brig_worker_version` is not a version: a version is 1 to {LONGEST_VERSION} bytes of \
@@ -309,7 +306,6 @@ impl Malformed {
             Self::CouldNotRun => "result",
             Self::NothingToRead => "files",
             Self::CauseNotStated => "causes",
-            Self::CommitNotTaken => "commit",
             Self::BrigWorkerVersion => "brig_worker_version",
             Self::KitHash => "kit_hash",
         }
@@ -324,7 +320,6 @@ impl From<&Malformed> for Refusal {
             }
             Malformed::TextTooLong { .. } => RefusalReason::TextTooLong,
             Malformed::ControlCharacter { .. } => RefusalReason::ControlCharacter,
-            Malformed::CommitNotTaken => RefusalReason::CommitNotTaken,
             Malformed::BranchName(NotABranchName::WholeRef) => RefusalReason::BranchIsAWholeRef,
             _ => RefusalReason::Field,
         };
@@ -377,7 +372,6 @@ mod tests {
             Malformed::CouldNotRun,
             Malformed::NothingToRead,
             Malformed::CauseNotStated,
-            Malformed::CommitNotTaken,
             Malformed::BrigWorkerVersion,
             Malformed::KitHash,
             Malformed::Pattern(NotAPattern::Length),
