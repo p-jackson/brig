@@ -22,6 +22,7 @@ hyper-util = "0.1"
 jiff = { version = "1", default-features = false, features = ["std"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
+proptest-state-machine = "0.9"
 prost = "0.14"
 prost-types = "0.14"
 protox = "0.10"

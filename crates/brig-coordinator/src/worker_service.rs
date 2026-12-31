@@ -41,11 +41,11 @@ const LONGEST_MESSAGE: usize = 64 * 1024;
 const UPLOAD_BESIDES_THE_TEXT: u32 = 16 * 1024;
 
 pub struct Caller {
-    coordinator: Arc<Coordinator>,
-    worker: i64,
-    worker_name: String,
-    repository_name: Option<String>,
-    stopped: watch::Receiver<()>,
+    pub coordinator: Arc<Coordinator>,
+    pub worker: i64,
+    pub worker_name: String,
+    pub repository_name: Option<String>,
+    pub stopped: watch::Receiver<()>,
 }
 
 #[tonic::async_trait]
