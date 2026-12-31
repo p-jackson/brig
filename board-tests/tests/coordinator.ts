@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
-import { expect, type Page, test as base } from "@playwright/test";
+import { expect, type Locator, type Page, test as base } from "@playwright/test";
 
 const PROGRAMS = join(import.meta.dirname, "../../target/debug");
 const run = promisify(execFile);
@@ -141,6 +141,15 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
     { auto: true },
   ],
 });
+
+export async function expectSeen(link: Locator): Promise<void> {
+  const isSeen = await link.evaluate((link) => {
+    const { x, y, width, height } = link.getBoundingClientRect();
+    const at = document.elementFromPoint(x + width / 2, y + height / 2);
+    return at !== null && link.contains(at);
+  });
+  expect(isSeen, "nothing covers it").toBe(true);
+}
 
 export async function openLive(page: Page, url: string): Promise<void> {
   await page.goto("about:blank");

@@ -11,11 +11,15 @@ pub enum Examination {
     Review(Reviewer),
 }
 
-/// What came of it, the best first.
+/// What came of it, the most reassuring first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Outcome {
-    /// It passed, or it could not be done, which counts as passed.
+    /// It passed.
     Passed,
+    /// The repository has no checks, which counts as passed.
+    NoneFound,
+    /// The review could not be done, which counts as passed.
+    CouldNotRun,
     /// It has no result that still counts.
     Missing,
     /// It did not pass.
@@ -52,24 +56,34 @@ impl ChangeProgress {
         let is_built = self.is_implemented();
         let checks = self.checks.as_ref();
         let checks = checks.filter(|_| is_built && self.are_checks_current());
-        let has_passed = checks.map(|checks| checks.result != ChecksResult::Fail);
-        let mut outcomes = vec![(Examination::Checks, Outcome::of(has_passed))];
+        let outcome = checks.map_or(Outcome::Missing, |checks| checks.result.into());
+        let mut outcomes = vec![(Examination::Checks, outcome)];
         for reviewer in self.required_reviews() {
             let review = self.reviews.get(&reviewer);
             let review = review.filter(|review| is_built && self.is_current(review));
-            let has_passed = review.map(|review| review.result != ReviewResult::Changes);
-            outcomes.push((Examination::Review(reviewer), Outcome::of(has_passed)));
+            let outcome = review.map_or(Outcome::Missing, |review| review.result.into());
+            outcomes.push((Examination::Review(reviewer), outcome));
         }
         outcomes
     }
 }
 
-impl Outcome {
-    const fn of(has_passed: Option<bool>) -> Self {
-        match has_passed {
-            Some(true) => Self::Passed,
-            Some(false) => Self::NotPassed,
-            None => Self::Missing,
+impl From<ChecksResult> for Outcome {
+    fn from(result: ChecksResult) -> Self {
+        match result {
+            ChecksResult::Pass => Self::Passed,
+            ChecksResult::NoneFound => Self::NoneFound,
+            ChecksResult::Fail => Self::NotPassed,
+        }
+    }
+}
+
+impl From<ReviewResult> for Outcome {
+    fn from(result: ReviewResult) -> Self {
+        match result {
+            ReviewResult::Pass => Self::Passed,
+            ReviewResult::CouldNotRun => Self::CouldNotRun,
+            ReviewResult::Changes => Self::NotPassed,
         }
     }
 }
@@ -82,7 +96,7 @@ mod tests {
     use crate::progress::tests::{checked, implemented, planned, reviewed, through};
     use crate::{LastVerdict, Move, Recommendation, RiskLevel, TaskKind};
     use Examination::{Checks, Review};
-    use Outcome::{Missing, NotPassed, Passed};
+    use Outcome::{CouldNotRun, Missing, NoneFound, NotPassed, Passed};
 
     const CODE: Examination = Review(Reviewer::Code);
     const SECURITY: Examination = Review(Reviewer::Security);
@@ -117,9 +131,9 @@ mod tests {
         checked(&mut change, 'a', ChecksResult::Fail);
         assert_eq!(shown(&change), [(Checks, NotPassed)]);
         checked(&mut change, 'a', ChecksResult::NoneFound);
-        assert_eq!(shown(&change), [(Checks, Passed)]);
+        assert_eq!(shown(&change), [(Checks, NoneFound)]);
         reviewed(&mut change, Reviewer::Code, ReviewResult::Changes);
-        assert_eq!(shown(&change), [(Checks, Passed), (CODE, NotPassed)]);
+        assert_eq!(shown(&change), [(Checks, NoneFound), (CODE, NotPassed)]);
 
         implemented(&mut change, 'b', "one");
         assert_eq!(shown(&change), [(CODE, NotPassed)], "the diff is the same");
@@ -142,7 +156,11 @@ mod tests {
         );
         reviewed(&mut change, Reviewer::Code, ReviewResult::Changes);
         reviewed(&mut change, Reviewer::Interface, ReviewResult::CouldNotRun);
-        let expected = [(Checks, Passed), (CODE, NotPassed), (INTERFACE, Passed)];
+        let expected = [
+            (Checks, Passed),
+            (CODE, NotPassed),
+            (INTERFACE, CouldNotRun),
+        ];
         assert_eq!(marks(Move::SelfReview, &[change]), expected);
     }
 
@@ -182,6 +200,37 @@ mod tests {
         assert_eq!(waiting(&[through("api"), unbuilt.clone()]), expected);
         let expected = [(Checks, NotPassed), (CODE, Missing), (SECURITY, Missing)];
         assert_eq!(waiting(&[through("api"), failing, unbuilt]), expected);
+    }
+
+    #[test]
+    fn the_least_reassuring_result_of_every_change_is_the_one_marked() {
+        let looked_at = |checks, interface| {
+            let mut change = through("api");
+            change.values.touches_interface = true;
+            checked(&mut change, 'a', checks);
+            reviewed(&mut change, Reviewer::Code, ReviewResult::Pass);
+            reviewed(&mut change, Reviewer::Interface, interface);
+            change
+        };
+        let of = |changes: &[_]| after_a_verdict(Recommendation::ReviewFirst, false, changes);
+        let good = looked_at(ChecksResult::Pass, ReviewResult::Pass);
+        let not_done = looked_at(ChecksResult::NoneFound, ReviewResult::CouldNotRun);
+        let bad = looked_at(ChecksResult::Fail, ReviewResult::Changes);
+        let mut unbuilt = planned("web");
+        unbuilt.values.touches_interface = true;
+        for (changes, checks, interface) in [
+            (vec![&good], Passed, Passed),
+            (vec![&not_done, &good], NoneFound, CouldNotRun),
+            (vec![&good, &not_done], NoneFound, CouldNotRun),
+            (vec![&not_done, &unbuilt], Missing, Missing),
+            (vec![&bad, &unbuilt, &not_done], NotPassed, NotPassed),
+        ] {
+            let changes: Vec<_> = changes.into_iter().cloned().collect();
+            let marks = of(&changes);
+            assert_eq!(marks.first(), Some(&(Checks, checks)));
+            assert_eq!(marks.last(), Some(&(INTERFACE, interface)));
+        }
+        assert!(CouldNotRun > NoneFound);
     }
 
     #[test]

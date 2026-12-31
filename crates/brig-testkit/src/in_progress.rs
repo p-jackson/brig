@@ -113,7 +113,24 @@ impl Scene<'_> {
 
         let focus = "Keep the keyboard focus in the cart drawer";
         let mut opens = self.takes("shop-5", focus).await?;
-        opens.gets_through("drawer-focus", &self.base).await?;
+        let change = PlannedChange {
+            key: "drawer-focus".into(),
+            values: Some(ChangeValues {
+                risk_level: RiskLevel::Low.into(),
+                touches_interface: true,
+                ..Default::default()
+            }),
+        };
+        opens.worker.plans_changes(opens.task, vec![change]).await?;
+        opens.implements("drawer-focus", Some(&self.base)).await?;
+        opens
+            .checks("drawer-focus", ChecksResult::NoneFound)
+            .await?;
+        let reviews = [
+            (Reviewer::Code, PASSES),
+            (Reviewer::Interface, ReviewResult::CouldNotRun),
+        ];
+        opens.reviews("drawer-focus", &reviews).await?;
         let changes = [("drawer-focus", &*opens.head)];
         let verdict = opens
             .worker

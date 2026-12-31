@@ -181,6 +181,7 @@ code {
 .project h2 .dim {
   margin-left: 6px;
   font-weight: 400;
+  scroll-margin-top: 60px;
 }
 
 #counts {
@@ -302,7 +303,16 @@ code {
   content: "\2717\A0" / "";
 }
 
-.marks [data-outcome="not done"] {
+.marks [data-outcome="none found"]::before {
+  content: "\25CB\A0" / "";
+}
+
+.marks [data-outcome="could not run"]::before {
+  content: "?\A0" / "";
+}
+
+.marks [data-outcome="not done"],
+.marks [data-outcome="none found"] {
   color: var(--dim);
 }
 

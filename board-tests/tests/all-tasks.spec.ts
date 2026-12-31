@@ -132,6 +132,22 @@ test.describe("with Tasks in every state", () => {
     expect(loads()).toBe(0);
   });
 
+  test("a focused Task that leaves the list leaves the focus on its Project's name", async ({
+    home,
+    page,
+  }) => {
+    const { url } = await home.startCoordinator();
+    await openTasks(home, page);
+    await openLive(page, `${url}/tasks?filter=blocked`);
+    await row(page, 10).focus();
+    await home.brig("task", "cancel", "10");
+    await expect(row(page, 10)).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "shop" })).toBeFocused();
+    await row(page, 13).focus();
+    await home.brig("task", "cancel", "13");
+    await expect(page.locator("main")).toBeFocused();
+  });
+
   test("a live update keeps the filter", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
     await openTasks(home, page);
