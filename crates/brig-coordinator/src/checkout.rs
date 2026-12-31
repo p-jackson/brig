@@ -315,7 +315,7 @@ fn holds_something(directory: &Path) -> bool {
     fs::read_dir(directory).is_ok_and(|mut entries| entries.next().is_some())
 }
 
-fn entries(answer: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub fn entries(answer: &[u8]) -> impl Iterator<Item = &[u8]> {
     answer
         .split(|&byte| byte == 0)
         .filter(|entry| !entry.is_empty())

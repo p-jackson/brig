@@ -334,6 +334,9 @@ pub enum Unknown {
     /// No removed Worker has this id.
     #[error("there is no removed Worker with the id {0}")]
     RemovedWorker(i64),
+    /// No Leftover has this id.
+    #[error("there is no Leftover {0}")]
+    Leftover(i64),
 }
 
 /// Why the host side could not read what it asked for.

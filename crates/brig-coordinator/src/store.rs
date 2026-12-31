@@ -12,6 +12,7 @@ mod projects;
 mod pull_requests;
 mod refusals;
 mod repositories;
+mod reviews;
 mod stuck;
 mod task_changes;
 mod tasks;
@@ -31,6 +32,7 @@ use sqlx::{SqlitePool, query};
 use crate::Paths;
 
 pub use repositories::check_setup_script;
+pub use reviews::{StoredWorktree, ToReview};
 pub use workers::StoredWorker;
 
 /// Why the Coordinator could not use its database.

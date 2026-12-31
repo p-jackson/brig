@@ -14,6 +14,7 @@ use tonic::{Code, Request, Response, Status, TimeoutExpired};
 
 pub const CALL_LIMIT: Duration = Duration::from_secs(30);
 pub const GIT_CALL_LIMIT: Duration = Duration::from_secs(90);
+pub const WORKTREE_CALL_LIMIT: Duration = Duration::from_mins(10);
 
 type Interceptor = fn(Request<()>) -> Result<Request<()>, Status>;
 pub type Client = HostServiceClient<InterceptedService<Channel, Interceptor>>;

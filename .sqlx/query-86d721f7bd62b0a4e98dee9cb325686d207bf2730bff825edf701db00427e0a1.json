@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE review_worktrees\n             SET head = next_head, next_head = NULL, claim_id = ?1, opened_at_ms = ?2,\n                 leftover_id = NULL\n             WHERE id = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "86d721f7bd62b0a4e98dee9cb325686d207bf2730bff825edf701db00427e0a1"
+}

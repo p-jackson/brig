@@ -72,7 +72,7 @@ pub async fn with_coordinator<T>(
 ) -> Result<T, RunError> {
     hold_and_open(paths, async |config, _, store| {
         let board = configured_address(config.board_port);
-        let (coordinator, _) = Coordinator::start(store, clock, config, board).await?;
+        let (coordinator, _) = Coordinator::start(store, paths, clock, config, board).await?;
         Ok(act(&Arc::new(coordinator)).await)
     })
     .await
@@ -108,7 +108,7 @@ async fn run_on<B: Future<Output = ()>>(
         })?;
     let address = board_listener.address();
     let (coordinator, worker_ports) =
-        Coordinator::start(store, clock, config.clone(), address).await?;
+        Coordinator::start(store, paths, clock, config.clone(), address).await?;
     let coordinator = Arc::new(coordinator);
     let socket = hold.listen()?;
     let run = coordinator.record_start().await?;

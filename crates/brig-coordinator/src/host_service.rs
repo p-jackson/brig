@@ -13,16 +13,18 @@ use brig_proto::host::{
     self, AddGuidanceRequest, AddGuidanceResponse, AddRepositoryRequest, AddRepositoryResponse,
     AddTasksRequest, AddTasksResponse, CancelTaskRequest, CancelTaskResponse,
     CheckRepositoryRequest, CheckRepositoryResponse, ConfirmWorkerRequest, ConfirmWorkerResponse,
-    CreateProjectRequest, CreateProjectResponse, EditRepositoryRequest, EditRepositoryResponse,
-    EditTaskRequest, EditTaskResponse, EndBoardSessionsRequest, EndBoardSessionsResponse,
-    FreeWorkerNameRequest, FreeWorkerNameResponse, GetAttachmentRequest, GetAttachmentResponse,
-    GetHistoryRequest, GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest,
-    GetTaskResponse, HoldPaneRequest, HoldPaneResponse, ListFollowUpsRequest,
-    ListFollowUpsResponse, ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest,
-    ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
-    ListTasksResponse, ListWorkersRequest, ListWorkersResponse, MarkFollowUpRequest,
-    MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse, RegisterWorkerRequest,
-    RegisterWorkerResponse, RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
+    CreateProjectRequest, CreateProjectResponse, DeleteLeftoverRequest, DeleteLeftoverResponse,
+    EditRepositoryRequest, EditRepositoryResponse, EditTaskRequest, EditTaskResponse,
+    EndBoardSessionsRequest, EndBoardSessionsResponse, FreeWorkerNameRequest,
+    FreeWorkerNameResponse, GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest,
+    GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse,
+    HoldPaneRequest, HoldPaneResponse, ListFollowUpsRequest, ListFollowUpsResponse,
+    ListLeftoversRequest, ListLeftoversResponse, ListProjectsRequest, ListProjectsResponse,
+    ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse,
+    ListTasksRequest, ListTasksResponse, ListWorkersRequest, ListWorkersResponse,
+    MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse,
+    OpenReviewRequest, OpenReviewResponse, RegisterWorkerRequest, RegisterWorkerResponse,
+    RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
     RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse,
     RenameProjectRequest, RenameProjectResponse, SendBackRequest, SendBackResponse,
     WorkerConfirmed, WorkerRegistered, host_side_change,
@@ -40,10 +42,11 @@ use crate::gate::{Check, Gate, check_grpc};
 use crate::server::hold;
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
-    DependenciesNotInLine, Door, DroppedTaskChange, Edited, EditedRepository, EditedTask, FollowUp,
-    HoldPaneError, HostSideChange, OpenBoardError, OpenedPullRequest, PaneStanding, Project,
-    ReadError, RefusalRow, RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task,
-    TaskChange, TaskSummary, Unknown, Verdict, Worker, WorkerStanding,
+    DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, Edited, EditedRepository,
+    EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover, OpenBoardError, OpenReviewError,
+    OpenedPullRequest, PaneStanding, Project, ReadError, RefusalRow, RegisterWorkerError,
+    RemovedWorker, Repository, StuckReason, Task, TaskChange, TaskSummary, Unknown, Verdict,
+    Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -327,6 +330,48 @@ impl HostService for Host {
         }))
     }
 
+    async fn open_review(
+        &self,
+        request: Request<OpenReviewRequest>,
+    ) -> Result<Response<OpenReviewResponse>, Status> {
+        let task = TaskId(request.into_inner().task_id);
+        let review = self.coordinator.open_review(task).await;
+        let review = review.map_err(not_laid_out)?;
+        let changes = review.changes.into_iter();
+        Ok(Response::new(OpenReviewResponse {
+            path: review.path.display().to_string(),
+            commit: review.commit.to_string(),
+            is_edited: review.is_edited,
+            changes: changes
+                .map(|change| host::ReviewedChange {
+                    key: change.key.to_string(),
+                    base: change.base.to_string(),
+                    head: change.head.to_string(),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn list_leftovers(
+        &self,
+        _: Request<ListLeftoversRequest>,
+    ) -> Result<Response<ListLeftoversResponse>, Status> {
+        let leftovers = self.coordinator.leftovers().await.map_err(failed)?;
+        Ok(Response::new(ListLeftoversResponse {
+            leftovers: leftovers.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn delete_leftover(
+        &self,
+        request: Request<DeleteLeftoverRequest>,
+    ) -> Result<Response<DeleteLeftoverResponse>, Status> {
+        let id = request.into_inner().id;
+        let deleted = self.coordinator.delete_leftover(id).await;
+        deleted.map_err(not_deleted)?;
+        Ok(Response::new(DeleteLeftoverResponse {}))
+    }
+
     async fn list_tasks(
         &self,
         request: Request<ListTasksRequest>,
@@ -512,6 +557,29 @@ fn not_opened(error: OpenBoardError) -> Status {
     }
 }
 
+fn not_laid_out(error: OpenReviewError) -> Status {
+    match error {
+        OpenReviewError::Unknown(unknown) => not_found(&unknown),
+        OpenReviewError::Failed { .. } => failed_on_disk(&error),
+        OpenReviewError::Store(error) => failed(error),
+        error => Status::failed_precondition(error.to_string()),
+    }
+}
+
+fn not_deleted(error: DeleteLeftoverError) -> Status {
+    match error {
+        DeleteLeftoverError::Unknown(unknown) => not_found(&unknown),
+        DeleteLeftoverError::Locked(_) => Status::failed_precondition(error.to_string()),
+        DeleteLeftoverError::Failed { .. } => failed_on_disk(&error),
+        DeleteLeftoverError::Store(error) => failed(error),
+    }
+}
+
+fn failed_on_disk(error: &(dyn Error + 'static)) -> Status {
+    tracing::warn!(error, "a call from the host side failed");
+    Status::failed_precondition(format!("{error}: the Coordinator's log says why"))
+}
+
 fn failed(error: impl Error + Send + Sync + 'static) -> Status {
     let answer = Refusal::from(RefusalReason::CoordinatorFailed)
         .status_saying(format!("{error}: the Coordinator's log says why"));
@@ -555,6 +623,17 @@ impl From<Worker> for host::Worker {
             standing: standing.into(),
             port: worker.port.into(),
             pane: pane.into(),
+        }
+    }
+}
+
+impl From<Leftover> for host::Leftover {
+    fn from(leftover: Leftover) -> Self {
+        Self {
+            id: leftover.id,
+            task_id: leftover.task.0,
+            path: leftover.path.display().to_string(),
+            kept_at_ms: leftover.kept_at.as_millisecond(),
         }
     }
 }

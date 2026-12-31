@@ -88,9 +88,8 @@ impl Coordinator {
         let_out.map_err(|error| refusing(not_fetched(task, &error).into()))?;
         let keep = checkout.keep(task, &change, &head);
         let at = self.clock.now();
-        self.store
-            .finish_implement(worker, &made, &found, &fetched, at, keep)
-            .await
+        let store = &self.store;
+        Box::pin(store.finish_implement(worker, &made, &found, &fetched, at, keep)).await
     }
 }
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO leftovers (kept_at_ms) VALUES (?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7975f26794b6e7a0e11a114f1db7ee054c0624c6e63d158240be2adf30b351d2"
+}

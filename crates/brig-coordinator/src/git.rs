@@ -225,10 +225,7 @@ impl<'a> RegisteredCheckout<'a> {
         limit: Duration,
         work: impl Future<Output = Result<T, GitError>>,
     ) -> Result<T, GitError> {
-        tokio::select! {
-            done = work => done,
-            () = self.clock.sleep(limit) => Err(GitError::TimedOut(limit)),
-        }
+        within(self.clock, limit, work).await
     }
 
     fn git(&self) -> process::Command {
@@ -529,11 +526,22 @@ impl Drop for Quarantine<'_> {
     }
 }
 
+pub async fn within<T, E: From<GitError>>(
+    clock: &Clock,
+    limit: Duration,
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    tokio::select! {
+        done = work => done,
+        () = clock.sleep(limit) => Err(GitError::TimedOut(limit).into()),
+    }
+}
+
 fn refs_of(task: TaskId) -> String {
     format!("refs/brig/{task}/")
 }
 
-fn safe_git(directory: &Path) -> process::Command {
+pub fn safe_git(directory: &Path) -> process::Command {
     let mut git = git_in(directory);
     for setting in SETTINGS {
         git.args(["-c", setting]);
@@ -598,7 +606,11 @@ impl Done {
         GitError::Failed(format!("{}: {said}", self.status))
     }
 
-    fn answer(self) -> Result<Vec<u8>, GitError> {
+    pub fn found_nothing(&self) -> bool {
+        self.status.code() == Some(1)
+    }
+
+    pub fn answer(self) -> Result<Vec<u8>, GitError> {
         if self.status.success() {
             Ok(self.stdout)
         } else {
@@ -645,7 +657,7 @@ impl Drop for Running {
     }
 }
 
-async fn answer(
+pub async fn answer(
     git: process::Command,
     input: impl AsyncRead + Unpin,
     most: usize,

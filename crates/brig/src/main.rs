@@ -11,6 +11,7 @@ mod follow_up;
 mod github_token;
 mod herdr;
 mod history;
+mod leftover;
 mod origin;
 mod output;
 mod pane;
@@ -18,6 +19,7 @@ mod project;
 mod pull_requests;
 mod refusal;
 mod repo;
+mod review;
 mod sbx;
 mod signals;
 mod skill;
@@ -69,6 +71,11 @@ enum Command {
         about = "List the Follow-ups and mark them as dealt with"
     )]
     FollowUp(FollowUpCommand),
+    #[command(
+        subcommand,
+        about = "List and delete the review worktrees kept because you edited them"
+    )]
+    Leftover(LeftoverCommand),
     #[command(subcommand, about = "Create, rename and list Projects")]
     Project(ProjectCommand),
     #[command(subcommand, about = "Read what the Coordinator refused the Workers")]
@@ -78,6 +85,13 @@ enum Command {
         about = "Register, edit, remove, list and check Repositories, and refresh their tokens"
     )]
     Repo(RepoCommand),
+    #[command(about = "Lay a Task's newest commits out in a worktree for you to read")]
+    Review {
+        #[arg(help = "The id of the Task")]
+        task: i64,
+        #[command(flatten)]
+        output: Output,
+    },
     #[command(subcommand, about = "Install the Lead's skills")]
     Skill(SkillCommand),
     #[command(about = "Show how the Coordinator is")]
@@ -127,6 +141,14 @@ enum FollowUpCommand {
     Done { id: i64 },
     #[command(about = "Take that mark away, and with it which Task came of the Follow-up")]
     Undo { id: i64 },
+}
+
+#[derive(Subcommand)]
+enum LeftoverCommand {
+    #[command(about = "List the Leftovers, each with its Task and where it is")]
+    List(Output),
+    #[command(about = "Delete a Leftover, with what you changed in it")]
+    Delete { id: i64 },
 }
 
 #[derive(Subcommand)]
@@ -351,6 +373,10 @@ fn run(command: Command) -> Result<()> {
             FollowUpCommand::Done { id } => follow_up::mark(&paths, id, true),
             FollowUpCommand::Undo { id } => follow_up::mark(&paths, id, false),
         },
+        Command::Leftover(command) => match command {
+            LeftoverCommand::List(output) => leftover::list(&paths, output.json),
+            LeftoverCommand::Delete { id } => leftover::delete(&paths, id),
+        },
         Command::Project(command) => match command {
             ProjectCommand::Add { name } => project::add(&paths, name),
             ProjectCommand::Rename { old, new } => project::rename(&paths, old, new),
@@ -365,6 +391,7 @@ fn run(command: Command) -> Result<()> {
             RepoCommand::RefreshToken { name } => github_token::refresh(&paths, &name),
             RepoCommand::List(output) => repo::list(&paths, output.json),
         },
+        Command::Review { task, output } => review::open(&paths, task, output.json),
         Command::Skill(SkillCommand::Install) => skill::install(),
         Command::Status(output) => status::show(&paths, output.json),
         Command::Task(command) => match command {

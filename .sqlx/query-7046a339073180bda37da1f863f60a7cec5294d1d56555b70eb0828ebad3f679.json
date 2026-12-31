@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE review_worktrees SET deleted_at_ms = ?1 WHERE id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "7046a339073180bda37da1f863f60a7cec5294d1d56555b70eb0828ebad3f679"
+}
