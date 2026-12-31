@@ -681,8 +681,8 @@ message SendBackRequest {
 message SendBackResponse {
   // The id of the Attachment that holds the feedback.
   int64 attachment_id = 1;
-  // Whether a Session was listening, so that it was told at once. When none was, the
-  // next one is told when it asks for work.
+  // Whether a Session was listening, so that it was told at once. When none was, one
+  // is told when it next waits or asks for work.
   bool is_listening = 2;
   // The name of the Worker that holds the Task.
   string worker = 3;
@@ -701,7 +701,7 @@ message RejectRequest {
 // The Task was rejected.
 message RejectResponse {
   // Whether a Session was listening, so that it was told at once. When none was, the
-  // next one is told when it checks in.
+  // Worker is told at its next call.
   bool is_listening = 1;
   // The name of the Worker that held the Task.
   string worker = 2;

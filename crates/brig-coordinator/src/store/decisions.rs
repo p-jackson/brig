@@ -9,6 +9,7 @@ use super::Store;
 use super::attachments::{NewRow, insert};
 use super::changes::record_change;
 use super::claims::end_claim;
+use super::stuck::end_being_stuck;
 use super::tasks::{end_as_cancelled, summary};
 use crate::claims::ClaimEnd;
 use crate::decisions::{AnsweredWorker, SentBack};
@@ -46,6 +47,7 @@ impl Store {
             reason: None,
         };
         keep(&mut transaction, verdict, &decision, at, door).await?;
+        end_being_stuck(&mut transaction, answered.claim, at).await?;
         let change = Change::TaskSentBack {
             task_id: task.0,
             verdict_id: verdict.0,
@@ -94,7 +96,7 @@ async fn waiting_on(
 ) -> Result<AnsweredWorker, ChangeError> {
     let state = summary(connection, silence, task).await?.state;
     let waiting = query!(
-        "SELECT verdict_id, worker_id, workers.name AS worker
+        "SELECT verdict_id, claim_id, worker_id, workers.name AS worker
          FROM claims_waiting_for_review JOIN workers ON workers.id = worker_id
          WHERE task_id = ?1",
         task.0
@@ -111,6 +113,7 @@ async fn waiting_on(
         });
     }
     Ok(AnsweredWorker {
+        claim: waiting.claim_id,
         id: waiting.worker_id,
         name: waiting.worker,
     })

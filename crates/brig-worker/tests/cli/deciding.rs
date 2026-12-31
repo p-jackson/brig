@@ -21,12 +21,19 @@ fn a_task_is_sent_back_and_its_worker_is_told_what_to_revise() {
     builder.brig(&send_back).stdout_eq(str![[r#"
 Sent back: Verdict 6, by brig-1
 Attachment: 7
-No Session was listening: the next one is told when it asks for work, and `brig worker open brig-1` starts one
+No Session was listening: one is told when it next waits or asks for work. When none is open, `brig worker open brig-1` starts one
 
 "#]]);
     let again = builder.agent.home.brig(send_back).assert().code(1);
     again.stdout_eq("").stderr_eq(str![[r#"
 error: the Coordinator refused: Task 1 is claimed, and only a Task that waits for review can be sent back or rejected
+
+"#]]);
+
+    let repeated = builder.recommends(&verdict_on(&commits, "review-first"));
+    repeated.unwrap().code(1).stdout_eq(str![[r#"
+refused: out of order: the Operator answered the last Verdict by sending the Task back, so read the feedback before the next Move: `brig-worker attachment 7` prints it
+Accepted next: implement, plan
 
 "#]]);
 

@@ -141,7 +141,8 @@ impl RefusalReason {
             | Self::BaseHoldsAnotherChange
             | Self::ChangeNotOpened
             | Self::HeadNotJudged
-            | Self::PullRequestElsewhere => RefusalKind::OutOfOrder,
+            | Self::PullRequestElsewhere
+            | Self::SentBack => RefusalKind::OutOfOrder,
             Self::Stopping | Self::NotFetched => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -261,6 +262,10 @@ impl RefusalReason {
             Self::PullRequestElsewhere => {
                 "the pull request is not in the Repository of the Task on github.com"
             }
+            Self::SentBack => {
+                "the Operator answered the last Verdict by sending the Task back, so read the \
+                 feedback before the next Move"
+            }
         }
     }
 }
@@ -276,6 +281,7 @@ impl From<RefusalReason> for Refusal {
             missing_reviews: Vec::new(),
             causes: Vec::new(),
             base: None,
+            feedback_attachment_id: None,
         }
     }
 }
@@ -310,6 +316,15 @@ impl Refusal {
     pub fn with_base(self, base: impl Into<String>) -> Self {
         Self {
             base: Some(base.into()),
+            ..self
+        }
+    }
+
+    /// The same Refusal, naming the Attachment that holds the Operator's feedback.
+    #[must_use]
+    pub fn with_feedback(self, attachment: i64) -> Self {
+        Self {
+            feedback_attachment_id: Some(attachment),
             ..self
         }
     }
@@ -396,6 +411,9 @@ impl fmt::Display for Refusal {
         if let Some(base) = &self.base {
             write!(formatter, ": the base to give is {base}")?;
         }
+        if let Some(feedback) = self.feedback_attachment_id {
+            write!(formatter, ": `brig-worker attachment {feedback}` prints it")?;
+        }
         if let Some(wait_ms) = self.wait_ms {
             write!(formatter, ": wait {wait_ms} ms")?;
         }
@@ -421,7 +439,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::BranchIsAWholeRef));
+        assert_eq!(last, Some(RefusalReason::SentBack));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));
@@ -465,6 +483,15 @@ mod tests {
             read.to_string(),
             "a field does not hold what it should: `chosen`: Change `api`"
         );
+    }
+
+    #[test]
+    fn the_feedback_to_read_is_carried_and_named() {
+        let refusal = Refusal::from(RefusalReason::SentBack).with_feedback(7);
+        let read = Refusal::from_status(&refusal.status()).unwrap();
+        assert_eq!(read, refusal);
+        let expected = ": `brig-worker attachment 7` prints it";
+        assert!(read.to_string().ends_with(expected), "{read}");
     }
 
     #[test]

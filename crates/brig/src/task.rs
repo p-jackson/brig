@@ -553,8 +553,8 @@ pub fn send_back(paths: &Paths, id: i64, message: Option<String>) -> Result<()> 
     } else {
         writeln!(
             stdout,
-            "No Session was listening: the next one is told when it asks for work, and \
-             `brig worker open {worker}` starts one"
+            "No Session was listening: one is told when it next waits or asks for work. When none \
+             is open, `brig worker open {worker}` starts one"
         )?;
     }
     Ok(())
