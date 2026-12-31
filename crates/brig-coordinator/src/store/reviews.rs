@@ -5,10 +5,12 @@ use jiff::Timestamp;
 use sqlx::query;
 
 use super::Store;
+use super::changes::record_change;
 use super::moves::undecodable;
 use super::progress::changes_of_claim;
+use crate::review_worktree::Left;
 use crate::reviews::{OpenReviewError, ReviewedChange};
-use crate::{StoreError, Unknown};
+use crate::{Change, Door, StoreError, Unknown};
 
 pub struct ToReview {
     pub claim: i64,
@@ -22,7 +24,7 @@ pub struct StoredWorktree {
     pub checkout: PathBuf,
     pub head: Option<CommitId>,
     pub next_head: Option<CommitId>,
-    pub is_leftover: bool,
+    pub leftover: Option<i64>,
     pub is_over: bool,
 }
 
@@ -30,12 +32,6 @@ pub struct StoredLeftover {
     pub id: i64,
     pub task: TaskId,
     pub kept_at: Timestamp,
-}
-
-impl StoredWorktree {
-    pub fn commits(&self) -> Vec<CommitId> {
-        self.head.iter().chain(&self.next_head).cloned().collect()
-    }
 }
 
 impl Store {
@@ -96,7 +92,7 @@ impl Store {
     ) -> Result<Option<StoredWorktree>, StoreError> {
         query!(
             r#"SELECT review_worktrees.id, workers.checkout AS "checkout!", head, next_head,
-                   leftover_id IS NOT NULL AS "is_leftover!: bool",
+                   leftover_id AS leftover,
                    claims.ended_at_ms IS NOT NULL AS "is_over!: bool"
                FROM review_worktrees
                    JOIN claims ON claims.id = review_worktrees.claim_id
@@ -111,8 +107,26 @@ impl Store {
                 checkout: row.checkout.into(),
                 head: commit(row.head).map_err(undecodable)?,
                 next_head: commit(row.next_head).map_err(undecodable)?,
-                is_leftover: row.is_leftover,
+                leftover: row.leftover,
                 is_over: row.is_over,
+            })
+        })
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+
+    pub async fn last_left(&self, task: TaskId) -> Result<Option<Left>, StoreError> {
+        query!(
+            r#"SELECT head AS "head!", next_head FROM review_worktrees
+               WHERE task_id = ?1 AND head IS NOT NULL ORDER BY id DESC LIMIT 1"#,
+            task.0
+        )
+        .try_map(|row| {
+            let next = row.next_head.map(|id| id.parse()).transpose();
+            Ok(Left {
+                head: row.head.parse().map_err(undecodable)?,
+                next: next.map_err(undecodable)?,
             })
         })
         .fetch_optional(&self.pool)
@@ -124,19 +138,22 @@ impl Store {
         &self,
         task: TaskId,
         wanted: &ToReview,
+        stands_at: Option<&CommitId>,
         at: Timestamp,
     ) -> Result<i64, StoreError> {
         let (head, at) = (wanted.head.as_str(), at.as_millisecond());
+        let stands_at = stands_at.map(CommitId::as_str);
         let begun = query!(
             r#"INSERT INTO review_worktrees (task_id, claim_id, next_head, opened_at_ms)
                    VALUES (?1, ?2, ?3, ?4)
                ON CONFLICT (task_id) WHERE deleted_at_ms IS NULL
-                   DO UPDATE SET next_head = excluded.next_head
+                   DO UPDATE SET next_head = excluded.next_head, head = COALESCE(?5, head)
                RETURNING id AS "id!""#,
             task.0,
             wanted.claim,
             head,
-            at
+            at,
+            stands_at
         )
         .fetch_one(&self.pool)
         .await?;
@@ -176,7 +193,28 @@ impl Store {
         Ok(())
     }
 
-    pub async fn keep_as_leftover(&self, id: i64, at: Timestamp) -> Result<(), StoreError> {
+    pub async fn record_deleted_leftover(
+        &self,
+        worktree: i64,
+        change: Change,
+        at: Timestamp,
+        door: Door,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.begin_change().await?;
+        record_change(&mut transaction, at, door, change).await?;
+        let at = at.as_millisecond();
+        query!(
+            "UPDATE review_worktrees SET deleted_at_ms = ?1 WHERE id = ?2",
+            at,
+            worktree
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    pub async fn keep_as_leftover(&self, id: i64, at: Timestamp) -> Result<i64, StoreError> {
         let at = at.as_millisecond();
         let mut transaction = self.begin_change().await?;
         let kept = query!("INSERT INTO leftovers (kept_at_ms) VALUES (?1)", at)
@@ -191,7 +229,7 @@ impl Store {
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        Ok(())
+        Ok(leftover)
     }
 
     pub async fn tasks_with_worktrees_to_tidy(

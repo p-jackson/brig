@@ -8,9 +8,9 @@ use brig_proto::host::host_side_change;
 use brig_proto::host::{
     self, DefaultWatchedPathSwitchedOff, DefaultWatchedPathSwitchedOn, Door, FollowUpMarked,
     FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse, GuidanceAdded, HostSideChange,
-    ProjectCreated, ProjectRenamed, RepositoryAdded, RepositoryEdited, TaskAdded, TaskCancelled,
-    TaskEdited, TaskRejected, TaskReleased, TaskSentBack, TextEdit, WatchedPathAdded,
-    WatchedPathRemoved, WorkerConfirmed, WorkerRemoved,
+    LeftoverDeleted, ProjectCreated, ProjectRenamed, RepositoryAdded, RepositoryEdited, TaskAdded,
+    TaskCancelled, TaskEdited, TaskRejected, TaskReleased, TaskSentBack, TextEdit,
+    WatchedPathAdded, WatchedPathRemoved, WorkerConfirmed, WorkerRemoved,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -127,6 +127,10 @@ enum Change {
     },
     FollowUpUnmarked {
         follow_up_id: i64,
+        task_id: i64,
+    },
+    LeftoverDeleted {
+        leftover_id: i64,
         task_id: i64,
     },
     Unknown,
@@ -368,6 +372,13 @@ impl From<Option<host_side_change::Change>> for Change {
                 task_id,
             })) => Self::FollowUpUnmarked {
                 follow_up_id,
+                task_id,
+            },
+            Some(Sent::LeftoverDeleted(LeftoverDeleted {
+                leftover_id,
+                task_id,
+            })) => Self::LeftoverDeleted {
+                leftover_id,
                 task_id,
             },
             Some(Sent::GuidanceAdded(GuidanceAdded {
@@ -634,6 +645,13 @@ impl fmt::Display for Change {
             } => write!(
                 formatter,
                 "marked Follow-up {follow_up_id} on Task {task_id} as not dealt with"
+            ),
+            Self::LeftoverDeleted {
+                leftover_id,
+                task_id,
+            } => write!(
+                formatter,
+                "deleted Leftover {leftover_id} of Task {task_id}"
             ),
             Self::GuidanceAdded {
                 task_id,

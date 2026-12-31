@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO review_worktrees (task_id, claim_id, next_head, opened_at_ms)\n                   VALUES (?1, ?2, ?3, ?4)\n               ON CONFLICT (task_id) WHERE deleted_at_ms IS NULL\n                   DO UPDATE SET next_head = excluded.next_head, head = COALESCE(?5, head)\n               RETURNING id AS \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8bf4cdee07066eacc9c3547b0626ce27d9751d19dde9c932643e029fccb13b76"
+}

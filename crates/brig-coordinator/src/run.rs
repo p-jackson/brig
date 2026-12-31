@@ -122,7 +122,7 @@ async fn run_on<B: Future<Output = ()>>(
     let board = |stop| board(Arc::clone(&coordinator), board_listener, stop);
     let tidy_up = async {
         Box::pin(coordinator.tidy_up_after_the_last_run()).await;
-        std::future::pending::<()>().await;
+        Box::pin(coordinator.tidy_up_worktrees_when_told()).await;
     };
     let served = tokio::select! {
         result = serve(Arc::clone(&coordinator), socket, worker_ports, board, stop) => result,

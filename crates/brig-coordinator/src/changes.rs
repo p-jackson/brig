@@ -134,6 +134,13 @@ pub enum Change {
         /// The Task it is on.
         task_id: i64,
     },
+    /// A Leftover was deleted.
+    LeftoverDeleted {
+        /// Its id.
+        leftover_id: i64,
+        /// The Task it was of.
+        task_id: i64,
+    },
     /// Guidance was added to a Task.
     GuidanceAdded {
         /// The id of the Task.
@@ -308,6 +315,7 @@ impl Change {
             | Self::TaskRejected { task_id, .. }
             | Self::FollowUpMarked { task_id, .. }
             | Self::FollowUpUnmarked { task_id, .. }
+            | Self::LeftoverDeleted { task_id, .. }
             | Self::GuidanceAdded { task_id, .. } => Some(*task_id),
         }
     }

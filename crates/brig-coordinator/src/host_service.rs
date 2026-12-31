@@ -341,7 +341,9 @@ impl HostService for Host {
         Ok(Response::new(OpenReviewResponse {
             path: review.path.display().to_string(),
             commit: review.commit.to_string(),
-            is_edited: review.is_edited,
+            edit: review.edit.map(|edit| edit.to_string()),
+            checkout: review.checkout.display().to_string(),
+            settings_that_run_its_files: review.settings_that_run_its_files,
             changes: changes
                 .map(|change| host::ReviewedChange {
                     key: change.key.to_string(),
@@ -367,7 +369,7 @@ impl HostService for Host {
         request: Request<DeleteLeftoverRequest>,
     ) -> Result<Response<DeleteLeftoverResponse>, Status> {
         let id = request.into_inner().id;
-        let deleted = self.coordinator.delete_leftover(id).await;
+        let deleted = self.coordinator.delete_leftover(id, Door::Socket).await;
         deleted.map_err(not_deleted)?;
         Ok(Response::new(DeleteLeftoverResponse {}))
     }
@@ -569,9 +571,9 @@ fn not_laid_out(error: OpenReviewError) -> Status {
 fn not_deleted(error: DeleteLeftoverError) -> Status {
     match error {
         DeleteLeftoverError::Unknown(unknown) => not_found(&unknown),
-        DeleteLeftoverError::Locked(_) => Status::failed_precondition(error.to_string()),
         DeleteLeftoverError::Failed { .. } => failed_on_disk(&error),
         DeleteLeftoverError::Store(error) => failed(error),
+        error => Status::failed_precondition(error.to_string()),
     }
 }
 
@@ -1024,6 +1026,13 @@ impl From<Change> for host_side_change::Change {
                 task_id,
             } => Self::FollowUpUnmarked(host::FollowUpUnmarked {
                 follow_up_id,
+                task_id,
+            }),
+            Change::LeftoverDeleted {
+                leftover_id,
+                task_id,
+            } => Self::LeftoverDeleted(host::LeftoverDeleted {
+                leftover_id,
                 task_id,
             }),
             Change::GuidanceAdded {

@@ -827,11 +827,11 @@ The Coordinator runs git against a Repository's registered checkout, and nothing
 - **Review worktrees.** `brig review <task>` (`OpenReview`) makes one worktree for each Task, at the head of its topmost built Change, with a detached HEAD, under `~/.local/share/brig/review/<task>`.
   - The answer gives the path and each Change's key, base and head, so `git diff <base>..<head>` shows one Change alone. The hidden refs are readable from inside the worktree.
   - Running it again moves the worktree to the newest reported commits, unless the Operator edited it. An edited one is left alone and the answer says so.
-  - Edited means anything but what Brig checked out: a changed, new or ignored file, another commit, a branch, or `git worktree lock`. The Worker writes `.gitignore`, so an ignored file counts.
+  - Edited means anything but what Brig checked out: a changed, new or ignored file, another commit, a commit made there and stepped back from, a branch, or `git worktree lock`. The Worker writes `.gitignore`, so an ignored file counts. The answer says what was found.
   - Brig checks out without the attributes in the commit, and no filter or hook runs, whoever configured it.
-  - The worktree belongs to the registered checkout, whose `.git` no Worker can write, so running git in it is safe. The files in it are still Worker-written.
+  - The worktree belongs to the registered checkout, whose `.git` no Worker can write. The files in it are Worker-written, so git run in it, even `git status`, can run a Worker's file when the Operator's git config names a hook or a program by a relative path. `brig review` warns about each such setting before it gives the path. The same diff read in the registered checkout runs nothing of the Worker's.
   - It works before the Verdict as well as after, and on a report's kept commit.
-- **Tidy-up.** When a Task ends (pull requests reported, rejected, cancelled or released) the Coordinator deletes its hidden refs and its review worktree. The commits themselves go with git's ordinary garbage collection.
+- **Tidy-up.** When a Task ends (pull requests reported, rejected, cancelled or released) the Coordinator deletes its hidden refs, and then in the background its review worktree. The commits themselves go with git's ordinary garbage collection.
 - **Leftovers.** Two things outlive their Task until the Operator deletes them: a review worktree the Operator edited, and a report's prototype commit. `brig leftover list` shows them and `brig leftover delete` removes one.
 
 ### Check-ins and silence
@@ -893,7 +893,7 @@ Usage is Claude Code's own export of each request's token counts. Brig counts no
 
 ### The record of host-side changes
 
-- Every host-side change is recorded with its time and its door, board or socket: Tasks added, edited, cancelled and released, every Decision, Workers and Repositories added and removed, Watched Paths changed, and Follow-ups marked.
+- Every host-side change is recorded with its time and its door, board or socket: Tasks added, edited, cancelled and released, every Decision, Workers and Repositories added and removed, Watched Paths changed, Follow-ups marked, and Leftovers deleted.
 - `GetHistory` reads it, and a Task's panel shows its own history from it.
 
 ### Stopping and restarting

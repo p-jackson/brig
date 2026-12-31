@@ -54,7 +54,7 @@ impl Builder {
         Ok(builder)
     }
 
-    fn checkout(&self) -> PathBuf {
+    pub fn checkout(&self) -> PathBuf {
         self.agent.home.path().join("checkouts/brig")
     }
 

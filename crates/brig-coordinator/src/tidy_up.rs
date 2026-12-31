@@ -3,7 +3,6 @@ use std::error::Error;
 use brig_domain::TaskId;
 
 use crate::git::{GitError, RegisteredCheckout};
-use crate::review_worktree::delete_unfinished;
 use crate::{Coordinator, StoreError};
 
 #[derive(Debug, thiserror::Error)]
@@ -37,15 +36,14 @@ impl Coordinator {
                 tracing::warn!(error, "could not find the registered checkouts");
             }
         }
-        if let Err(error) = delete_unfinished(&self.review_worktrees).await {
-            tracing::warn!(%error, "could not finish deleting review worktrees");
-        }
-        self.tidy_up(None).await;
+        self.tidy_up_refs(None).await;
+        self.finish_worktrees_that_were_cut_short().await;
+        self.tidy_up_worktrees(None).await;
     }
 
     pub(crate) async fn tidy_up(&self, task: Option<TaskId>) {
         self.tidy_up_refs(task).await;
-        self.tidy_up_worktrees(task).await;
+        self.worktrees_to_tidy.notify_one();
     }
 
     async fn tidy_up_refs(&self, task: Option<TaskId>) {
