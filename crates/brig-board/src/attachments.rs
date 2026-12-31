@@ -10,7 +10,7 @@ use topcoat::view::{Unescaped, View, component, view};
 
 use crate::address::{Address, PANEL, attachment_id};
 use crate::panel::close;
-use crate::results::{Counting, Moves, Results, change_of, grouped, marks};
+use crate::results::{Moves, Results, change_of, grouped, marks};
 use crate::session::{SignedInUpdates, coordinator};
 
 const PREVIOUS: &str = "previous-attachment";
@@ -186,7 +186,7 @@ pub async fn list_of_attachments(
                             }
                         </h4>
                     }
-                    <ul id=(format!("{}-list", group_id(group)))>
+                    <ul id=(format!("{}.list", group_id(group)))>
                         for entry in &group.entries {
                             entry_of_the_list(entry: entry, address: address)
                         }
@@ -207,7 +207,7 @@ fn group_id(group: &Listed) -> String {
 #[component]
 async fn entry_of_the_list(cx: &Cx, entry: &Entry, address: &Address) -> Result<impl View> {
     let results = entry.results.as_ref();
-    let is_past = results.is_some_and(|results| results.counting != Counting::Counts);
+    let is_past = results.is_some_and(|results| !results.count());
     Ok(view! {
         <li id=(format!("listed-{}", entry.id))>
             <a
@@ -384,7 +384,7 @@ mod tests {
             let second = pages.guide(task, &"long ".repeat(100)).await;
             pages.guide(other, "- Elsewhere").await;
             let page = pages.read(&format!("/tasks?task={task}")).await;
-            let listed = part(&page, "<ul id=\"attachments-of-the-task-list\">", "</ul>");
+            let listed = part(&page, "<ul id=\"attachments-of-the-task.list\">", "</ul>");
             assert_eq!(listed.matches("<li ").count(), 2, "{listed}");
             for expected in [
                 &format!("href=\"/tasks?task={task}&amp;attachment={first}#panel\""),

@@ -14,6 +14,7 @@ use crate::address::{
     Address, Filter, IN_PROGRESS, View as BoardView, card_id, counts_id, project_id, row_id,
 };
 use crate::all_tasks::no_tasks_yet;
+use crate::decisions::only_on_a_verdict_there_is;
 use crate::page::frame;
 use crate::results::{examined, outcome_in_words};
 use crate::session::{SignedInUpdates, coordinator};
@@ -30,6 +31,7 @@ async fn first_view(cx: &Cx) -> Result<SeeOther> {
 async fn in_progress(cx: &Cx) -> Result<impl View> {
     let query = uri(cx).query().unwrap_or_default();
     let address = Address::from_query(BoardView::InProgress, query);
+    only_on_a_verdict_there_is(cx, &address).await?;
     let shown = address.clone();
     Ok(view! {
         frame(address: address, kanbans(address: shown))

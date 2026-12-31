@@ -211,6 +211,55 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn a_later_round_replaces_only_the_reviews_it_holds() {
+        let building = Building::of(&["schema"]).await;
+        let (coordinator, task) = (building.coordinator(), TaskId(building.task));
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        let mut texts = Vec::new();
+        let [code, interface] = [worker::Reviewer::Code, worker::Reviewer::Interface];
+        let [passed, changes] = [ReviewResult::Pass, ReviewResult::Changes];
+        for results in [
+            vec![(code, changes), (interface, passed)],
+            vec![(code, passed)],
+        ] {
+            let checked = building.check("schema", &head, ChecksResult::Pass).await;
+            checked.unwrap();
+            let shared = building.attach(AttachmentLabel::SelfReview).await;
+            texts.push(AttachmentId(shared));
+            let results = results
+                .into_iter()
+                .map(|(reviewer, result)| ReviewerResult {
+                    reviewer: reviewer.into(),
+                    result: result.into(),
+                    attachment_id: shared,
+                });
+            let made = building.reviewed("schema", results.collect());
+            coordinator.make_move(building.worker, made).await.unwrap();
+        }
+        let [code, interface] = [Reviewer::Code, Reviewer::Interface];
+        let moves = coordinator.moves_of_attachments(task).await.unwrap();
+        let latest = |at: usize| moves[&texts[at]].result.clone().unwrap().latest;
+        assert_eq!(latest(0), [Examination::Review(interface)].into());
+        assert_eq!(latest(1), [Examination::Review(code)].into());
+
+        let task = coordinator.task(task).await.unwrap();
+        let reviews = task.changes[0].reviews.iter();
+        let mut reviews: Vec<_> = reviews
+            .map(|it| (it.reviewer, it.round, it.result.into(), it.is_current))
+            .collect();
+        reviews.sort_unstable_by_key(|(reviewer, ..)| *reviewer);
+        let of_the_task = [
+            (code, 2, Outcome::Passed, true),
+            (interface, 1, Outcome::Passed, true),
+        ];
+        assert_eq!(reviews, of_the_task);
+        let marks = &task.summary.claim.as_ref().unwrap().marks;
+        let mark = marks.get(&Examination::Review(code));
+        assert_ne!(mark, Some(&Outcome::NotPassed));
+    }
+
+    #[tokio::test]
     async fn each_checks_move_is_a_round_that_the_coordinator_numbers() {
         let building = Building::of(&["schema", "api"]).await;
         let coordinator = building.coordinator();

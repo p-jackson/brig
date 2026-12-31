@@ -427,10 +427,10 @@ impl<'a> Quarantine<'a> {
     async fn size(&self, base: &CommitId, head: &CommitId) -> Result<ChangeSize, GitError> {
         let mut git = self.git();
         git.args(DIFF)
-            .args(["--shortstat", "--diff-algorithm=myers"])
+            .args(["--numstat", "-z", "--diff-algorithm=myers"])
             .args([base.as_str(), head.as_str()]);
-        let counted = answer(git, &b""[..], LONGEST_ANSWER).await?;
-        Ok(size_in(&String::from_utf8_lossy(&counted)))
+        let listed = answer(git, &b""[..], 4 * LONGEST_LISTING).await?;
+        Ok(size_in(&listed))
     }
 
     async fn first_held_by<'b>(
@@ -567,19 +567,22 @@ impl Drop for Quarantine<'_> {
     }
 }
 
-fn size_in(counted: &str) -> ChangeSize {
+fn size_in(listed: &[u8]) -> ChangeSize {
     let mut size = ChangeSize::default();
-    for part in counted.trim().split(", ") {
-        let Some((count, what)) = part.split_once(' ') else {
+    for file in listed.split(|&byte| byte == 0) {
+        let mut counts = file.splitn(3, |&byte| byte == b'\t').map(str::from_utf8);
+        let (Some(Ok(added)), Some(Ok(removed)), Some(_)) =
+            (counts.next(), counts.next(), counts.next())
+        else {
             continue;
         };
-        let counted = match what.as_bytes().first() {
-            Some(b'f') => &mut size.files,
-            Some(b'i') => &mut size.lines_added,
-            Some(b'd') => &mut size.lines_removed,
-            _ => continue,
-        };
-        *counted = count.parse().unwrap_or_default();
+        size.files += 1;
+        if let (Ok(added), Ok(removed)) = (added.parse::<u64>(), removed.parse::<u64>()) {
+            size.lines_added += added;
+            size.lines_removed += removed;
+        } else {
+            size.files_not_counted += 1;
+        }
     }
     size
 }

@@ -2,10 +2,12 @@
   let focused = null;
   let id = "";
   let project = "";
+  let isInPanel = false;
   let scrolled = 0;
 
   const remember = ({ target }) => {
-    focused = target.closest("main") === null ? null : target;
+    focused = target.closest("main, aside") === null ? null : target;
+    isInPanel = target.closest("aside") !== null;
     id = target.id;
     project = target.closest(".project")?.id ?? "";
   };
@@ -20,6 +22,10 @@
 
   const place = () => {
     if (id === "" && focused.isConnected) return focused;
+    if (isInPanel) {
+      const said = document.getElementById("answered") ?? document.getElementById("panel");
+      return document.getElementById(id) ?? said;
+    }
     const list = document.querySelector("main");
     return (
       document.getElementById(id) ??
@@ -44,6 +50,6 @@
     const next = place();
     if (next === null) return;
     if (next !== document.activeElement) next.focus({ preventScroll: true });
-    document.querySelector("main").scrollTop = scrolled;
+    if (!isInPanel) document.querySelector("main").scrollTop = scrolled;
   }).observe(document, { attributeFilter: ["id"], childList: true, subtree: true });
 }

@@ -13,6 +13,7 @@ pub enum Counting {
     Counts,
     OutOfDate,
     EarlierRound,
+    Replaced,
     EarlierClaim,
     NotInThePlan,
 }
@@ -23,6 +24,7 @@ impl Counting {
             Self::Counts => None,
             Self::OutOfDate => Some("out of date"),
             Self::EarlierRound => Some("an earlier round"),
+            Self::Replaced => Some("replaced since"),
             Self::EarlierClaim => Some("an earlier Claim"),
             Self::NotInThePlan => Some("the Change is not in the plan any more"),
         }
@@ -31,9 +33,8 @@ impl Counting {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Results {
-    pub outcomes: BTreeMap<Examination, Outcome>,
+    pub outcomes: BTreeMap<Examination, (Outcome, Counting)>,
     pub round: u32,
-    pub counting: Counting,
 }
 
 impl Results {
@@ -42,25 +43,53 @@ impl Results {
         let result = handed_in.result.as_ref()?;
         let key = handed_in.change.as_deref();
         let change = task.changes.iter().find(|it| Some(&*it.key) == key);
-        let counting = if !handed_in.is_under_latest_claim {
-            Counting::EarlierClaim
-        } else if let Some(change) = change {
-            let mut latest = result.latest.iter();
-            if result.latest.is_empty() {
-                Counting::EarlierRound
-            } else if latest.any(|&examination| still_counts(change, examination)) {
-                Counting::Counts
-            } else {
-                Counting::OutOfDate
+        let counting = |examination| {
+            if !handed_in.is_under_latest_claim {
+                return Counting::EarlierClaim;
             }
-        } else {
-            Counting::NotInThePlan
+            let Some(change) = change else {
+                return Counting::NotInThePlan;
+            };
+            if result.latest.contains(&examination) {
+                if still_counts(change, examination) {
+                    Counting::Counts
+                } else {
+                    Counting::OutOfDate
+                }
+            } else if latest_round(change, examination) == Some(result.round) {
+                Counting::Replaced
+            } else {
+                Counting::EarlierRound
+            }
         };
+        let outcomes = result.outcomes.iter();
+        let outcomes = outcomes.map(|(&it, &outcome)| (it, (outcome, counting(it))));
         Some(Self {
-            outcomes: result.outcomes.clone(),
+            outcomes: outcomes.collect(),
             round: result.round,
-            counting,
         })
+    }
+
+    pub fn count(&self) -> bool {
+        let mut outcomes = self.outcomes.values();
+        outcomes.any(|(_, counting)| *counting == Counting::Counts)
+    }
+
+    fn all_stand_alike(&self) -> Option<Counting> {
+        let mut countings = self.outcomes.values().map(|(_, counting)| *counting);
+        let first = countings.next()?;
+        countings.all(|counting| counting == first).then_some(first)
+    }
+}
+
+fn latest_round(change: &TaskChange, examination: Examination) -> Option<u32> {
+    match examination {
+        Examination::Checks => change.checks.map(|checks| checks.round),
+        Examination::Review(reviewer) => {
+            let mut reviews = change.reviews.iter();
+            let latest = reviews.find(|review| review.reviewer == reviewer);
+            latest.map(|review| review.round)
+        }
     }
 }
 
@@ -138,25 +167,32 @@ pub const fn outcome_in_words(outcome: Outcome) -> &'static str {
 
 #[component]
 pub async fn marks(cx: &Cx, results: &Results) -> Result<impl View> {
-    let counts = results.counting == Counting::Counts;
+    let alike = results.all_stand_alike();
+    let apart = move |counting: Counting| counting.in_words().filter(|_| alike.is_none());
     Ok(view! {
         <span class="marks">
-            for (&examination, &outcome) in &results.outcomes {
+            for (&examination, &(outcome, counting)) in &results.outcomes {
                 <span
-                    if counts {
+                    if counting == Counting::Counts {
                         data-outcome=(outcome_in_words(outcome))
+                    } else {
+                        class="past"
                     }
                 >
                     (examined(examination))
                     " "
                     (outcome_in_words(outcome))
+                    if let Some(words) = apart(counting) {
+                        ", "
+                        (words)
+                    }
                 </span>
                 " "
             }
             <span>
                 "round "
                 (results.round.to_string())
-                if let Some(words) = results.counting.in_words() {
+                if let Some(words) = alike.and_then(Counting::in_words) {
                     ", "
                     (words)
                 }
@@ -167,9 +203,10 @@ pub async fn marks(cx: &Cx, results: &Results) -> Result<impl View> {
 
 #[cfg(test)]
 mod tests {
-    use brig_coordinator::{HandedInResult, ImplementedChange, LatestChecks};
+    use brig_coordinator::{HandedInResult, ImplementedChange, LatestChecks, LatestReview};
     use brig_domain::{
-        AttachmentLabel, ChangeValues, ChecksResult, RiskLevel, Stage, TaskId, TaskState,
+        AttachmentLabel, ChangeValues, ChecksResult, ReviewResult, RiskLevel, Stage, TaskId,
+        TaskState,
     };
 
     use super::*;
@@ -252,14 +289,15 @@ mod tests {
         let id = AttachmentId(1);
         for (handed_in, expected) in [
             (checks_of("api", true, true), Counting::Counts),
-            (checks_of("api", false, true), Counting::EarlierRound),
+            (checks_of("api", false, true), Counting::Replaced),
             (checks_of("api", false, false), Counting::EarlierClaim),
             (checks_of("moved", true, true), Counting::OutOfDate),
             (checks_of("due", true, true), Counting::OutOfDate),
             (checks_of("dropped", true, true), Counting::NotInThePlan),
         ] {
-            let results = Results::of(&task, id, &[(id, handed_in)].into());
-            assert_eq!(results.unwrap().counting, expected);
+            let results = Results::of(&task, id, &[(id, handed_in)].into()).unwrap();
+            assert_eq!(results.all_stand_alike(), Some(expected));
+            assert_eq!(results.count(), expected == Counting::Counts);
         }
         let plan = HandedIn {
             change: None,
@@ -268,6 +306,42 @@ mod tests {
         };
         assert_eq!(Results::of(&task, id, &[(id, plan)].into()), None);
         assert_eq!(Results::of(&task, id, &Moves::new()), None);
+    }
+
+    #[test]
+    fn each_result_of_a_shared_attachment_stands_for_itself() {
+        let [code, interface] = [Reviewer::Code, Reviewer::Interface];
+        let mut api = change("api", true, false);
+        api.reviews = [(code, 2), (interface, 1)]
+            .map(|(reviewer, round)| LatestReview {
+                reviewer,
+                result: ReviewResult::Pass,
+                round,
+                is_current: true,
+            })
+            .into();
+        let [code, interface] = [code, interface].map(Examination::Review);
+        let shared = |round| HandedIn {
+            change: Some("api".into()),
+            is_under_latest_claim: true,
+            result: Some(HandedInResult {
+                round,
+                outcomes: [(code, Outcome::NotPassed), (interface, Outcome::Passed)].into(),
+                latest: [interface].into(),
+            }),
+        };
+        let task = a_task(vec![api], &[]);
+        let id = AttachmentId(1);
+        for (round, expected) in [(1, Counting::EarlierRound), (2, Counting::Replaced)] {
+            let results = Results::of(&task, id, &[(id, shared(round))].into()).unwrap();
+            let outcomes = [
+                (code, (Outcome::NotPassed, expected)),
+                (interface, (Outcome::Passed, Counting::Counts)),
+            ];
+            assert_eq!(results.outcomes, outcomes.into());
+            assert_eq!(results.all_stand_alike(), None);
+            assert!(results.count());
+        }
     }
 
     #[test]

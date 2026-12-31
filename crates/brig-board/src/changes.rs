@@ -78,10 +78,19 @@ fn said_of<'a>(task: &'a Task, change: &TaskChange) -> Option<&'a ChangeInVerdic
 
 fn size_in_words(size: ChangeSize) -> String {
     let files = if size.files == 1 { "file" } else { "files" };
-    format!(
+    let counted = format!(
         "{} {files}, +{} \u{2212}{}",
         size.files, size.lines_added, size.lines_removed
-    )
+    );
+    match size.files_not_counted {
+        0 => counted,
+        1 => format!("{counted}, without the lines of 1 file that is not text or is too large"),
+        more => {
+            format!(
+                "{counted}, without the lines of {more} files that are not text or are too large"
+            )
+        }
+    }
 }
 
 const fn read_in_words(said: &ChangeInVerdict) -> &'static str {
@@ -143,7 +152,7 @@ async fn row_of(
     address: &Address,
 ) -> Result<impl View> {
     let id = format!("change-{}", change.key);
-    let of_the_files = format!("{id}-file");
+    let of_the_files = format!("{id}.file");
     Ok(view! {
         <tbody id=(&id)>
             <tr>

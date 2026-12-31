@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT files_changed AS \"files: u64\", lines_added AS \"added: u64\",\n               lines_removed AS \"removed: u64\"\n           FROM changes WHERE claim_id = ?1 AND key = ?2",
+  "query": "SELECT files_changed AS \"files: u64\",\n               files_not_counted AS \"not_counted: u64\", lines_added AS \"added: u64\",\n               lines_removed AS \"removed: u64\"\n           FROM changes WHERE claim_id = ?1 AND key = ?2",
   "describe": {
     "columns": [
       {
@@ -15,8 +15,19 @@
         }
       },
       {
-        "name": "added: u64",
+        "name": "not_counted: u64",
         "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "files_not_counted"
+          }
+        }
+      },
+      {
+        "name": "added: u64",
+        "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "removed: u64",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -43,8 +54,9 @@
     "nullable": [
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "85685a08bd10246be0499c3c9f9fa733ddc0ea0d846bd616a03cd023f761e602"
+  "hash": "db369de241e399a905aaf63276933b6d420533fc0e708437c8318e4280f9ae9f"
 }

@@ -10,6 +10,7 @@ use topcoat::runtime::{PrefetchMode, connected, link_attrs};
 use topcoat::view::{View, component, emit, live, view};
 
 use crate::address::{Address, Filter, View as BoardView, filter_id, fold_id, project_id, row_id};
+use crate::decisions::only_on_a_verdict_there_is;
 use crate::page::frame;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{Standing, numbered};
@@ -21,6 +22,7 @@ const DEEPEST_INDENT: usize = 6;
 async fn all_tasks(cx: &Cx) -> Result<impl View> {
     let query = uri(cx).query().unwrap_or_default();
     let address = Address::from_query(BoardView::AllTasks, query);
+    only_on_a_verdict_there_is(cx, &address).await?;
     let shown = address.clone();
     Ok(view! {
         frame(address: address, list(address: shown))

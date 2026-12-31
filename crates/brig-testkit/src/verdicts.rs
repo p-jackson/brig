@@ -205,7 +205,23 @@ impl Shop<'_> {
             "Round half a cent to the even cent",
             "Round half a cent up",
         );
-        self.gets_through(&mut held, "rounding", values).await?;
+        held.commits(&[("totals.txt", "1\n"), ("totals.bin", "\0")])?;
+        held.plans("One Change", [("rounding", values)]).await?;
+        held.implements("rounding", Some(&self.base), "It is built")
+            .await?;
+        let with_the_interface = [
+            (Reviewer::Code, ReviewResult::Changes),
+            (Reviewer::Interface, ReviewResult::Pass),
+        ];
+        let code_alone = [(Reviewer::Code, ReviewResult::Pass)];
+        for (results, words) in [
+            (&with_the_interface[..], "A total is rounded twice"),
+            (&code_alone[..], "It was the total before tax"),
+        ] {
+            held.checks("rounding", ChecksResult::Pass, "All 209 pass")
+                .await?;
+            held.reviews("rounding", results, words).await?;
+        }
         let change = to_read("rounding", Some(&held.head));
         held.asks_for_a_review("Customers will see other totals", vec![change])
             .await
