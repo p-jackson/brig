@@ -3,14 +3,14 @@ use std::path::Path;
 
 use anyhow::Result;
 use brig_proto::worker::{
-    ChecksRequest, ChecksResult, ImplementRequest, PlanRequest, ReportRequest, ReviewResult,
-    Reviewer, ReviewerResult, SelfReviewRequest, WatchedPathMatch,
+    ChecksRequest, ChecksResult, ImplementRequest, PlanRequest, ReportRequest, ReportResponse,
+    ReviewResult, Reviewer, ReviewerResult, SelfReviewRequest, WatchedPathMatch,
 };
 use clap::ValueEnum;
 use serde::Deserialize;
 
 use crate::changes::{print_planned_areas, read_plan, read_toml};
-use crate::client::{Coordinator, still_held};
+use crate::client::{CallError, Client, Coordinator, still_held};
 use crate::clone::head_of;
 use crate::opened::print_complete;
 use crate::sandbox::clone_directory;
@@ -248,6 +248,18 @@ fn print_watched_paths(
     Ok(())
 }
 
+pub async fn hand_in(
+    coordinator: &Coordinator,
+    request: &ReportRequest,
+) -> Result<ReportResponse, CallError> {
+    let make = async |client: &mut Client| client.report(request.clone()).await;
+    if request.commit.is_some() {
+        coordinator.call_that_fetches(make).await
+    } else {
+        coordinator.call(make).await
+    }
+}
+
 pub async fn report(
     task_id: i64,
     report_attachment_id: i64,
@@ -260,9 +272,7 @@ pub async fn report(
         commit: commit.map(Into::into),
         branch: branch.map(Into::into),
     };
-    let answer = Coordinator::from_environment()?
-        .call_that_fetches(async |client| client.report(request.clone()).await)
-        .await?;
+    let answer = hand_in(&Coordinator::from_environment()?, &request).await?;
     still_held(answer.no_longer_held)?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;

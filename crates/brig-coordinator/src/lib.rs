@@ -70,7 +70,10 @@ pub use project::Project;
 pub use refusals::RefusalRow;
 pub use repositories::{CheckRepositoryError, Repository};
 pub use review_worktree::Edit;
-pub use reviews::{DeleteLeftoverError, Leftover, OpenReviewError, Review, ReviewedChange};
+pub use reviews::{
+    DeleteLeftoverError, DeletedLeftover, Leftover, OpenReviewError, RemainingRef, Review,
+    ReviewedChange,
+};
 pub use run::{RunError, run, with_coordinator};
 pub use server::Stop;
 pub use socket::SocketError;

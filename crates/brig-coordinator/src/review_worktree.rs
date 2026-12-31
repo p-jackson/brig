@@ -143,7 +143,7 @@ impl ReviewWorktree<'_> {
     }
 
     pub fn checkout_is_gone(&self) -> bool {
-        !is_there(&self.checkout.join(".git"))
+        is_gone(self.checkout)
     }
 
     pub async fn make(&self, head: &CommitId) -> Result<(), WorktreeError> {
@@ -764,6 +764,10 @@ fn first_file(top: &Path, mut is_wanted: impl FnMut(&Path) -> bool) -> io::Resul
         }
     }
     Ok(None)
+}
+
+pub fn is_gone(checkout: &Path) -> bool {
+    !is_there(&checkout.join(".git"))
 }
 
 fn is_there(path: &Path) -> bool {

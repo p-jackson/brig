@@ -2,11 +2,11 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_coordinator::Paths;
-use brig_proto::host::{self, DeleteLeftoverRequest, ListLeftoversRequest};
+use brig_proto::host::{self, DeleteLeftoverRequest, ListLeftoversRequest, RemainingRef};
 use serde::Serialize;
 
 use crate::client::{WORKTREE_CALL_LIMIT, call, call_within};
-use crate::output::{local_time, print_json};
+use crate::output::{local_time, print_json, warn};
 use crate::task::widest;
 
 #[derive(Serialize)]
@@ -68,8 +68,23 @@ pub fn list(paths: &Paths, json: bool) -> Result<()> {
 
 pub fn delete(paths: &Paths, id: i64) -> Result<()> {
     let request = DeleteLeftoverRequest { id };
-    call_within(WORKTREE_CALL_LIMIT, paths, async |client| {
+    let answer = call_within(WORKTREE_CALL_LIMIT, paths, async |client| {
         client.delete_leftover(request).await
     })?;
+    if let Some(RemainingRef { name, checkout }) = answer.remaining_ref {
+        warn(&format!(
+            "the checkout {checkout} is missing, so `{name}` may still hold the commit there. \
+             Once the checkout is back, the Coordinator deletes that ref the next time it starts. \
+             If you moved the checkout, run `git -C <its new path> update-ref -d {name}`"
+        ));
+    }
+    if let Some(Leftover { id, path, .. }) = answer.worktree.map(Into::into) {
+        let mut stdout = io::stdout().lock();
+        writeln!(
+            stdout,
+            "its review worktree was edited or could not be checked, so it is now Leftover {id}: \
+             {path}"
+        )?;
+    }
     Ok(())
 }

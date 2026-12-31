@@ -336,13 +336,16 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
-    use brig_proto::worker::{HelloRequest, HelloResponse, RefusalReason};
+    use brig_proto::worker::{
+        HelloRequest, HelloResponse, RefusalReason, ReportRequest, ReportResponse,
+    };
     use tokio::net::TcpListener;
     use tonic::transport::Server;
     use tonic::transport::server::TcpIncoming;
 
     use super::*;
     use crate::exit_code;
+    use crate::moves::hand_in;
 
     const UNTIL_THE_LAST_TRY: Duration = Duration::from_secs(75);
 
@@ -379,6 +382,14 @@ mod tests {
             self.holds.lock().unwrap().push(hold_ms.div_ceil(1_000));
             self.hello(Request::new(HelloRequest {})).await?;
             Ok(Response::new(WaitResponse::default()))
+        }
+
+        async fn report(
+            &self,
+            _: Request<ReportRequest>,
+        ) -> Result<Response<ReportResponse>, Status> {
+            self.hello(Request::new(HelloRequest {})).await?;
+            Ok(Response::new(ReportResponse::default()))
         }
     }
 
@@ -562,6 +573,24 @@ mod tests {
         let (result, took) = fetched(url).await;
         assert_eq!(printed(result).1, 3);
         assert_eq!(took, 90);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_report_with_a_commit_keeps_time_for_a_fetch() {
+        let commit = Some("a".repeat(40));
+        for (commit, expected) in [(None, UNTIL_THE_LAST_TRY.as_secs()), (commit, 20)] {
+            let stopping = || Answer::Refuse(RefusalReason::Stopping.status());
+            let (url, _) = serve(iter::repeat_with(stopping).take(20)).await;
+            let coordinator = Coordinator::at(url, "token").unwrap();
+            let request = ReportRequest {
+                commit,
+                ..ReportRequest::default()
+            };
+            let started = Instant::now();
+            let result = hand_in(&coordinator, &request).await;
+            assert_eq!(printed(result.map(|_| ())).1, 3);
+            assert_eq!(started.elapsed().as_secs(), expected);
+        }
     }
 
     fn too_many_calls(wait: Duration) -> Answer {

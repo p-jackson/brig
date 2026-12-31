@@ -7,7 +7,7 @@ use sqlx::{query, query_scalar};
 
 use super::Store;
 use crate::StoreError;
-use crate::git::{GitError, OF_A_REPORT};
+use crate::git::GitError;
 use crate::tidy_up::TidyUpError;
 
 pub struct Untidied {
@@ -59,24 +59,29 @@ impl Store {
         forget_refs_but: impl AsyncFnOnce(BTreeSet<String>) -> Result<(), GitError>,
     ) -> Result<(), TidyUpError> {
         let mut transaction = self.begin_change().await?;
+        let has_a_kept_commit = query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM kept_commits
+                   JOIN moves ON moves.id = kept_commits.move_id
+                   JOIN claims ON claims.id = moves.claim_id
+                   WHERE claims.task_id = ?1 AND kept_commits.deleted_at_ms IS NULL)
+               AS "has_a_kept_commit!: bool""#,
+            left.task.0
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        if has_a_kept_commit {
+            return Ok(());
+        }
         let still_needed = query_scalar!(
-            r#"SELECT changes.key AS "key!" FROM changes
+            "SELECT changes.key FROM changes
                  JOIN claims ON claims.id = changes.claim_id
                  JOIN workers ON workers.id = claims.worker_id
              WHERE claims.task_id = ?1 AND claims.ended_at_ms IS NULL
                  AND changes.head IS NOT NULL
                  AND workers.checkout = (SELECT checkout FROM workers JOIN claims AS ended
-                                             ON ended.worker_id = workers.id WHERE ended.id = ?2)
-             UNION SELECT ?3 FROM kept_commits
-                 JOIN moves ON moves.id = kept_commits.move_id
-                 JOIN claims ON claims.id = moves.claim_id
-                 JOIN workers ON workers.id = claims.worker_id
-             WHERE claims.task_id = ?1 AND kept_commits.deleted_at_ms IS NULL
-                 AND workers.checkout = (SELECT checkout FROM workers JOIN claims AS ended
-                                             ON ended.worker_id = workers.id WHERE ended.id = ?2)"#,
+                                             ON ended.worker_id = workers.id WHERE ended.id = ?2)",
             left.task.0,
-            left.claim,
-            OF_A_REPORT
+            left.claim
         )
         .fetch_all(&mut *transaction)
         .await?;

@@ -18,6 +18,7 @@ pub struct ToReview {
     pub checkout: PathBuf,
     pub changes: Vec<ReviewedChange>,
     pub head: CommitId,
+    pub kept_as: Option<i64>,
 }
 
 pub struct StoredWorktree {
@@ -93,6 +94,7 @@ impl Store {
             checkout: checkout.into(),
             head: topmost.head.clone(),
             changes,
+            kept_as: None,
         })
     }
 
@@ -312,7 +314,8 @@ async fn kept_commit_of(
     task: TaskId,
 ) -> Result<Option<ToReview>, StoreError> {
     query!(
-        r#"SELECT claims.id AS "claim!", moves.head AS "head!", workers.checkout AS "checkout!"
+        r#"SELECT claims.id AS "claim!", moves.head AS "head!", workers.checkout AS "checkout!",
+               kept_commits.leftover_id AS "leftover!"
            FROM kept_commits JOIN moves ON moves.id = kept_commits.move_id
                JOIN claims ON claims.id = moves.claim_id
                JOIN workers ON workers.id = claims.worker_id
@@ -325,6 +328,7 @@ async fn kept_commit_of(
             checkout: row.checkout.into(),
             changes: Vec::new(),
             head: row.head.parse().map_err(undecodable)?,
+            kept_as: Some(row.leftover),
         })
     })
     .fetch_optional(connection)

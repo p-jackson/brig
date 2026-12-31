@@ -8,8 +8,10 @@ use brig_domain::{ChangeKey, CommitId, TaskId, TaskState};
 use jiff::Timestamp;
 use tokio::sync::{self, OwnedMutexGuard};
 
-use crate::git::{GitError, RegisteredCheckout};
-use crate::review_worktree::{Edit, Left, Look, ReviewWorktree, WorktreeError, unfinished};
+use crate::git::{GitError, RegisteredCheckout, ref_of_a_report};
+use crate::review_worktree::{
+    Edit, Left, Look, ReviewWorktree, WorktreeError, is_gone, unfinished,
+};
 use crate::store::{KeptCommit, StoredWorktree, ToReview};
 use crate::tidy_up::TidyUpError;
 use crate::workers::to_its_end;
@@ -60,6 +62,25 @@ pub struct Leftover {
     pub commit: Option<CommitId>,
 }
 
+/// What is left when a Leftover is deleted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeletedLeftover {
+    /// The ref that may still hold the commit, because its checkout is missing. It is deleted when
+    /// the Coordinator starts and the checkout is back.
+    pub remaining_ref: Option<RemainingRef>,
+    /// The review worktree of the commit, which is now a Leftover of its own.
+    pub worktree: Option<Leftover>,
+}
+
+/// A ref in a checkout that is missing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemainingRef {
+    /// Its full name.
+    pub name: String,
+    /// Where the checkout was.
+    pub checkout: PathBuf,
+}
+
 /// Why a Task was not laid out for the Operator to read.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenReviewError {
@@ -107,6 +128,20 @@ pub enum OpenReviewError {
         /// Where the checkout was.
         checkout: PathBuf,
         /// The id of the Leftover that the worktree is.
+        leftover: i64,
+    },
+    /// The checkout that holds the commit of a report is missing.
+    #[error(
+        "the commit of Task {task} is kept in the checkout {}, which is missing: put it back, or \
+         `brig leftover delete {leftover}` if you do not want the commit",
+        checkout.display()
+    )]
+    CheckoutOfCommitGone {
+        /// The Task.
+        task: TaskId,
+        /// Where the checkout was.
+        checkout: PathBuf,
+        /// The id of the Leftover that the commit is.
         leftover: i64,
     },
     /// Another git may be at work in the worktree.
@@ -243,19 +278,25 @@ impl Coordinator {
             .collect())
     }
 
-    /// Deletes a Leftover, with whatever the Operator changed in it, and records it.
+    /// Deletes a Leftover, with whatever the Operator changed in it, and records it. Answers with
+    /// what is left of it.
     ///
     /// Once begun this runs to its end, also when the caller stops waiting for it.
     pub async fn delete_leftover(
         self: &Arc<Self>,
         id: i64,
         door: Door,
-    ) -> Result<(), DeleteLeftoverError> {
+    ) -> Result<DeletedLeftover, DeleteLeftoverError> {
         let coordinator = Arc::clone(self);
         to_its_end(async move {
-            let task = coordinator.delete(id, door).await?;
+            let (task, remaining_ref) = coordinator.delete(id, door).await?;
+            coordinator.tidy_up_refs(Some(task)).await;
             coordinator.tidy_up_worktrees(Some(task)).await;
-            Ok(())
+            let mut left = coordinator.leftovers().await?.into_iter();
+            Ok(DeletedLeftover {
+                remaining_ref,
+                worktree: left.find(|left| left.task == task && left.commit.is_none()),
+            })
         })
         .await
     }
@@ -276,6 +317,15 @@ impl Coordinator {
 
     async fn lay_out(&self, task: TaskId) -> Result<Review, OpenReviewError> {
         let wanted = self.store.to_review(task).await?;
+        if let Some(leftover) = wanted.kept_as
+            && is_gone(&wanted.checkout)
+        {
+            return Err(OpenReviewError::CheckoutOfCommitGone {
+                task,
+                checkout: wanted.checkout,
+                leftover,
+            });
+        }
         let failed = |error| could_not_make(task, error);
         fs::create_dir_all(&self.review_worktrees).map_err(|error| failed(error.into()))?;
         let path = self.path_of_review(task);
@@ -419,7 +469,11 @@ impl Coordinator {
         })
     }
 
-    async fn delete(&self, id: i64, door: Door) -> Result<TaskId, DeleteLeftoverError> {
+    async fn delete(
+        &self,
+        id: i64,
+        door: Door,
+    ) -> Result<(TaskId, Option<RemainingRef>), DeleteLeftoverError> {
         let find = async || {
             let leftovers = self.store.leftovers().await?.into_iter();
             let mut wanted = leftovers.filter(|leftover| leftover.id == id);
@@ -433,8 +487,8 @@ impl Coordinator {
             task_id: task.0,
         };
         if let Some(kept) = find().await?.commit {
-            self.delete_commit(id, task, kept, change, door).await?;
-            return Ok(task);
+            let remaining = self.delete_commit(id, task, kept, change, door).await?;
+            return Ok((task, remaining));
         }
         let stored = self.store.review_worktree_of(task).await?;
         let stored = stored.ok_or(Unknown::Leftover(id))?;
@@ -468,7 +522,7 @@ impl Coordinator {
             .store
             .record_deleted_leftover(stored.id, change, at, door);
         recorded.await?;
-        Ok(task)
+        Ok((task, None))
     }
 
     async fn delete_commit(
@@ -478,10 +532,10 @@ impl Coordinator {
         kept: KeptCommit,
         change: Change,
         door: Door,
-    ) -> Result<(), DeleteLeftoverError> {
+    ) -> Result<Option<RemainingRef>, DeleteLeftoverError> {
+        let checkout_is_gone = is_gone(&kept.checkout);
         let forget = async {
-            let worktree = self.worktree_at(&kept.checkout, &kept.checkout);
-            if worktree.checkout_is_gone() {
+            if checkout_is_gone {
                 return Ok(());
             }
             let checkout = RegisteredCheckout::at(&self.clock, &kept.checkout);
@@ -491,7 +545,10 @@ impl Coordinator {
         let store = &self.store;
         let deleted = Box::pin(store.delete_kept_commit(leftover, change, at, door, forget));
         match deleted.await {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(checkout_is_gone.then(|| RemainingRef {
+                name: ref_of_a_report(task),
+                checkout: kept.checkout,
+            })),
             Err(TidyUpError::Store(error)) => Err(error.into()),
             Err(TidyUpError::Git(source)) => Err(DeleteLeftoverError::CommitNotDeleted {
                 commit: kept.id,
@@ -686,7 +743,7 @@ mod tests {
             self.builds_first(files).await;
         }
 
-        async fn deletes(&self, leftover: i64) -> Result<(), DeleteLeftoverError> {
+        async fn deletes(&self, leftover: i64) -> Result<DeletedLeftover, DeleteLeftoverError> {
             let coordinator = &self.served.coordinator;
             coordinator.delete_leftover(leftover, Door::Socket).await
         }
