@@ -14,6 +14,7 @@ mod stuck;
 mod task_changes;
 mod tasks;
 mod tidy_up;
+mod verdicts;
 mod workers;
 
 use std::fs::{self, File};
@@ -316,7 +317,7 @@ pub mod tests {
         assert!(foreign_keys);
         let not_strict: Vec<String> = query_scalar(
             "SELECT name FROM pragma_table_list
-             WHERE schema = 'main' AND NOT strict
+             WHERE schema = 'main' AND type = 'table' AND NOT strict
              AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
         )
         .fetch_all(&store.pool)
@@ -422,7 +423,8 @@ pub mod tests {
         let kind = TaskKind::PullRequest;
         let progress = progress::progress_of(&mut connection, 1, kind).await;
         let progress = progress.unwrap().unwrap();
-        assert_eq!((progress.stage, progress.round), (Stage::Checks, None));
+        let shown = (progress.stage, progress.round);
+        assert_eq!(shown, (Some(Stage::Checks), None));
         drop(connection);
         let head = HEAD.parse().unwrap();
         let mut added = Vec::new();
@@ -448,7 +450,7 @@ pub mod tests {
             };
             let accepted = store.make_move(1, &checks, at(4)).await.unwrap();
             assert_eq!(accepted.round, Some(u32::try_from(added.len()).unwrap()));
-            let stage = accepted.progress.map(|progress| progress.stage);
+            let stage = accepted.progress.and_then(|progress| progress.stage);
             assert_eq!(stage, Some(Stage::SelfReview));
         }
         assert_ne!(added[0], added[1]);

@@ -26,6 +26,7 @@ pub struct StoredWorker {
     pub is_removed: bool,
     pub last_check_in_at: Option<Timestamp>,
     pub held_task: Option<TaskId>,
+    pub waits_for_review: bool,
     pub idle_since: Option<Timestamp>,
 }
 
@@ -204,6 +205,8 @@ impl Store {
                    workers.removed_at_ms IS NOT NULL AS "is_removed!: bool",
                    (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
                        AS "held_task: i64",
+                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE worker_id = workers.id)
+                       AS "waits_for_review!: bool",
                    coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),
                        confirmed_at_ms) AS "free_since_ms: i64"
                FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
@@ -228,6 +231,7 @@ impl Store {
                 is_removed: row.is_removed,
                 last_check_in_at: time(row.last_check_in_at_ms)?,
                 held_task,
+                waits_for_review: row.waits_for_review,
                 idle_since: time(free_since_ms)?,
             })
         })

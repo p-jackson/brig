@@ -11,6 +11,7 @@ mod refusals;
 mod report;
 mod stopping;
 mod tasks;
+mod verdict;
 mod waiting;
 
 use std::fs;

@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
 use crate::{
-    ChangeKey, ChangeValues, ChecksResult, CommitId, Move, ReviewResult, ReviewedChange, Reviewer,
-    RiskLevel, Stage, TaskKind,
+    ChangeKey, ChangeValues, ChecksResult, CommitId, Move, Recommendation, ReviewResult,
+    ReviewedChange, Reviewer, RiskLevel, Stage, TaskKind,
 };
 
 const MOVES_OF_A_CHANGE: [Move; 3] = [Move::Implement, Move::Checks, Move::SelfReview];
@@ -139,12 +139,12 @@ impl ChangeProgress {
         })
     }
 
-    /// Whether a checks Move on this commit may be accepted.
-    pub fn takes_checks_of(&self, commit: &CommitId) -> Result<(), Refusal> {
+    /// Whether a checks Move or a Verdict on this commit may be accepted.
+    pub fn takes_commit(&self, commit: &CommitId) -> Result<(), Box<Refusal>> {
         let commits = self.implemented()?;
         if commits.head != *commit {
             let refusal = Refusal::from(RefusalReason::CommitNotTheHead);
-            return Err(refusal.naming("commit").of_change(self.key.as_str()));
+            return Err(refusal.naming("commit").of_change(self.key.as_str()).into());
         }
         Ok(())
     }
@@ -154,7 +154,7 @@ impl ChangeProgress {
     pub fn takes_reviews_of(
         &self,
         given: impl Fn(Reviewer) -> bool,
-    ) -> Result<(&RecordedCommits, u32), Refusal> {
+    ) -> Result<(&RecordedCommits, u32), Box<Refusal>> {
         let commits = self.implemented()?;
         let round = self.round().filter(|_| self.has_passed_checks());
         let round = round.ok_or_else(|| self.refused(RefusalReason::ChecksNotPassed))?;
@@ -163,7 +163,7 @@ impl ChangeProgress {
         if !missing.is_empty() {
             let missing = missing.into_iter().map(worker::Reviewer::from);
             let refusal = self.refused(RefusalReason::ReviewMissing);
-            return Err(refusal.without_reviews(missing));
+            return Err(refusal.without_reviews(missing).into());
         }
         Ok((commits, round))
     }
@@ -172,14 +172,16 @@ impl ChangeProgress {
         Refusal::from(reason).of_change(self.key.as_str())
     }
 
-    fn implemented(&self) -> Result<&RecordedCommits, Refusal> {
+    fn implemented(&self) -> Result<&RecordedCommits, Box<Refusal>> {
         let commits = self.commits.as_ref();
         commits
             .filter(|commits| !commits.is_due_again)
-            .ok_or_else(|| self.refused(RefusalReason::ChangeNotImplemented))
+            .ok_or_else(|| self.refused(RefusalReason::ChangeNotImplemented).into())
     }
 
-    fn is_implemented(&self) -> bool {
+    /// Whether it has an implement Move on the head that the Change below has now.
+    #[must_use]
+    pub fn is_implemented(&self) -> bool {
         self.implemented().is_ok()
     }
 
@@ -201,8 +203,8 @@ impl ChangeProgress {
 /// Where a claimed Task stands, worked out from what the Coordinator holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
-    /// The Stage it shows.
-    pub stage: Stage,
+    /// The Stage it shows. None while it waits for the Operator's review.
+    pub stage: Option<Stage>,
     /// The Change that Stage is about. None when it is about the whole Task.
     pub change: Option<ChangeKey>,
     /// The number of that Change's last round. None before the first.
@@ -212,12 +214,18 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// Where a Task of this kind stands after the last Move accepted under its Claim, with the
-    /// Changes of its plan, the lowest first. None when that Move completed it.
+    /// Where a Task of this kind stands after the last Move accepted under its Claim and what that
+    /// Move recommended if it was a Verdict, with the Changes of its plan, the lowest first. None
+    /// when that Move completed it.
     #[must_use]
-    pub fn of(kind: TaskKind, last: Option<Move>, changes: &[ChangeProgress]) -> Option<Self> {
+    pub fn of(
+        kind: TaskKind,
+        last: Option<Move>,
+        recommendation: Option<Recommendation>,
+        changes: &[ChangeProgress],
+    ) -> Option<Self> {
         let of_the_task = |stage, accepted_next: &[Move]| Self {
-            stage,
+            stage: Some(stage),
             change: None,
             round: None,
             accepted_next: accepted_next.into(),
@@ -227,6 +235,16 @@ impl Progress {
             (_, Some(Move::Report)) => None,
             (TaskKind::Report, Some(_)) => Some(of_the_task(Stage::Investigate, &[Move::Report])),
             (TaskKind::PullRequest, Some(_)) => {
+                match recommendation {
+                    None => {}
+                    Some(Recommendation::Open) => return Some(of_the_task(Stage::Open, &[])),
+                    Some(Recommendation::ReviewFirst) => {
+                        return Some(Self {
+                            stage: None,
+                            ..of_the_task(Stage::Verdict, &[])
+                        });
+                    }
+                }
                 let mut accepted_next = MOVES_OF_A_CHANGE.to_vec();
                 accepted_next.retain(|next| {
                     let mut changes = changes.iter();
@@ -235,10 +253,14 @@ impl Progress {
                 let mut stages = changes
                     .iter()
                     .filter_map(|change| Some((change, change.stage()?)));
-                Some(match stages.next() {
+                let lowest = stages.next();
+                if lowest.is_none_or(|(change, _)| change.is_implemented()) {
+                    accepted_next.push(Move::Verdict);
+                }
+                Some(match lowest {
                     None => of_the_task(Stage::Verdict, &accepted_next),
                     Some((lowest, stage)) => Self {
-                        stage,
+                        stage: Some(stage),
                         change: Some(lowest.key.clone()),
                         round: lowest.round(),
                         accepted_next,
@@ -247,10 +269,16 @@ impl Progress {
             }
         }
     }
+
+    /// Whether the Task waits for the Operator's review, which its Verdict asked for.
+    #[must_use]
+    pub fn waits_for_review(&self) -> bool {
+        self.stage.is_none()
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::SensitiveArea;
 
@@ -258,7 +286,7 @@ mod tests {
         digit.to_string().repeat(40).parse().unwrap()
     }
 
-    fn planned(key: &str) -> ChangeProgress {
+    pub fn planned(key: &str) -> ChangeProgress {
         ChangeProgress {
             key: key.to_owned().try_into().unwrap(),
             values: ChangeValues {
@@ -275,7 +303,7 @@ mod tests {
         }
     }
 
-    fn implemented(change: &mut ChangeProgress, head: char, fingerprint: &str) {
+    pub fn implemented(change: &mut ChangeProgress, head: char, fingerprint: &str) {
         change.commits = Some(RecordedCommits {
             base: commit('0'),
             head: commit(head),
@@ -302,7 +330,7 @@ mod tests {
         change.reviews.insert(reviewer, review);
     }
 
-    fn through(key: &str) -> ChangeProgress {
+    pub fn through(key: &str) -> ChangeProgress {
         let mut change = planned(key);
         implemented(&mut change, 'a', "one");
         checked(&mut change, 'a', ChecksResult::Pass);
@@ -314,8 +342,8 @@ mod tests {
     #[test]
     fn a_report_task_goes_from_plan_to_investigate_to_complete() {
         let stage = |last| {
-            let progress = Progress::of(TaskKind::Report, last, &[])?;
-            Some((progress.stage, progress.accepted_next))
+            let progress = Progress::of(TaskKind::Report, last, None, &[])?;
+            Some((progress.stage?, progress.accepted_next))
         };
         assert_eq!(stage(None), Some((Stage::Plan, vec![Move::Plan])));
         let investigate = Some((Stage::Investigate, vec![Move::Report]));
@@ -434,9 +462,9 @@ mod tests {
     fn a_task_shows_its_lowest_change_that_is_not_through() {
         let last = Some(Move::Checks);
         let shown = |changes: &[ChangeProgress]| {
-            let progress = Progress::of(TaskKind::PullRequest, last, changes).unwrap();
+            let progress = Progress::of(TaskKind::PullRequest, last, None, changes).unwrap();
             let change = progress.change.map(|key| key.to_string());
-            (progress.stage, change, progress.round)
+            (progress.stage.unwrap(), change, progress.round)
         };
         let mut below = planned("schema");
         implemented(&mut below, 'a', "one");
@@ -453,20 +481,57 @@ mod tests {
         let verdict = (Stage::Verdict, None, None);
         assert_eq!(shown(&[through("schema"), through("api")]), verdict);
 
-        let progress = Progress::of(TaskKind::PullRequest, last, &changes).unwrap();
+        let progress = Progress::of(TaskKind::PullRequest, last, None, &changes).unwrap();
         assert_eq!(
             progress.accepted_next,
-            [Move::Implement, Move::Checks],
+            [Move::Implement, Move::Checks, Move::Verdict],
             "a Move that any Change takes is accepted"
         );
-        let progress = Progress::of(TaskKind::PullRequest, None, &[]).unwrap();
-        assert_eq!(progress.stage, Stage::Plan);
+        let progress = Progress::of(TaskKind::PullRequest, None, None, &[]).unwrap();
+        assert_eq!(progress.stage, Some(Stage::Plan));
         assert_eq!(progress.accepted_next, [Move::Plan]);
     }
 
     #[test]
+    fn a_verdict_is_accepted_next_once_the_lowest_change_not_through_is_implemented() {
+        let mut built = planned("api");
+        implemented(&mut built, 'b', "two");
+        for (changes, expected) in [
+            (vec![planned("schema"), planned("api")], false),
+            (vec![through("schema"), planned("api")], false),
+            (vec![built.clone(), planned("web")], true),
+            (vec![through("schema"), built], true),
+            (vec![through("schema"), through("api")], true),
+        ] {
+            let last = Some(Move::Implement);
+            let progress = Progress::of(TaskKind::PullRequest, last, None, &changes).unwrap();
+            let is_accepted = progress.accepted_next.contains(&Move::Verdict);
+            assert_eq!(is_accepted, expected, "{:?}", progress.change);
+        }
+    }
+
+    #[test]
+    fn after_a_verdict_a_task_is_open_or_waits_and_takes_no_move() {
+        use Recommendation::{Open, ReviewFirst};
+        let changes = [through("schema"), planned("api")];
+        for (recommendation, stage) in [(Open, Some(Stage::Open)), (ReviewFirst, None)] {
+            let (kind, last) = (TaskKind::PullRequest, Some(Move::Verdict));
+            let progress = Progress::of(kind, last, Some(recommendation), &changes);
+            let progress = progress.unwrap();
+            assert_eq!(progress.waits_for_review(), stage.is_none());
+            let expected = Progress {
+                stage,
+                change: None,
+                round: None,
+                accepted_next: vec![],
+            };
+            assert_eq!(progress, expected);
+        }
+    }
+
+    #[test]
     fn a_move_that_skips_a_stage_of_its_change_is_refused() {
-        let reason = |refused: Result<(), Refusal>| {
+        let reason = |refused: Result<(), Box<Refusal>>| {
             let refusal = refused.unwrap_err();
             assert_eq!(refusal.change(), "api");
             (refusal.reason(), refusal.missing_reviews().collect())
@@ -474,7 +539,7 @@ mod tests {
         let all = |_| true;
         let mut change = planned("api");
         let not_implemented = (RefusalReason::ChangeNotImplemented, vec![]);
-        let checks = |change: &ChangeProgress, head| change.takes_checks_of(&commit(head));
+        let checks = |change: &ChangeProgress, head| change.takes_commit(&commit(head));
         assert_eq!(reason(checks(&change, 'a')), not_implemented);
         let review = |change: &ChangeProgress, given: &dyn Fn(Reviewer) -> bool| {
             change.takes_reviews_of(given).map(drop)

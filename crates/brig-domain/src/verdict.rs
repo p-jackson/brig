@@ -1,0 +1,606 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use brig_proto::host;
+use brig_proto::worker::{self, Refusal, RefusalReason};
+use serde::{Deserialize, Serialize};
+
+use crate::change::CHANGES_OF_A_PLAN;
+use crate::task::check_count;
+use crate::text::one_line;
+use crate::words::words;
+use crate::{ChangeKey, ChangeProgress, CommitId, Malformed, RiskLevel};
+
+const MOST_FILES: usize = 50;
+const LONGEST_PATH: u32 = 1_024;
+
+/// What a Worker recommends to do with the Changes of its Task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recommendation {
+    /// Open the pull requests.
+    Open,
+    /// Have the Operator review the Changes before that.
+    ReviewFirst,
+}
+
+words!(Recommendation {
+    Open = "open",
+    ReviewFirst = "review-first",
+});
+
+/// Why the Operator has to review a Task before its pull requests are opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cause {
+    /// The Risk Level of a Change is high.
+    HighRisk,
+    /// A Change touches a Sensitive Area.
+    SensitiveArea,
+    /// A Judgement Call was made in a Change.
+    JudgementCall,
+    /// A Change does not meet a criterion it should.
+    CriterionNotMet,
+    /// A blocking finding on a Change is still open.
+    FindingOpen,
+    /// A Change used all its rounds.
+    RoundsExhausted,
+    /// A Watched Path matched a file of a Change.
+    WatchedPath,
+    /// A Change is not through.
+    NotThrough,
+}
+
+words!(Cause {
+    HighRisk = "high-risk",
+    SensitiveArea = "sensitive-area",
+    JudgementCall = "judgement-call",
+    CriterionNotMet = "criterion-not-met",
+    FindingOpen = "finding-open",
+    RoundsExhausted = "rounds-exhausted",
+    WatchedPath = "watched-path",
+    NotThrough = "not-through",
+});
+
+impl Cause {
+    /// Whether the Coordinator finds it by itself, and not from what the Worker said.
+    #[must_use]
+    pub const fn is_found_by_coordinator(self) -> bool {
+        matches!(self, Self::WatchedPath | Self::NotThrough)
+    }
+
+    const fn is_stated_in_a_verdict(self) -> bool {
+        matches!(
+            self,
+            Self::CriterionNotMet | Self::FindingOpen | Self::RoundsExhausted
+        )
+    }
+}
+
+/// What a Verdict says of one Change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeInVerdict {
+    /// The commit it covers. None for a Change that is not built.
+    pub commit: Option<CommitId>,
+    /// Whether the Operator should read it.
+    pub should_be_read: bool,
+    /// The files of it to read, each in one line exactly as it was sent.
+    pub files: Vec<String>,
+    /// The causes that only the Worker can say.
+    pub causes: BTreeSet<Cause>,
+}
+
+impl TryFrom<worker::ChangeInVerdict> for ChangeInVerdict {
+    type Error = Malformed;
+
+    fn try_from(sent: worker::ChangeInVerdict) -> Result<Self, Malformed> {
+        let mut causes = BTreeSet::new();
+        for cause in sent.causes {
+            let cause = worker::Cause::try_from(cause).ok();
+            let stated = cause.and_then(Cause::from_worker);
+            let stated = stated.filter(|cause| cause.is_stated_in_a_verdict());
+            if !causes.insert(stated.ok_or(Malformed::CauseNotStated)?) {
+                return Err(Malformed::Twice { field: "causes" });
+            }
+        }
+        let field = "files";
+        check_count(field, 0..=MOST_FILES, sent.files.len())?;
+        if !sent.files.is_empty() && (sent.commit.is_none() || !sent.should_be_read) {
+            return Err(Malformed::NothingToRead);
+        }
+        let mut files = Vec::with_capacity(sent.files.len());
+        for file in sent.files {
+            let file = one_line(field, file, LONGEST_PATH)?;
+            if files.contains(&file) {
+                return Err(Malformed::Twice { field });
+            }
+            files.push(file);
+        }
+        let commit = sent.commit.as_deref();
+        Ok(Self {
+            commit: commit
+                .map(|commit| CommitId::from_field("commit", commit))
+                .transpose()?,
+            should_be_read: sent.should_be_read,
+            files,
+            causes,
+        })
+    }
+}
+
+pub fn changes_in_verdict(
+    sent: Vec<worker::ChangeInVerdict>,
+) -> Result<BTreeMap<ChangeKey, ChangeInVerdict>, Malformed> {
+    let (_, most) = CHANGES_OF_A_PLAN.into_inner();
+    check_count("changes", 1..=most, sent.len())?;
+    let mut changes = BTreeMap::new();
+    for mut change in sent {
+        let key = std::mem::take(&mut change.change);
+        let key = ChangeKey::from_field("change", key)?;
+        let refused = |reason: Malformed| Malformed::InChange {
+            key: key.clone(),
+            reason: Box::new(reason),
+        };
+        let change = change.try_into().map_err(refused)?;
+        if changes.contains_key(&key) {
+            return Err(refused(Malformed::Twice { field: "change" }));
+        }
+        changes.insert(key, change);
+    }
+    Ok(changes)
+}
+
+/// The causes that one Change gives for the Operator's review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CausesOfChange {
+    /// The key of the Change.
+    pub change: ChangeKey,
+    /// The causes, at least one.
+    pub causes: BTreeSet<Cause>,
+}
+
+impl CausesOfChange {
+    fn told_apart(self, on_the_wire: impl Fn(Cause) -> i32) -> (String, Vec<i32>, Vec<i32>) {
+        let (found, said): (Vec<_>, Vec<_>) = self
+            .causes
+            .into_iter()
+            .partition(|cause| cause.is_found_by_coordinator());
+        let said = said.into_iter().map(&on_the_wire).collect();
+        let found = found.into_iter().map(&on_the_wire).collect();
+        (self.change.to_string(), said, found)
+    }
+}
+
+impl From<CausesOfChange> for worker::CausesOfChange {
+    fn from(causes: CausesOfChange) -> Self {
+        let on_the_wire = |cause| worker::Cause::from(cause).into();
+        let (change, said_by_worker, found_by_coordinator) = causes.told_apart(on_the_wire);
+        Self {
+            change,
+            said_by_worker,
+            found_by_coordinator,
+        }
+    }
+}
+
+impl From<CausesOfChange> for host::CausesOfChange {
+    fn from(causes: CausesOfChange) -> Self {
+        let on_the_wire = |cause| host::Cause::from(cause).into();
+        let (change, said_by_worker, found_by_coordinator) = causes.told_apart(on_the_wire);
+        Self {
+            change,
+            said_by_worker,
+            found_by_coordinator,
+        }
+    }
+}
+
+/// What a Worker says in its Verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenVerdict {
+    /// What it recommends.
+    pub recommendation: Recommendation,
+    /// What it says of each Change.
+    pub changes: BTreeMap<ChangeKey, ChangeInVerdict>,
+}
+
+impl GivenVerdict {
+    /// Whether it may be accepted on the Changes of its Task as they are, the lowest first. Gives
+    /// every cause for the Operator's review, which are none for one that is to open.
+    pub fn judged_on(
+        &self,
+        changes: &[ChangeProgress],
+    ) -> Result<Vec<CausesOfChange>, Box<Refusal>> {
+        self.check_keys(changes)?;
+        let causes = self.causes_on(changes);
+        match self.recommendation {
+            Recommendation::Open if !causes.is_empty() => {
+                let causes = causes.into_iter().map(Into::into);
+                let refusal = Refusal::from(RefusalReason::CauseForReview);
+                return Err(refusal.because_of(causes).into());
+            }
+            Recommendation::ReviewFirst if causes.is_empty() => {
+                return Err(Refusal::from(RefusalReason::NoCauseForReview).into());
+            }
+            Recommendation::Open | Recommendation::ReviewFirst => {}
+        }
+        self.check_commits(changes)?;
+        Ok(causes)
+    }
+
+    fn check_keys(&self, changes: &[ChangeProgress]) -> Result<(), Box<Refusal>> {
+        let is_there = |key: &ChangeKey| changes.iter().any(|change| change.key == *key);
+        if let Some(unknown) = self.changes.keys().find(|key| !is_there(key)) {
+            let refusal = Refusal::from(RefusalReason::NoSuchChange).naming("change");
+            return Err(refusal.of_change(unknown.as_str()).into());
+        }
+        let is_left_out = |change: &&ChangeProgress| !self.changes.contains_key(&change.key);
+        if let Some(change) = changes.iter().find(is_left_out) {
+            let refusal = Refusal::from(RefusalReason::ChangeLeftOut);
+            return Err(refusal.of_change(change.key.as_str()).into());
+        }
+        Ok(())
+    }
+
+    fn causes_on(&self, changes: &[ChangeProgress]) -> Vec<CausesOfChange> {
+        let causes = changes.iter().map(|change| {
+            let stated = self.changes.get(&change.key);
+            let stated = stated.into_iter().flat_map(|stated| &stated.causes);
+            CausesOfChange {
+                change: change.key.clone(),
+                causes: change.causes().into_iter().chain(stated.copied()).collect(),
+            }
+        });
+        causes.filter(|causes| !causes.causes.is_empty()).collect()
+    }
+
+    fn check_commits(&self, changes: &[ChangeProgress]) -> Result<(), Box<Refusal>> {
+        let mut not_built: Option<&ChangeProgress> = None;
+        let mut is_all_through = true;
+        for change in changes {
+            if not_built.is_none() && !change.is_implemented() {
+                not_built = Some(change);
+                if is_all_through {
+                    return Err(not_implemented(change));
+                }
+            }
+            is_all_through &= change.stage().is_none();
+            let stated = self.changes.get(&change.key);
+            let named = stated.and_then(|stated| stated.commit.as_ref());
+            match (not_built, named) {
+                (Some(_), None) => {}
+                (Some(not_built), Some(_)) => return Err(not_implemented(not_built)),
+                (None, Some(commit)) => change.takes_commit(commit)?,
+                (None, None) => {
+                    let refusal = Refusal::from(RefusalReason::CommitLeftOut).naming("commit");
+                    return Err(refusal.of_change(change.key.as_str()).into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn not_implemented(change: &ChangeProgress) -> Box<Refusal> {
+    let refusal = Refusal::from(RefusalReason::ChangeNotImplemented);
+    refusal.of_change(change.key.as_str()).into()
+}
+
+impl ChangeProgress {
+    fn causes(&self) -> BTreeSet<Cause> {
+        let values = &self.values;
+        let has_an_area =
+            !values.sensitive_areas.is_empty() || !values.custom_sensitive_areas.is_empty();
+        [
+            (Cause::HighRisk, values.risk_level == RiskLevel::High),
+            (Cause::SensitiveArea, has_an_area),
+            (Cause::JudgementCall, !values.judgement_calls.is_empty()),
+            (Cause::WatchedPath, self.is_watched),
+            (Cause::NotThrough, self.stage().is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(cause, is_there)| is_there.then_some(cause))
+        .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::progress::tests::{implemented, planned, through};
+    use crate::{JudgementCall, JudgementCallKind, SensitiveArea};
+
+    fn sent(change: &str, commit: Option<char>) -> worker::ChangeInVerdict {
+        worker::ChangeInVerdict {
+            change: change.into(),
+            commit: commit.map(|digit| digit.to_string().repeat(40)),
+            should_be_read: commit.is_some(),
+            ..Default::default()
+        }
+    }
+
+    fn verdict(
+        recommendation: Recommendation,
+        changes: Vec<worker::ChangeInVerdict>,
+    ) -> GivenVerdict {
+        GivenVerdict {
+            recommendation,
+            changes: changes_in_verdict(changes).unwrap(),
+        }
+    }
+
+    fn refused(verdict: &GivenVerdict, changes: &[ChangeProgress]) -> (RefusalReason, String) {
+        let refusal = verdict.judged_on(changes).unwrap_err();
+        (refusal.reason(), refusal.change().into())
+    }
+
+    fn causes_of(judged: &[CausesOfChange]) -> Vec<(&str, Vec<Cause>)> {
+        let causes = judged.iter();
+        causes
+            .map(|on| (on.change.as_str(), on.causes.iter().copied().collect()))
+            .collect()
+    }
+
+    type Alter<'a> = &'a dyn Fn(&mut ChangeProgress);
+
+    use Recommendation::{Open, ReviewFirst};
+
+    #[test]
+    fn a_verdict_to_open_is_accepted_when_every_change_is_through_and_nothing_stands_against_it() {
+        let changes = [through("schema"), through("api")];
+        let both = vec![sent("api", Some('a')), sent("schema", Some('a'))];
+        let open = verdict(Open, both.clone());
+        assert_eq!(open.judged_on(&changes), Ok(vec![]));
+        let review = verdict(ReviewFirst, both);
+        let no_cause = (RefusalReason::NoCauseForReview, String::new());
+        assert_eq!(refused(&review, &changes), no_cause);
+    }
+
+    #[test]
+    fn each_cause_alone_refuses_open_and_allows_review_first() {
+        let call = JudgementCall {
+            kind: JudgementCallKind::Design,
+            chosen: "Two".into(),
+            rejected: "One".into(),
+        };
+        let declared: [(Cause, Alter<'_>); 6] = [
+            (Cause::HighRisk, &|change| {
+                change.values.risk_level = RiskLevel::High;
+            }),
+            (Cause::SensitiveArea, &|change| {
+                change.values.sensitive_areas = [SensitiveArea::Money].into();
+            }),
+            (Cause::SensitiveArea, &|change| {
+                change.values.custom_sensitive_areas = ["tax-rules".into()].into();
+            }),
+            (Cause::JudgementCall, &|change| {
+                change.values.judgement_calls = vec![call.clone()];
+            }),
+            (Cause::WatchedPath, &|change| change.is_watched = true),
+            (Cause::NotThrough, &|change| change.checks = None),
+        ];
+        for (cause, change) in declared {
+            let mut above = through("api");
+            change(&mut above);
+            let changes = [through("schema"), above];
+            let both = vec![sent("schema", Some('a')), sent("api", Some('a'))];
+            let refusal = verdict(Open, both.clone()).judged_on(&changes);
+            let refusal = refusal.unwrap_err();
+            assert_eq!(refusal.reason(), RefusalReason::CauseForReview);
+            let judged = verdict(ReviewFirst, both).judged_on(&changes).unwrap();
+            let on_the_wire = judged.iter().cloned().map(worker::CausesOfChange::from);
+            assert!(refusal.causes.into_iter().eq(on_the_wire));
+            let causes = causes_of(&judged);
+            let [("api", causes)] = &causes[..] else {
+                panic!("{cause:?}: {causes:?}");
+            };
+            assert!(causes.contains(&cause), "{cause:?}: {causes:?}");
+            let more = causes.iter().find(|&&other| other != cause);
+            let is_expected = more.is_none_or(|&more| more == Cause::NotThrough);
+            assert!(is_expected, "{cause:?}: {causes:?}");
+        }
+        for cause in [
+            Cause::CriterionNotMet,
+            Cause::FindingOpen,
+            Cause::RoundsExhausted,
+        ] {
+            let mut stated = sent("api", Some('a'));
+            stated.causes = vec![worker::Cause::from(cause).into()];
+            let changes = [through("api")];
+            let refusal = refused(&verdict(Open, vec![stated.clone()]), &changes);
+            assert_eq!(refusal.0, RefusalReason::CauseForReview);
+            let judged = verdict(ReviewFirst, vec![stated]).judged_on(&changes);
+            assert_eq!(causes_of(&judged.unwrap()), [("api", vec![cause])]);
+        }
+    }
+
+    #[test]
+    fn the_refusal_tells_who_said_each_cause_and_fits_when_every_change_has_all_of_them() {
+        let keys: Vec<_> = (0..12).map(|number| format!("a{number:0>31}")).collect();
+        let changes = keys.iter().map(|key| {
+            let mut change = planned(key);
+            change.values.risk_level = RiskLevel::High;
+            change.values.sensitive_areas = [SensitiveArea::Money].into();
+            change.values.judgement_calls = vec![JudgementCall {
+                kind: JudgementCallKind::Design,
+                chosen: "Two".into(),
+                rejected: "One".into(),
+            }];
+            change.is_watched = true;
+            change
+        });
+        let changes: Vec<_> = changes.collect();
+        let given = keys.iter().map(|key| worker::ChangeInVerdict {
+            causes: vec![4, 5, 6],
+            ..sent(key, None)
+        });
+        let refusal = verdict(Open, given.collect()).judged_on(&changes);
+        let every_move = [2, 1, 3, 4, 5, 6].map(|each| worker::Move::try_from(each).unwrap());
+        let refusal = refusal.unwrap_err().accepting(every_move);
+        assert_eq!(refusal.causes.len(), 12);
+        for (causes, key) in refusal.causes.iter().zip(keys) {
+            assert_eq!(causes.change, key);
+            assert_eq!(causes.said_by_worker, [1, 2, 3, 4, 5, 6]);
+            assert_eq!(causes.found_by_coordinator, [7, 8]);
+        }
+        let status = refusal.status();
+        assert!(status.details().len() <= 4_096);
+        assert_eq!(Refusal::from_status(&status), Some(refusal));
+    }
+
+    #[test]
+    fn a_review_needs_the_lowest_change_that_is_not_through_to_be_built_and_none_above_it() {
+        let mut stopped = planned("api");
+        implemented(&mut stopped, 'b', "two");
+        let changes = [through("schema"), stopped, planned("web")];
+        let given = |schema, api, web| {
+            let changes = vec![sent("schema", schema), sent("api", api), sent("web", web)];
+            verdict(ReviewFirst, changes)
+        };
+        let judged = given(Some('a'), Some('b'), None).judged_on(&changes);
+        let not_through = vec![Cause::NotThrough];
+        let expected = [("api", not_through.clone()), ("web", not_through)];
+        assert_eq!(causes_of(&judged.unwrap()), expected);
+
+        let left_out = RefusalReason::CommitLeftOut;
+        let not_the_head = RefusalReason::CommitNotTheHead;
+        let not_built = RefusalReason::ChangeNotImplemented;
+        for (given, expected) in [
+            (given(None, Some('b'), None), (left_out, "schema")),
+            (given(Some('a'), None, None), (left_out, "api")),
+            (given(Some('b'), Some('b'), None), (not_the_head, "schema")),
+            (given(Some('a'), Some('a'), None), (not_the_head, "api")),
+            (given(Some('a'), Some('b'), Some('c')), (not_built, "web")),
+        ] {
+            let (reason, change) = expected;
+            assert_eq!(refused(&given, &changes), (reason, change.into()));
+        }
+
+        let changes = [through("schema"), planned("api"), planned("web")];
+        let given = given(Some('a'), None, None);
+        assert_eq!(refused(&given, &changes), (not_built, "api".into()));
+    }
+
+    #[test]
+    fn a_change_built_on_one_that_has_moved_counts_as_not_built_and_so_do_those_above_it() {
+        let mut moved = planned("schema");
+        implemented(&mut moved, 'c', "three");
+        let mut due = through("api");
+        due.commits.as_mut().unwrap().is_due_again = true;
+        let changes = [moved, due, through("web")];
+        let given = |api, web| {
+            let changes = vec![
+                sent("schema", Some('c')),
+                sent("api", api),
+                sent("web", web),
+            ];
+            verdict(ReviewFirst, changes)
+        };
+        given(None, None).judged_on(&changes).unwrap();
+        let not_built = (RefusalReason::ChangeNotImplemented, "api".to_owned());
+        assert_eq!(refused(&given(Some('a'), None), &changes), not_built);
+        assert_eq!(refused(&given(None, Some('a')), &changes), not_built);
+    }
+
+    #[test]
+    fn a_verdict_says_something_of_every_change_and_of_no_other() {
+        let changes = [through("schema"), through("api")];
+        for recommendation in [Open, ReviewFirst] {
+            let one = verdict(recommendation, vec![sent("schema", Some('a'))]);
+            let expected = (RefusalReason::ChangeLeftOut, "api".to_owned());
+            assert_eq!(refused(&one, &changes), expected);
+            let keys = ["schema", "api", "web"];
+            let three = keys.map(|key| sent(key, Some('a')));
+            let three = verdict(recommendation, three.into());
+            let expected = (RefusalReason::NoSuchChange, "web".to_owned());
+            assert_eq!(refused(&three, &changes), expected);
+        }
+    }
+
+    #[test]
+    fn what_a_verdict_says_of_a_change_is_checked() {
+        let given = |alter: &dyn Fn(&mut worker::ChangeInVerdict)| {
+            let mut change = sent("api", Some('a'));
+            alter(&mut change);
+            match changes_in_verdict(vec![change]) {
+                Err(Malformed::InChange { reason, .. }) => Err(*reason),
+                other => other.map(drop),
+            }
+        };
+        let files = |count: usize| {
+            (0..count)
+                .map(|number| format!("src/{number}.rs"))
+                .collect()
+        };
+        assert_eq!(given(&|change| change.files = files(50)), Ok(()));
+        let too_many = Malformed::Count {
+            field: "files",
+            least: 0,
+            most: 50,
+            found: 51,
+        };
+        assert_eq!(given(&|change| change.files = files(51)), Err(too_many));
+        let longest = "é".repeat(512);
+        let one = |file: &str| given(&|change| change.files = vec![file.into()]);
+        assert_eq!(one(&longest), Ok(()));
+        let field = "files";
+        let too_long = Malformed::TextTooLong {
+            field,
+            most: 1_024,
+            found: 1_025,
+        };
+        assert_eq!(one(&format!("{longest}a")), Err(too_long));
+        assert_eq!(one("a\nb"), Err(Malformed::NotOneLine { field }));
+        assert_eq!(one(" "), Err(Malformed::BlankText { field }));
+        let twice = given(&|change| change.files = vec!["a".into(), "a".into()]);
+        assert_eq!(twice, Err(Malformed::Twice { field }));
+
+        let unread = given(&|change| {
+            change.files = files(1);
+            change.should_be_read = false;
+        });
+        assert_eq!(unread, Err(Malformed::NothingToRead));
+        let unbuilt = given(&|change| {
+            change.files = files(1);
+            change.commit = None;
+        });
+        assert_eq!(unbuilt, Err(Malformed::NothingToRead));
+        let short = given(&|change| change.commit = Some("aaaa".into()));
+        assert_eq!(short, Err(Malformed::CommitId { field: "commit" }));
+
+        assert_eq!(given(&|change| change.causes = vec![6, 4, 5]), Ok(()));
+        for not_stated in [0, 1, 2, 3, 7, 8, 9] {
+            let refused = given(&|change| change.causes = vec![4, not_stated]);
+            assert_eq!(refused, Err(Malformed::CauseNotStated), "{not_stated}");
+        }
+        let twice = given(&|change| change.causes = vec![4, 4]);
+        assert_eq!(twice, Err(Malformed::Twice { field: "causes" }));
+
+        let of = |keys: &[&str]| {
+            let changes = keys.iter().map(|key| sent(key, None));
+            changes_in_verdict(changes.collect()).map(|changes| changes.len())
+        };
+        let field = "change";
+        assert_eq!(of(&["API"]), Err(Malformed::ChangeKey { field }));
+        let key = ChangeKey::try_from("api".to_owned()).unwrap();
+        let reason = Malformed::Twice { field }.into();
+        assert_eq!(
+            of(&["api", "api"]),
+            Err(Malformed::InChange { key, reason })
+        );
+        let keys: Vec<_> = ('a'..='m').map(String::from).collect();
+        let keys: Vec<_> = keys.iter().map(String::as_str).collect();
+        assert_eq!(of(&keys[..12]), Ok(12));
+        for keys in [&keys[..], &[]] {
+            assert!(matches!(of(keys), Err(Malformed::Count { .. })));
+        }
+    }
+
+    #[test]
+    fn every_word_is_read_back() {
+        for &word in Cause::WORDS {
+            assert_eq!(word.parse().map(Cause::as_str), Ok(word));
+        }
+        for &word in Recommendation::WORDS {
+            assert_eq!(word.parse().map(Recommendation::as_str), Ok(word));
+        }
+    }
+}

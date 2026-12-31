@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 
 use brig_proto::worker::{
     self, ChecksRequest, ImplementRequest, PlanRequest, ReportRequest, SelfReviewRequest,
+    VerdictRequest,
 };
 
 use crate::change::planned_changes;
 use crate::review::given_reviews;
+use crate::verdict::changes_in_verdict;
 use crate::words::words;
 use crate::{
-    AttachmentId, AttachmentLabel, ChangeKey, ChecksResult, CommitId, GivenReview, Malformed,
-    PlannedChange, Reviewer, TaskId, TaskKind,
+    AttachmentId, AttachmentLabel, ChangeKey, ChecksResult, CommitId, GivenReview, GivenVerdict,
+    Malformed, PlannedChange, Recommendation, Reviewer, TaskId, TaskKind,
 };
 
 /// A Worker's statement that a Stage has ended.
@@ -25,6 +27,8 @@ pub enum Move {
     Checks,
     /// Every required reviewer looked at a Change.
     SelfReview,
+    /// What to do with the Changes is recommended.
+    Verdict,
 }
 
 words!(only Move {
@@ -33,6 +37,7 @@ words!(only Move {
     Implement = "implement",
     Checks = "checks",
     SelfReview = "self-review",
+    Verdict = "verdict",
 });
 
 impl Move {
@@ -45,6 +50,7 @@ impl Move {
             Self::Implement => AttachmentLabel::Evidence,
             Self::Checks => AttachmentLabel::Checks,
             Self::SelfReview => AttachmentLabel::SelfReview,
+            Self::Verdict => AttachmentLabel::VerdictReasons,
         }
     }
 }
@@ -57,6 +63,7 @@ impl From<Move> for worker::Move {
             Move::Implement => Self::Implement,
             Move::Checks => Self::Checks,
             Move::SelfReview => Self::SelfReview,
+            Move::Verdict => Self::Verdict,
         }
     }
 }
@@ -74,6 +81,8 @@ pub enum MoveValues {
     Checks(CheckedChange),
     /// Those of a Self-review Move.
     SelfReview(ReviewedChange),
+    /// Those of a Verdict Move.
+    Verdict(GivenVerdict),
 }
 
 /// What a Worker says of a Change it built.
@@ -128,6 +137,7 @@ impl NewMove {
             MoveValues::Implement(_) => Move::Implement,
             MoveValues::Checks(_) => Move::Checks,
             MoveValues::SelfReview(_) => Move::SelfReview,
+            MoveValues::Verdict(_) => Move::Verdict,
         }
     }
 
@@ -150,7 +160,7 @@ impl NewMove {
     #[must_use]
     pub const fn change(&self) -> Option<&ChangeKey> {
         match &self.values {
-            MoveValues::Plan(_) | MoveValues::Report => None,
+            MoveValues::Plan(_) | MoveValues::Report | MoveValues::Verdict(_) => None,
             MoveValues::Implement(built) => Some(&built.change),
             MoveValues::Checks(checked) => Some(&checked.change),
             MoveValues::SelfReview(reviewed) => Some(&reviewed.change),
@@ -163,6 +173,15 @@ impl NewMove {
         match &self.values {
             MoveValues::Plan(changes) => changes,
             _ => &[],
+        }
+    }
+
+    /// What it recommends to do with the Changes. None for every Move but a Verdict.
+    #[must_use]
+    pub const fn recommendation(&self) -> Option<Recommendation> {
+        match &self.values {
+            MoveValues::Verdict(verdict) => Some(verdict.recommendation),
+            _ => None,
         }
     }
 
@@ -251,6 +270,23 @@ impl TryFrom<SelfReviewRequest> for NewMove {
                 reviews: given_reviews(request.results)?,
             }),
             attachment: None,
+        })
+    }
+}
+
+impl TryFrom<VerdictRequest> for NewMove {
+    type Error = Malformed;
+
+    fn try_from(request: VerdictRequest) -> Result<Self, Malformed> {
+        let recommendation = Recommendation::from_worker(request.recommendation());
+        let field = "recommendation";
+        Ok(Self {
+            task: TaskId(request.task_id),
+            values: MoveValues::Verdict(GivenVerdict {
+                recommendation: recommendation.ok_or(Malformed::Unspecified { field })?,
+                changes: changes_in_verdict(request.changes)?,
+            }),
+            attachment: Some(AttachmentId(request.reasons_attachment_id)),
         })
     }
 }

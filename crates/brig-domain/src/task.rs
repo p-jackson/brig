@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ticket::is_ticket;
 use crate::words::words;
-use crate::{AttachmentId, Malformed, ProjectName, RepositoryName, TaskKey};
+use crate::{AttachmentId, Malformed, Progress, ProjectName, RepositoryName, TaskKey};
 
 pub const LONGEST_TITLE: usize = 200;
 pub const LONGEST_DESCRIPTION: usize = 64 * 1024;
@@ -83,6 +83,8 @@ pub enum TaskState {
     Ready,
     /// A Worker holds it.
     Claimed,
+    /// A Worker holds it, and its Verdict asks for the Operator's review.
+    WaitingForReview,
     /// It produced what it was expected to.
     Complete,
     /// The host side ended it for good.
@@ -93,6 +95,7 @@ words!(TaskState {
     Blocked = "blocked",
     Ready = "ready",
     Claimed = "claimed",
+    WaitingForReview = "waiting-for-review",
     Complete = "complete",
     Cancelled = "cancelled",
 });
@@ -109,13 +112,20 @@ pub enum TaskEnd {
 impl TaskState {
     /// Works the state out. Nothing else does, so every door shows the same one.
     #[must_use]
-    pub fn of(end: Option<TaskEnd>, is_claimed: bool, has_incomplete_dependency: bool) -> Self {
+    pub fn of(
+        end: Option<TaskEnd>,
+        claimed: Option<&Progress>,
+        has_incomplete_dependency: bool,
+    ) -> Self {
         match end {
             Some(TaskEnd::Complete) => Self::Complete,
             Some(TaskEnd::Cancelled) => Self::Cancelled,
-            None if is_claimed => Self::Claimed,
-            None if has_incomplete_dependency => Self::Blocked,
-            None => Self::Ready,
+            None => match claimed {
+                Some(progress) if progress.waits_for_review() => Self::WaitingForReview,
+                Some(_) => Self::Claimed,
+                None if has_incomplete_dependency => Self::Blocked,
+                None => Self::Ready,
+            },
         }
     }
 }
@@ -304,7 +314,7 @@ impl TryFrom<ListTasksRequest> for TaskFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NotAName;
+    use crate::{Move, NotAName, Recommendation};
 
     fn sent() -> host::NewTask {
         host::NewTask {
@@ -466,15 +476,26 @@ mod tests {
 
     #[test]
     fn a_task_is_blocked_only_while_a_dependency_is_not_complete() {
-        assert_eq!(TaskState::of(None, false, true), TaskState::Blocked);
-        assert_eq!(TaskState::of(None, false, false), TaskState::Ready);
-        assert_eq!(TaskState::of(None, true, false), TaskState::Claimed);
+        assert_eq!(TaskState::of(None, None, true), TaskState::Blocked);
+        assert_eq!(TaskState::of(None, None, false), TaskState::Ready);
+        for (verdict, expected) in [
+            (None, TaskState::Claimed),
+            (Some(Recommendation::Open), TaskState::Claimed),
+            (
+                Some(Recommendation::ReviewFirst),
+                TaskState::WaitingForReview,
+            ),
+        ] {
+            let last = Some(Move::Verdict);
+            let progress = Progress::of(TaskKind::PullRequest, last, verdict, &[]);
+            assert_eq!(TaskState::of(None, progress.as_ref(), false), expected);
+        }
         for (end, expected) in [
             (TaskEnd::Complete, TaskState::Complete),
             (TaskEnd::Cancelled, TaskState::Cancelled),
         ] {
-            assert_eq!(TaskState::of(Some(end), false, false), expected);
-            assert_eq!(TaskState::of(Some(end), false, true), expected);
+            assert_eq!(TaskState::of(Some(end), None, false), expected);
+            assert_eq!(TaskState::of(Some(end), None, true), expected);
         }
     }
 

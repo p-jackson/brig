@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.id AS \"id!\", claims.task_id, claims.worker_id, workers.name\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.ended_at_ms IS NULL ORDER BY claims.id",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, claims.worker_id, workers.name\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.ended_at_ms IS NULL\n                   AND claims.id NOT IN (SELECT claim_id FROM claims_waiting_for_review)\n               ORDER BY claims.id",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       false
     ]
   },
-  "hash": "2632b95c7648d846f546ad67cad609fc8338facca714368733f658698b505e9e"
+  "hash": "77ee940cda4882240f4d6fdb04ad14793a2f3c36dfa0b45b1c8430308dba9e19"
 }

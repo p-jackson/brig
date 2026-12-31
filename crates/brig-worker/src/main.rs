@@ -9,6 +9,7 @@ mod next;
 mod notes;
 mod sandbox;
 mod tasks;
+mod verdict;
 mod waiting;
 
 use std::io::{self, Write};
@@ -27,6 +28,7 @@ use crate::check_in::StopWork;
 use crate::client::{CallError, NoLongerHeld, UsageError};
 use crate::moves::{CHECKS_HELP, Checked, IMPLEMENT_HELP, SELF_REVIEW_HELP};
 use crate::tasks::print_accepted_next;
+use crate::verdict::{VERDICT_HELP, print_causes};
 
 const DEFAULT_HOLD: u64 = 100;
 const FAILED: u8 = 1;
@@ -176,6 +178,14 @@ enum Command {
         #[arg(help = "A TOML file with the result of each reviewer")]
         file: PathBuf,
     },
+    #[command(about = "Recommend to open the pull requests, or that the Operator reviews first")]
+    #[command(after_long_help = VERDICT_HELP)]
+    Verdict {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(help = "A TOML file with the recommendation and what it says of each Change")]
+        file: PathBuf,
+    },
     #[command(about = "Hand in the report, which completes the Task")]
     Report {
         #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
@@ -193,9 +203,16 @@ fn main() -> ExitCode {
     match run(&Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            if let Some(refusal @ CallError::Refused { accepted_next, .. }) = error.downcast_ref() {
+            if let Some(refusal) = error.downcast_ref()
+                && let CallError::Refused {
+                    accepted_next,
+                    causes,
+                    ..
+                } = refusal
+            {
                 let mut stdout = io::stdout().lock();
                 let _ = writeln!(stdout, "{refusal}");
+                let _ = print_causes(&mut stdout, causes);
                 let _ = print_accepted_next(&mut stdout, accepted_next);
             } else if let Some(lost) = error.downcast_ref::<NoLongerHeld>() {
                 let _ = writeln!(io::stdout(), "{lost}");
@@ -254,6 +271,7 @@ fn run(command: &Command) -> Result<()> {
             Command::SelfReview { task, change, file } => {
                 moves::self_review(*task, change, file).await
             }
+            Command::Verdict { task, file } => verdict::make(*task, file).await,
             Command::Report {
                 task,
                 report,

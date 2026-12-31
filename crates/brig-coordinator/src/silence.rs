@@ -135,7 +135,7 @@ impl Coordinator {
         loop {
             let silence = self.silence();
             let mut until_next_look = LONGEST_BETWEEN_LOOKS;
-            match self.store.holders().await {
+            match self.store.holders_to_hear_from().await {
                 Ok(holders) => {
                     let mut silent_now = BTreeSet::new();
                     for holder in holders {
@@ -317,7 +317,15 @@ mod tests {
         hand_in_a_report(coordinator, ada, task).await;
         watched.time.pass(20 * MINUTE);
         assert_eq!(watched.silent().await, Vec::<bool>::new());
-        assert_eq!(coordinator.store.holders().await.unwrap().len(), 0);
+        assert_eq!(
+            coordinator
+                .store
+                .holders_to_hear_from()
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
     }
 
     #[tokio::test]

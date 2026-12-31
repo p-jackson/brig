@@ -74,7 +74,7 @@ impl Store {
     ) -> Result<Option<i64>, WorkerCallError> {
         let call = self.begin_call_about(task, worker, at).await?;
         let held = holding(call.held.as_ref(), task)?;
-        let waiting = held.is_stuck.then_some(held.claim);
+        let waiting = (held.is_stuck || held.waits_for_review).then_some(held.claim);
         call.transaction.commit().await?;
         Ok(waiting)
     }
@@ -82,9 +82,10 @@ impl Store {
     pub async fn end_of_wait(&self, claim: i64) -> Result<Option<Waited>, WorkerCallError> {
         let claim = query!(
             r#"SELECT claims.task_id, tasks.title, claims.lost_as AS "lost_as: ClaimEnd",
-                   claims.ended_at_ms IS NULL AND EXISTS
-                       (SELECT 1 FROM stuck_reasons
-                        WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
+                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE claim_id = claims.id)
+                       OR claims.ended_at_ms IS NULL AND EXISTS
+                           (SELECT 1 FROM stuck_reasons
+                            WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
                        AS "is_waiting!: bool",
                    (SELECT min(id) FROM attachments
                     WHERE task_id = claims.task_id AND claim_id IS NULL

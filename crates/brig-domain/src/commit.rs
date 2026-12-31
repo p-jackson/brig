@@ -1,12 +1,15 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Serialize};
+
 use crate::Malformed;
 
 pub const COMMIT_ID_DIGITS: usize = 40;
 
 /// The id of a commit, in full.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct CommitId(String);
 
 /// A text that is not the id of a commit.

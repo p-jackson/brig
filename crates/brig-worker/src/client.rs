@@ -5,7 +5,7 @@ use std::{env, io, iter};
 
 use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
 use brig_proto::worker::worker_service_client::WorkerServiceClient;
-use brig_proto::worker::{LostTask, Move, Refusal, WaitRequest, WaitResponse};
+use brig_proto::worker::{CausesOfChange, LostTask, Move, Refusal, WaitRequest, WaitResponse};
 use brig_proto::{RefusalKind, send_protocol_version};
 use h2::Reason;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -67,6 +67,7 @@ pub enum CallError {
         kind: RefusalKind,
         reason: String,
         accepted_next: Vec<Move>,
+        causes: Vec<CausesOfChange>,
         wait: Option<Duration>,
     },
 }
@@ -266,6 +267,7 @@ impl Coordinator {
                 reason: refusal.to_string(),
                 accepted_next: refusal.accepted_next().collect(),
                 wait: refusal.wait(),
+                causes: refusal.causes,
             };
         }
         let kind = RefusalKind::without_detail(status.code());
@@ -277,6 +279,7 @@ impl Coordinator {
                 _ => message.into(),
             },
             accepted_next: Vec::new(),
+            causes: Vec::new(),
             wait: None,
         }
     }

@@ -4,9 +4,9 @@ use brig_domain::{
     ChangeProgress, ChangeValues, ChecksRound, CommitId, Move, Progress, RecordedCommits, Review,
     Reviewer, TaskKind,
 };
+use sqlx::query;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
-use sqlx::{query, query_scalar};
 
 use super::moves::undecodable;
 
@@ -15,15 +15,23 @@ pub async fn progress_of(
     claim: i64,
     kind: TaskKind,
 ) -> Result<Option<Progress>, sqlx::Error> {
-    let last = query_scalar!(
-        "SELECT kind FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1",
+    let last = query!(
+        "SELECT kind, recommendation FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1",
         claim
     )
     .fetch_optional(&mut *connection)
     .await?;
+    let (last, recommendation) = last.map(|last| (last.kind, last.recommendation)).unzip();
     let last = last.map(|kind| kind.parse::<Move>().map_err(undecodable));
+    let recommendation = recommendation.flatten();
+    let recommendation = recommendation.map(|word| word.parse().map_err(undecodable));
     let changes = changes_of_claim(connection, claim).await?;
-    Ok(Progress::of(kind, last.transpose()?, &changes))
+    Ok(Progress::of(
+        kind,
+        last.transpose()?,
+        recommendation.transpose()?,
+        &changes,
+    ))
 }
 
 pub async fn changes_of_claim(

@@ -30,6 +30,7 @@ pub struct Held {
     title: String,
     pub is_start_confirmed: bool,
     pub is_stuck: bool,
+    pub waits_for_review: bool,
 }
 
 pub fn holding(held: Option<&Held>, task: TaskId) -> Result<&Held, RefusalReason> {
@@ -170,11 +171,13 @@ impl Store {
         Ok((standing, None))
     }
 
-    pub async fn holders(&self) -> Result<Vec<Holder>, StoreError> {
+    pub async fn holders_to_hear_from(&self) -> Result<Vec<Holder>, StoreError> {
         query!(
             r#"SELECT claims.id AS "id!", claims.task_id, claims.worker_id, workers.name
                FROM claims JOIN workers ON workers.id = claims.worker_id
-               WHERE claims.ended_at_ms IS NULL ORDER BY claims.id"#
+               WHERE claims.ended_at_ms IS NULL
+                   AND claims.id NOT IN (SELECT claim_id FROM claims_waiting_for_review)
+               ORDER BY claims.id"#
         )
         .map(|row| Holder {
             claim: row.id,
@@ -201,6 +204,8 @@ impl Store {
                    EXISTS (SELECT 1 FROM stuck_reasons
                            WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
                        AS "is_stuck!: bool",
+                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE claim_id = claims.id)
+                       AS "waits_for_review!: bool",
                    claims.asked_again_at_ms IS NOT NULL AS "has_asked_again!: bool"
                FROM claims JOIN tasks ON tasks.id = claims.task_id
                WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1"#,
@@ -227,6 +232,7 @@ impl Store {
                     title,
                     is_start_confirmed: row.is_start_confirmed,
                     is_stuck: row.is_stuck,
+                    waits_for_review: row.waits_for_review,
                 });
             } else if let Some(end) = row.lost_as {
                 let id = task;

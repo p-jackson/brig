@@ -15,6 +15,8 @@ pub enum Stage {
     SelfReview,
     /// Recommending what to do with the Changes, which are all through.
     Verdict,
+    /// Opening the pull requests, which the accepted Verdict recommended.
+    Open,
 }
 
 words!(Stage {
@@ -24,4 +26,5 @@ words!(Stage {
     Checks = "checks",
     SelfReview = "self-review",
     Verdict = "verdict",
+    Open = "open",
 });

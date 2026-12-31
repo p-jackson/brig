@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n                   token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\", brig_worker_version,\n                   workers.kit_hash,\n                   workers.kits AS \"kits: Json<Vec<String>>\", confirmed_at_ms, last_check_in_at_ms,\n                   workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\",\n                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                       confirmed_at_ms) AS \"free_since_ms: i64\"\n               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               WHERE name_freed_at_ms IS NULL\n               ORDER BY workers.name",
+  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n                   token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\", brig_worker_version,\n                   workers.kit_hash,\n                   workers.kits AS \"kits: Json<Vec<String>>\", confirmed_at_ms, last_check_in_at_ms,\n                   workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\",\n                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE worker_id = workers.id)\n                       AS \"waits_for_review!: bool\",\n                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                       confirmed_at_ms) AS \"free_since_ms: i64\"\n               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               WHERE name_freed_at_ms IS NULL\n               ORDER BY workers.name",
   "describe": {
     "columns": [
       {
@@ -131,8 +131,14 @@
         }
       },
       {
-        "name": "free_since_ms: i64",
+        "name": "waits_for_review!: bool",
         "ordinal": 12,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "free_since_ms: i64",
+        "ordinal": 13,
         "type_info": "Integer",
         "origin": "Expression"
       }
@@ -153,8 +159,9 @@
       true,
       false,
       true,
+      false,
       true
     ]
   },
-  "hash": "503020c4eadc0292e43b71a2c36b2aca3a3ec7239cbb8ce0f07457f551696656"
+  "hash": "be9e43281d9d1becfd986b0bda4c267137e7ea59fc47355953cab23140abfae3"
 }

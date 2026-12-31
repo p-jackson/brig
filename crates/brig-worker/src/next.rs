@@ -10,6 +10,7 @@ use crate::sandbox::Sandbox;
 use crate::tasks::{
     print_accepted_next, print_dependencies, print_description, print_fields, print_stage,
 };
+use crate::verdict::print_waiting;
 use crate::waiting::{say_resumed, say_stuck};
 
 const LONGEST_REASON: usize = 2_000;
@@ -86,19 +87,23 @@ fn id(held: &HeldTask) -> Result<i64> {
 }
 
 fn print(held: HeldTask, how: &str) -> Result<()> {
-    let stage = held.stage();
+    let stage = held.stage.map(|_| held.stage());
     let accepted_next: Vec<_> = held.accepted_next().collect();
     let task = held.task.unwrap_or_default();
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
     writeln!(stdout, "{how}")?;
-    print_fields(&mut stdout, &task.summary.unwrap_or_default())?;
-    print_stage(
-        &mut stdout,
-        stage,
-        held.stage_change.as_deref(),
-        held.stage_round,
-    )?;
+    let summary = task.summary.unwrap_or_default();
+    print_fields(&mut stdout, &summary)?;
+    match stage {
+        Some(stage) => print_stage(
+            &mut stdout,
+            stage,
+            held.stage_change.as_deref(),
+            held.stage_round,
+        )?,
+        None => print_waiting(&mut stdout, summary.id)?,
+    }
     if held.is_stuck {
         writeln!(
             stdout,

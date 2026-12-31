@@ -127,7 +127,7 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
              .github/workflows/ci.yml\n  \
            .envrc  Scripts that run unasked\n    \
              .envrc\n\
-         Accepted next: implement, checks\n"
+         Accepted next: implement, checks, verdict\n"
     ));
     let calls = builder.stand_in.calls().unwrap();
     assert_eq!(calls.len(), 2);
@@ -146,7 +146,7 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
          Stage: checks, Change schema\n\
          Change api: {schema} to {api}\n\
          Watched Paths: none matched\n\
-         Accepted next: implement, checks\n"
+         Accepted next: implement, checks, verdict\n"
     ));
 
     git(clone, ["checkout", "--quiet", &schema]).unwrap();
@@ -158,7 +158,7 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
     builder.runs(&["next"]).code(0).stdout_eq(format!(
         "accepted\n...\n\
          Stage: checks, Change schema\n\
-         Accepted next: implement, checks\n\
+         Accepted next: implement, checks, verdict\n\
          Changes:\n  \
            schema\n    \
              Stage: checks\n    \

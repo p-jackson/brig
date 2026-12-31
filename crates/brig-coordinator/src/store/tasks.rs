@@ -19,6 +19,7 @@ use super::projects::project_id;
 use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
 use super::task_changes::changes_of;
+use super::verdicts::{verdict_on, worker_waiting_for_review};
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
 use crate::{
@@ -88,7 +89,9 @@ impl Store {
             .ok_or(Unknown::Task(id))?;
         match task.summary.state {
             TaskState::Blocked | TaskState::Ready => {}
-            TaskState::Claimed => return Err(ChangeError::TaskClaimed(id)),
+            TaskState::Claimed | TaskState::WaitingForReview => {
+                return Err(ChangeError::TaskClaimed(id));
+            }
             state @ (TaskState::Complete | TaskState::Cancelled) => {
                 return Err(ChangeError::TaskEnded { task: id, state });
             }
@@ -150,13 +153,14 @@ impl Store {
         cancel: &TaskAndReason,
         silence: &Silence<'_>,
         door: Door,
-    ) -> Result<(), ChangeError> {
+    ) -> Result<Option<i64>, ChangeError> {
         let (id, reason, at) = (cancel.task, &cancel.reason, silence.now);
         let mut transaction = self.begin_change().await?;
         let task = summary(&mut transaction, silence, id).await?;
         if let state @ (TaskState::Complete | TaskState::Cancelled) = task.state {
             return Err(ChangeError::TaskEnded { task: id, state });
         }
+        let waited = worker_waiting_for_review(&mut transaction, id).await?;
         end_claim(&mut transaction, id, Some(ClaimEnd::Cancelled), at).await?;
         let at_ms = at.as_millisecond();
         query!(
@@ -174,7 +178,7 @@ impl Store {
         };
         record_change(&mut transaction, at, door, change).await?;
         transaction.commit().await?;
-        Ok(())
+        Ok(waited)
     }
 
     pub async fn release_task(
@@ -182,7 +186,7 @@ impl Store {
         release: &TaskAndReason,
         silence: &Silence<'_>,
         door: Door,
-    ) -> Result<(), ChangeError> {
+    ) -> Result<Option<i64>, ChangeError> {
         let (id, reason, at) = (release.task, &release.reason, silence.now);
         let mut transaction = self.begin_change().await?;
         let task = summary(&mut transaction, silence, id).await?;
@@ -190,6 +194,7 @@ impl Store {
             let state = task.state;
             return Err(ChangeError::TaskNotClaimed { task: id, state });
         };
+        let waited = worker_waiting_for_review(&mut transaction, id).await?;
         end_claim(&mut transaction, id, Some(ClaimEnd::Released), at).await?;
         let change = Change::TaskReleased {
             task_id: id.0,
@@ -198,7 +203,7 @@ impl Store {
         };
         record_change(&mut transaction, at, door, change).await?;
         transaction.commit().await?;
-        Ok(())
+        Ok(waited)
     }
 
     pub async fn tasks(
@@ -244,6 +249,7 @@ pub async fn task(
     .await?;
     let stuck_reasons = stuck_reasons(connection, id).await?;
     let changes = changes_of(connection, id).await?;
+    let verdict = verdict_on(connection, id, &changes).await?;
     let attachments = of_task_and_reports_of_its_dependencies(connection, id).await?;
     let (attachments, mut reports): (Vec<_>, Vec<_>) = attachments
         .into_iter()
@@ -264,6 +270,7 @@ pub async fn task(
         cancel_reason: texts.cancel_reason,
         stuck_reasons,
         changes,
+        verdict,
     }))
 }
 
@@ -524,15 +531,15 @@ pub async fn summaries(
                 .transpose()?,
             priority: row.priority.parse().map_err(undecodable)?,
             depends_on: row.depends_on.0.into_iter().map(TaskId).collect(),
-            state: TaskState::of(end, row.holder.is_some(), row.has_incomplete_dependency),
+            state: TaskState::of(end, progress.as_ref(), row.has_incomplete_dependency),
             claim: row
                 .holder
                 .zip(row.holder_id)
                 .zip(progress)
                 .map(|((worker, id), progress)| Claim {
                     worker,
+                    is_worker_silent: !progress.waits_for_review() && silence.is_silent(id),
                     progress,
-                    is_worker_silent: silence.is_silent(id),
                     is_stuck: row.is_stuck,
                 }),
             cancelled_dependencies: row

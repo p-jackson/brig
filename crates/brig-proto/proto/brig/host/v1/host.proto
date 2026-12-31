@@ -695,6 +695,37 @@ message GetTaskResponse {
   repeated Change changes = 7;
   // The highest Risk Level of those Changes. Absent when there are none.
   optional RiskLevel risk_level = 8;
+  // The last Verdict accepted under that Claim. Absent when there is none.
+  optional Verdict verdict = 9;
+}
+
+// What a Worker recommended to do with the Changes of a Task.
+message Verdict {
+  // The name of the Worker.
+  string worker = 1;
+  // What it recommended.
+  Recommendation recommendation = 2;
+  // What it says of each Change, the lowest first.
+  repeated ChangeInVerdict changes = 3;
+  // Every cause for the Operator's review there was when it was accepted, the lowest
+  // Change first. Empty when it is to open.
+  repeated CausesOfChange causes = 4;
+  // The id of the Attachment with its reasons.
+  int64 reasons_attachment_id = 5;
+}
+
+// What a Verdict says of one Change.
+message ChangeInVerdict {
+  // The key of the Change.
+  string change = 1;
+  // The commit it covers. Absent when the Change was not built, or not on the ones
+  // below it as they were then.
+  optional string commit = 2;
+  // Whether the Operator should read it.
+  bool should_be_read = 3;
+  // The files of it to read, by their paths from the repository's root. They are the
+  // Worker's own words and not to be trusted. Empty when it named none.
+  repeated string files = 4;
 }
 
 // A Change of a Task.
@@ -826,6 +857,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_CHECKS = 6;
   // What one reviewer of a Self-review found.
   ATTACHMENT_LABEL_SELF_REVIEW = 7;
+  // Why a Worker recommends what its Verdict says.
+  ATTACHMENT_LABEL_VERDICT_REASONS = 8;
 }
 
 // Which Follow-ups to list.
@@ -904,8 +937,8 @@ message TaskSummary {
 message Claim {
   // The Worker's name.
   string worker = 1;
-  // The Stage the Task is in.
-  Stage stage = 2;
+  // The Stage the Task is in. Absent while it waits for the Operator's review.
+  optional Stage stage = 2;
   // Whether the Worker is silent: the Coordinator has not heard from it for the
   // time its configuration sets.
   bool is_worker_silent = 3;
@@ -1060,6 +1093,48 @@ enum SensitiveArea {
   SENSITIVE_AREA_WEAKENED_VERIFICATION = 12;
 }
 
+// Why the Operator has to review a Task before its pull requests are opened.
+enum Cause {
+  // No cause. Never sent.
+  CAUSE_UNSPECIFIED = 0;
+  // The Risk Level of the Change is high, as the Worker declared.
+  CAUSE_HIGH_RISK = 1;
+  // The Worker declared a Sensitive Area on the Change.
+  CAUSE_SENSITIVE_AREA = 2;
+  // The Worker declared a Judgement Call on the Change.
+  CAUSE_JUDGEMENT_CALL = 3;
+  // The Worker's Verdict says that the Change does not meet a criterion it should.
+  CAUSE_CRITERION_NOT_MET = 4;
+  // The Worker's Verdict says that a blocking finding on the Change is still open.
+  CAUSE_FINDING_OPEN = 5;
+  // The Worker's Verdict says that the Change used all its rounds.
+  CAUSE_ROUNDS_EXHAUSTED = 6;
+  // The Coordinator found that a Watched Path matched a file of the Change.
+  CAUSE_WATCHED_PATH = 7;
+  // The Coordinator found that the Change is not through.
+  CAUSE_NOT_THROUGH = 8;
+}
+
+// What a Worker recommends to do with the Changes of its Task.
+enum Recommendation {
+  // No recommendation. Never sent.
+  RECOMMENDATION_UNSPECIFIED = 0;
+  // Open the pull requests.
+  RECOMMENDATION_OPEN = 1;
+  // Have the Operator review the Changes before that.
+  RECOMMENDATION_REVIEW_FIRST = 2;
+}
+
+// The causes that one Change gives, by who said so.
+message CausesOfChange {
+  // The key of the Change.
+  string change = 1;
+  // Those the Worker said, by what it declared or in its Verdict.
+  repeated Cause said_by_worker = 2;
+  // Those the Coordinator found.
+  repeated Cause found_by_coordinator = 3;
+}
+
 // Where a Task stands.
 enum TaskState {
   // No state. Refused.
@@ -1074,6 +1149,8 @@ enum TaskState {
   TASK_STATE_CLAIMED = 4;
   // The host side ended it for good.
   TASK_STATE_CANCELLED = 5;
+  // A Worker holds it, and its Verdict asks for the Operator's review.
+  TASK_STATE_WAITING_FOR_REVIEW = 6;
 }
 
 // A step in a Worker's progress through a claimed Task.
@@ -1092,6 +1169,8 @@ enum Stage {
   STAGE_SELF_REVIEW = 5;
   // Recommending what to do with the Changes, which are all through.
   STAGE_VERDICT = 6;
+  // Opening the pull requests, which the Verdict recommended.
+  STAGE_OPEN = 7;
 }
 
 // Which part of the record to read.
