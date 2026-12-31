@@ -10,6 +10,7 @@ use tokio::runtime::Runtime;
 use tokio::select;
 use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::herdr::HerdrPane;
 use crate::output::warn;
 use crate::pane::{Pane, is_over};
 use crate::sbx::{Sandbox, State};
@@ -26,6 +27,7 @@ struct Opened {
     worker: String,
     is_looping: bool,
     pane: Pane,
+    herdr: Option<HerdrPane>,
     sandbox: Sandbox,
     terminal: Terminal,
     session: Option<Child>,
@@ -55,18 +57,28 @@ pub fn open(paths: &Paths, name: &str, is_looping: bool) -> Result<()> {
             worker: name.into(),
             is_looping,
             pane,
+            herdr: HerdrPane::around(),
             sandbox: Sandbox::of_worker(name),
             terminal: Terminal::save(),
             session: None,
             is_lost: false,
         };
-        let signalled = select! {
+        let ended = select! {
             biased;
-            signalled = signals.next() => signalled,
-            ended = opened.work(answer) => return ended,
+            signalled = signals.next() => Err(signalled),
+            ended = opened.work(answer) => Ok(ended),
         };
-        opened.leave().await;
-        Err(signalled.into())
+        let ended = match ended {
+            Ok(ended) => ended,
+            Err(signalled) => {
+                opened.leave().await;
+                Err(signalled.into())
+            }
+        };
+        if let Some(herdr) = &mut opened.herdr {
+            herdr.clear_name().await;
+        }
+        ended
     })
 }
 
@@ -140,11 +152,15 @@ impl Opened {
     }
 
     async fn run_session(&mut self, mut known: HoldPaneResponse) -> Result<Ended> {
-        let command = if self.is_looping {
+        let mut command = if self.is_looping {
             self.sandbox.session_that_works()
         } else {
             self.sandbox.session()
         };
+        if let Some(herdr) = &mut self.herdr {
+            herdr.name_once(&self.worker).await;
+            HerdrPane::have_claude_read_in(&mut command);
+        }
         let started = Instant::now();
         let session = Command::from(command).spawn();
         let session = self

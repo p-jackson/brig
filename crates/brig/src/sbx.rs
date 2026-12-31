@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -10,8 +9,8 @@ use anyhow::{Context, Result, bail};
 use brig_coordinator::git_in;
 use serde::Deserialize;
 use serde_json::Value;
-use tokio::process;
-use tokio::time::timeout;
+
+use crate::answer::{answer_apart, checked};
 
 pub const SSH_AGENT: &str = "SSH_AUTH_SOCK";
 const PROGRAM: &str = "sbx";
@@ -276,40 +275,6 @@ fn answer_of(command: &mut Command) -> Result<String> {
     let output = command.output().context("could not start `sbx`")?;
     checked(command, &output)?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-async fn answer_apart(mut command: Command, limit: Duration) -> Result<String> {
-    command.stdin(Stdio::null()).process_group(0);
-    let mut command = process::Command::from(command);
-    let Ok(output) = timeout(limit, command.kill_on_drop(true).output()).await else {
-        let word = command.as_std().get_args().next().unwrap_or_default();
-        bail!(
-            "`sbx {}` did not end within {} seconds",
-            word.display(),
-            limit.as_secs()
-        )
-    };
-    let output = output.context("could not start `sbx`")?;
-    checked(command.as_std(), &output)?;
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn checked(command: &Command, output: &Output) -> Result<()> {
-    if output.status.success() {
-        return Ok(());
-    }
-    let word = command.get_args().next().unwrap_or_default().display();
-    let said = [&output.stderr, &output.stdout]
-        .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
-        .into_iter()
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let status = output.status;
-    if said.is_empty() {
-        bail!("`sbx {word}` ended with {status}")
-    }
-    bail!("`sbx {word}` ended with {status}: {said}")
 }
 
 #[cfg(test)]

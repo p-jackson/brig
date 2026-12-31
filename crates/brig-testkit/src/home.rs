@@ -16,7 +16,7 @@ use snapbox::{Assert, Redactions};
 use tempfile::TempDir;
 
 use crate::browser::opened_addresses;
-use crate::program::built_program;
+use crate::program::{built_program, outside_herdr};
 use crate::scenario::{empty, opened_in};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -73,7 +73,7 @@ impl BrigHome {
     }
 
     pub fn command(&self, program: impl AsRef<OsStr>) -> snapbox::cmd::Command {
-        snapbox::cmd::Command::new(program.as_ref())
+        snapbox::cmd::Command::from_std(outside_herdr(program))
             .with_assert(self.assert.clone())
             .timeout(PATIENCE)
     }
@@ -87,14 +87,14 @@ impl BrigHome {
         &self,
         stderr: impl Into<Stdio>,
     ) -> Result<RunningCoordinator> {
-        let mut command = Command::new(&self.program);
+        let mut command = outside_herdr(&self.program);
         command.args(["coordinator", "run"]).stdin(Stdio::null());
         self.start(command, stderr)
     }
 
     pub fn start_coordinator_with_set_clock(&self) -> Result<CoordinatorWithSetClock> {
         let program = built_program("brig-testkit", "coordinator-with-set-clock")?;
-        let mut command = Command::new(program);
+        let mut command = outside_herdr(program);
         command.stdin(Stdio::piped());
         let mut coordinator = self.start(command, File::create(self.log())?)?;
         let child = coordinator.child.as_mut();

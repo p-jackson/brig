@@ -255,6 +255,24 @@ fn an_unexpected_call_fails_the_test_and_is_named() {
 }
 
 #[test]
+fn herdr_is_stood_in_for_too_and_its_calls_begin_with_its_name() {
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in
+        .expect(["herdr", "pane"], &printing("named"))
+        .unwrap();
+    let herdr = |word| command("herdr", &stand_in).arg(word).output().unwrap();
+    assert_eq!(herdr("pane").stdout, b"named");
+    let unexpected = herdr("agent");
+    assert!(!unexpected.status.success());
+    assert_eq!(unexpected.stderr, b"unexpected call: herdr \"agent\"\n");
+    let calls = stand_in.calls().unwrap();
+    assert_eq!(calls[0].arguments, ["herdr", "pane"]);
+    let failure = thread::spawn(move || drop(stand_in)).join().unwrap_err();
+    let message = failure.downcast_ref::<String>().unwrap();
+    assert_eq!(message, "unexpected call: herdr \"agent\"");
+}
+
+#[test]
 fn a_call_with_a_cleared_environment_is_still_recorded() {
     let stand_in = SbxStandIn::new().unwrap();
     stand_in.expect(["ls"], &Answer::default()).unwrap();

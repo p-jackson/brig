@@ -1,3 +1,4 @@
+mod answer;
 mod attachment;
 mod batch;
 mod board;
@@ -7,6 +8,7 @@ mod coordinator;
 mod embedded;
 mod follow_up;
 mod github_token;
+mod herdr;
 mod history;
 mod origin;
 mod output;
