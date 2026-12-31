@@ -39,8 +39,9 @@ service HostService {
   // not what the caller already knows. It has no time limit. The pane belongs to
   // the caller's connection: it stays held between one call and the next, and is
   // let go of when the connection closes or a call is given up. NOT_FOUND when
-  // there is no such Worker, FAILED_PRECONDITION when another connection holds the
-  // pane or the Worker is not confirmed, and UNAVAILABLE when the Coordinator is
+  // there is no such Worker, FAILED_PRECONDITION with a PaneTaken as its detail when
+  // another connection holds the pane, FAILED_PRECONDITION without one when the
+  // Worker is not confirmed, and UNAVAILABLE when the Coordinator is
   // stopping, after which the same call may be made again.
   rpc HoldPane(HoldPaneRequest) returns (HoldPaneResponse);
   // Registers a Repository, after the check that CheckRepository makes.
@@ -326,6 +327,12 @@ message HoldPaneRequest {
 message HoldPaneResponse {
   // Never the one the caller knew.
   WorkStanding standing = 1;
+}
+
+// The detail of a refused HoldPane that says another connection holds the pane.
+message PaneTaken {
+  // The Worker's name.
+  string worker = 1;
 }
 
 // What there is for a Worker to do.
