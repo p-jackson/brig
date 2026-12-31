@@ -138,7 +138,7 @@ fn a_verdict_is_shown_with_its_causes_its_commits_and_its_reasons() {
          Worker: brig-1\n\
          Project: web\n\
          ...\n\
-         Verdict: review-first, by brig-1\n  \
+         Verdict 6: review-first, by brig-1\n  \
            Cause: high-risk, Change api, said by the Worker\n  \
            Cause: rounds-exhausted, Change api, said by the Worker\n  \
            Cause: not-through, Change api, found by the Coordinator\n  \
@@ -167,6 +167,7 @@ fn a_verdict_is_shown_with_its_causes_its_commits_and_its_reasons() {
   "is_holder_silent": false,
 ...
   "verdict": {
+    "id": 6,
     "worker": "brig-1",
     "recommendation": "review-first",
     "causes": [

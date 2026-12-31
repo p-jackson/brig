@@ -117,7 +117,7 @@ impl WorkerService for Caller {
                 is_held_by_caller: true,
                 end: WaitEnd::from(waited).into(),
                 attachment_id: match waited {
-                    Waited::AttachmentAdded(id) => Some(id.0),
+                    Waited::AttachmentAdded(id) | Waited::SentBack(id) => Some(id.0),
                     Waited::NothingYet | Waited::NotWaiting => None,
                 },
                 no_longer_held: None,
@@ -454,6 +454,12 @@ impl From<Task> for HeldTask {
             changes: task.changes.into_iter().map(Into::into).collect(),
             dropped_changes: task.dropped_changes.into_iter().map(Into::into).collect(),
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
+            sent_back: claim
+                .and_then(|claim| claim.sent_back)
+                .map(|sent_back| worker::SentBack {
+                    feedback_attachment_id: sent_back.feedback.0,
+                    is_taken_up: sent_back.is_taken_up,
+                }),
             stage: shown.stage,
             accepted_next: shown.accepted_next,
             stage_change: shown.change,
@@ -519,6 +525,7 @@ impl From<Waited> for WaitEnd {
             Waited::NothingYet => Self::NothingYet,
             Waited::NotWaiting => Self::NotWaiting,
             Waited::AttachmentAdded(_) => Self::AttachmentAdded,
+            Waited::SentBack(_) => Self::SentBack,
         }
     }
 }
@@ -528,6 +535,7 @@ impl From<LostTask> for worker::LostTask {
         let end = match lost.end {
             ClaimEnd::Cancelled => worker::ClaimEnd::Cancelled,
             ClaimEnd::Released => worker::ClaimEnd::Released,
+            ClaimEnd::Rejected => worker::ClaimEnd::Rejected,
         };
         Self {
             id: lost.id.0,
@@ -602,6 +610,7 @@ impl From<TaskSummary> for worker::TaskSummary {
             state: worker::TaskState::from(task.state).into(),
             holder: task.claim.map(|claim| claim.worker),
             pull_requests: task.pull_requests.into_iter().map(Into::into).collect(),
+            is_rejected: task.is_rejected,
         }
     }
 }
@@ -1174,6 +1183,7 @@ mod tests {
             stage_change: None,
             dropped_changes: vec![],
             stage_round: None,
+            sent_back: None,
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
         let newly_claimed = Answer::NewlyClaimed(held.clone());

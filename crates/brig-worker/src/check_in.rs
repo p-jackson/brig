@@ -213,6 +213,7 @@ mod tests {
         for (end, how) in [
             (ClaimEnd::Cancelled, "cancelled"),
             (ClaimEnd::Released, "released"),
+            (ClaimEnd::Rejected, "rejected"),
         ] {
             let hook = Hook::answered_with([Answer::Lost(end), Answer::Holds]).await;
             let message = format!(

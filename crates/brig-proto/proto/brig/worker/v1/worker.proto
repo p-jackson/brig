@@ -6,7 +6,7 @@ package brig.worker.v1;
 // a caller that is not trusted.
 //
 // A call that names the Task the caller held under its latest Claim, since
-// cancelled or released by the host side, does nothing and is not refused: its
+// cancelled, rejected or released by the host side, does nothing and is not refused: its
 // answer has no_longer_held, and nothing else in it means anything.
 service WorkerService {
   // Says which Worker the caller is. It is the only call a pending Worker is
@@ -24,6 +24,8 @@ service WorkerService {
   // Waits until something changes for the Task the caller holds, and answers at
   // once when that Task is not waiting for anything. An Attachment the host side
   // wrote on it ends every Wait until GetAttachment has read it under this Claim.
+  // Sending the Task back ends it too, and every later Wait until a Move is accepted,
+  // unless the caller has said since that it is stuck and has read the feedback.
   // A second Wait on the same Task ends the first. UNAVAILABLE when the
   // Coordinator stops meanwhile.
   rpc Wait(WaitRequest) returns (WaitResponse);
@@ -83,7 +85,13 @@ service WorkerService {
   // and the Refusal lists every one. A review is refused when there is none. It is
   // refused as Plan is, and can be made again as Plan can. Once it is accepted
   // Declare adds nothing more. Opened is the only Move accepted after one to open,
-  // and none is after one that asks for a review.
+  // and none is after one that asks for a review until the Operator answers it.
+  //
+  // Once the Operator has sent the Task back, Declare is accepted again, and of the
+  // Moves Plan and Implement are. What was said of a Change stands until it moves. The
+  // same Verdict is not made again then: it is refused until one of those is accepted.
+  // That the Task was sent back is a cause for a review from then on, for as long as
+  // the caller's Claim lasts.
   rpc Verdict(VerdictRequest) returns (VerdictResponse);
   // Makes the Move that says the pull requests are open. It completes the Task and
   // ends the caller's Claim. It needs no Attachment. It is accepted only after a
@@ -156,12 +164,25 @@ message HeldTask {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 7;
-  // The number of that Change's last round: how many checks Moves it has had. Absent
-  // before the first.
+  // The number of that Change's last round: how many checks Moves it has had since
+  // the Task was last sent back, if it was. Absent before the first.
   optional uint32 stage_round = 8;
   // The Changes that a later plan dropped and that still give a cause for the
   // Operator's review, the first dropped first.
   repeated DroppedChange dropped_changes = 9;
+  // The last time the Operator sent it back under this Claim. Absent when that never
+  // was. While it is there only a Verdict that asks for a review is accepted.
+  optional SentBack sent_back = 10;
+}
+
+// The Operator's answer to a Verdict, which asks the Worker to revise its Changes.
+message SentBack {
+  // The id of the Attachment labelled feedback that says what to revise, which
+  // GetAttachment reads.
+  int64 feedback_attachment_id = 1;
+  // Whether a Move was accepted since. Until then the Task shows the implement Stage,
+  // about no one Change.
+  bool is_taken_up = 2;
 }
 
 // A Change that a later plan left out. Every cause it gave for the Operator's review
@@ -206,7 +227,7 @@ message LatestChecks {
   // The result.
   ChecksResult result = 1;
   // The number of the round, which is that of checks Moves on the Change up to
-  // that one.
+  // that one. It starts at 1 again after the Task is sent back.
   uint32 round = 2;
   // Whether it is about the head the Change has now.
   bool is_current = 3;
@@ -287,6 +308,8 @@ enum ClaimEnd {
   CLAIM_END_CANCELLED = 1;
   // The Task was released, so that it can be claimed again.
   CLAIM_END_RELEASED = 2;
+  // The Operator rejected the Changes, which cancelled the Task for good.
+  CLAIM_END_REJECTED = 3;
 }
 
 // The Task to wait on.
@@ -308,7 +331,8 @@ message WaitResponse {
   // or during it.
   optional LostTask no_longer_held = 3;
   // The id of the oldest Attachment the host side wrote on the Task that the
-  // caller has not read. Set when that is why the wait is over.
+  // caller has not read, when that is why the wait is over. The id of the feedback,
+  // when the wait is over because the Task was sent back.
   optional int64 attachment_id = 4;
 }
 
@@ -323,6 +347,8 @@ enum WaitEnd {
   WAIT_END_NOT_WAITING = 2;
   // The host side added an Attachment to the Task.
   WAIT_END_ATTACHMENT_ADDED = 3;
+  // The Operator sent the Task back, and no Move was accepted since.
+  WAIT_END_SENT_BACK = 4;
 }
 
 // The Task the caller cannot carry on with, and why.
@@ -402,7 +428,7 @@ message GetAttachmentResponse {
 message AddAttachmentRequest {
   // The id of the Task the caller holds.
   int64 task_id = 1;
-  // What kind of document it is. Guidance is refused.
+  // What kind of document it is. Guidance and feedback are refused.
   AttachmentLabel label = 2;
   // The text, which is never changed afterwards. It is not blank, has no control
   // character but newline and tab, and is at most 1 MiB unless the Coordinator
@@ -486,8 +512,8 @@ message PlanResponse {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 5;
-  // The number of that Change's last round: how many checks Moves it has had. Absent
-  // before the first.
+  // The number of that Change's last round: how many checks Moves it has had since
+  // the Task was last sent back, if it was. Absent before the first.
   optional uint32 stage_round = 6;
 }
 
@@ -529,8 +555,8 @@ message ImplementResponse {
   // How many files they match in all. A file is counted once for each Watched Path
   // that matches it.
   uint64 matches = 8;
-  // The number of that Change's last round: how many checks Moves it has had. Absent
-  // before the first.
+  // The number of that Change's last round: how many checks Moves it has had since
+  // the Task was last sent back, if it was. Absent before the first.
   optional uint32 stage_round = 9;
 }
 
@@ -577,10 +603,11 @@ message ChecksResponse {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 5;
-  // The number of that Change's last round: how many checks Moves it has had. Absent
-  // before the first.
+  // The number of that Change's last round: how many checks Moves it has had since
+  // the Task was last sent back, if it was. Absent before the first.
   optional uint32 stage_round = 6;
-  // The number of the round this Move is, on the Change it names. The first is 1.
+  // The number of the round this Move is, on the Change it names. The first is 1, and
+  // so is the first after the Task is sent back.
   uint32 round = 7;
 }
 
@@ -619,8 +646,8 @@ message SelfReviewResponse {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 5;
-  // The number of that Change's last round: how many checks Moves it has had. Absent
-  // before the first.
+  // The number of that Change's last round: how many checks Moves it has had since
+  // the Task was last sent back, if it was. Absent before the first.
   optional uint32 stage_round = 6;
 }
 
@@ -771,6 +798,8 @@ message TaskSummary {
   // The pull requests it was completed with, one for each Change, the lowest first.
   // Empty while it is not complete, and for a report Task.
   repeated PullRequest pull_requests = 12;
+  // Whether it is cancelled because the Operator rejected its Changes.
+  bool is_rejected = 13;
 }
 
 // A pull request that a complete Task was completed with. The Coordinator checked its
@@ -819,6 +848,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_SELF_REVIEW = 7;
   // Why a Worker recommends what its Verdict says.
   ATTACHMENT_LABEL_VERDICT_REASONS = 8;
+  // What the Operator wants revised, given when a Task is sent back.
+  ATTACHMENT_LABEL_FEEDBACK = 9;
 }
 
 // How soon a Task is handed out, compared with others.
@@ -974,6 +1005,8 @@ enum Cause {
   CAUSE_WATCHED_PATH = 7;
   // The Coordinator found that the Change is not through.
   CAUSE_NOT_THROUGH = 8;
+  // The Coordinator knows that the Task was sent back before under this Claim.
+  CAUSE_SENT_BACK = 9;
 }
 
 // What a Worker recommends to do with the Changes of its Task.
@@ -986,10 +1019,10 @@ enum Recommendation {
   RECOMMENDATION_REVIEW_FIRST = 2;
 }
 
-// The causes that one Change gives, by who said so.
+// The causes that one Change gives, or the Task as a whole, by who said so.
 message CausesOfChange {
-  // The key of the Change.
-  string change = 1;
+  // The key of the Change. Absent for those of the Task as a whole.
+  optional string change = 1;
   // Those the Worker said, by what it declared or in its Verdict.
   repeated Cause said_by_worker = 2;
   // Those the Coordinator found.
@@ -1076,7 +1109,8 @@ message Refusal {
   // The reviewers the Change needs whose results a Self-review Move left out.
   repeated Reviewer missing_reviews = 6;
   // Every cause for the Operator's review, when a Verdict to open was refused for them:
-  // the lowest Change first, and after them those that a later plan dropped.
+  // those of the Task as a whole, then the lowest Change first, and after them those
+  // that a later plan dropped.
   repeated CausesOfChange causes = 7;
   // The base to give, when the one given holds commits of the Change named.
   optional string base = 8;

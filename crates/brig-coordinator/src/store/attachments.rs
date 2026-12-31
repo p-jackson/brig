@@ -139,16 +139,16 @@ impl Store {
     }
 }
 
-struct NewRow<'a> {
-    task: TaskId,
-    claim: Option<i64>,
-    label: AttachmentLabel,
-    change: Option<&'a str>,
-    text_hash: &'a [u8],
-    text: &'a str,
+pub struct NewRow<'a> {
+    pub task: TaskId,
+    pub claim: Option<i64>,
+    pub label: AttachmentLabel,
+    pub change: Option<&'a str>,
+    pub text_hash: &'a [u8],
+    pub text: &'a str,
 }
 
-async fn insert(
+pub async fn insert(
     connection: &mut SqliteConnection,
     new: &NewRow<'_>,
     at: Timestamp,

@@ -24,6 +24,7 @@ pub enum Waited {
     NothingYet,
     NotWaiting,
     AttachmentAdded(AttachmentId),
+    SentBack(AttachmentId),
 }
 
 pub struct Waits {

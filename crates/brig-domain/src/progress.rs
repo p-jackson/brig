@@ -8,6 +8,7 @@ use crate::{
 };
 
 const MOVES_OF_A_CHANGE: [Move; 3] = [Move::Implement, Move::Checks, Move::SelfReview];
+const MOVES_AFTER_A_SEND_BACK: [Move; 2] = [Move::Implement, Move::Plan];
 
 /// What the last accepted implement Move on a Change left.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,8 +32,11 @@ pub struct ChecksRound {
     pub commit: CommitId,
     /// What they said.
     pub result: ChecksResult,
-    /// The number of the round, which is that of checks Moves on the Change up to this one.
+    /// The number of the round, which is that of checks Moves on the Change up to this one. It
+    /// starts at 1 again after a send-back.
     pub round: u32,
+    /// Whether the Task was sent back since.
+    pub is_before_send_back: bool,
 }
 
 /// What a reviewer said last of a Change.
@@ -90,10 +94,12 @@ impl ChangeProgress {
         }
     }
 
-    /// The number of its last round. None before the first.
+    /// The number of its last round. None before the first, and before the first after a send-back.
     #[must_use]
     pub fn round(&self) -> Option<u32> {
-        self.checks.as_ref().map(|checks| checks.round)
+        let checks = self.checks.as_ref();
+        let checks = checks.filter(|checks| !checks.is_before_send_back);
+        checks.map(|checks| checks.round)
     }
 
     /// The reviewers a Self-review of it needs.
@@ -157,8 +163,8 @@ impl ChangeProgress {
         given: impl Fn(Reviewer) -> bool,
     ) -> Result<(&RecordedCommits, u32), Box<Refusal>> {
         let commits = self.implemented()?;
-        let round = self.round().filter(|_| self.has_passed_checks());
-        let round = round.ok_or_else(|| self.refused(RefusalReason::ChecksNotPassed))?;
+        let checks = self.checks.as_ref().filter(|_| self.has_passed_checks());
+        let checks = checks.ok_or_else(|| self.refused(RefusalReason::ChecksNotPassed))?;
         let missing = self.required_reviews().into_iter();
         let missing: Vec<_> = missing.filter(|&reviewer| !given(reviewer)).collect();
         if !missing.is_empty() {
@@ -166,7 +172,7 @@ impl ChangeProgress {
             let refusal = self.refused(RefusalReason::ReviewMissing);
             return Err(refusal.without_reviews(missing).into());
         }
-        Ok((commits, round))
+        Ok((commits, checks.round))
     }
 
     fn refused(&self, reason: RefusalReason) -> Refusal {
@@ -201,6 +207,15 @@ impl ChangeProgress {
     }
 }
 
+/// A Verdict that was the last Move accepted, as it stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastVerdict {
+    /// What it recommended.
+    pub recommendation: Recommendation,
+    /// Whether the Operator sent the Task back for it.
+    pub is_sent_back: bool,
+}
+
 /// Where a claimed Task stands, worked out from what the Coordinator holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
@@ -212,17 +227,19 @@ pub struct Progress {
     pub round: Option<u32>,
     /// The Moves the Coordinator accepts next, on whichever Change.
     pub accepted_next: Vec<Move>,
+    /// Whether the Task was sent back and no Move was accepted since.
+    pub is_sent_back: bool,
 }
 
 impl Progress {
-    /// Where a Task of this kind stands after the last Move accepted under its Claim and what that
-    /// Move recommended if it was a Verdict, with the Changes of its plan, the lowest first. None
+    /// Where a Task of this kind stands after the last Move accepted under its Claim and how that
+    /// Move stands if it was a Verdict, with the Changes of its plan, the lowest first. None
     /// when that Move completed it.
     #[must_use]
     pub fn of(
         kind: TaskKind,
         last: Option<Move>,
-        recommendation: Option<Recommendation>,
+        verdict: Option<LastVerdict>,
         changes: &[ChangeProgress],
     ) -> Option<Self> {
         let of_the_task = |stage, accepted_next: &[Move]| Self {
@@ -230,23 +247,25 @@ impl Progress {
             change: None,
             round: None,
             accepted_next: accepted_next.into(),
+            is_sent_back: false,
         };
         match (kind, last) {
             (_, None) => Some(of_the_task(Stage::Plan, &[Move::Plan])),
             (_, Some(Move::Report | Move::Opened)) => None,
             (TaskKind::Report, Some(_)) => Some(of_the_task(Stage::Investigate, &[Move::Report])),
             (TaskKind::PullRequest, Some(_)) => {
-                match recommendation {
-                    None => {}
-                    Some(Recommendation::Open) => {
-                        return Some(of_the_task(Stage::Open, &[Move::Opened]));
-                    }
-                    Some(Recommendation::ReviewFirst) => {
-                        return Some(Self {
+                if let Some(verdict) = verdict {
+                    return Some(match verdict.recommendation {
+                        _ if verdict.is_sent_back => Self {
+                            is_sent_back: true,
+                            ..of_the_task(Stage::Implement, &MOVES_AFTER_A_SEND_BACK)
+                        },
+                        Recommendation::Open => of_the_task(Stage::Open, &[Move::Opened]),
+                        Recommendation::ReviewFirst => Self {
                             stage: None,
                             ..of_the_task(Stage::Verdict, &[])
-                        });
-                    }
+                        },
+                    });
                 }
                 let mut accepted_next = MOVES_OF_A_CHANGE.to_vec();
                 accepted_next.retain(|next| {
@@ -270,6 +289,7 @@ impl Progress {
                         change: Some(lowest.key.clone()),
                         round: lowest.round(),
                         accepted_next,
+                        is_sent_back: false,
                     },
                 })
             }
@@ -323,6 +343,7 @@ pub mod tests {
             commit: commit(head),
             result,
             round: change.round().unwrap_or(0) + 1,
+            is_before_send_back: false,
         });
     }
 
@@ -480,8 +501,16 @@ pub mod tests {
             }
             for given in [Recommendation::Open, Recommendation::ReviewFirst] {
                 let last = Some(Move::Verdict);
-                let after = accepted(TaskKind::PullRequest, last, Some(given), &changes);
+                let verdict = |is_sent_back| {
+                    Some(LastVerdict {
+                        recommendation: given,
+                        is_sent_back,
+                    })
+                };
+                let after = accepted(TaskKind::PullRequest, last, verdict(false), &changes);
                 assert_eq!(after, [false, false]);
+                let after = accepted(TaskKind::PullRequest, last, verdict(true), &changes);
+                assert_eq!(after, [true, true]);
             }
         }
         let report = accepted(TaskKind::Report, Some(Move::Plan), None, &[]);
@@ -549,7 +578,11 @@ pub mod tests {
             (ReviewFirst, None, vec![]),
         ] {
             let (kind, last) = (TaskKind::PullRequest, Some(Move::Verdict));
-            let progress = Progress::of(kind, last, Some(recommendation), &changes);
+            let verdict = LastVerdict {
+                recommendation,
+                is_sent_back: false,
+            };
+            let progress = Progress::of(kind, last, Some(verdict), &changes);
             let progress = progress.unwrap();
             assert_eq!(progress.waits_for_review(), stage.is_none());
             let expected = Progress {
@@ -557,11 +590,50 @@ pub mod tests {
                 change: None,
                 round: None,
                 accepted_next,
+                is_sent_back: false,
             };
             assert_eq!(progress, expected);
             let last = Some(Move::Opened);
             assert_eq!(Progress::of(kind, last, None, &changes), None);
         }
+    }
+
+    #[test]
+    fn a_task_that_was_sent_back_is_at_implement_until_a_move_is_accepted() {
+        let verdict = LastVerdict {
+            recommendation: Recommendation::ReviewFirst,
+            is_sent_back: true,
+        };
+        let kind = TaskKind::PullRequest;
+        let mut changes = [through("schema"), planned("api")];
+        let sent_back = Progress::of(kind, Some(Move::Verdict), Some(verdict), &changes);
+        let expected = Progress {
+            stage: Some(Stage::Implement),
+            change: None,
+            round: None,
+            accepted_next: vec![Move::Implement, Move::Plan],
+            is_sent_back: true,
+        };
+        assert_eq!(sent_back, Some(expected));
+        implemented(&mut changes[1], 'b', "two");
+        let taken_up = Progress::of(kind, Some(Move::Implement), None, &changes).unwrap();
+        assert!(!taken_up.is_sent_back);
+        assert_eq!(taken_up.stage, Some(Stage::Checks));
+        assert_eq!(taken_up.change, Some(changes[1].key.clone()));
+    }
+
+    #[test]
+    fn a_send_back_starts_the_rounds_again_and_leaves_what_was_said() {
+        let mut change = through("api");
+        checked(&mut change, 'a', ChecksResult::Pass);
+        assert_eq!(change.round(), Some(2));
+        change.checks.as_mut().unwrap().is_before_send_back = true;
+        assert_eq!(change.round(), None);
+        assert_eq!(change.stage(), None);
+        let (_, round) = change.takes_reviews_of(|_| true).unwrap();
+        assert_eq!(round, 2);
+        checked(&mut change, 'a', ChecksResult::Fail);
+        assert_eq!(change.round(), Some(1));
     }
 
     #[test]

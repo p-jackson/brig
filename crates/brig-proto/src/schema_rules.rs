@@ -161,6 +161,8 @@ mod tests {
     use protox::Compiler;
     use protox::file::{ChainFileResolver, File, FileResolver, GoogleFileResolver};
 
+    use prost_types::MethodDescriptorProto;
+
     use super::*;
 
     struct Source(String);
@@ -212,6 +214,23 @@ mod tests {
         assert!(methods.contains(&".brig.host.v1.GetStatusRequest".to_owned()));
         assert!(methods.contains(&".brig.worker.v1.HelloRequest".to_owned()));
         assert_eq!(breaches(&set), Vec::<String>::new());
+    }
+
+    #[test]
+    fn no_call_of_the_host_side_approves() {
+        let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/descriptors.bin"));
+        let set = FileDescriptorSet::decode(&bytes[..]).unwrap();
+        let host = set
+            .file
+            .iter()
+            .filter(|file| file.package() == HOST_PACKAGE);
+        let methods = host
+            .flat_map(|file| &file.service)
+            .flat_map(|it| &it.method);
+        let names: Vec<_> = methods.map(MethodDescriptorProto::name).collect();
+        assert!(names.contains(&"SendBack") && names.contains(&"Reject"));
+        let approves = |name: &&str| name.to_ascii_lowercase().contains("approv");
+        assert_eq!(names.into_iter().find(approves), None);
     }
 
     #[test]

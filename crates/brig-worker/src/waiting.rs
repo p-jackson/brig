@@ -41,6 +41,11 @@ pub async fn wait(task_id: i64, hold: Duration) -> Result<()> {
             "Attachment {attachment} was added to Task {task_id}: \
              `brig-worker attachment {attachment}` prints it"
         )?,
+        WaitEnd::SentBack => writeln!(
+            stdout,
+            "The Operator sent Task {task_id} back: \
+             `brig-worker attachment {attachment}` prints the feedback, which says what to revise"
+        )?,
         WaitEnd::NothingYet | WaitEnd::Unspecified => {
             writeln!(stdout, "Nothing yet: Task {task_id} is still waiting")?;
         }

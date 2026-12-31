@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use anyhow::Result;
 use brig_proto::worker::{
     AttachmentLabel, Dependency, GetTaskRequest, ListProjectTasksRequest, LostTask, Move, Priority,
-    Stage, TaskKind, TaskState, TaskSummary,
+    Stage, TaskKind, TaskSummary,
 };
 
 use crate::client::{Coordinator, still_held};
@@ -75,7 +75,7 @@ pub async fn show(task_id: i64) -> Result<()> {
         }
     )?;
     print_fields(&mut stdout, &summary)?;
-    writeln!(stdout, "State: {}", state_in_words(summary.state()))?;
+    writeln!(stdout, "State: {}", state_in_words(&summary))?;
     if let Some(holder) = &summary.holder {
         writeln!(stdout, "Held by: {holder}")?;
     }
@@ -121,7 +121,7 @@ pub fn print_dependencies(out: &mut impl Write, dependencies: &[Dependency]) -> 
     }
     for Dependency { task, report } in dependencies {
         if let Some(task) = task {
-            let state = state_in_words(task.state());
+            let state = state_in_words(task);
             writeln!(out, "  {}  {state}  {}", task.id, task.title)?;
         }
         if let Some(report) = report {
@@ -185,7 +185,7 @@ fn row(task: &TaskSummary) -> [String; 9] {
     let or_none = |cell: Option<String>| cell.unwrap_or_else(|| "-".into());
     [
         task.id.to_string(),
-        state_in_words(task.state()),
+        state_in_words(task),
         or_none(task.holder.clone()),
         kind_in_words(task.kind()),
         or_none(task.repository.clone()),
@@ -210,8 +210,11 @@ fn ids(ids: &[i64]) -> String {
     ids.join(", ")
 }
 
-fn state_in_words(state: TaskState) -> String {
-    words(state.as_str_name(), "TASK_STATE_")
+fn state_in_words(task: &TaskSummary) -> String {
+    if task.is_rejected {
+        return "rejected".into();
+    }
+    words(task.state().as_str_name(), "TASK_STATE_")
 }
 
 fn kind_in_words(kind: TaskKind) -> String {

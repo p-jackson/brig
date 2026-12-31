@@ -2,6 +2,7 @@ mod attachments;
 mod board_sessions;
 mod changes;
 mod claims;
+mod decisions;
 mod follow_ups;
 mod implementing;
 mod in_line;

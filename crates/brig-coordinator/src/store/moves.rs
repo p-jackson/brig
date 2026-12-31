@@ -3,8 +3,9 @@ use std::error::Error;
 
 use brig_domain::{
     AttachmentId, BuiltChange, CausesOfChange, ChangeInVerdict, ChangeKey, ChangeProgress,
-    CheckedChange, CommitId, DroppedChange, GivenReview, GivenVerdict, Move, MoveValues, NewMove,
-    PlannedChange, Progress, ReviewedChange, Reviewer, TaskId, TaskKind, revised_by,
+    CheckedChange, CommitId, DroppedChange, GivenReview, GivenVerdict, LastVerdict, Move,
+    MoveValues, NewMove, PlannedChange, Progress, ReviewedChange, Reviewer, TaskId, TaskKind,
+    revised_by,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -15,6 +16,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
+use super::decisions::sent_back;
 use super::implementing::{base_of, below_is_not_implemented};
 use super::progress::{changes_of_claim, dropped_of_claim, progress_of};
 use super::pull_requests::{self, opened_by, repository_on_github};
@@ -32,7 +34,7 @@ impl Store {
     ) -> Result<Accepted, WorkerCallError> {
         let mut call = self.begin_call_about(made.task, worker, at).await?;
         let last = last_move(&mut call.transaction, worker, made.task).await?;
-        let mut is_repeated = last.as_ref().is_some_and(|last| made.repeats(last));
+        let mut is_repeated = last.as_ref().is_some_and(|last| last.is_repeated_by(made));
         let held = match holding(call.held.as_ref(), made.task) {
             Err(_) if is_repeated => {
                 call.transaction.commit().await?;
@@ -64,6 +66,30 @@ impl Store {
     }
 }
 
+pub struct LastMove {
+    pub made: NewMove,
+    is_sent_back: bool,
+}
+
+impl LastMove {
+    pub fn is_repeated_by(&self, made: &NewMove) -> bool {
+        !self.is_sent_back && made.repeats(&self.made)
+    }
+
+    pub fn verdict(&self) -> Option<&GivenVerdict> {
+        self.made.verdict().filter(|_| !self.is_sent_back)
+    }
+
+    fn as_verdict(&self) -> Option<LastVerdict> {
+        self.made
+            .recommendation()
+            .map(|recommendation| LastVerdict {
+                recommendation,
+                is_sent_back: self.is_sent_back,
+            })
+    }
+}
+
 async fn accepted(
     connection: &mut SqliteConnection,
     held: &Held,
@@ -74,7 +100,10 @@ async fn accepted(
         progress: Progress::of(
             held.kind,
             Some(made.kind()),
-            made.recommendation(),
+            made.recommendation().map(|recommendation| LastVerdict {
+                recommendation,
+                is_sent_back: false,
+            }),
             &changes,
         ),
         round: about(&changes, made).and_then(ChangeProgress::round),
@@ -105,7 +134,7 @@ struct Grounds {
 pub async fn check(
     connection: &mut SqliteConnection,
     held: &Held,
-    last: Option<&NewMove>,
+    last: Option<&LastMove>,
     made: &NewMove,
 ) -> Result<Allowed, WorkerCallError> {
     let refused_about_the_task = |error: WorkerCallError| error.about(held.task);
@@ -120,18 +149,24 @@ pub async fn check(
     }
     let changes = changes_of_claim(connection, held.claim).await?;
     let dropped = dropped_of_claim(connection, held.claim).await?;
-    let verdict = last.and_then(NewMove::verdict);
-    let recommendation = verdict.map(|verdict| verdict.recommendation);
-    let last = last.map(NewMove::kind);
-    let progress = Progress::of(held.kind, last, recommendation, &changes);
-    if recommendation.is_some() && made.kind() != Move::Opened {
+    let sent_back = sent_back(connection, held.claim).await?;
+    let verdict = last.and_then(LastMove::verdict);
+    let progress = Progress::of(
+        held.kind,
+        last.map(|last| last.made.kind()),
+        last.and_then(LastMove::as_verdict),
+        &changes,
+    );
+    if verdict.is_some() && made.kind() != Move::Opened {
         let accepted_next = progress.map_or_else(Vec::new, |progress| progress.accepted_next);
         let accepted_next = accepted_next.into_iter().map(worker::Move::from);
         let refusal = Refusal::from(RefusalReason::VerdictAccepted).accepting(accepted_next);
         return Err(refused_about_the_task(refusal.into()));
     }
     let change = about(&changes, made);
+    let is_sent_back = progress.as_ref().is_some_and(|it| it.is_sent_back);
     let accepted_next = match (change, progress) {
+        (Some(_), Some(progress)) if progress.is_sent_back => progress.accepted_next,
         (Some(change), _) => change.accepted_next().to_vec(),
         (None, Some(progress)) => progress.accepted_next,
         (None, None) => Vec::new(),
@@ -144,10 +179,12 @@ pub async fn check(
         MoveValues::Implement(_)
         | MoveValues::Checks(_)
         | MoveValues::SelfReview(_)
-        | MoveValues::Verdict(_) => !changes.is_empty(),
-        MoveValues::Plan(_) | MoveValues::Report | MoveValues::Opened(_) => {
-            accepted_next.contains(&made.kind())
+        | MoveValues::Verdict(_)
+            if !is_sent_back =>
+        {
+            !changes.is_empty()
         }
+        _ => accepted_next.contains(&made.kind()),
     };
     if let Some(below) = change.and_then(|change| not_implemented_below(&changes, change)) {
         return Err(refusing(below_is_not_implemented(below)));
@@ -175,7 +212,7 @@ pub async fn check(
             let allowed = verdict.allows(opened, &repository);
             allowed.map(|()| Grounds::default())
         }
-        (None, _, _) => for_its_values(held, &changes, &dropped, made),
+        (None, _, _) => for_its_values(held, &changes, &dropped, sent_back.is_some(), made),
     };
     let Grounds {
         base,
@@ -207,6 +244,7 @@ fn for_its_values(
     held: &Held,
     changes: &[ChangeProgress],
     dropped: &[DroppedChange],
+    was_sent_back: bool,
     made: &NewMove,
 ) -> Result<Grounds, Box<Refusal>> {
     let mut grounds = Grounds::default();
@@ -227,7 +265,9 @@ fn for_its_values(
             let reviews = &reviewed.reviews;
             change()?.takes_reviews_of(|reviewer| reviews.contains_key(&reviewer))?;
         }
-        MoveValues::Verdict(verdict) => grounds.causes = verdict.judged_on(changes, dropped)?,
+        MoveValues::Verdict(verdict) => {
+            grounds.causes = verdict.judged_on(changes, dropped, was_sent_back)?;
+        }
         MoveValues::Opened(_) => return Err(Refusal::from(RefusalReason::MoveOutOfOrder).into()),
     }
     Ok(grounds)
@@ -263,13 +303,15 @@ pub async fn last_move(
     connection: &mut SqliteConnection,
     worker: i64,
     task: TaskId,
-) -> Result<Option<NewMove>, sqlx::Error> {
+) -> Result<Option<LastMove>, sqlx::Error> {
     let row = query!(
         r#"SELECT id, kind, change_key, base, head, checks_result, recommendation,
                verdict_changes AS "verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
                planned_changes AS "planned_changes: Json<Vec<PlannedChange>>",
                (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)
-                   AS "attachment: i64"
+                   AS "attachment: i64",
+               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')
+                   AS "is_sent_back!: bool"
            FROM moves
            WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)
                AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL
@@ -332,10 +374,13 @@ pub async fn last_move(
         }
         Move::Opened => MoveValues::Opened(opened_by(connection, row.id).await?),
     };
-    Ok(Some(NewMove {
-        task,
-        values,
-        attachment,
+    Ok(Some(LastMove {
+        made: NewMove {
+            task,
+            values,
+            attachment,
+        },
+        is_sent_back: row.is_sent_back,
     }))
 }
 
@@ -418,7 +463,7 @@ pub async fn insert(
             let commits = about.and_then(|change| change.commits.as_ref());
             fingerprint = commits.map(|commits| commits.fingerprint.as_str());
             values = about.map(|change| Json(change.values.without_judgement_calls()));
-            round = last_round;
+            round = about.and_then(|change| change.checks.as_ref().map(|checks| checks.round));
         }
         MoveValues::Verdict(given) => verdict = Some(given),
     }

@@ -11,6 +11,7 @@ use super::Store;
 use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::claims::end_claim;
+use super::decisions::sent_back;
 use super::follow_ups::{follow_up_to_add_from, mark};
 use super::in_line::PullRequestDependencies;
 use super::moves::undecodable;
@@ -163,15 +164,7 @@ impl Store {
         }
         let waited = worker_waiting_for_review(&mut transaction, id).await?;
         end_claim(&mut transaction, id, Some(ClaimEnd::Cancelled), at).await?;
-        let at_ms = at.as_millisecond();
-        query!(
-            "UPDATE tasks SET cancelled_at_ms = ?1, cancel_reason = ?2 WHERE id = ?3",
-            at_ms,
-            reason,
-            id.0
-        )
-        .execute(&mut *transaction)
-        .await?;
+        end_as_cancelled(&mut transaction, id, reason.as_deref(), at).await?;
         let change = Change::TaskCancelled {
             task_id: id.0,
             worker: task.claim.map(|claim| claim.worker),
@@ -427,6 +420,24 @@ async fn insert(
     Ok(TaskId(id))
 }
 
+pub async fn end_as_cancelled(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+    reason: Option<&str>,
+    at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    let at = at.as_millisecond();
+    query!(
+        "UPDATE tasks SET cancelled_at_ms = ?1, cancel_reason = ?2 WHERE id = ?3",
+        at,
+        reason,
+        task.0
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 async fn insert_dependency(
     connection: &mut SqliteConnection,
     task: TaskId,
@@ -480,6 +491,9 @@ pub async fn summaries(
                tasks.minimum_risk, tasks.priority,
                tasks.completed_at_ms IS NOT NULL AS "is_complete!: bool",
                tasks.cancelled_at_ms IS NOT NULL AS "is_cancelled!: bool",
+               EXISTS (SELECT 1 FROM claims
+                       WHERE claims.task_id = tasks.id AND claims.lost_as = 'rejected')
+                   AS "is_rejected!: bool",
                (SELECT json_group_array(dependency_id ORDER BY dependency_id)
                 FROM task_dependencies WHERE task_id = tasks.id) AS "depends_on!: Json<Vec<i64>>",
                EXISTS (SELECT 1 FROM task_dependencies
@@ -516,6 +530,10 @@ pub async fn summaries(
             None => None,
             Some(claim) => progress_of(connection, claim, kind).await?,
         };
+        let sent_back = match row.claim_id {
+            None => None,
+            Some(claim) => sent_back(connection, claim).await?,
+        };
         let end = if row.is_complete {
             Some(TaskEnd::Complete)
         } else {
@@ -536,6 +554,7 @@ pub async fn summaries(
                 .transpose()?,
             priority: row.priority.parse().map_err(undecodable)?,
             depends_on: row.depends_on.0.into_iter().map(TaskId).collect(),
+            is_rejected: row.is_rejected,
             state: TaskState::of(end, progress.as_ref(), row.has_incomplete_dependency),
             claim: row
                 .holder
@@ -546,6 +565,7 @@ pub async fn summaries(
                     is_worker_silent: !progress.waits_for_review() && silence.is_silent(id),
                     progress,
                     is_stuck: row.is_stuck,
+                    sent_back,
                 }),
             cancelled_dependencies: row
                 .cancelled_dependencies

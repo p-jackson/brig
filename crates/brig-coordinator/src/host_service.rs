@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
-    MatchedPath, NewGuidance, NewRepository, NewTasks, NewWorker, PaneHold, ProjectName,
-    ProjectRename, RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter,
-    TaskId, WorkerName, WorkerRemoval,
+    MatchedPath, NewGuidance, NewRejection, NewRepository, NewSendBack, NewTasks, NewWorker,
+    PaneHold, ProjectName, ProjectRename, RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason,
+    TaskEdit, TaskFilter, TaskId, WorkerName, WorkerRemoval,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -22,9 +22,10 @@ use brig_proto::host::{
     ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest,
     ListTasksResponse, ListWorkersRequest, ListWorkersResponse, MarkFollowUpRequest,
     MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse, RegisterWorkerRequest,
-    RegisterWorkerResponse, ReleaseTaskRequest, ReleaseTaskResponse, RemoveRepositoryRequest,
-    RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse, RenameProjectRequest,
-    RenameProjectResponse, WorkerConfirmed, WorkerRegistered, host_side_change,
+    RegisterWorkerResponse, RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
+    RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse,
+    RenameProjectRequest, RenameProjectResponse, SendBackRequest, SendBackResponse,
+    WorkerConfirmed, WorkerRegistered, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -297,6 +298,35 @@ impl HostService for Host {
         }))
     }
 
+    async fn send_back(
+        &self,
+        request: Request<SendBackRequest>,
+    ) -> Result<Response<SendBackResponse>, Status> {
+        let most_bytes = self.coordinator.config.attachment_bytes;
+        let sent = NewSendBack::checked(request.into_inner(), most_bytes);
+        let sent = sent.map_err(|malformed| not_accepted(&malformed))?;
+        let decided = self.coordinator.send_back(&sent, Door::Socket).await;
+        let (decided, feedback) = decided.map_err(refused)?;
+        Ok(Response::new(SendBackResponse {
+            attachment_id: feedback.0,
+            is_listening: decided.is_listening,
+            worker: decided.worker,
+        }))
+    }
+
+    async fn reject(
+        &self,
+        request: Request<RejectRequest>,
+    ) -> Result<Response<RejectResponse>, Status> {
+        let rejection: NewRejection = checked(request)?;
+        let decided = self.coordinator.reject(&rejection, Door::Socket).await;
+        let decided = decided.map_err(refused)?;
+        Ok(Response::new(RejectResponse {
+            is_listening: decided.is_listening,
+            worker: decided.worker,
+        }))
+    }
+
     async fn list_tasks(
         &self,
         request: Request<ListTasksRequest>,
@@ -433,6 +463,8 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::FollowUpDealtWith(_)
         | ChangeError::TaskEnded { .. }
         | ChangeError::TaskNotClaimed { .. }
+        | ChangeError::TaskNotWaitingForReview { .. }
+        | ChangeError::NotTheCurrentVerdict { .. }
         | ChangeError::WorkerHoldsTask { .. } => Code::FailedPrecondition,
         ChangeError::TooManyWatchedPaths(_) => Code::ResourceExhausted,
         ChangeError::InTask { reason, .. } => code_of(reason),
@@ -583,6 +615,7 @@ impl From<TaskSummary> for host::TaskSummary {
             depends_on: task.depends_on.into_iter().map(|id| id.0).collect(),
             state: host::TaskState::from(task.state).into(),
             claim: task.claim.map(Into::into),
+            is_rejected: task.is_rejected,
             cancelled_dependencies: task
                 .cancelled_dependencies
                 .into_iter()
@@ -602,6 +635,7 @@ impl From<Claim> for host::Claim {
             stage_round: progress.round,
             is_worker_silent: claim.is_worker_silent,
             is_stuck: claim.is_stuck,
+            is_sent_back: progress.is_sent_back,
         }
     }
 }
@@ -708,6 +742,8 @@ impl From<Verdict> for host::Verdict {
                 .collect(),
             causes: verdict.causes.into_iter().map(Into::into).collect(),
             reasons_attachment_id: verdict.reasons.0,
+            id: verdict.id.0,
+            feedback_attachment_id: verdict.feedback.map(|feedback| feedback.0),
         }
     }
 }
@@ -873,6 +909,28 @@ impl From<Change> for host_side_change::Change {
                 worker,
                 reason,
             }),
+            Change::TaskSentBack {
+                task_id,
+                verdict_id,
+                worker,
+                attachment_id,
+            } => Self::TaskSentBack(host::TaskSentBack {
+                task_id,
+                verdict_id,
+                worker,
+                attachment_id,
+            }),
+            Change::TaskRejected {
+                task_id,
+                verdict_id,
+                worker,
+                reason,
+            } => Self::TaskRejected(host::TaskRejected {
+                task_id,
+                verdict_id,
+                worker,
+                reason,
+            }),
             Change::FollowUpMarked {
                 follow_up_id,
                 task_id,
@@ -984,6 +1042,7 @@ fn check(request: &http::Request<Body>) -> Result<(), Status> {
 
 #[cfg(test)]
 mod tests {
+    use brig_domain::VerdictId;
     use brig_proto::host::Nothing;
     use brig_proto::host::edit_repository_request::WatchedPathEdit;
     use brig_proto::host::edit_task_request::NewDescription;
@@ -1634,6 +1693,48 @@ mod tests {
             Refusal::from_status(&refusal),
             Some(Refusal::of_field("depends_on_keys"))
         );
+    }
+
+    #[tokio::test]
+    async fn a_decision_that_is_not_taken_says_why_by_its_code() {
+        let served = Served::new(Clock::system()).await;
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let name = "web".into();
+        let created = client.create_project(CreateProjectRequest { name }).await;
+        created.unwrap();
+        let tasks = vec![new_task("web", "One", &[])];
+        client.add_tasks(AddTasksRequest { tasks }).await.unwrap();
+        for (id, text, code) in [
+            (1, "- Name it", Code::FailedPrecondition),
+            (1, " ", Code::InvalidArgument),
+            (9, "- Name it", Code::NotFound),
+        ] {
+            let (verdict_id, text) = (1, text.to_owned());
+            let reason = Some(text.clone());
+            let sent = client
+                .send_back(SendBackRequest {
+                    id,
+                    verdict_id,
+                    text,
+                })
+                .await;
+            assert_eq!(sent.unwrap_err().code(), code);
+            let rejected = client
+                .reject(RejectRequest {
+                    id,
+                    verdict_id,
+                    reason,
+                })
+                .await;
+            assert_eq!(rejected.unwrap_err().code(), code);
+        }
+        let older = ChangeError::NotTheCurrentVerdict {
+            task: TaskId(1),
+            answered: VerdictId(1),
+            current: VerdictId(2),
+        };
+        assert_eq!(code_of(&older), Code::FailedPrecondition);
     }
 
     #[tokio::test]

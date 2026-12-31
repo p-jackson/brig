@@ -58,7 +58,8 @@ Accepted next: plan
       "holder": "ada",
       "stage": "plan",
       "is_holder_silent": false,
-      "is_stuck": true
+      "is_stuck": true,
+      "is_sent_back": false
     }
   ]
 }

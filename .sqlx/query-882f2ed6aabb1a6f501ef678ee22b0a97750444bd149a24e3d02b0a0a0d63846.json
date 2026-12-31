@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT verdict_id, worker_id, workers.name AS worker\n         FROM claims_waiting_for_review JOIN workers ON workers.id = worker_id\n         WHERE task_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "verdict_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "worker_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "882f2ed6aabb1a6f501ef678ee22b0a97750444bd149a24e3d02b0a0a0d63846"
+}

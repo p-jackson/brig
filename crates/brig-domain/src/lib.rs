@@ -5,6 +5,7 @@ mod batch;
 mod board_secret;
 mod change;
 mod commit;
+mod decision;
 mod duration;
 mod edit;
 mod hex;
@@ -40,6 +41,7 @@ pub use change::{
     PlannedChange, SensitiveArea,
 };
 pub use commit::{CommitId, NotACommitId};
+pub use decision::{DecisionKind, NewRejection, NewSendBack, VerdictId};
 pub use duration::in_words;
 pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
@@ -47,7 +49,7 @@ pub use malformed::Malformed;
 pub use matched_files::{MOST_FILES_NAMED, MatchedPath, cut_files};
 pub use moves::{BuiltChange, CheckedChange, Move, MoveValues, NewMove, ReviewedChange};
 pub use name::NotAName;
-pub use progress::{ChangeProgress, ChecksRound, Progress, RecordedCommits, Review};
+pub use progress::{ChangeProgress, ChecksRound, LastVerdict, Progress, RecordedCommits, Review};
 pub use project::{ProjectName, ProjectRename};
 pub use pull_request::{
     BranchName, NotABranchName, NotAPullRequestUrl, PullRequest, PullRequestUrl,

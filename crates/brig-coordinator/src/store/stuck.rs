@@ -6,6 +6,7 @@ use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::claims::holding;
+use super::decisions::sent_back;
 use crate::StuckReason;
 use crate::claims::{ClaimEnd, LostTask, WorkerCallError};
 use crate::waiting::Waited;
@@ -72,9 +73,12 @@ impl Store {
         task: TaskId,
         at: Timestamp,
     ) -> Result<Option<i64>, WorkerCallError> {
-        let call = self.begin_call_about(task, worker, at).await?;
+        let mut call = self.begin_call_about(task, worker, at).await?;
         let held = holding(call.held.as_ref(), task)?;
-        let waiting = (held.is_stuck || held.waits_for_review).then_some(held.claim);
+        let sent_back = sent_back(&mut call.transaction, held.claim).await?;
+        let is_sent_back = sent_back.is_some_and(|sent_back| !sent_back.is_taken_up);
+        let is_waiting = held.is_stuck || held.waits_for_review || is_sent_back;
+        let waiting = is_waiting.then_some(held.claim);
         call.transaction.commit().await?;
         Ok(waiting)
     }
@@ -91,7 +95,14 @@ impl Store {
                     WHERE task_id = claims.task_id AND claim_id IS NULL
                         AND id NOT IN (SELECT attachment_id FROM attachment_reads
                                        WHERE attachment_reads.claim_id = claims.id))
-                       AS "unread: i64"
+                       AS "unread: i64",
+                   (SELECT feedback_id FROM claims_sent_back
+                    WHERE claim_id = claims.id AND is_standing) AS "feedback: i64",
+                   EXISTS (SELECT 1 FROM claims_sent_back JOIN attachment_reads
+                               ON attachment_reads.attachment_id = feedback_id
+                                   AND attachment_reads.claim_id = claims_sent_back.claim_id
+                           WHERE claims_sent_back.claim_id = claims.id)
+                       AS "is_feedback_read!: bool"
                FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1"#,
             claim
         )
@@ -100,6 +111,10 @@ impl Store {
         if let Some(end) = claim.lost_as {
             let (id, title) = (TaskId(claim.task_id), claim.title);
             return Err(WorkerCallError::NoLongerHeld(LostTask { id, title, end }));
+        }
+        let feedback = claim.feedback.map(AttachmentId);
+        if let Some(feedback) = feedback.filter(|_| !(claim.is_waiting && claim.is_feedback_read)) {
+            return Ok(Some(Waited::SentBack(feedback)));
         }
         if !claim.is_waiting {
             return Ok(Some(Waited::NotWaiting));

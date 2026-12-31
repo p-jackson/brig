@@ -29,8 +29,8 @@ impl Store {
         let mut call = self.begin_call_about(made.task, worker, at).await?;
         let last = last_move(&mut call.transaction, worker, made.task).await?;
         let held = holding(call.held.as_ref(), made.task)?;
-        if let Some(last) = last.as_ref().filter(|last| made.repeats(last)) {
-            let implemented = implemented(&mut call.transaction, held, last).await?;
+        if let Some(last) = last.as_ref().filter(|last| last.is_repeated_by(made)) {
+            let implemented = implemented(&mut call.transaction, held, &last.made).await?;
             call.transaction.commit().await?;
             return Ok(Begun::Accepted(implemented));
         }
@@ -81,8 +81,8 @@ impl Store {
         let last = last_move(&mut call.transaction, worker, made.task).await?;
         let held = holding(call.held.as_ref(), made.task)?;
         let claim = held.claim;
-        if let Some(last) = last.as_ref().filter(|last| made.repeats(last)) {
-            let implemented = implemented(&mut call.transaction, held, last).await?;
+        if let Some(last) = last.as_ref().filter(|last| last.is_repeated_by(made)) {
+            let implemented = implemented(&mut call.transaction, held, &last.made).await?;
             call.transaction.commit().await?;
             return Ok(implemented);
         }

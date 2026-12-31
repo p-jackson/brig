@@ -21,6 +21,8 @@ pub enum ClaimEnd {
     Cancelled,
     /// Its Task was released.
     Released,
+    /// Its Task was cancelled because the Operator rejected its Changes.
+    Rejected,
 }
 
 /// The Task a Worker held last, which the host side took back.
@@ -386,7 +388,7 @@ pub mod tests {
         }
     }
 
-    async fn everything_that_names_a_task(
+    pub async fn everything_that_names_a_task(
         coordinator: &Coordinator,
         worker: i64,
         task: i64,
@@ -569,9 +571,11 @@ pub mod tests {
                 change: None,
                 round: None,
                 accepted_next: vec![Move::Plan],
+                is_sent_back: false,
             },
             is_worker_silent: false,
             is_stuck: false,
+            sent_back: None,
         };
         assert_eq!(task.claim, Some(claim));
     }
@@ -1168,7 +1172,9 @@ pub mod tests {
             accepted.await.unwrap();
             match end {
                 ClaimEnd::Released => release(coordinator, task).await.unwrap(),
-                ClaimEnd::Cancelled => cancel(coordinator, task).await.unwrap(),
+                ClaimEnd::Cancelled | ClaimEnd::Rejected => {
+                    cancel(coordinator, task).await.unwrap();
+                }
             }
             let before = coordinator.task(TaskId(task)).await.unwrap();
 

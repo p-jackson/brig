@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use brig_domain::{AttachmentId, CausesOfChange, ChangeInVerdict, ChangeKey, TaskId};
+use brig_domain::{AttachmentId, CausesOfChange, ChangeInVerdict, ChangeKey, TaskId, VerdictId};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
 use sqlx::{query, query_scalar};
@@ -14,10 +14,11 @@ pub async fn verdict_on(
     changes: &[TaskChange],
 ) -> Result<Option<Verdict>, sqlx::Error> {
     let found = query!(
-        r#"SELECT workers.name AS worker, moves.recommendation AS "recommendation!",
+        r#"SELECT moves.id AS "id!", workers.name AS worker, moves.recommendation AS "recommendation!",
                moves.verdict_changes AS "changes!: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
                moves.causes AS "causes!: Json<Vec<CausesOfChange>>",
-               move_attachments.attachment_id AS "reasons!"
+               move_attachments.attachment_id AS "reasons!",
+               (SELECT feedback_id FROM decisions WHERE verdict_id = moves.id) AS "feedback: i64"
            FROM moves JOIN claims ON claims.id = moves.claim_id
                JOIN workers ON workers.id = claims.worker_id
                JOIN move_attachments ON move_attachments.move_id = moves.id
@@ -37,6 +38,8 @@ pub async fn verdict_on(
         position.unwrap_or(usize::MAX)
     });
     Ok(Some(Verdict {
+        id: VerdictId(row.id),
+        feedback: row.feedback.map(AttachmentId),
         worker: row.worker,
         recommendation: row.recommendation.parse().map_err(undecodable)?,
         changes: said,

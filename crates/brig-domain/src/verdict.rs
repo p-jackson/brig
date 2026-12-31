@@ -49,6 +49,8 @@ pub enum Cause {
     WatchedPath,
     /// A Change is not through.
     NotThrough,
+    /// The Task was sent back before under the same Claim.
+    SentBack,
 }
 
 words!(Cause {
@@ -60,13 +62,14 @@ words!(Cause {
     RoundsExhausted = "rounds-exhausted",
     WatchedPath = "watched-path",
     NotThrough = "not-through",
+    SentBack = "sent-back",
 });
 
 impl Cause {
     /// Whether the Coordinator finds it by itself, and not from what the Worker said.
     #[must_use]
     pub const fn is_found_by_coordinator(self) -> bool {
-        matches!(self, Self::WatchedPath | Self::NotThrough)
+        matches!(self, Self::WatchedPath | Self::NotThrough | Self::SentBack)
     }
 
     const fn is_stated_in_a_verdict(self) -> bool {
@@ -150,24 +153,28 @@ pub fn changes_in_verdict(
     Ok(changes)
 }
 
-/// The causes that one Change gives for the Operator's review.
+/// The causes that one Change, or the Task as a whole, gives for the Operator's review.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CausesOfChange {
-    /// The key of the Change.
-    pub change: ChangeKey,
+    /// The key of the Change. None for those of the Task as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeKey>,
     /// The causes, at least one.
     pub causes: BTreeSet<Cause>,
 }
 
 impl CausesOfChange {
-    fn told_apart(self, on_the_wire: impl Fn(Cause) -> i32) -> (String, Vec<i32>, Vec<i32>) {
+    fn told_apart(
+        self,
+        on_the_wire: impl Fn(Cause) -> i32,
+    ) -> (Option<String>, Vec<i32>, Vec<i32>) {
         let (found, said): (Vec<_>, Vec<_>) = self
             .causes
             .into_iter()
             .partition(|cause| cause.is_found_by_coordinator());
         let said = said.into_iter().map(&on_the_wire).collect();
         let found = found.into_iter().map(&on_the_wire).collect();
-        (self.change.to_string(), said, found)
+        (self.change.map(|key| key.to_string()), said, found)
     }
 }
 
@@ -206,15 +213,17 @@ pub struct GivenVerdict {
 
 impl GivenVerdict {
     /// Whether it may be accepted on the Changes of its Task as they are, the lowest first, and on
-    /// those that a later plan dropped. Gives every cause for the Operator's review, which are none
-    /// for one that is to open. Those of the dropped Changes come last.
+    /// those that a later plan dropped, in a Task that was sent back before or was not. Gives every
+    /// cause for the Operator's review, which are none for one that is to open. Those of the Task
+    /// as a whole come first, and those of the dropped Changes last.
     pub fn judged_on(
         &self,
         changes: &[ChangeProgress],
         dropped: &[DroppedChange],
+        was_sent_back: bool,
     ) -> Result<Vec<CausesOfChange>, Box<Refusal>> {
         self.check_keys(changes)?;
-        let causes = self.causes_on(changes, dropped);
+        let causes = self.causes_on(changes, dropped, was_sent_back);
         match self.recommendation {
             Recommendation::Open if !causes.is_empty() => {
                 let causes = causes.into_iter().map(Into::into);
@@ -248,20 +257,25 @@ impl GivenVerdict {
         &self,
         changes: &[ChangeProgress],
         dropped: &[DroppedChange],
+        was_sent_back: bool,
     ) -> Vec<CausesOfChange> {
+        let of_the_task = was_sent_back.then(|| CausesOfChange {
+            change: None,
+            causes: [Cause::SentBack].into(),
+        });
         let causes = changes.iter().map(|change| {
             let stated = self.changes.get(&change.key);
             let stated = stated.into_iter().flat_map(|stated| &stated.causes);
             CausesOfChange {
-                change: change.key.clone(),
+                change: Some(change.key.clone()),
                 causes: change.causes().into_iter().chain(stated.copied()).collect(),
             }
         });
         let kept = dropped.iter().map(|dropped| CausesOfChange {
-            change: dropped.key.clone(),
+            change: Some(dropped.key.clone()),
             causes: dropped.causes(),
         });
-        let causes = causes.chain(kept);
+        let causes = of_the_task.into_iter().chain(causes).chain(kept);
         causes.filter(|causes| !causes.causes.is_empty()).collect()
     }
 
@@ -350,14 +364,17 @@ mod tests {
     }
 
     fn refused(verdict: &GivenVerdict, changes: &[ChangeProgress]) -> (RefusalReason, String) {
-        let refusal = verdict.judged_on(changes, &[]).unwrap_err();
+        let refusal = verdict.judged_on(changes, &[], false).unwrap_err();
         (refusal.reason(), refusal.change().into())
     }
 
     fn causes_of(judged: &[CausesOfChange]) -> Vec<(&str, Vec<Cause>)> {
         let causes = judged.iter();
         causes
-            .map(|on| (on.change.as_str(), on.causes.iter().copied().collect()))
+            .map(|on| {
+                let change = on.change.as_ref().map_or("", ChangeKey::as_str);
+                (change, on.causes.iter().copied().collect())
+            })
             .collect()
     }
 
@@ -371,7 +388,7 @@ mod tests {
         let changes = [through("schema"), through("api")];
         let both = vec![sent("api", Some('a')), sent("schema", Some('a'))];
         let open = verdict(Open, both.clone());
-        assert_eq!(open.judged_on(&changes, &[]), Ok(vec![]));
+        assert_eq!(open.judged_on(&changes, &[], false), Ok(vec![]));
         let review = verdict(ReviewFirst, both);
         let no_cause = (RefusalReason::NoCauseForReview, String::new());
         assert_eq!(refused(&review, &changes), no_cause);
@@ -405,10 +422,12 @@ mod tests {
             change(&mut above);
             let changes = [through("schema"), above];
             let both = vec![sent("schema", Some('a')), sent("api", Some('a'))];
-            let refusal = verdict(Open, both.clone()).judged_on(&changes, &[]);
+            let refusal = verdict(Open, both.clone()).judged_on(&changes, &[], false);
             let refusal = refusal.unwrap_err();
             assert_eq!(refusal.reason(), RefusalReason::CauseForReview);
-            let judged = verdict(ReviewFirst, both).judged_on(&changes, &[]).unwrap();
+            let judged = verdict(ReviewFirst, both)
+                .judged_on(&changes, &[], false)
+                .unwrap();
             let on_the_wire = judged.iter().cloned().map(worker::CausesOfChange::from);
             assert!(refusal.causes.into_iter().eq(on_the_wire));
             let causes = causes_of(&judged);
@@ -430,9 +449,27 @@ mod tests {
             let changes = [through("api")];
             let refusal = refused(&verdict(Open, vec![stated.clone()]), &changes);
             assert_eq!(refusal.0, RefusalReason::CauseForReview);
-            let judged = verdict(ReviewFirst, vec![stated]).judged_on(&changes, &[]);
+            let judged = verdict(ReviewFirst, vec![stated]).judged_on(&changes, &[], false);
             assert_eq!(causes_of(&judged.unwrap()), [("api", vec![cause])]);
         }
+    }
+
+    #[test]
+    fn a_task_that_was_sent_back_is_never_to_open() {
+        let changes = [through("schema"), through("api")];
+        let both = vec![sent("schema", Some('a')), sent("api", Some('a'))];
+        let judged = verdict(ReviewFirst, both.clone()).judged_on(&changes, &[], true);
+        let judged = judged.unwrap();
+        assert_eq!(causes_of(&judged), [("", vec![Cause::SentBack])]);
+        let refusal = verdict(Open, both).judged_on(&changes, &[], true);
+        let refusal = refusal.unwrap_err();
+        assert_eq!(refusal.reason(), RefusalReason::CauseForReview);
+        let of_the_task = worker::CausesOfChange {
+            change: None,
+            said_by_worker: vec![],
+            found_by_coordinator: vec![worker::Cause::SentBack.into()],
+        };
+        assert_eq!(refusal.causes, [of_the_task]);
     }
 
     #[test]
@@ -440,7 +477,7 @@ mod tests {
         let changes = [through("schema")];
         let one = vec![sent("schema", Some('a'))];
         let judged = |verdict: &GivenVerdict, gone: DroppedChange| {
-            let judged = verdict.judged_on(&changes, &[dropped("web", |_| ()), gone]);
+            let judged = verdict.judged_on(&changes, &[dropped("web", |_| ()), gone], false);
             judged.map_err(|refusal| (refusal.reason(), refusal.causes))
         };
         let alters: [(Cause, AlterDropped<'_>); 5] = [
@@ -501,12 +538,14 @@ mod tests {
             })
         });
         let gone: Vec<_> = gone.collect();
-        let refusal = verdict(Open, given.collect()).judged_on(&changes, &gone);
+        let refusal = verdict(Open, given.collect()).judged_on(&changes, &gone, true);
         let every_move = [2, 1, 3, 4, 5, 6].map(|each| worker::Move::try_from(each).unwrap());
         let refusal = refusal.unwrap_err().accepting(every_move);
-        assert_eq!(refusal.causes.len(), 48);
-        for (causes, key) in refusal.causes.iter().zip(keys) {
-            assert_eq!(causes.change, key);
+        assert_eq!(refusal.causes.len(), 49);
+        assert_eq!(refusal.causes[0].change, None);
+        assert_eq!(refusal.causes[0].found_by_coordinator, [9]);
+        for (causes, key) in refusal.causes[1..].iter().zip(keys) {
+            assert_eq!(causes.change(), key);
             assert_eq!(causes.said_by_worker, [1, 2, 3, 4, 5, 6]);
             assert_eq!(causes.found_by_coordinator, [7, 8]);
         }
@@ -524,7 +563,7 @@ mod tests {
             let changes = vec![sent("schema", schema), sent("api", api), sent("web", web)];
             verdict(ReviewFirst, changes)
         };
-        let judged = given(Some('a'), Some('b'), None).judged_on(&changes, &[]);
+        let judged = given(Some('a'), Some('b'), None).judged_on(&changes, &[], false);
         let not_through = vec![Cause::NotThrough];
         let expected = [("api", not_through.clone()), ("web", not_through)];
         assert_eq!(causes_of(&judged.unwrap()), expected);
@@ -563,7 +602,7 @@ mod tests {
             ];
             verdict(ReviewFirst, changes)
         };
-        given(None, None).judged_on(&changes, &[]).unwrap();
+        given(None, None).judged_on(&changes, &[], false).unwrap();
         let not_built = (RefusalReason::ChangeNotImplemented, "api".to_owned());
         assert_eq!(refused(&given(Some('a'), None), &changes), not_built);
         assert_eq!(refused(&given(None, Some('a')), &changes), not_built);
@@ -636,7 +675,7 @@ mod tests {
         assert_eq!(short, Err(Malformed::CommitId { field: "commit" }));
 
         assert_eq!(given(&|change| change.causes = vec![6, 4, 5]), Ok(()));
-        for not_stated in [0, 1, 2, 3, 7, 8, 9] {
+        for not_stated in [0, 1, 2, 3, 7, 8, 9, 10] {
             let refused = given(&|change| change.causes = vec![4, not_stated]);
             assert_eq!(refused, Err(Malformed::CauseNotStated), "{not_stated}");
         }
