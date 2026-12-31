@@ -27,10 +27,16 @@
     for (const button of stopped.splice(0)) button.disabled = false;
   };
 
+  const stay = (event) => {
+    if (isLost && event.target.closest("a[data-topcoat-link]")) event.preventDefault();
+  };
+
   const receive = (event) => {
     const { frame } = JSON.parse(event.data);
     if (frame.t === "snapshot" || frame.t === "swap") regain();
   };
+
+  document.addEventListener("click", stay, { capture: true });
 
   window.WebSocket = class extends WebSocket {
     constructor(url, protocols) {

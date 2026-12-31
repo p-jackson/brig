@@ -731,6 +731,9 @@ message ListTasksRequest {
   optional string project = 1;
   // Leaves out the Tasks in every other state.
   optional TaskState state = 2;
+  // Leaves out the Tasks that ended longer ago than the Coordinator's
+  // configuration folds them after.
+  bool leaves_out_folded = 3;
 }
 
 // The Tasks that were asked for.

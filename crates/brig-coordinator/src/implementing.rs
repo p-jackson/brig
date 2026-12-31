@@ -3,10 +3,10 @@ use brig_domain::{
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
-use crate::Coordinator;
 use crate::claims::WorkerCallError;
 use crate::git::{FetchError, GitError, RegisteredCheckout};
 use crate::store::Source;
+use crate::{Coordinator, Update};
 
 pub enum Begun {
     Accepted(Implemented),
@@ -42,9 +42,11 @@ impl Coordinator {
         worker: i64,
         made: NewMove,
     ) -> Result<Implemented, WorkerCallError> {
+        let task = made.task;
         let implemented = self.answer(worker, Box::pin(self.fetch_and_accept(worker, made)));
         let implemented = implemented.await?;
         self.waits.look_again();
+        self.feed.tell(Update::Task(task));
         Ok(implemented)
     }
 

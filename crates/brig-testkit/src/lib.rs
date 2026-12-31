@@ -1,9 +1,11 @@
+mod all_tasks;
 mod browser;
 mod checkout;
 mod home;
 mod program;
 mod sbx;
 mod scenario;
+mod worker;
 
 pub use browser::stand_in_for_browser;
 pub use checkout::{SANDBOX_UPLOAD, add_remote_of_sandbox, commit, fixture_checkout, git, head};

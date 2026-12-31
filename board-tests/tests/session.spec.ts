@@ -32,7 +32,7 @@ test("the link signs in once, and leaves no secret in the address", async ({
   const link = await home.openBoard();
   await page.goto(link);
   await expect(page.locator("#status")).toBeVisible();
-  expect(page.url()).toBe(`${url}/`);
+  expect(page.url()).toBe(`${url}/tasks`);
   const [cookie] = await page.context().cookies();
   expect(cookie).toMatchObject({
     name: `brig-session-${new URL(url).port}`,

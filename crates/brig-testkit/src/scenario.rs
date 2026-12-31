@@ -8,6 +8,7 @@ use brig_domain::{NewWorker, RepositoryName};
 use brig_proto::host::{AddRepositoryRequest, AddTasksRequest, NewTask, TaskKind};
 use tokio::runtime::Builder;
 
+use crate::all_tasks::all_tasks;
 use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
 
@@ -26,6 +27,7 @@ pub struct LiveWorker {
 pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
     match name {
         "empty" => empty(paths),
+        "all-tasks" => all_tasks(paths),
         "held-task" => held_task(paths),
         "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),
         _ => bail!("there is no scenario named {name}"),
@@ -143,7 +145,7 @@ fn build<T>(paths: &Paths, act: impl AsyncFnOnce(&Arc<Coordinator>) -> Result<T>
     ))?
 }
 
-async fn register_a_fixture(
+pub async fn register_a_fixture(
     coordinator: &Coordinator,
     paths: &Paths,
     name: &str,
@@ -166,7 +168,7 @@ async fn register_a_fixture(
     Ok(repository.name)
 }
 
-async fn live_worker(
+pub async fn live_worker(
     coordinator: &Arc<Coordinator>,
     name: &str,
     repository: Option<RepositoryName>,

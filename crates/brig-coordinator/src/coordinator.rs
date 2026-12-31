@@ -30,6 +30,7 @@ use crate::{
 };
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
+const SECONDS_OF_A_DAY: u64 = 24 * 60 * 60;
 
 /// The one layer that every door to the Coordinator calls.
 pub struct Coordinator {
@@ -134,7 +135,9 @@ impl Coordinator {
     ) -> Result<(), ChangeError> {
         self.store
             .rename_project(rename, self.clock.now(), door)
-            .await
+            .await?;
+        self.feed.tell(Update::Project);
+        Ok(())
     }
 
     /// Every Project, by name.
@@ -146,6 +149,9 @@ impl Coordinator {
     pub async fn add_tasks(&self, tasks: &NewTasks, door: Door) -> Result<AddedTasks, ChangeError> {
         let added = self.store.add_tasks(tasks, self.clock.now(), door).await?;
         self.waits.look_again();
+        for &id in &added.ids {
+            self.feed.tell(Update::Task(id));
+        }
         Ok(added)
     }
 
@@ -154,6 +160,7 @@ impl Coordinator {
     pub async fn edit_task(&self, edit: &TaskEdit, door: Door) -> Result<(), ChangeError> {
         self.store.edit_task(edit, &self.silence(), door).await?;
         self.waits.look_again();
+        self.feed.tell(Update::Task(edit.task));
         Ok(())
     }
 
@@ -163,6 +170,7 @@ impl Coordinator {
         let waited = self.store.cancel_task(cancel, &silence, door).await?;
         self.stop_waiting(waited);
         self.waits.look_again();
+        self.feed.tell(Update::Task(cancel.task));
         self.tidy_up(Some(cancel.task)).await;
         Ok(())
     }
@@ -177,13 +185,36 @@ impl Coordinator {
         let waited = self.store.release_task(release, &silence, door).await?;
         self.stop_waiting(waited);
         self.waits.look_again();
+        self.feed.tell(Update::Task(release.task));
         self.tidy_up(Some(release.task)).await;
         Ok(())
     }
 
     /// The Tasks a filter leaves, oldest first.
     pub async fn tasks(&self, filter: &TaskFilter) -> Result<Vec<TaskSummary>, ReadError> {
-        self.store.tasks(filter, &self.silence()).await
+        let mut tasks = self.store.tasks(filter, &self.silence()).await?;
+        if filter.leaves_out_folded {
+            tasks.retain(|task| !self.is_folded(task));
+        }
+        Ok(tasks)
+    }
+
+    /// Whether a Task ended longer ago than the configuration's `fold_ended_after_days`, which is
+    /// when a list folds it away.
+    #[must_use]
+    pub fn is_folded(&self, task: &TaskSummary) -> bool {
+        let days = u64::from(self.config.fold_ended_after_days);
+        let unfolded = Duration::from_secs(days * SECONDS_OF_A_DAY);
+        let folded_before = self.clock.now().checked_sub(unfolded);
+        task.ended_at
+            .zip(folded_before.ok())
+            .is_some_and(|(ended_at, folded_before)| ended_at < folded_before)
+    }
+
+    /// How many days after its end a Task is folded away.
+    #[must_use]
+    pub fn fold_ended_after_days(&self) -> u32 {
+        self.config.fold_ended_after_days
     }
 
     /// One Task in full.
@@ -247,5 +278,73 @@ impl Coordinator {
             }
             self.listening.forget_recorded_wake(woke_at);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use brig_domain::TaskState;
+    use brig_proto::host::Priority;
+
+    use super::*;
+    use crate::claims::tests::{add, cancel, hand_in_a_report, live, served_as, start};
+
+    const DAY: Duration = Duration::from_secs(SECONDS_OF_A_DAY);
+    const MOMENT: Duration = Duration::from_millis(1);
+
+    async fn unfolded(coordinator: &Coordinator, state: Option<TaskState>) -> Vec<i64> {
+        let filter = TaskFilter {
+            state,
+            leaves_out_folded: true,
+            ..TaskFilter::default()
+        };
+        let tasks = coordinator.tasks(&filter).await.unwrap();
+        tasks.into_iter().map(|task| task.id.0).collect()
+    }
+
+    #[tokio::test]
+    async fn a_task_is_folded_once_it_ended_more_than_the_days_ago() {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let config = Config {
+            fold_ended_after_days: 3,
+            ..Config::default()
+        };
+        let served = served_as(clock, config).await;
+        let coordinator = &served.coordinator;
+        let complete = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        start(coordinator, ada).await;
+        hand_in_a_report(coordinator, ada, complete).await;
+        time.pass(DAY);
+        let cancelled = add(coordinator, "web", Priority::Normal, &[]).await;
+        cancel(coordinator, cancelled).await.unwrap();
+        let ready = add(coordinator, "web", Priority::Normal, &[complete]).await;
+
+        time.pass(2 * DAY);
+        let everything = [complete, cancelled, ready];
+        assert_eq!(unfolded(coordinator, None).await, everything);
+        time.pass(MOMENT);
+        assert_eq!(unfolded(coordinator, None).await, [cancelled, ready]);
+        let state = Some(TaskState::Complete);
+        assert_eq!(unfolded(coordinator, state).await, [0; 0]);
+        time.pass(DAY);
+        assert_eq!(unfolded(coordinator, None).await, [ready]);
+        time.pass(1_000 * DAY);
+        assert_eq!(unfolded(coordinator, None).await, [ready]);
+        let all = coordinator.tasks(&TaskFilter::default()).await.unwrap();
+        assert_eq!(all.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_fold_older_than_time_folds_nothing() {
+        let config = Config {
+            fold_ended_after_days: u32::MAX,
+            ..Config::default()
+        };
+        let served = served_as(Clock::system(), config).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        cancel(coordinator, task).await.unwrap();
+        assert_eq!(unfolded(coordinator, None).await, [task]);
     }
 }

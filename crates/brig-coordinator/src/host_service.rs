@@ -1598,8 +1598,8 @@ mod tests {
         }
         let state = Some(host::TaskState::Cancelled.into());
         let request = ListTasksRequest {
-            project: None,
             state,
+            ..Default::default()
         };
         let listed = client.list_tasks(request).await.unwrap().into_inner().tasks;
         let ids: Vec<_> = listed.iter().map(|task| task.id).collect();
@@ -1923,7 +1923,7 @@ mod tests {
         }
         let request = ListTasksRequest {
             project: Some("web".into()),
-            state: None,
+            ..Default::default()
         };
         let refusal = client.list_tasks(request).await.unwrap_err();
         assert_eq!(refusal.code(), Code::NotFound);

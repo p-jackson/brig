@@ -59,7 +59,7 @@ fn router(coordinator: Arc<Coordinator>) -> RouterBuilder {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
     use std::{env, fs};
@@ -88,9 +88,9 @@ mod tests {
 
     const BROWSER: &str = r#"printf '%s' "$1" > "$0""#;
 
-    struct Pages {
-        time: ClockHands,
-        coordinator: Arc<Coordinator>,
+    pub struct Pages {
+        pub time: ClockHands,
+        pub coordinator: Arc<Coordinator>,
         opened: PathBuf,
         door: Door,
         session: String,
@@ -160,7 +160,11 @@ mod tests {
         }
 
         async fn board(&self) -> String {
-            let answer = self.ask(Method::GET, "/").await;
+            self.read("/tasks").await
+        }
+
+        pub async fn read(&self, path: &str) -> String {
+            let answer = self.ask(Method::GET, path).await;
             assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
             answer.body
         }
@@ -191,7 +195,7 @@ mod tests {
         Some(session.strip_prefix("brig-session-24700=").unwrap())
     }
 
-    async fn on_pages(act: impl AsyncFnOnce(Pages)) {
+    pub async fn on_pages(act: impl AsyncFnOnce(Pages)) {
         let home = tempfile::tempdir().unwrap();
         let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
         let paths = Paths::under(home.path());
@@ -253,6 +257,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_board_opens_at_its_first_view() {
+        on_pages(async |pages| {
+            let answer = pages.ask(Method::GET, "/").await;
+            assert_eq!(answer.status, StatusCode::SEE_OTHER);
+            assert_eq!(answer.header(header::LOCATION), Some("/tasks"));
+            let page = pages.board().await;
+            let (_, views) = page.split_once("<nav").unwrap();
+            let (views, _) = views.split_once("</nav>").unwrap();
+            for part in ["href=\"/tasks\"", "aria-current=\"page\"", ">All Tasks</a>"] {
+                assert!(views.contains(part), "{views}");
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn the_lost_connection_script_comes_before_the_runtime_and_nothing_is_inline() {
         on_pages(async |pages| {
             let page = pages.board().await;
@@ -282,7 +302,8 @@ mod tests {
     async fn every_answer_to_a_session_carries_the_policy_and_is_not_kept() {
         on_pages(async |pages| {
             for (method, path, expected) in [
-                (Method::GET, "/", StatusCode::OK),
+                (Method::GET, "/", StatusCode::SEE_OTHER),
+                (Method::GET, "/tasks", StatusCode::OK),
                 (Method::GET, "/sign-in", StatusCode::OK),
                 (Method::GET, "/no-such-page", StatusCode::NOT_FOUND),
                 (Method::DELETE, "/", StatusCode::METHOD_NOT_ALLOWED),
@@ -338,6 +359,7 @@ mod tests {
         on_pages(async |pages| {
             for (method, path) in [
                 (Method::GET, "/"),
+                (Method::GET, "/tasks?task=1"),
                 (Method::GET, "/no-such-page"),
                 (Method::GET, "/_topcoat/assets/no-such-asset"),
                 (Method::GET, "/sign-in/more"),
@@ -362,7 +384,7 @@ mod tests {
                 let request = request.header(header::COOKIE, cookies);
                 pages.send(request, Body::empty()).await.assert_signed_out();
             }
-            let request = pages.request(Method::POST, "/");
+            let request = pages.request(Method::POST, "/tasks");
             let request = request.header("x-topcoat-runtime", "true");
             let request = request.header(header::CONTENT_TYPE, "application/json");
             pages.send(request, "{}").await.assert_signed_out();
@@ -410,9 +432,9 @@ mod tests {
             let host = origin.strip_prefix("http://").unwrap();
             let cookie = format!("brig-session-24700={}", pages.session);
             let (get, post) = (Method::GET, Method::POST);
-            let page = "/";
+            let page = "/tasks";
             let region = "/board/status";
-            let other_uri = "http://brig.example/";
+            let other_uri = "http://brig.example/tasks";
             let web_socket = ("upgrade", "websocket");
             for (method, uri, headers, is_refused) in [
                 (&get, page, vec![("host", host)], false),

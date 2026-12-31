@@ -5,8 +5,8 @@ use brig_domain::{AttachmentId, NewStuckReason, NewWait, TaskId};
 use jiff::Timestamp;
 use tokio::sync::{Notify, watch};
 
-use crate::Coordinator;
 use crate::claims::WorkerCallError;
+use crate::{Coordinator, Update};
 
 /// What a Worker said when it could not carry on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +94,9 @@ impl Coordinator {
     ) -> Result<(), WorkerCallError> {
         let at = self.clock.now();
         self.answer(worker, self.store.say_stuck(worker, stuck, at))
-            .await
+            .await?;
+        self.feed.tell(Update::Task(stuck.task));
+        Ok(())
     }
 
     pub(crate) async fn resume(&self, worker: i64, task: TaskId) -> Result<(), WorkerCallError> {
@@ -102,6 +104,7 @@ impl Coordinator {
         self.answer(worker, self.store.resume(worker, task, at))
             .await?;
         self.waits.look_again();
+        self.feed.tell(Update::Task(task));
         Ok(())
     }
 

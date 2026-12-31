@@ -75,12 +75,32 @@ impl<'a> SignedInUpdates<'a> {
         Ok(signed_in)
     }
 
-    pub async fn wait_for(&mut self, wanted: Update) -> Result<()> {
+    pub async fn wait_for(&mut self, wanted: impl Fn(Update) -> bool) -> Result<()> {
         loop {
             let update = self.updates.next().await;
+            let is_wanted = update.is_none_or(&wanted);
+            if is_wanted {
+                self.updates.skip_to_now();
+            }
             self.leave_when_signed_out().await?;
-            if update.is_none_or(|update| update == wanted) {
+            if is_wanted {
                 return Ok(());
+            }
+        }
+    }
+
+    pub async fn read<T, E, Reading>(&self, read: impl Fn() -> Reading) -> Result<T>
+    where
+        E: Error + Send + Sync + 'static,
+        Reading: Future<Output = Result<T, E>>,
+    {
+        loop {
+            match logged(read().await) {
+                Err(_) if connected_untracked(self.cx) => {
+                    sleep(BEFORE_ASKING_AGAIN).await;
+                    self.leave_when_signed_out().await?;
+                }
+                answer => return Ok(answer?),
             }
         }
     }
@@ -109,7 +129,7 @@ pub fn give(cx: &Cx, secret: &str) -> Result<()> {
 pub fn logged<T, E: Error + 'static>(result: Result<T, E>) -> Result<T, E> {
     result.inspect_err(|error| {
         let error: &dyn Error = error;
-        tracing::error!(error, "a board session could not be read or written");
+        tracing::error!(error, "the board could not read or write what it needed");
     })
 }
 

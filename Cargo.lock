@@ -251,6 +251,7 @@ version = "0.1.0"
 dependencies = [
  "brig-coordinator",
  "brig-domain",
+ "brig-proto",
  "hyper",
  "hyper-util",
  "jiff",
@@ -330,6 +331,7 @@ dependencies = [
  "snapbox",
  "tempfile",
  "tokio",
+ "tonic",
  "tracing-subscriber",
 ]
 

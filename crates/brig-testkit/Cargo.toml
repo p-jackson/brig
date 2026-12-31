@@ -19,6 +19,7 @@ serde_json.workspace = true
 snapbox.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+tonic = { workspace = true, features = ["channel", "codegen"] }
 tracing-subscriber.workspace = true
 
 [lints]
