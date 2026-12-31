@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE changes SET dropped_by = ?1, base = NULL, head = NULL, fingerprint = NULL,\n                 built_as_lowest = 0, files_changed = NULL, lines_added = NULL,\n                 lines_removed = NULL\n             WHERE claim_id = ?2 AND key = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "0f33dc4c034d1267be955b3e6d6b7504e3f810df1435c6ddaaa2ab8174553135"
+}

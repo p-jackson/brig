@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use brig_domain::{AttachmentId, NewRejection, NewSendBack, TaskId};
 
+use crate::workers::to_its_end;
 use crate::{ChangeError, Coordinator, Door, Update};
 
 /// The last time the Operator sent a claimed Task back.
@@ -28,28 +31,39 @@ pub struct AnsweredWorker {
 
 impl Coordinator {
     /// Sends a Task back with feedback for the Worker that holds it, and records it. Gives the
-    /// Attachment that holds the feedback.
+    /// Attachment that holds the feedback. Once begun this runs to its end, also when the caller
+    /// stops waiting for it.
     pub async fn send_back(
-        &self,
+        self: &Arc<Self>,
         sent: &NewSendBack,
         door: Door,
     ) -> Result<(Decided, AttachmentId), ChangeError> {
-        let silence = self.silence();
-        let (answered, feedback) = self.store.send_back(sent, &silence, door).await?;
-        Ok((self.tell(answered, sent.task), feedback))
+        let (coordinator, sent) = (Arc::clone(self), sent.clone());
+        to_its_end(async move {
+            let silence = coordinator.silence();
+            let decided = coordinator.store.send_back(&sent, &silence, door).await;
+            let (answered, feedback) = decided?;
+            Ok((coordinator.tell(answered, sent.task), feedback))
+        })
+        .await
     }
 
-    /// Rejects the Changes of a Task, which cancels it for good, and records it.
+    /// Rejects the Changes of a Task, which cancels it for good, and records it. Once begun this
+    /// runs to its end, also when the caller stops waiting for it.
     pub async fn reject(
-        &self,
+        self: &Arc<Self>,
         rejection: &NewRejection,
         door: Door,
     ) -> Result<Decided, ChangeError> {
-        let silence = self.silence();
-        let answered = self.store.reject(rejection, &silence, door).await?;
-        let decided = self.tell(answered, rejection.task);
-        self.tidy_up(Some(rejection.task)).await;
-        Ok(decided)
+        let (coordinator, rejection) = (Arc::clone(self), rejection.clone());
+        to_its_end(async move {
+            let silence = coordinator.silence();
+            let decided = coordinator.store.reject(&rejection, &silence, door).await;
+            let decided = coordinator.tell(decided?, rejection.task);
+            coordinator.tidy_up(Some(rejection.task)).await;
+            Ok(decided)
+        })
+        .await
     }
 
     fn tell(&self, answered: AnsweredWorker, task: TaskId) -> Decided {
@@ -67,7 +81,6 @@ impl Coordinator {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::Duration;
 
     use brig_domain::{
@@ -90,13 +103,14 @@ mod tests {
     use crate::verdicts::tests::{MINUTE, OPEN, REVIEW_FIRST, says, verdict};
     use crate::waiting::Waited;
     use crate::waiting::tests::{held, say_stuck, wait};
+    use crate::workers::tests::begin_and_leave;
     use crate::{Change, Clock, ReadError, Unknown};
 
     const MOMENT: Duration = Duration::from_millis(1);
     const SENT_BACK: (TaskState, Option<Stage>) = (TaskState::Claimed, Some(Stage::Implement));
 
     async fn send_back(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         id: i64,
         verdict: VerdictId,
         door: Door,
@@ -111,7 +125,7 @@ mod tests {
     }
 
     async fn reject(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         id: i64,
         verdict: VerdictId,
         door: Door,
@@ -405,6 +419,31 @@ mod tests {
         cancel(&coordinator, other).await.unwrap();
         let other = coordinator.task(TaskId(other)).await.unwrap();
         assert!(!other.summary.is_rejected);
+    }
+
+    #[tokio::test]
+    async fn the_feed_hears_of_a_decision_whose_caller_stopped_waiting() {
+        for is_sent_back in [true, false] {
+            let building = Building::waits(Clock::system()).await;
+            let (coordinator, task) = (building.coordinator(), building.task);
+            let verdict = building.current().await;
+            let mut updates = coordinator.updates();
+            begin_and_leave(&mut Box::pin(async {
+                if is_sent_back {
+                    let _ = send_back(coordinator, task, verdict, Door::Board).await;
+                } else {
+                    let _ = reject(coordinator, task, verdict, Door::Board).await;
+                }
+            }))
+            .await;
+            while updates.next().await != Some(Update::Task(TaskId(task))) {}
+            let expected = if is_sent_back {
+                SENT_BACK
+            } else {
+                (TaskState::Cancelled, None)
+            };
+            assert_eq!(standing(coordinator, task).await, expected);
+        }
     }
 
     #[tokio::test]

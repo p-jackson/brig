@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use ammonia::{Builder, UrlRelative};
-use brig_domain::{RenderedMarkdown, summary_line};
+use brig_domain::{RenderedMarkdown, summary_line, unformatted};
 use libfuzzer_sys::fuzz_target;
 
 const IMAGE: &str = " src=\"";
@@ -127,6 +127,10 @@ fn with_quotes_unescaped(html: &str) -> String {
         .replace("&nbsp;", "\u{a0}")
 }
 
+fn changes_direction(character: char) -> bool {
+    matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 fuzz_target!(|text: &str| {
     let rendered = RenderedMarkdown::of(text);
     assert_no_letter_is_lost(text, rendered.as_str());
@@ -139,4 +143,8 @@ fuzz_target!(|text: &str| {
     let line = summary_line(text);
     assert!(line.chars().count() <= LONGEST_LINE);
     assert!(!line.contains(char::is_control));
+    let shown = unformatted(text);
+    assert_eq!(shown.chars().count(), text.chars().count());
+    assert!(!shown.contains(changes_direction));
+    assert_eq!(unformatted(&shown), shown);
 });

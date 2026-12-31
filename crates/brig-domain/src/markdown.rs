@@ -154,6 +154,13 @@ pub fn summary_line(opening: &str) -> String {
     line.chars().map(shown).collect()
 }
 
+/// A text that is no markdown, as it can be shown among other text: each character that would change
+/// the order of the text around, and each control character but newline and tab, is U+FFFD.
+#[must_use]
+pub fn unformatted(text: &str) -> String {
+    text.chars().map(shown).collect()
+}
+
 fn events(text: &str) -> OffsetIter<'_> {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
@@ -701,6 +708,10 @@ mod tests {
             ("שלום\u{200f}", "<p>שלום\u{200f}</p>"),
         ]);
         assert_eq!(summary_line("- a\u{202e}b&#8;"), "a\u{fffd}b\u{fffd}");
+        assert_eq!(
+            unformatted("*a*\u{202e}b\u{2066}\u{8}\n\t<"),
+            "*a*\u{fffd}b\u{fffd}\u{fffd}\n\t<"
+        );
     }
 
     #[test]

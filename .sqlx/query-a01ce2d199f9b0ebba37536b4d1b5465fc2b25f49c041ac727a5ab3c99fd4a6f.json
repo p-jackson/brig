@@ -1,0 +1,93 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT move_attachments.attachment_id AS \"attachment!\", moves.change_key,\n                   moves.round AS \"round: u32\", moves.checks_result,\n                   moves.claim_id IS\n                       (SELECT id FROM claims\n                        WHERE id = (SELECT max(id) FROM claims WHERE task_id = ?1)\n                            AND lost_as IS NOT 'released') AS \"is_under_latest_claim!: bool\",\n                   reviews.reviewer AS \"reviewer?\", reviews.result AS \"review?\"\n               FROM claims JOIN moves ON moves.claim_id = claims.id\n                   JOIN move_attachments ON move_attachments.move_id = moves.id\n                   LEFT JOIN reviews ON reviews.move_id = moves.id\n                       AND reviews.attachment_id = move_attachments.attachment_id\n               WHERE claims.task_id = ?1 ORDER BY moves.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "attachment!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "move_attachments",
+            "name": "attachment_id"
+          }
+        }
+      },
+      {
+        "name": "change_key",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "round: u32",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "checks_result",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "checks_result"
+          }
+        }
+      },
+      {
+        "name": "is_under_latest_claim!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "reviewer?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reviews",
+            "name": "reviewer"
+          }
+        }
+      },
+      {
+        "name": "review?",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reviews",
+            "name": "result"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "a01ce2d199f9b0ebba37536b4d1b5465fc2b25f49c041ac727a5ab3c99fd4a6f"
+}

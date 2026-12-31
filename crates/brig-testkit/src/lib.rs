@@ -8,6 +8,7 @@ mod ports;
 mod program;
 mod sbx;
 mod scenario;
+mod verdicts;
 mod worker;
 
 pub use browser::stand_in_for_browser;

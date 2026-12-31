@@ -14,10 +14,10 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
 
-use crate::Clock;
 use crate::checkout::{git_in, path_of};
 use crate::implementing::EarlierBuild;
 use crate::review_worktree::is_gone;
+use crate::{ChangeSize, Clock};
 
 pub const LONGEST_FETCH: Duration = Duration::from_secs(60);
 const LONGEST_READ: Duration = Duration::from_secs(20);
@@ -98,6 +98,7 @@ pub enum FetchError {
 pub struct Fetched<'a> {
     pub fingerprint: String,
     pub files: Vec<u8>,
+    pub size: ChangeSize,
     pub head: FetchedCommit<'a>,
 }
 
@@ -157,13 +158,14 @@ impl<'a> RegisteredCheckout<'a> {
     ) -> Result<Fetched<'a>, FetchError> {
         let fetched = self.bring_in(worker, task, head, room).await?;
         let read = fetched.quarantine.read(base, head, builds_of_others);
-        let (fingerprint, files) = tokio::select! {
+        let (fingerprint, files, size) = tokio::select! {
             read = read => read?,
             () = self.clock.sleep(LONGEST_READ) => return Err(FetchError::TooLarge),
         };
         Ok(Fetched {
             fingerprint,
             files,
+            size,
             head: fetched,
         })
     }
@@ -400,7 +402,7 @@ impl<'a> Quarantine<'a> {
         base: &CommitId,
         head: &CommitId,
         builds_of_others: &[EarlierBuild],
-    ) -> Result<(String, Vec<u8>), FetchError> {
+    ) -> Result<(String, Vec<u8>, ChangeSize), FetchError> {
         if !self.is_a_commit(head).await? {
             return Err(FetchError::HeadNotACommit);
         }
@@ -417,8 +419,18 @@ impl<'a> Quarantine<'a> {
             Err(GitError::TooLong) => return Err(FetchError::TooLarge),
             files => files?,
         };
-        let fingerprint = self.fingerprint(base, head).await?;
-        Ok((fingerprint, files))
+        let (fingerprint, size) =
+            tokio::try_join!(self.fingerprint(base, head), self.size(base, head))?;
+        Ok((fingerprint, files, size))
+    }
+
+    async fn size(&self, base: &CommitId, head: &CommitId) -> Result<ChangeSize, GitError> {
+        let mut git = self.git();
+        git.args(DIFF)
+            .args(["--shortstat", "--diff-algorithm=myers"])
+            .args([base.as_str(), head.as_str()]);
+        let counted = answer(git, &b""[..], LONGEST_ANSWER).await?;
+        Ok(size_in(&String::from_utf8_lossy(&counted)))
     }
 
     async fn first_held_by<'b>(
@@ -553,6 +565,23 @@ impl Drop for Quarantine<'_> {
             tracing::warn!(%path, %error, "could not delete what was fetched and not kept");
         }
     }
+}
+
+fn size_in(counted: &str) -> ChangeSize {
+    let mut size = ChangeSize::default();
+    for part in counted.trim().split(", ") {
+        let Some((count, what)) = part.split_once(' ') else {
+            continue;
+        };
+        let counted = match what.as_bytes().first() {
+            Some(b'f') => &mut size.files,
+            Some(b'i') => &mut size.lines_added,
+            Some(b'd') => &mut size.lines_removed,
+            _ => continue,
+        };
+        *counted = count.parse().unwrap_or_default();
+    }
+    size
 }
 
 pub async fn within<T, E: From<GitError>>(

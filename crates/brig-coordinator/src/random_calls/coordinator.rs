@@ -43,6 +43,15 @@ use crate::server::tests::{Served, register_repository};
 use crate::worker_service::Caller;
 use crate::{ChangeError, Clock, ClockHands, Door};
 
+const COLUMNS_OF_A_BUILD: [&str; 7] = [
+    "base",
+    "head",
+    "fingerprint",
+    "built_as_lowest",
+    "files_changed",
+    "lines_added",
+    "lines_removed",
+];
 const STEP: Duration = Duration::from_secs(1);
 
 pub struct Driven {
@@ -477,7 +486,7 @@ impl Driven {
                 let allowed: &[_] = match request {
                     Request::Plan(_) if is_dropped => columns,
                     Request::Plan(_) => &["position", "declared"],
-                    Request::Implement(_) => &["base", "head", "fingerprint", "built_as_lowest"],
+                    Request::Implement(_) => &COLUMNS_OF_A_BUILD,
                     Request::Declare(_) => &["declared"],
                     _ => &[],
                 };

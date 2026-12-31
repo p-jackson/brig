@@ -1,6 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use brig_domain::{AttachmentId, AttachmentLabel, NewAttachment, NewGuidance, TaskId};
+use brig_domain::{
+    AttachmentId, AttachmentLabel, Examination, NewAttachment, NewGuidance, Outcome, TaskId,
+};
 
 use crate::claims::WorkerCallError;
 use crate::{ChangeError, Coordinator, Door, ReadError, Update};
@@ -20,6 +22,30 @@ pub struct Attachment {
     pub change: Option<String>,
 }
 
+/// A checks or Self-review Move that an Attachment was handed in with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedInResult {
+    /// The number of the round.
+    pub round: u32,
+    /// What the Move said came of everything that this Attachment is about, which is more than one
+    /// review when their reviewers wrote the same text.
+    pub outcomes: BTreeMap<Examination, Outcome>,
+    /// Those of them that no later round of the same Change replaced. Empty when the Move was made
+    /// under an earlier Claim, or under one that was released.
+    pub latest: BTreeSet<Examination>,
+}
+
+/// The Move that an Attachment was handed in with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedIn {
+    /// The key of the Change that the Move was about. None when it was about the whole Task.
+    pub change: Option<String>,
+    /// Whether it was made under the latest Claim on the Task, while that is not released.
+    pub is_under_latest_claim: bool,
+    /// The result, for a checks or a Self-review Move.
+    pub result: Option<HandedInResult>,
+}
+
 impl Coordinator {
     /// One Attachment with its text, which is not to be trusted when a Worker wrote it.
     pub async fn attachment(&self, id: AttachmentId) -> Result<(Attachment, String), ReadError> {
@@ -35,6 +61,14 @@ impl Coordinator {
         after: Option<AttachmentId>,
     ) -> Result<BTreeMap<AttachmentId, String>, ReadError> {
         self.store.openings_of_attachments(task, after).await
+    }
+
+    /// The Move that each Attachment on a Task was handed in with, for those that a Move named.
+    pub async fn moves_of_attachments(
+        &self,
+        task: TaskId,
+    ) -> Result<BTreeMap<AttachmentId, HandedIn>, ReadError> {
+        self.store.moves_of_attachments(task).await
     }
 
     /// Adds guidance to a Task that has not ended, and records it. A Worker that waits on the Task

@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use brig_coordinator::TaskSummary;
-use brig_domain::{AttachmentId, TaskId, TaskState};
+use brig_domain::{AttachmentId, DecisionKind, TaskId, TaskState, VerdictId};
 
 pub const IN_PROGRESS: &str = "/in-progress";
 pub const ALL_TASKS: &str = "/tasks";
 pub const PANEL: &str = "panel";
+pub const DECIDED: &str = "decided";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -95,12 +96,48 @@ impl Filter {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Open(DecisionKind, VerdictId),
+    Made { of: VerdictId, is_heard: bool },
+}
+
+const MADE: &str = "decided";
+const MADE_UNHEARD: &str = "decided-unheard";
+
+impl Decision {
+    fn from_pair(name: &str, value: &str) -> Option<Self> {
+        let verdict = VerdictId(value.parse().ok()?);
+        let made = |is_heard| Self::Made {
+            of: verdict,
+            is_heard,
+        };
+        match name {
+            MADE => Some(made(true)),
+            MADE_UNHEARD => Some(made(false)),
+            _ => Some(Self::Open(name.parse().ok()?, verdict)),
+        }
+    }
+
+    const fn as_pair(self) -> (&'static str, VerdictId) {
+        match self {
+            Self::Open(kind, verdict) => (kind.as_str(), verdict),
+            Self::Made { of, is_heard: true } => (MADE, of),
+            Self::Made {
+                of,
+                is_heard: false,
+            } => (MADE_UNHEARD, of),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     pub view: View,
     pub filter: Filter,
     pub picked: Option<TaskId>,
     pub opened: Option<AttachmentId>,
+    pub decision: Option<Decision>,
     pub unfolded: BTreeSet<TaskId>,
 }
 
@@ -111,6 +148,7 @@ impl Address {
             filter: Filter::All,
             picked: None,
             opened: None,
+            decision: None,
             unfolded: BTreeSet::new(),
         }
     }
@@ -129,13 +167,53 @@ impl Address {
                 "task" => address.picked = task(),
                 "attachment" => address.opened = value.parse().ok().map(AttachmentId),
                 "unfolded" => address.unfolded.extend(task()),
-                _ => {}
+                _ => address.decision = Decision::from_pair(name, value).or(address.decision),
             }
         }
         if address.picked.is_none() {
             address.opened = None;
+            address.decision = None;
         }
         address
+    }
+
+    pub fn from_link(link: &str) -> Option<Self> {
+        let link = link.split('#').next().unwrap_or_default();
+        let (path, query) = link.split_once('?').unwrap_or((link, ""));
+        let mut views = View::EVERY.into_iter();
+        let view = views.find(|view| view.path() == path)?;
+        Some(Self::from_query(view, query))
+    }
+
+    pub fn at_the_panel(&self) -> String {
+        self.at(PANEL)
+    }
+
+    pub fn deciding(&self, task: TaskId, kind: DecisionKind, verdict: VerdictId) -> String {
+        let address = Self {
+            picked: Some(task),
+            opened: None,
+            decision: Some(Decision::Open(kind, verdict)),
+            ..self.clone()
+        };
+        address.at(&words_id(kind, task))
+    }
+
+    pub fn putting_off(&self, kind: DecisionKind) -> String {
+        let address = Self {
+            decision: None,
+            ..self.clone()
+        };
+        address.at(&open_id(kind))
+    }
+
+    pub fn decided(&self, of: VerdictId, is_heard: bool) -> String {
+        let address = Self {
+            opened: None,
+            decision: Some(Decision::Made { of, is_heard }),
+            ..self.clone()
+        };
+        address.at(DECIDED)
     }
 
     pub fn listing(&self, filter: Filter, fragment: &str) -> String {
@@ -143,6 +221,7 @@ impl Address {
             filter,
             picked: self.picked,
             opened: self.opened,
+            decision: self.decision,
             ..Self::of(View::AllTasks)
         };
         address.at(fragment)
@@ -160,6 +239,7 @@ impl Address {
         let address = Self {
             picked: Some(task),
             opened: None,
+            decision: None,
             ..self.clone()
         };
         address.at(PANEL)
@@ -185,6 +265,7 @@ impl Address {
         let address = Self {
             picked: None,
             opened: None,
+            decision: None,
             ..self.clone()
         };
         address.at(focused)
@@ -214,6 +295,10 @@ impl Address {
         if let Some(attachment) = self.opened {
             add("attachment", &attachment.to_string());
         }
+        if let Some(decision) = self.decision {
+            let (name, verdict) = decision.as_pair();
+            add(name, &verdict.to_string());
+        }
         for fold in &self.unfolded {
             add("unfolded", &fold.to_string());
         }
@@ -232,6 +317,14 @@ pub fn row_id(task: TaskId) -> String {
 
 pub fn attachment_id(attachment: AttachmentId) -> String {
     format!("attachment-{attachment}")
+}
+
+pub fn open_id(kind: DecisionKind) -> String {
+    format!("open-{}", kind.as_str())
+}
+
+pub fn words_id(kind: DecisionKind, task: TaskId) -> String {
+    format!("{}-{task}-text", kind.as_str())
 }
 
 pub fn card_id(task: TaskId) -> String {
@@ -263,6 +356,7 @@ mod tests {
             filter: Filter::Ready,
             picked: Some(TaskId(7)),
             opened: None,
+            decision: None,
             unfolded: [TaskId(1), TaskId(3)].into(),
         };
         assert_eq!(address, expected);
@@ -327,6 +421,65 @@ mod tests {
     }
 
     #[test]
+    fn an_open_decision_names_its_verdict_until_another_task_is_picked() {
+        let address = Address::from_query(View::AllTasks, "filter=ready&task=7&unfolded=1");
+        let (send_back, verdict) = (DecisionKind::SendBack, VerdictId(12));
+        let link = address.deciding(TaskId(7), send_back, verdict);
+        let expected = "/tasks?filter=ready&task=7&send-back=12&unfolded=1#send-back-7-text";
+        assert_eq!(link, expected);
+        let address = Address::from_link(&link).unwrap();
+        assert_eq!(address.decision, Some(Decision::Open(send_back, verdict)));
+        for (link, expected) in [
+            (
+                address.deciding(TaskId(7), DecisionKind::Reject, VerdictId(13)),
+                "/tasks?filter=ready&task=7&reject=13&unfolded=1#reject-7-text",
+            ),
+            (
+                address.opening(AttachmentId(3), PANEL),
+                "/tasks?filter=ready&task=7&attachment=3&send-back=12&unfolded=1#panel",
+            ),
+            (
+                address.putting_off(send_back),
+                "/tasks?filter=ready&task=7&unfolded=1#open-send-back",
+            ),
+            (
+                address.decided(verdict, true),
+                "/tasks?filter=ready&task=7&decided=12&unfolded=1#decided",
+            ),
+            (
+                address.decided(verdict, false),
+                "/tasks?filter=ready&task=7&decided-unheard=12&unfolded=1#decided",
+            ),
+            (
+                address.picking(TaskId(8)),
+                "/tasks?filter=ready&task=8&unfolded=1#panel",
+            ),
+            (
+                address.closing("task-7"),
+                "/tasks?filter=ready&unfolded=1#task-7",
+            ),
+        ] {
+            assert_eq!(link, expected);
+        }
+        for is_heard in [true, false] {
+            let made = Decision::Made {
+                of: verdict,
+                is_heard,
+            };
+            let read = Address::from_link(&address.decided(verdict, is_heard));
+            assert_eq!(read.unwrap().decision, Some(made));
+        }
+        for elsewhere in [
+            "",
+            "/sign-in",
+            "//brig.example/tasks",
+            "http://brig.example",
+        ] {
+            assert_eq!(Address::from_link(elsewhere), None);
+        }
+    }
+
+    #[test]
     fn what_an_address_cannot_mean_is_passed_over() {
         for query in [
             "",
@@ -335,6 +488,9 @@ mod tests {
             "task=&unfolded=x&=&&filter",
             "other=1",
             "attachment=31",
+            "send-back=5",
+            "approve=5",
+            "reject=x&decided=&decided-unheard=1.5",
             "task=99999999999999999999",
         ] {
             assert_eq!(

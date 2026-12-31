@@ -292,7 +292,7 @@ pub async fn to_its_end<T: Send + 'static>(work: impl Future<Output = T> + Send 
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::future::poll_fn;
     use std::net::{Ipv4Addr, TcpListener};
     use std::pin::Pin;
@@ -571,7 +571,7 @@ mod tests {
         assert_eq!(free(&served.coordinator).await, [""; 0]);
     }
 
-    async fn begin_and_leave(call: &mut (dyn Future<Output = ()> + Unpin)) {
+    pub async fn begin_and_leave(call: &mut (dyn Future<Output = ()> + Unpin)) {
         let answered = poll_fn(|context| Poll::Ready(Pin::new(&mut *call).poll(context)));
         assert!(answered.await.is_pending());
     }

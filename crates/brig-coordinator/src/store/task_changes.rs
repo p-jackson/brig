@@ -11,7 +11,7 @@ use super::implementing::matches_on;
 use super::moves::{accepted_next, last_move};
 use super::progress::{changes_of_claim, dropped_of_claim};
 use crate::claims::WorkerCallError;
-use crate::{DroppedTaskChange, TaskChange};
+use crate::{ChangeSize, DroppedTaskChange, TaskChange};
 
 const MOST_PATTERNS_OF_A_DROPPED_CHANGE: usize = 5;
 
@@ -121,7 +121,8 @@ pub async fn revise_changes(
         let key = before.key.as_str();
         query!(
             "UPDATE changes SET dropped_by = ?1, base = NULL, head = NULL, fingerprint = NULL,
-                 built_as_lowest = 0
+                 built_as_lowest = 0, files_changed = NULL, lines_added = NULL,
+                 lines_removed = NULL
              WHERE claim_id = ?2 AND key = ?3",
             plan,
             claim,
@@ -178,9 +179,37 @@ pub async fn changes_of(
     let mut changes = Vec::new();
     for change in changes_of_claim(connection, claim.id).await? {
         let watched_paths = matches_on(connection, claim.id, change.key.as_str()).await?;
-        changes.push(TaskChange::new(claim.worker.clone(), change, watched_paths));
+        let size = size_of(connection, claim.id, change.key.as_str()).await?;
+        changes.push(TaskChange::new(
+            claim.worker.clone(),
+            change,
+            watched_paths,
+            size,
+        ));
     }
     Ok(changes)
+}
+
+async fn size_of(
+    connection: &mut SqliteConnection,
+    claim: i64,
+    key: &str,
+) -> Result<Option<ChangeSize>, sqlx::Error> {
+    let kept = query!(
+        r#"SELECT files_changed AS "files: u64", lines_added AS "added: u64",
+               lines_removed AS "removed: u64"
+           FROM changes WHERE claim_id = ?1 AND key = ?2"#,
+        claim,
+        key
+    )
+    .fetch_one(connection)
+    .await?;
+    let lines = kept.added.zip(kept.removed);
+    Ok(kept.files.zip(lines).map(|(files, lines)| ChangeSize {
+        files,
+        lines_added: lines.0,
+        lines_removed: lines.1,
+    }))
 }
 
 pub async fn dropped_changes_of(
