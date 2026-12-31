@@ -343,7 +343,7 @@ impl HostService for Host {
             commit: review.commit.to_string(),
             edit: review.edit.map(|edit| edit.to_string()),
             checkout: review.checkout.display().to_string(),
-            settings_that_run_its_files: review.settings_that_run_its_files,
+            settings_that_may_run_its_files: review.settings_that_may_run_its_files,
             changes: changes
                 .map(|change| host::ReviewedChange {
                     key: change.key.to_string(),

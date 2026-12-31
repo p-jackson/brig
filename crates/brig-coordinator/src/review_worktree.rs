@@ -16,7 +16,7 @@ use tokio::task::spawn_blocking;
 
 use crate::Clock;
 use crate::checkout::{entries, path_of};
-use crate::commands::that_run_files_of_the_worktree;
+use crate::commands::{Settings, is_on_the_path};
 use crate::git::{GitError, answer, finish, safe_git, within};
 
 const LONGEST_CHECK_OUT: Duration = Duration::from_mins(5);
@@ -29,7 +29,7 @@ const CHECKING: &str = ".checking-";
 const DELETED: &str = ".deleted-";
 const MOST_MOVES: usize = 10_000;
 const COMPARED: &str = "brig-index";
-const LOCKS: [&str; 2] = ["index.lock", "HEAD.lock"];
+const LOCKS: [&str; 3] = ["index.lock", "HEAD.lock", "logs/HEAD.lock"];
 const SUBMODULE: &[u8] = b"160000 ";
 const LOCKED_BY_GIT_ITSELF: &str = "initializing";
 const NO_ATTRIBUTES: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -153,7 +153,7 @@ impl ReviewWorktree<'_> {
                 .arg(self.path)
                 .arg(head.as_str());
             answer(git, &b""[..], LONGEST_ANSWER).await?;
-            self.check_out(head, "--no-overwrite-ignore").await
+            self.check_out(head).await
         };
         within(self.clock, LONGEST_CHECK_OUT, make).await
     }
@@ -161,18 +161,9 @@ impl ReviewWorktree<'_> {
     pub async fn move_to(&self, head: &CommitId) -> Result<(), WorktreeError> {
         let change = async {
             self.forget_earlier_moves().await?;
-            self.check_out(head, "--no-overwrite-ignore").await
+            self.check_out(head).await
         };
         within(self.clock, LONGEST_CHECK_OUT, change).await
-    }
-
-    pub async fn finish_moving_to(&self, head: &CommitId) -> Result<(), WorktreeError> {
-        within(
-            self.clock,
-            LONGEST_CHECK_OUT,
-            self.check_out(head, "--force"),
-        )
-        .await
     }
 
     pub async fn refuse_when_busy(&self, was_cut_short: bool) -> Result<(), WorktreeError> {
@@ -196,12 +187,7 @@ impl ReviewWorktree<'_> {
     }
 
     async fn look_in(&self, at: &Path, left: &Left) -> Result<Look, GitError> {
-        let limit = if left.next.is_some() {
-            LONGEST_CHECK_OUT
-        } else {
-            LONGEST_LOOK
-        };
-        within(self.clock, limit, self.compare(at, left)).await
+        within(self.clock, LONGEST_CHECK_OUT, self.compare(at, left)).await
     }
 
     pub async fn is_locked(&self) -> Result<bool, GitError> {
@@ -259,11 +245,40 @@ impl ReviewWorktree<'_> {
 
     pub async fn delete_unfinished(&self) -> Result<bool, GitError> {
         let registered = within(self.clock, LONGEST_LOOK, self.registered()).await?;
-        if registered.is_none() {
+        if registered.is_none() || !self.is_known().await? {
             return Ok(fs::remove_dir(self.path).is_ok());
         }
         self.delete().await?;
         Ok(true)
+    }
+
+    pub async fn is_known(&self) -> Result<bool, GitError> {
+        if self.checkout_is_gone() {
+            let link = fs::read(self.path.join(".git")).unwrap_or_default();
+            let own = link.strip_prefix(b"gitdir: ").map(<[u8]>::trim_ascii_end);
+            let kept_in = own.and_then(|own| path_of(own).parent());
+            return Ok(kept_in == Some(&self.checkout.join(".git/worktrees")));
+        }
+        within(self.clock, LONGEST_LOOK, self.is_of_the_checkout(self.path)).await
+    }
+
+    pub async fn finish_what_was_cut_short(&self) -> Result<bool, GitError> {
+        let deleted = beside(self.path, DELETED);
+        if is_there(&deleted) {
+            let finish = async {
+                if !self.is_there() {
+                    self.forget().await?;
+                }
+                Ok(delete_all(&deleted).await?)
+            };
+            let finished: Result<(), GitError> = finish.await;
+            if finished.is_err() {
+                self.put_back(&deleted)?;
+            }
+            finished?;
+        }
+        let aside = beside(self.path, CHECKING);
+        Ok(!is_there(&aside) || put_back(&aside, self.path)?)
     }
 
     pub async fn delete(&self) -> Result<(), GitError> {
@@ -307,7 +322,7 @@ impl ReviewWorktree<'_> {
         within(self.clock, LONGEST_LOOK, forget).await
     }
 
-    pub async fn settings_that_run_its_files(&self) -> Result<Vec<String>, GitError> {
+    pub async fn settings_that_may_run_its_files(&self) -> Result<Vec<String>, GitError> {
         let read = async {
             let directory = if self.is_of_the_checkout(self.path).await? {
                 self.path
@@ -319,7 +334,11 @@ impl ReviewWorktree<'_> {
             answer(git, &b""[..], LONGEST_ANSWER).await
         };
         let listed = within(self.clock, LONGEST_LOOK, read).await?;
-        Ok(that_run_files_of_the_worktree(&listed))
+        let settings = Settings {
+            is_here: &|name| self.path.join(name).is_file(),
+            is_on_the_path: &is_on_the_path,
+        };
+        Ok(settings.that_may_run_files_of_the_worktree(&listed))
     }
 
     async fn registered(&self) -> Result<Option<Registered>, GitError> {
@@ -635,13 +654,17 @@ impl ReviewWorktree<'_> {
         Ok(())
     }
 
-    async fn check_out(&self, head: &CommitId, how: &str) -> Result<(), WorktreeError> {
+    async fn check_out(&self, head: &CommitId) -> Result<(), WorktreeError> {
         if !self.is_of_the_checkout(self.path).await? {
             let path = self.path.display();
             return Err(GitError::Failed(format!("{path} is no worktree of the checkout")).into());
         }
         let mut git = self.git_in(self.path).await?;
-        git.args(["checkout", "--quiet", "--detach", how, head.as_str(), "--"]);
+        git.args(["checkout", "--quiet", "--detach", "--no-overwrite-ignore"])
+            .args([head.as_str(), "--"]);
+        answer(git, &b""[..], LONGEST_ANSWER).await?;
+        let mut git = self.git_in(self.path).await?;
+        git.args(["read-tree", head.as_str()]);
         answer(git, &b""[..], LONGEST_ANSWER).await?;
         Ok(())
     }
@@ -768,18 +791,6 @@ pub fn unfinished(review_directory: &Path) -> io::Result<BTreeSet<TaskId>> {
         tasks.extend(task.and_then(|task| task.parse().ok()).map(TaskId));
     }
     Ok(tasks)
-}
-
-pub async fn finish_what_was_cut_short(worktree: &Path) -> io::Result<bool> {
-    let deleted = beside(worktree, DELETED);
-    if is_there(&deleted)
-        && let Err(error) = delete_all(&deleted).await
-    {
-        put_back(&deleted, worktree)?;
-        return Err(error);
-    }
-    let aside = beside(worktree, CHECKING);
-    Ok(!is_there(&aside) || put_back(&aside, worktree)?)
 }
 
 fn put_back(aside: &Path, worktree: &Path) -> io::Result<bool> {
