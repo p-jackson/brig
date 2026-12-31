@@ -1,5 +1,5 @@
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -170,6 +170,37 @@ fn calls_made_at_the_same_time_are_each_recorded_and_answered() {
     }
 
     assert_eq!(stand_in.calls().unwrap().len(), 16);
+}
+
+#[test]
+fn a_call_that_lasts_ends_when_it_is_let_go_or_the_stand_in_is_gone() {
+    let answer = Answer {
+        lasts_until_let_go: true,
+        status: 1,
+        ..printing("banner")
+    };
+    let start = |stand_in: &SbxStandIn| {
+        stand_in.expect(["run"], &answer).unwrap();
+        let mut child = command("sbx", stand_in)
+            .arg("run")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut banner = [0; 6];
+        let mut stdout = child.stdout.take().unwrap();
+        stdout.read_exact(&mut banner).unwrap();
+        assert_eq!(child.try_wait().unwrap(), None);
+        child
+    };
+    let stand_in = SbxStandIn::new().unwrap();
+    let mut let_go = start(&stand_in);
+    stand_in.let_go().unwrap();
+    assert_eq!(let_go.wait().unwrap().code(), Some(1));
+
+    let stand_in = SbxStandIn::new().unwrap();
+    let mut left = start(&stand_in);
+    drop(stand_in);
+    assert_eq!(left.wait().unwrap().code(), Some(1));
 }
 
 #[test]

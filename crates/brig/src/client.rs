@@ -12,11 +12,11 @@ use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Response, Status, TimeoutExpired};
 
-const CALL_LIMIT: Duration = Duration::from_secs(30);
+pub const CALL_LIMIT: Duration = Duration::from_secs(30);
 pub const GIT_CALL_LIMIT: Duration = Duration::from_secs(90);
 
 type Interceptor = fn(Request<()>) -> Result<Request<()>, Status>;
-type Client = HostServiceClient<InterceptedService<Channel, Interceptor>>;
+pub type Client = HostServiceClient<InterceptedService<Channel, Interceptor>>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CallError {
@@ -38,7 +38,7 @@ impl From<Status> for CallError {
     fn from(status: Status) -> Self {
         if status.code() == Code::Cancelled && status.message() == TimeoutExpired(()).to_string() {
             Self::TookTooLong
-        } else if status.source().is_some() {
+        } else if status.source().is_some() || status.code() == Code::Unavailable {
             Self::NotReachable(status.message().into())
         } else if status.code() == Code::OutOfRange {
             Self::TooLong(status.message().into())
@@ -66,7 +66,7 @@ pub fn call_within<T>(
 ) -> Result<T, CallError> {
     let runtime = Runtime::new().map_err(|error| CallError::NotReachable(error.into()))?;
     runtime.block_on(async {
-        let mut client = connect(paths, limit).await?;
+        let mut client = connect(paths, Some(limit)).await?;
         Ok(make(&mut client).await?.into_inner())
     })
 }
@@ -83,7 +83,7 @@ pub fn new_value<T, V>(
     }
 }
 
-async fn connect(paths: &Paths, limit: Duration) -> Result<Client, CallError> {
+pub async fn connect(paths: &Paths, limit: Option<Duration>) -> Result<Client, CallError> {
     let socket = paths.socket();
     let address = socket
         .to_str()
@@ -92,18 +92,18 @@ async fn connect(paths: &Paths, limit: Duration) -> Result<Client, CallError> {
             let reason = format!("{} is not UTF-8", socket.display());
             CallError::NotReachable(reason.into())
         })?;
-    let channel = Endpoint::from_shared(address)
-        .map_err(|error| CallError::NotReachable(error.into()))?
-        .timeout(limit)
-        .connect()
-        .await
-        .map_err(|error| {
-            if nothing_listens(&error) {
-                CallError::NotRunning
-            } else {
-                CallError::NotReachable(error.into())
-            }
-        })?;
+    let mut endpoint =
+        Endpoint::from_shared(address).map_err(|error| CallError::NotReachable(error.into()))?;
+    if let Some(limit) = limit {
+        endpoint = endpoint.timeout(limit);
+    }
+    let channel = endpoint.connect().await.map_err(|error| {
+        if nothing_listens(&error) {
+            CallError::NotRunning
+        } else {
+            CallError::NotReachable(error.into())
+        }
+    })?;
     Ok(HostServiceClient::with_interceptor(
         channel,
         send_protocol_version as Interceptor,

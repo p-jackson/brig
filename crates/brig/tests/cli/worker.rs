@@ -717,7 +717,7 @@ fn forget_the_kits(home: &BrigHome) -> Result<()> {
     })
 }
 
-fn home_with_a_held_task() -> Result<(BrigHome, LiveWorker)> {
+pub fn home_with_a_held_task() -> Result<(BrigHome, LiveWorker)> {
     with_a_held_task(new_home()?)
 }
 

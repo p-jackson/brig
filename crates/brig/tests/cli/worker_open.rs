@@ -1,0 +1,366 @@
+use std::ffi::OsStr;
+use std::process::{Child, Command, Output, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use brig_testkit::{
+    Answer, BrigHome, SbxStandIn, Signal, live_workers_with_no_repository, one_pending_worker,
+};
+use rustix::process::{Pid, kill_process};
+
+use crate::new_home;
+use crate::worker::{failing, home_with_a_held_task, saying, words, worker};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+const RUN: &[&str] = &["run", "--name", "brig-ada"];
+const LS: &[&str] = &["ls", "--json"];
+const PKILL: &[&str] = &["exec", "brig-ada", "pkill", "-TERM", "-x", "claude"];
+const STOP: &[&str] = &["stop", "brig-ada"];
+
+fn wait_until(what: &str, mut is_so: impl FnMut() -> Result<bool>) -> Result<()> {
+    let deadline = Instant::now() + PATIENCE;
+    while !is_so()? {
+        ensure!(Instant::now() < deadline, "waited in vain until {what}");
+        sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+struct Open {
+    child: Option<Child>,
+}
+
+impl Open {
+    fn start(home: &BrigHome, stand_in: &SbxStandIn) -> Result<Self> {
+        let child = Command::new(env!("CARGO_BIN_EXE_brig"))
+            .args(["worker", "open", "ada"])
+            .envs(stand_in.environment())
+            .env("BRIG_HOME", home.path())
+            .env("HOME", home.path())
+            .env("SSH_AUTH_SOCK", "/agent")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(Self { child: Some(child) })
+    }
+
+    fn with_a_session(home: &BrigHome, stand_in: &SbxStandIn) -> Result<Self> {
+        let runs = || {
+            let calls = stand_in.calls()?;
+            Ok::<_, anyhow::Error>(calls.iter().filter(|call| words(call) == RUN).count())
+        };
+        let before = runs()?;
+        let open = Self::start(home, stand_in)?;
+        wait_until("a Session runs", || Ok(runs()? > before))?;
+        Ok(open)
+    }
+
+    fn signal(&self, signal: Signal) -> Result<()> {
+        let child = self.child.as_ref().context("it has ended")?;
+        Ok(kill_process(Pid::from_child(child), signal)?)
+    }
+
+    fn is_running(&mut self) -> Result<bool> {
+        let child = self.child.as_mut().context("it has ended")?;
+        Ok(child.try_wait()?.is_none())
+    }
+
+    fn ended(mut self) -> Result<Output> {
+        wait_until("it ends", || Ok(!self.is_running()?))?;
+        let child = self.child.take().context("it has ended")?;
+        Ok(child.wait_with_output()?)
+    }
+
+    fn assert_ends(self, code: i32, stdout: &str, stderr: &str) -> Result<()> {
+        let output = self.ended()?;
+        let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        assert_eq!(said(&output.stderr), stderr);
+        assert_eq!(said(&output.stdout), stdout);
+        assert_eq!(output.status.code(), Some(code));
+        Ok(())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn expect_sandbox(stand_in: &SbxStandIn, state: &str) -> Result<()> {
+    let listing = format!(r#"[{{ "name": "brig-ada", "status": "{state}" }}]"#);
+    stand_in.expect(LS, &saying(&listing))
+}
+
+fn expect_session(stand_in: &SbxStandIn) -> Result<()> {
+    let session = Answer {
+        status: 1,
+        lasts_until_let_go: true,
+        ..Answer::default()
+    };
+    stand_in.expect(["run"], &session)
+}
+
+fn pane_of_ada(home: &BrigHome) -> Result<String> {
+    let stand_in = SbxStandIn::new()?;
+    stand_in.expect(LS, &saying("[]"))?;
+    let listed = worker(home, &stand_in, &["list"]).code(0);
+    let listed = String::from_utf8_lossy(&listed.get_output().stdout).into_owned();
+    let pane = listed
+        .lines()
+        .find_map(|line| line.strip_prefix("  Pane: "));
+    Ok(pane.context("no pane is listed")?.to_owned())
+}
+
+fn wait_for_pane(home: &BrigHome, standing: &str) -> Result<()> {
+    wait_until(standing, || Ok(pane_of_ada(home)? == standing))
+}
+
+fn made(stand_in: &SbxStandIn) -> Result<Vec<Vec<String>>> {
+    Ok(stand_in.calls()?.iter().map(words).collect())
+}
+
+#[test]
+fn it_needs_a_running_coordinator() {
+    let home = new_home().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    worker(&home, &stand_in, &["open", "ada"])
+        .code(3)
+        .stdout_eq("")
+        .stderr_eq("error: the Coordinator is not running: start it with `brig coordinator run`\n");
+    assert!(stand_in.calls().unwrap().is_empty());
+}
+
+#[test]
+fn a_worker_with_nothing_to_do_gets_no_session() {
+    let home = new_home().unwrap();
+    live_workers_with_no_repository(home.paths(), &["ada"]).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    for _ in 0..2 {
+        worker(&home, &stand_in, &["open", "ada"])
+            .code(0)
+            .stdout_eq("nothing to do for `ada`\n")
+            .stderr_eq("");
+    }
+    assert!(stand_in.calls().unwrap().is_empty());
+    assert_eq!(pane_of_ada(&home).unwrap(), "no pane");
+}
+
+#[test]
+fn a_claimable_task_gets_one_session_that_holds_the_pane() {
+    let home = new_home().unwrap();
+    live_workers_with_no_repository(home.paths(), &["ada"]).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    home.brig(["project", "add", "web"]).assert().code(0);
+    let task = ["--project", "web", "--kind", "report", "--title", "Look"];
+    home.brig(["task", "add", "--description", "Why?"])
+        .args(task)
+        .assert()
+        .code(0);
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    expect_session(&stand_in).unwrap();
+    let open = Open::with_a_session(&home, &stand_in).unwrap();
+    assert_eq!(pane_of_ada(&home).unwrap(), "pane open");
+
+    let another = SbxStandIn::new().unwrap();
+    worker(&home, &another, &["open", "ada"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(
+            "error: the Coordinator refused: the Worker `ada` is already open in another pane\n",
+        );
+    assert!(another.calls().unwrap().is_empty());
+
+    home.brig(["task", "cancel", "1"]).assert().code(0);
+    stand_in.let_go().unwrap();
+    open.assert_ends(0, "", "").unwrap();
+    assert_eq!(made(&stand_in).unwrap(), [LS, RUN]);
+    for call in stand_in.calls().unwrap() {
+        let name = OsStr::new("SSH_AUTH_SOCK");
+        assert!(!call.environment.contains_key(name));
+    }
+    assert_eq!(pane_of_ada(&home).unwrap(), "no pane");
+}
+
+#[test]
+fn what_an_earlier_session_left_running_is_ended_first() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    for (state, pkill) in [
+        ("running", Answer::default()),
+        ("running", failing("")),
+        ("unheard-of", failing("")),
+    ] {
+        let stand_in = SbxStandIn::new().unwrap();
+        expect_sandbox(&stand_in, state).unwrap();
+        stand_in.expect(PKILL, &pkill).unwrap();
+        stand_in.expect(STOP, &Answer::default()).unwrap();
+        stand_in.expect(RUN, &failing("")).unwrap();
+        worker(&home, &stand_in, &["open", "ada"])
+            .code(0)
+            .stdout_eq("")
+            .stderr_eq("");
+        assert_eq!(made(&stand_in).unwrap(), [LS, PKILL, STOP, RUN]);
+    }
+}
+
+#[test]
+fn a_sandbox_that_cannot_be_stopped_or_is_gone_gets_no_session() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "running").unwrap();
+    stand_in.expect(PKILL, &Answer::default()).unwrap();
+    stand_in.expect(STOP, &failing("no daemon")).unwrap();
+    worker(&home, &stand_in, &["open", "ada"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(
+            "error: no Session is started, because the Sandbox brig-ada could not be stopped: \
+             `sbx stop` ended with [..]: no daemon\n",
+        );
+    assert_eq!(made(&stand_in).unwrap(), [LS, PKILL, STOP]);
+
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(LS, &saying("[]")).unwrap();
+    worker(&home, &stand_in, &["open", "ada"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(
+            "error: the Worker ada has no Sandbox any more: `brig worker recreate ada` makes a \
+             new one\n",
+        );
+    assert_eq!(made(&stand_in).unwrap(), [LS]);
+}
+
+#[test]
+fn a_worker_that_is_removed_unfinished_or_unknown_is_not_opened() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    one_pending_worker(home.paths(), "grace").unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["ls"], &saying("brig-ada\n")).unwrap();
+    stand_in.expect(["rm"], &failing("no daemon")).unwrap();
+    worker(&home, &stand_in, &["remove", "ada", "--force"]).code(1);
+    for (name, stderr) in [
+        ("ada", "error: the Worker ada is removed\n"),
+        (
+            "grace",
+            "error: the Coordinator refused: the Worker `grace` is unfinished: [..]\n",
+        ),
+        (
+            "mary",
+            "error: the Coordinator refused: there is no Worker named `mary`\n",
+        ),
+    ] {
+        worker(&home, &stand_in, &["open", name])
+            .code(1)
+            .stdout_eq("")
+            .stderr_eq(stderr);
+    }
+    assert_eq!(stand_in.calls().unwrap().len(), 2);
+}
+
+#[test]
+fn a_worker_removed_while_it_is_open_ends_the_command() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    expect_session(&stand_in).unwrap();
+    let open = Open::with_a_session(&home, &stand_in).unwrap();
+    let removing = SbxStandIn::new().unwrap();
+    removing.expect(["ls"], &Answer::default()).unwrap();
+    worker(&home, &removing, &["remove", "ada", "--force"]).code(0);
+    open.assert_ends(1, "", "error: the Worker ada is removed\n")
+        .unwrap();
+}
+
+#[test]
+fn a_pane_whose_holder_was_killed_is_no_pane_at_once() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    for _ in 0..2 {
+        expect_sandbox(&stand_in, "stopped").unwrap();
+        expect_session(&stand_in).unwrap();
+    }
+    let killed = Open::with_a_session(&home, &stand_in).unwrap();
+    assert_eq!(pane_of_ada(&home).unwrap(), "pane open");
+    killed.signal(Signal::KILL).unwrap();
+    wait_for_pane(&home, "no pane").unwrap();
+    let next = Open::with_a_session(&home, &stand_in).unwrap();
+    stand_in.let_go().unwrap();
+    next.assert_ends(0, "", "").unwrap();
+}
+
+#[test]
+fn a_session_outlives_a_restart_of_the_coordinator_and_gets_its_pane_back() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    expect_session(&stand_in).unwrap();
+    let mut open = Open::with_a_session(&home, &stand_in).unwrap();
+    let asked = Instant::now();
+    coordinator.stop(Signal::TERM).unwrap();
+    assert!(asked.elapsed() < Duration::from_secs(4));
+    sleep(Duration::from_millis(1_500));
+    assert!(open.is_running().unwrap());
+
+    let _coordinator = home.start_coordinator().unwrap();
+    wait_for_pane(&home, "pane open").unwrap();
+    stand_in.let_go().unwrap();
+    open.assert_ends(0, "", "").unwrap();
+    assert_eq!(made(&stand_in).unwrap(), [LS, RUN]);
+}
+
+#[test]
+fn a_session_can_be_left_while_the_coordinator_is_away() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    expect_session(&stand_in).unwrap();
+    let open = Open::with_a_session(&home, &stand_in).unwrap();
+    coordinator.stop(Signal::TERM).unwrap();
+    stand_in.let_go().unwrap();
+    open.assert_ends(0, "", "").unwrap();
+}
+
+#[test]
+fn a_pane_that_another_took_while_the_coordinator_was_away_is_given_up() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let coordinator = home.start_coordinator().unwrap();
+    let first = SbxStandIn::new().unwrap();
+    let second = SbxStandIn::new().unwrap();
+    for stand_in in [&first, &second] {
+        expect_sandbox(stand_in, "stopped").unwrap();
+        expect_session(stand_in).unwrap();
+    }
+    let late = Open::with_a_session(&home, &first).unwrap();
+    late.signal(Signal::STOP).unwrap();
+    coordinator.stop(Signal::KILL).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let mut early = Open::with_a_session(&home, &second).unwrap();
+    late.signal(Signal::CONT).unwrap();
+    late.assert_ends(
+        1,
+        "",
+        "error: this pane lost the Worker ada while the Coordinator was away: the Coordinator \
+         refused: the Worker `ada` is already open in another pane\n",
+    )
+    .unwrap();
+    assert!(early.is_running().unwrap());
+    assert_eq!(pane_of_ada(&home).unwrap(), "pane open");
+    assert_eq!(made(&first).unwrap(), [LS, RUN]);
+    second.let_go().unwrap();
+    early.assert_ends(0, "", "").unwrap();
+}
