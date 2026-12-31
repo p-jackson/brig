@@ -47,21 +47,20 @@ fn secret_calls(stand_in: &SbxStandIn) -> Result<Vec<String>> {
 #[test]
 fn a_changed_token_command_and_a_refresh_reach_every_worker_of_the_repository() {
     let (home, _coordinator) = home_with_two_workers().unwrap();
-    let edit = ["edit", "brig", "--github-token-command", "pass show 'a b'"];
+    let edit = ["edit", "brig", "--github-token-command", "echo 'a b'"];
     let done = Answer::default();
     let expected: Vec<_> = ["brig-brig-1", "brig-brig-2"]
         .into_iter()
         .flat_map(|sandbox| {
             [
                 format!("secret rm github --force --sandbox {sandbox}"),
-                format!(
-                    "secret set github --sandbox {sandbox} --no-input --command pass show 'a b'"
-                ),
+                format!("secret set github --sandbox {sandbox} --no-input --command echo 'a b'"),
             ]
         })
         .collect();
     for (arguments, removed) in [
         (&edit[..], &failing(NONE_STORED)),
+        (&edit[..], &done),
         (&["refresh-token", "brig"], &done),
     ] {
         let stand_in = SbxStandIn::new().unwrap();
@@ -81,9 +80,9 @@ Stored the GitHub token of brig-2 again
     }
 
     let stand_in = SbxStandIn::new().unwrap();
-    for arguments in [&edit[..], &["edit", "brig", "--kit", "one"]] {
-        repo(&home, &stand_in, arguments).code(0).stdout_eq("");
-    }
+    repo(&home, &stand_in, &["edit", "brig", "--kit", "one"])
+        .code(0)
+        .stdout_eq("");
     assert!(stand_in.calls().unwrap().is_empty());
 }
 
@@ -95,7 +94,7 @@ fn a_token_command_taken_away_takes_the_token_from_every_worker() {
         expect(&stand_in, sandbox, &Answer::default()).unwrap();
         expect_stored(&stand_in, sandbox, &Answer::default()).unwrap();
     }
-    let edit = ["edit", "brig", "--github-token-command", "pass show a"];
+    let edit = ["edit", "brig", "--github-token-command", "echo a"];
     repo(&home, &stand_in, &edit).code(0);
 
     let stand_in = SbxStandIn::new().unwrap();
@@ -108,41 +107,84 @@ fn a_token_command_taken_away_takes_the_token_from_every_worker() {
         &["edit", "brig", "--no-github-token-command"],
     )
     .code(0)
-    .stdout_eq("brig-1 has no GitHub token\nbrig-2 has no GitHub token\n")
+    .stdout_eq("brig-1 has no GitHub token of its own any more\nbrig-2 has no GitHub token of its own any more\n")
     .stderr_eq("");
     assert_eq!(secret_calls(&stand_in).unwrap().len(), 2);
 }
 
 #[test]
-fn a_worker_whose_token_is_not_refreshed_is_named_and_the_others_are_served() {
+fn a_token_command_that_does_not_work_takes_no_token_away() {
+    let (home, _coordinator) = home_with_two_workers().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    for _ in 0..4 {
+        stand_in.expect(["ls", "--quiet"], &saying(BOTH)).unwrap();
+    }
+    let command = "echo hunter2; echo hunter2 >&2; exit 3";
+    let edit = ["edit", "brig", "--github-token-command", command];
+    repo(&home, &stand_in, &edit)
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Repository brig is edited, but its Workers still need `brig repo refresh-token brig`: every Worker keeps the GitHub token it has: the GitHub token command failed or printed nothing (exit status: 3): run it yourself to see why
+
+"#]]);
+    repo(&home, &stand_in, &["refresh-token", "brig"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: every Worker keeps the GitHub token it has: the GitHub token command failed or printed nothing (exit status: 3): run it yourself to see why
+
+"#]]);
+    assert_eq!(stand_in.calls().unwrap().len(), 4);
+}
+
+#[test]
+fn a_worker_whose_token_is_not_removed_is_named_and_the_others_are_served() {
     let (home, _coordinator) = home_with_two_workers().unwrap();
     let stand_in = SbxStandIn::new().unwrap();
     expect(&stand_in, "brig-brig-1", &failing("no daemon")).unwrap();
     expect(&stand_in, "brig-brig-2", &Answer::default()).unwrap();
     expect_stored(&stand_in, "brig-brig-2", &Answer::default()).unwrap();
-    let edit = ["edit", "brig", "--github-token-command", "pass show a"];
+    let edit = ["edit", "brig", "--github-token-command", "echo a"];
     repo(&home, &stand_in, &edit)
         .code(1)
         .stdout_eq("Stored the GitHub token of brig-2 again\n")
         .stderr_eq(str![[r#"
-warning: brig-1: the old GitHub token could not be removed: `sbx secret` ended with exit status: 1: no daemon
-error: the Repository brig is edited: the GitHub token was not refreshed for brig-1: run `brig repo refresh-token brig` to try again
+warning: the old GitHub token of brig-1 could not be removed: `sbx secret` ended with exit status: 1: no daemon
+error: the Repository brig is edited, but its Workers still need `brig repo refresh-token brig`: the GitHub token was not refreshed for brig-1
 
 "#]]);
 
     let stand_in = SbxStandIn::new().unwrap();
     expect(&stand_in, "brig-brig-1", &Answer::default()).unwrap();
-    expect_stored(&stand_in, "brig-brig-1", &failing("exit 1")).unwrap();
+    expect_stored(&stand_in, "brig-brig-1", &Answer::default()).unwrap();
     stand_in.expect(["ls"], &saying("brig-brig-1\n")).unwrap();
     repo(&home, &stand_in, &["refresh-token", "brig"])
+        .code(0)
+        .stdout_eq("Stored the GitHub token of brig-1 again\n")
+        .stderr_eq(str![[r#"
+warning: the Worker brig-2 has no Sandbox to give a GitHub token to: if it is still being made, run `brig repo refresh-token brig` once it is
+
+"#]]);
+}
+
+#[test]
+fn a_token_that_is_not_stored_leaves_the_other_workers_theirs() {
+    let (home, _coordinator) = home_with_two_workers().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect(&stand_in, "brig-brig-1", &Answer::default()).unwrap();
+    expect_stored(&stand_in, "brig-brig-1", &failing("exit 1")).unwrap();
+    stand_in.expect(["ls", "--quiet"], &saying(BOTH)).unwrap();
+    let edit = ["edit", "brig", "--github-token-command", "echo a"];
+    repo(&home, &stand_in, &edit)
         .code(1)
         .stdout_eq("")
         .stderr_eq(str![[r#"
-warning: brig-1: it has no GitHub token of its own now, because storing it failed: `sbx secret` ended with exit status: 1: exit 1
-warning: the Worker brig-2 has no Sandbox to give a GitHub token to
-error: the GitHub token was not refreshed for brig-1: run `brig repo refresh-token brig` to try again
+warning: brig-1 has no GitHub token of its own now, because storing it failed: `sbx secret` ended with exit status: 1: exit 1
+error: the Repository brig is edited, but its Workers still need `brig repo refresh-token brig`: the GitHub token was not refreshed for brig-1, brig-2
 
 "#]]);
+    assert_eq!(secret_calls(&stand_in).unwrap().len(), 2);
 }
 
 #[test]

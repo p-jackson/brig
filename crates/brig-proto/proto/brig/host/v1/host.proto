@@ -276,8 +276,9 @@ message Worker {
   uint32 port = 11;
   // Whether a pane is open on it.
   PaneStanding pane = 12;
-  // The kits of its own that it was registered with.
-  repeated string kits = 13;
+  // The kits of its own that it was registered with. Absent when it was registered
+  // before the Coordinator kept them.
+  optional Kits kits = 13;
 }
 
 // Whether a Worker can work, and if not, why.

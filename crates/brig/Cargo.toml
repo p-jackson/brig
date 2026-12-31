@@ -31,6 +31,7 @@ tracing-subscriber.workspace = true
 brig-domain.workspace = true
 brig-testkit.workspace = true
 snapbox.workspace = true
+sqlx.workspace = true
 tokio-stream.workspace = true
 tonic = { workspace = true, features = ["codegen", "server"] }
 

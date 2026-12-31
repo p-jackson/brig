@@ -1,0 +1,2 @@
+ALTER TABLE workers DROP COLUMN kits;
+ALTER TABLE workers ADD COLUMN kits TEXT;
