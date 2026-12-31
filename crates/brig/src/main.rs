@@ -2,6 +2,7 @@ mod answer;
 mod attachment;
 mod batch;
 mod board;
+mod changes;
 mod claude_settings;
 mod client;
 mod coordinator;

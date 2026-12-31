@@ -17,6 +17,8 @@ pub struct Attachment {
     pub label: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
 }
 
 impl From<host::Attachment> for Attachment {
@@ -26,6 +28,7 @@ impl From<host::Attachment> for Attachment {
             id: attachment.id,
             label: label.map_or(UNKNOWN, AttachmentLabel::as_str),
             worker: attachment.worker,
+            change: attachment.change,
         }
     }
 }
@@ -35,6 +38,8 @@ struct Report {
     id: i64,
     task_id: i64,
     label: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<String>,
     content: Content,
 }
 
@@ -64,7 +69,12 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         .attachment
         .context("the Coordinator's answer does not say who wrote the text")?;
     let task_id = attachment.task_id;
-    let Attachment { id, label, worker } = attachment.into();
+    let Attachment {
+        id,
+        label,
+        worker,
+        change,
+    } = attachment.into();
     let text = answer.text;
     let content = match worker {
         None => Content::OfTheHostSide(text),
@@ -75,11 +85,15 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
             id,
             task_id,
             label,
+            change,
             content,
         });
     }
     let mut stdout = io::stdout().lock();
     write!(stdout, "Attachment {id}: {label} on Task {task_id}")?;
+    if let Some(change) = change {
+        write!(stdout, ", Change {change}")?;
+    }
     match content {
         Content::OfTheHostSide(text) => {
             writeln!(stdout, ", by the host side\n\n{}", text.trim_end())?;

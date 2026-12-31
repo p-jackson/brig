@@ -1,4 +1,4 @@
-use brig_domain::{Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState};
+use brig_domain::{ChangeValues, Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState};
 
 use crate::{Attachment, StuckReason};
 
@@ -63,6 +63,8 @@ pub struct Claim {
     pub worker: String,
     /// The Stage the Task is in.
     pub stage: Stage,
+    /// The key of the Change the Stage is about. None when it is about the whole Task.
+    pub stage_change: Option<String>,
     /// Whether the Worker is silent: the Coordinator has not heard from it for the time the
     /// configuration sets.
     pub is_worker_silent: bool,
@@ -85,6 +87,29 @@ pub struct Task {
     pub cancel_reason: Option<String>,
     /// Every reason a Worker gave for being stuck on it, oldest first.
     pub stuck_reasons: Vec<StuckReason>,
+    /// The Changes of the plan accepted under its latest Claim, the lowest first. Empty when that
+    /// Claim was released.
+    pub changes: Vec<TaskChange>,
+}
+
+impl Task {
+    /// The highest Risk Level of its Changes. None when it has no Changes.
+    #[must_use]
+    pub fn risk_level(&self) -> Option<RiskLevel> {
+        let levels = self.changes.iter().map(|change| change.values.risk_level);
+        levels.max()
+    }
+}
+
+/// A part of a Task's work that becomes one pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskChange {
+    /// The name of the Worker that declared it.
+    pub worker: String,
+    /// What it is named by within the Task.
+    pub key: String,
+    /// What was declared about it.
+    pub values: ChangeValues,
 }
 
 /// A Task that another depends on, with what it produced.

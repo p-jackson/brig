@@ -56,8 +56,8 @@ words!(Priority {
     High = "high",
 });
 
-/// How much could go wrong with a Change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How much could go wrong with a Change. The greatest is the riskiest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RiskLevel {
     /// Little.

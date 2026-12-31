@@ -1,4 +1,5 @@
 mod attachment;
+mod changes;
 mod check_in;
 mod client;
 mod clone;
@@ -21,6 +22,7 @@ use clap::{Parser, Subcommand};
 use tokio::runtime::Builder;
 
 use crate::attachment::Label;
+use crate::changes::{AREAS_HELP, DECLARE_HELP, PLAN_HELP, Values};
 use crate::check_in::StopWork;
 use crate::client::{CallError, NoLongerHeld, UsageError};
 use crate::tasks::print_accepted_next;
@@ -103,16 +105,32 @@ enum Command {
         task: i64,
         #[arg(long, value_enum, help = "What kind of document it is")]
         label: Label,
+        #[arg(long, value_name = "KEY")]
+        #[arg(help = "The Change it is about, when it is not about the whole Task")]
+        change: Option<String>,
         #[arg(help = "A file of plain text, which cannot be changed once it is added")]
         file: PathBuf,
     },
+    #[command(about = "Add to what is declared about a Change of the Task this Worker holds")]
+    #[command(after_long_help = format!("{DECLARE_HELP}{AREAS_HELP}"))]
+    Declare {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "KEY", help = "The Change, by its key in the plan")]
+        change: String,
+        #[command(flatten)]
+        values: Values,
+    },
     #[command(about = "Hand in the plan, which ends the plan Stage")]
+    #[command(after_long_help = format!("{PLAN_HELP}{AREAS_HELP}"))]
     Plan {
         #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
         task: i64,
         #[arg(long, value_name = "ATTACHMENT")]
         #[arg(help = "The id of an Attachment labelled plan")]
         plan: i64,
+        #[arg(help = "A TOML file with the Changes of a pull-request Task")]
+        file: Option<PathBuf>,
     },
     #[command(about = "Hand in the report, which completes the Task")]
     Report {
@@ -160,8 +178,18 @@ fn run(command: &Command) -> Result<()> {
             Command::Tasks => tasks::list().await,
             Command::Task { id } => tasks::show(*id).await,
             Command::Attachment { id } => attachment::show(*id).await,
-            Command::Attach { task, label, file } => attachment::add(*task, *label, file).await,
-            Command::Plan { task, plan } => moves::plan(*task, *plan).await,
+            Command::Attach {
+                task,
+                label,
+                change,
+                file,
+            } => attachment::add(*task, *label, change.as_deref(), file).await,
+            Command::Declare {
+                task,
+                change,
+                values,
+            } => changes::declare(*task, change, values).await,
+            Command::Plan { task, plan, file } => moves::plan(*task, *plan, file.as_deref()).await,
             Command::Report {
                 task,
                 report,

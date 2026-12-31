@@ -303,6 +303,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "toml",
  "tonic",
 ]
 

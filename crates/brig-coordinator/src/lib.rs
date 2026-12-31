@@ -12,6 +12,7 @@ mod command_line;
 mod config;
 mod connection;
 mod coordinator;
+mod declarations;
 mod feed;
 mod follow_ups;
 mod gate;
@@ -58,6 +59,8 @@ pub use server::Stop;
 pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
-pub use task::{AddedTasks, Claim, DependenciesNotInLine, Dependency, Task, TaskSummary};
+pub use task::{
+    AddedTasks, Claim, DependenciesNotInLine, Dependency, Task, TaskChange, TaskSummary,
+};
 pub use waiting::StuckReason;
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

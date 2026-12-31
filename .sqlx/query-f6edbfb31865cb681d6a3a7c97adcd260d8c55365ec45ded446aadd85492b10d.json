@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT declared AS \"declared: Json<ChangeValues>\" FROM changes\n           WHERE claim_id = ?1 AND key = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "declared: Json<ChangeValues>",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "declared"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f6edbfb31865cb681d6a3a7c97adcd260d8c55365ec45ded446aadd85492b10d"
+}

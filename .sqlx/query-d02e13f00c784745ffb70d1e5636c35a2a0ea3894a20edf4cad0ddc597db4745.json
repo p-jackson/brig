@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT workers.name AS worker, changes.key,\n               changes.declared AS \"declared: Json<ChangeValues>\"\n           FROM changes JOIN claims ON claims.id = changes.claim_id\n               JOIN workers ON workers.id = claims.worker_id\n           WHERE claims.id = (SELECT max(id) FROM claims WHERE task_id = ?1)\n               AND claims.lost_as IS NOT 'released'\n           ORDER BY changes.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "key",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "declared: Json<ChangeValues>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "declared"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d02e13f00c784745ffb70d1e5636c35a2a0ea3894a20edf4cad0ddc597db4745"
+}

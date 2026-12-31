@@ -221,12 +221,12 @@ pub mod tests {
             .await
             .unwrap();
         let report = made(Move::Report, task, plan.attachment.0);
-        reason(coordinator.make_move(ada, report).await);
+        reason(coordinator.make_move(ada, report.clone()).await);
         assert!(is_stuck(coordinator, task).await);
-        coordinator.make_move(ada, plan).await.unwrap();
+        coordinator.make_move(ada, plan.clone()).await.unwrap();
         assert!(!is_stuck(coordinator, task).await);
         say_stuck(coordinator, ada, task, "And now?").await.unwrap();
-        coordinator.make_move(ada, plan).await.unwrap();
+        coordinator.make_move(ada, plan.clone()).await.unwrap();
         assert!(is_stuck(coordinator, task).await);
     }
 
@@ -326,7 +326,7 @@ pub mod tests {
             .await
             .unwrap();
         let waiting = held(coordinator, ada, task).await;
-        coordinator.make_move(ada, plan).await.unwrap();
+        coordinator.make_move(ada, plan.clone()).await.unwrap();
         assert_eq!(waiting.await.unwrap().unwrap(), Waited::NotWaiting);
 
         say_stuck(coordinator, ada, task, "What for?")

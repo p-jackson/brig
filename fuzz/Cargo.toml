@@ -25,6 +25,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "declare_request"
+path = "fuzz_targets/declare_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "hello_request"
 path = "fuzz_targets/hello_request.rs"
 test = false
@@ -48,6 +55,13 @@ bench = false
 [[bin]]
 name = "move_requests"
 path = "fuzz_targets/move_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plan_request"
+path = "fuzz_targets/plan_request.rs"
 test = false
 doc = false
 bench = false

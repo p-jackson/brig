@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT moves.kind, move_attachments.attachment_id,\n             moves.planned_changes AS \"planned_changes: Json<Vec<PlannedChange>>\"\n         FROM moves JOIN move_attachments ON move_attachments.move_id = moves.id\n             JOIN claims ON claims.id = moves.claim_id\n         WHERE claims.id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n             AND claims.lost_as IS NULL\n         ORDER BY moves.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "kind",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "attachment_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "move_attachments",
+            "name": "attachment_id"
+          }
+        }
+      },
+      {
+        "name": "planned_changes: Json<Vec<PlannedChange>>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "planned_changes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "09d25bd9c59dad468bd2f1c3fc2db9b4df5d53fa0717ef6eabaf52c1ddb56a22"
+}

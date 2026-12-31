@@ -169,7 +169,7 @@ impl Coordinator {
         made: NewMove,
     ) -> Result<(), WorkerCallError> {
         let at = self.clock.now();
-        self.answer(worker, self.store.make_move(worker, made, at))
+        self.answer(worker, self.store.make_move(worker, &made, at))
             .await?;
         self.waits.look_again();
         Ok(())
@@ -182,7 +182,8 @@ pub mod tests {
     use std::time::Duration;
 
     use brig_domain::{
-        AttachmentId, AttachmentLabel, HistoryFilter, Move, NewWorker, Stage, TaskFilter, TaskState,
+        AttachmentId, AttachmentLabel, HistoryFilter, Move, MoveValues, NewWorker, Stage,
+        TaskFilter, TaskState,
     };
     use brig_proto::host::{
         self, AddTasksRequest, CancelTaskRequest, EditTaskRequest, Priority, ReleaseTaskRequest,
@@ -192,6 +193,7 @@ pub mod tests {
 
     use super::*;
     use crate::attachments::tests::attach;
+    use crate::declarations::tests::declare;
     use crate::server::tests::{Served, new_worker, register_repository};
     use crate::waiting::tests::{say_stuck, wait};
     use crate::{Change, ChangeError, Claim, Clock, Config, Door, Edited, EditedTask};
@@ -212,7 +214,7 @@ pub mod tests {
         served
     }
 
-    async fn pending(coordinator: &Arc<Coordinator>, name: &str) -> i64 {
+    pub async fn pending(coordinator: &Arc<Coordinator>, name: &str) -> i64 {
         coordinator
             .register_worker(new_worker(name), Door::Socket)
             .await
@@ -251,7 +253,7 @@ pub mod tests {
         added.unwrap().ids[0].0
     }
 
-    async fn add_in(
+    pub async fn add_in(
         coordinator: &Coordinator,
         repository: &str,
         kind: host::TaskKind,
@@ -271,7 +273,7 @@ pub mod tests {
         added.unwrap().ids[0].0
     }
 
-    async fn live_in(coordinator: &Arc<Coordinator>, name: &str, repository: &str) -> i64 {
+    pub async fn live_in(coordinator: &Arc<Coordinator>, name: &str, repository: &str) -> i64 {
         let worker = NewWorker {
             repository: Some(repository.parse().unwrap()),
             ..new_worker(name)
@@ -310,9 +312,13 @@ pub mod tests {
     }
 
     pub fn made(kind: Move, task: i64, attachment: i64) -> NewMove {
+        let values = match kind {
+            Move::Plan => MoveValues::Plan(vec![]),
+            Move::Report => MoveValues::Report,
+        };
         NewMove {
             task: TaskId(task),
-            kind,
+            values,
             attachment: AttachmentId(attachment),
         }
     }
@@ -361,7 +367,7 @@ pub mod tests {
         worker: i64,
         task: i64,
         attachment: i64,
-    ) -> [Result<(), WorkerCallError>; 8] {
+    ) -> [Result<(), WorkerCallError>; 9] {
         let id = TaskId(task);
         let read = coordinator.task_in_held_project(worker, id).await;
         let plan = AttachmentLabel::Plan;
@@ -377,6 +383,9 @@ pub mod tests {
                 .make_move(worker, made(Move::Report, task, attachment))
                 .await,
             say_stuck(coordinator, worker, task, "What for?").await,
+            declare(coordinator, worker, task, "api", |_| ())
+                .await
+                .map(|_| ()),
             coordinator.resume(worker, id).await,
             wait(coordinator, worker, task, MOMENT).await.map(|_| ()),
         ]
@@ -393,12 +402,12 @@ pub mod tests {
         .unwrap()
     }
 
-    async fn standing(coordinator: &Coordinator, id: i64) -> (TaskState, Option<Stage>) {
+    pub async fn standing(coordinator: &Coordinator, id: i64) -> (TaskState, Option<Stage>) {
         let task = coordinator.task(TaskId(id)).await.unwrap().summary;
         (task.state, task.claim.map(|claim| claim.stage))
     }
 
-    fn out_of_order(result: Result<(), WorkerCallError>) -> (RefusalReason, Vec<worker::Move>) {
+    pub fn out_of_order(result: Result<(), WorkerCallError>) -> (RefusalReason, Vec<worker::Move>) {
         match result.err().unwrap() {
             WorkerCallError::Refused { refusal, .. } => {
                 assert_eq!(refusal.reason().kind(), brig_proto::RefusalKind::OutOfOrder);
@@ -470,28 +479,6 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn a_claimed_pull_request_task_is_at_plan_and_takes_no_move_yet() {
-        let served = served(Clock::system()).await;
-        let coordinator = &served.coordinator;
-        register_repository(coordinator, "brig").await;
-        let kind = host::TaskKind::PullRequest;
-        let task = add_in(coordinator, "brig", kind, Priority::Normal).await;
-        let ada = live_in(coordinator, "ada", "brig").await;
-        assert_eq!(start(coordinator, ada).await, task);
-        for (kind, label) in [
-            (Move::Plan, AttachmentLabel::Plan),
-            (Move::Report, AttachmentLabel::Report),
-        ] {
-            let attachment = attach(coordinator, ada, task, label, "- It is so").await;
-            let refused = coordinator.make_move(ada, made(kind, task, attachment.unwrap()));
-            let expected = (RefusalReason::MoveOutOfOrder, vec![]);
-            assert_eq!(out_of_order(refused.await), expected);
-        }
-        let expected = (TaskState::Claimed, Some(Stage::Plan));
-        assert_eq!(standing(coordinator, task).await, expected);
-    }
-
-    #[tokio::test]
     async fn a_task_is_newly_claimed_until_its_start_is_confirmed() {
         let served = served(Clock::system()).await;
         let coordinator = &served.coordinator;
@@ -527,6 +514,7 @@ pub mod tests {
         let claim = Claim {
             worker: "ada".into(),
             stage: Stage::Plan,
+            stage_change: None,
             is_worker_silent: false,
             is_stuck: false,
         };
@@ -595,6 +583,7 @@ pub mod tests {
             reason(attach(coordinator, ada, id.0, AttachmentLabel::Plan, "x").await),
             reason(say_stuck(coordinator, ada, id.0, "x").await),
             reason(coordinator.resume(ada, id).await),
+            reason(declare(coordinator, ada, id.0, "api", |_| ()).await),
             reason(wait(coordinator, ada, id.0, MOMENT).await),
             reason(
                 coordinator
@@ -677,6 +666,9 @@ pub mod tests {
         assert_eq!(check_ins(coordinator).await, [Some(16), None]);
         at(17);
         wait(coordinator, ada, id.0, MOMENT).await.unwrap();
+        assert_eq!(check_ins(coordinator).await, [Some(17), None]);
+        at(18);
+        reason(declare(coordinator, ada, id.0, "api", |_| ()).await);
         assert_eq!(check_ins(coordinator).await, [Some(17), None]);
     }
 
@@ -824,22 +816,22 @@ pub mod tests {
         let plan = attach(coordinator, ada, first, AttachmentLabel::Plan, "1").await;
         let plan = made(Move::Plan, first, plan.unwrap());
         for _ in 0..2 {
-            coordinator.make_move(ada, plan).await.unwrap();
+            coordinator.make_move(ada, plan.clone()).await.unwrap();
         }
         assert_eq!(moves(coordinator).await.len(), 1);
         let report = attach(coordinator, ada, first, AttachmentLabel::Report, "1").await;
         let report = made(Move::Report, first, report.unwrap());
         for _ in 0..2 {
-            coordinator.make_move(ada, report).await.unwrap();
+            coordinator.make_move(ada, report.clone()).await.unwrap();
         }
-        let refused = coordinator.make_move(ada, plan).await;
+        let refused = coordinator.make_move(ada, plan.clone()).await;
         assert_eq!(reason(refused), RefusalReason::NoTaskHeld);
-        let refused = coordinator.make_move(grace, report).await;
+        let refused = coordinator.make_move(grace, report.clone()).await;
         assert_eq!(reason(refused), RefusalReason::NoTaskHeld);
 
         assert_eq!(start(coordinator, ada).await, second);
-        coordinator.make_move(ada, report).await.unwrap();
-        let refused = coordinator.make_move(ada, plan).await;
+        coordinator.make_move(ada, report.clone()).await.unwrap();
+        let refused = coordinator.make_move(ada, plan.clone()).await;
         assert_eq!(reason(refused), RefusalReason::NotAllowed);
         assert_eq!(moves(coordinator).await.len(), 2);
         assert_eq!(standing(coordinator, second).await.1, Some(Stage::Plan));
@@ -855,7 +847,7 @@ pub mod tests {
         let earlier = attach(coordinator, ada, task, AttachmentLabel::Plan, "How").await;
         let earlier = earlier.unwrap();
         let plan = made(Move::Plan, task, earlier);
-        coordinator.make_move(ada, plan).await.unwrap();
+        coordinator.make_move(ada, plan.clone()).await.unwrap();
 
         release(coordinator, task).await.unwrap();
         assert_eq!(standing(coordinator, task).await, (TaskState::Ready, None));
@@ -866,7 +858,7 @@ pub mod tests {
         assert_eq!(standing(coordinator, task).await, start_over);
         let confirmed = coordinator.confirm_start(ada, TaskId(task)).await;
         confirmed.unwrap();
-        let refused = coordinator.make_move(ada, plan).await;
+        let refused = coordinator.make_move(ada, plan.clone()).await;
         let expected = RefusalReason::AttachmentOfAnotherClaim;
         assert_eq!(reason(refused), expected);
 

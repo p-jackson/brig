@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT change_key, added AS \"added: Json<AddedValues>\" FROM declarations\n           WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "change_key",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "declarations",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "added: Json<AddedValues>",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "declarations",
+            "name": "added"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "525cd3784a5cc266a472d84678688e970e1479bcd41a78fbcebd50ae81594fa7"
+}

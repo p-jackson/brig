@@ -3,6 +3,7 @@
 mod attachment;
 mod batch;
 mod board_secret;
+mod change;
 mod duration;
 mod edit;
 mod hex;
@@ -27,11 +28,15 @@ mod worker_token;
 pub use attachment::{AttachmentId, AttachmentLabel, FollowUpFilter, NewAttachment, NewGuidance};
 pub use batch::{NewTasks, TaskKey};
 pub use board_secret::{BoardSecret, BoardSecretHash};
+pub use change::{
+    AddedValues, ChangeKey, ChangeValues, JudgementCall, JudgementCallKind, NewDeclaration,
+    PlannedChange, SensitiveArea,
+};
 pub use duration::in_words;
 pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
-pub use moves::{Move, NewMove};
+pub use moves::{Move, MoveValues, NewMove};
 pub use name::NotAName;
 pub use project::{ProjectName, ProjectRename};
 pub use reason::TaskAndReason;

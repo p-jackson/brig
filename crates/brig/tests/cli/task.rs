@@ -167,6 +167,7 @@ Depends on:
       "state": "ready"
     }
   ],
+  "changes": [],
   "attachments": [],
   "stuck_reasons": []
 }

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::text::plain_text;
 use crate::words::words;
-use crate::{Malformed, ProjectName, TaskId};
+use crate::{ChangeKey, Malformed, ProjectName, TaskId};
 
 /// The number of an Attachment, which no other Attachment has on any Task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,6 +46,8 @@ pub struct NewAttachment {
     pub task: TaskId,
     /// What kind of document it is.
     pub label: AttachmentLabel,
+    /// The Change it is about. None when it is about the whole Task.
+    pub change: Option<ChangeKey>,
     /// The text, exactly as it was sent.
     pub text: String,
 }
@@ -62,10 +64,15 @@ impl NewAttachment {
             worker::AttachmentLabel::FollowUp => AttachmentLabel::FollowUp,
             worker::AttachmentLabel::Guidance => return Err(Malformed::LabelNotTaken),
         };
+        let change = request
+            .change
+            .map(|key| ChangeKey::from_field("change", key))
+            .transpose()?;
         let text = plain_text("text", request.text, most_bytes)?;
         Ok(Self {
             task: TaskId(request.task_id),
             label,
+            change,
             text,
         })
     }
@@ -138,6 +145,7 @@ mod tests {
             task_id: 1,
             label: worker::AttachmentLabel::Report.into(),
             text: text.into(),
+            change: None,
         };
         NewAttachment::checked(request, MOST)
     }
@@ -149,6 +157,7 @@ mod tests {
             let expected = NewAttachment {
                 task: TaskId(1),
                 label: AttachmentLabel::Report,
+                change: None,
                 text: text.into(),
             };
             assert_eq!(checked(text), Ok(expected));
@@ -180,6 +189,27 @@ mod tests {
         let refused = Err(Malformed::ControlCharacter { field });
         for text in ["a\0", "a\r\n", "\u{1b}[2J", "a\u{7f}", "a\u{9b}2J"] {
             assert_eq!(checked(text), refused, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_change_it_is_about_is_named_by_a_key() {
+        let checked = |change: Option<&str>| {
+            let request = AddAttachmentRequest {
+                task_id: 1,
+                label: worker::AttachmentLabel::Report.into(),
+                text: "x".into(),
+                change: change.map(Into::into),
+            };
+            let checked = NewAttachment::checked(request, MOST)?;
+            Ok(checked.change.map(|key| key.to_string()))
+        };
+        for change in [None, Some("api")] {
+            assert_eq!(checked(change), Ok(change.map(Into::into)));
+        }
+        for change in ["", "Api"] {
+            let field = "change";
+            assert_eq!(checked(Some(change)), Err(Malformed::ChangeKey { field }));
         }
     }
 
@@ -219,6 +249,7 @@ mod tests {
                 task_id: 1,
                 label,
                 text: "x".into(),
+                change: None,
             };
             let field = "label";
             assert_eq!(
@@ -230,6 +261,7 @@ mod tests {
             task_id: 1,
             label: worker::AttachmentLabel::Guidance.into(),
             text: "x".into(),
+            change: None,
         };
         let refused = NewAttachment::checked(request, MOST);
         assert_eq!(refused, Err(Malformed::LabelNotTaken));

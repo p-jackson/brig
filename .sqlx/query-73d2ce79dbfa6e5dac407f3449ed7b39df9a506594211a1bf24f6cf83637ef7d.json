@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, attachments.label,\n               workers.name AS \"worker?\", attachments.change_key\n           FROM attachments LEFT JOIN claims ON claims.id = attachments.claim_id\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE attachments.task_id = ?1\n               OR (attachments.task_id IN\n                       (SELECT dependency_id FROM task_dependencies WHERE task_id = ?1)\n                   AND EXISTS (SELECT 1 FROM move_attachments\n                               JOIN moves ON moves.id = move_attachments.move_id\n                               WHERE move_attachments.attachment_id = attachments.id\n                                   AND moves.kind = 'report'))\n           ORDER BY attachments.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "worker?",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "change_key",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "change_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "73d2ce79dbfa6e5dac407f3449ed7b39df9a506594211a1bf24f6cf83637ef7d"
+}

@@ -1,5 +1,7 @@
-use brig_domain::{AttachmentId, AttachmentLabel, NewAttachment, NewGuidance, TaskId, TaskState};
-use brig_proto::worker::RefusalReason;
+use brig_domain::{
+    AttachmentId, AttachmentLabel, ChangeKey, NewAttachment, NewGuidance, TaskId, TaskState,
+};
+use brig_proto::worker::{Refusal, RefusalReason};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::{query, query_scalar};
@@ -7,6 +9,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::changes::record_change;
 use super::claims::{Held, holding};
+use super::task_changes::has_change;
 use super::tasks::{is_in_project, summary};
 use crate::claims::WorkerCallError;
 use crate::silence::Silence;
@@ -56,19 +59,29 @@ impl Store {
         let mut call = self.begin_call_about(attachment.task, worker, at).await?;
         let claim = holding(call.held.as_ref(), attachment.task)?.claim;
         let label = attachment.label.as_str();
+        let change = attachment.change.as_ref();
+        let key = change.map(ChangeKey::as_str);
         let text_hash = &attachment.text_hash()[..];
         let added_before = query_scalar!(
             r#"SELECT id AS "id!" FROM attachments
-               WHERE claim_id = ?1 AND label = ?2 AND text_hash = ?3"#,
+               WHERE claim_id = ?1 AND label = ?2 AND text_hash = ?3
+                   AND change_key IS ?4"#,
             claim,
             label,
-            text_hash
+            text_hash,
+            key
         )
         .fetch_optional(&mut *call.transaction)
         .await?;
         let id = if let Some(id) = added_before {
             id
         } else {
+            if let Some(change) = change
+                && !has_change(&mut call.transaction, claim, change).await?
+            {
+                let refusal = Refusal::from(RefusalReason::NoSuchChange).naming("change");
+                return Err(WorkerCallError::from(refusal).about(attachment.task));
+            }
             let count = query_scalar!(
                 "SELECT count(*) FROM attachments WHERE claim_id = ?1",
                 claim
@@ -83,6 +96,7 @@ impl Store {
                 task: attachment.task,
                 claim: Some(claim),
                 label: attachment.label,
+                change: key,
                 text_hash,
                 text: &attachment.text,
             };
@@ -108,6 +122,7 @@ impl Store {
             task,
             claim: None,
             label: AttachmentLabel::Guidance,
+            change: None,
             text_hash: &guidance.text_hash(),
             text: &guidance.text,
         };
@@ -126,6 +141,7 @@ struct NewRow<'a> {
     task: TaskId,
     claim: Option<i64>,
     label: AttachmentLabel,
+    change: Option<&'a str>,
     text_hash: &'a [u8],
     text: &'a str,
 }
@@ -138,14 +154,15 @@ async fn insert(
     let label = new.label.as_str();
     let at = at.as_millisecond();
     let inserted = query!(
-        "INSERT INTO attachments (task_id, claim_id, label, text_hash, added_at_ms, text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO attachments (task_id, claim_id, label, text_hash, added_at_ms, text, change_key)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         new.task.0,
         new.claim,
         label,
         new.text_hash,
         at,
-        new.text
+        new.text,
+        new.change
     )
     .execute(connection)
     .await?;
@@ -194,7 +211,7 @@ pub async fn of_task_and_reports_of_its_dependencies(
 ) -> Result<Vec<Attachment>, sqlx::Error> {
     query!(
         r#"SELECT attachments.id AS "id!", attachments.task_id, attachments.label,
-               workers.name AS "worker?"
+               workers.name AS "worker?", attachments.change_key
            FROM attachments LEFT JOIN claims ON claims.id = attachments.claim_id
                LEFT JOIN workers ON workers.id = claims.worker_id
            WHERE attachments.task_id = ?1
@@ -207,7 +224,7 @@ pub async fn of_task_and_reports_of_its_dependencies(
            ORDER BY attachments.id"#,
         task.0
     )
-    .try_map(|row| found(row.id, row.task_id, &row.label, row.worker))
+    .try_map(|row| found(row.id, row.task_id, &row.label, row.worker, row.change_key))
     .fetch_all(connection)
     .await
 }
@@ -218,13 +235,13 @@ pub async fn attachment(
 ) -> Result<Option<Attachment>, sqlx::Error> {
     query!(
         r#"SELECT attachments.id AS "id!", attachments.task_id, attachments.label,
-               workers.name AS "worker?"
+               workers.name AS "worker?", attachments.change_key
            FROM attachments LEFT JOIN claims ON claims.id = attachments.claim_id
                LEFT JOIN workers ON workers.id = claims.worker_id
            WHERE attachments.id = ?1"#,
         id.0
     )
-    .try_map(|row| found(row.id, row.task_id, &row.label, row.worker))
+    .try_map(|row| found(row.id, row.task_id, &row.label, row.worker, row.change_key))
     .fetch_optional(connection)
     .await
 }
@@ -240,6 +257,7 @@ fn found(
     task: i64,
     label: &str,
     worker: Option<String>,
+    change: Option<String>,
 ) -> Result<Attachment, sqlx::Error> {
     Ok(Attachment {
         id: AttachmentId(id),
@@ -248,5 +266,6 @@ fn found(
             .parse()
             .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
         worker,
+        change,
     })
 }

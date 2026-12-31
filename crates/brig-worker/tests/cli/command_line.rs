@@ -16,6 +16,13 @@ fn bad_usage_exits_2() {
         &["attach", "--task", "1", "--label", "feedback", "Cargo.toml"],
         &["attach", "--label", "plan", "Cargo.toml"],
         &["plan", "--task", "1"],
+        &["plan", "--task", "1", "--plan", "1", "nowhere.toml"],
+        &["declare", "--task", "1", "--change", "api"],
+        &["declare", "--task", "1", "--interface"],
+        &["declare", "--change", "api", "--interface"],
+        &[
+            "declare", "--task", "1", "--change", "api", "--risk", "none",
+        ],
         &["report", "--report", "1"],
         &["stuck", "--task", "1"],
         &["stuck", "--reason", "Why?"],

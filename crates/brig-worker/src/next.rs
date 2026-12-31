@@ -4,10 +4,11 @@ use anyhow::{Context, Error, Result};
 use brig_proto::worker::next_task_response::Answer;
 use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRequest};
 
+use crate::changes::print_changes;
 use crate::client::{Coordinator, NoLongerHeld, still_held};
 use crate::sandbox::Sandbox;
 use crate::tasks::{
-    print_accepted_next, print_dependencies, print_description, print_fields, stage_in_words,
+    print_accepted_next, print_dependencies, print_description, print_fields, print_stage,
 };
 use crate::waiting::{say_resumed, say_stuck};
 
@@ -85,14 +86,14 @@ fn id(held: &HeldTask) -> Result<i64> {
 }
 
 fn print(held: HeldTask, how: &str) -> Result<()> {
-    let stage = stage_in_words(held.stage());
+    let stage = held.stage();
     let accepted_next: Vec<_> = held.accepted_next().collect();
     let task = held.task.unwrap_or_default();
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
     writeln!(stdout, "{how}")?;
     print_fields(&mut stdout, &task.summary.unwrap_or_default())?;
-    writeln!(stdout, "Stage: {stage}")?;
+    print_stage(&mut stdout, stage, held.stage_change.as_deref())?;
     if held.is_stuck {
         writeln!(
             stdout,
@@ -100,6 +101,7 @@ fn print(held: HeldTask, how: &str) -> Result<()> {
         )?;
     }
     print_accepted_next(&mut stdout, &accepted_next)?;
+    print_changes(&mut stdout, &held.changes)?;
     print_dependencies(&mut stdout, &held.dependencies)?;
     print_description(&mut stdout, task.description.as_deref())
 }

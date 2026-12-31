@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.id AS \"id!\", claims.task_id, tasks.kind, tasks.project_id,\n                   tasks.title,\n                   claims.start_confirmed_at_ms IS NOT NULL AS \"is_start_confirmed!: bool\",\n                   claims.ended_at_ms IS NULL AS \"is_open!: bool\",\n                   claims.lost_as AS \"lost_as: ClaimEnd\",\n                   EXISTS (SELECT 1 FROM stuck_reasons\n                           WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"is_stuck!: bool\",\n                   claims.asked_again_at_ms IS NOT NULL AS \"has_asked_again!: bool\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id\n               WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, tasks.kind, tasks.project_id,\n                   tasks.title, tasks.minimum_risk,\n                   claims.start_confirmed_at_ms IS NOT NULL AS \"is_start_confirmed!: bool\",\n                   claims.ended_at_ms IS NULL AS \"is_open!: bool\",\n                   claims.lost_as AS \"lost_as: ClaimEnd\",\n                   EXISTS (SELECT 1 FROM stuck_reasons\n                           WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"is_stuck!: bool\",\n                   claims.asked_again_at_ms IS NOT NULL AS \"has_asked_again!: bool\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id\n               WHERE claims.worker_id = ?1 ORDER BY claims.id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -59,20 +59,31 @@
         }
       },
       {
-        "name": "is_start_confirmed!: bool",
+        "name": "minimum_risk",
         "ordinal": 5,
-        "type_info": "Integer",
-        "origin": "Expression"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "minimum_risk"
+          }
+        }
       },
       {
-        "name": "is_open!: bool",
+        "name": "is_start_confirmed!: bool",
         "ordinal": 6,
         "type_info": "Integer",
         "origin": "Expression"
       },
       {
-        "name": "lost_as: ClaimEnd",
+        "name": "is_open!: bool",
         "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "lost_as: ClaimEnd",
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -83,13 +94,13 @@
       },
       {
         "name": "is_stuck!: bool",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": "Expression"
       },
       {
         "name": "has_asked_again!: bool",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": "Expression"
       }
@@ -103,6 +114,7 @@
       false,
       false,
       false,
+      true,
       false,
       false,
       true,
@@ -110,5 +122,5 @@
       false
     ]
   },
-  "hash": "bb34287f76c1d6220f0022037a7ac40918ce52f1298a650232768f32f9f8043c"
+  "hash": "a7f1a7acc93c4fcffa05971b141c78217bd0da693b3d72e7046d14e1629432ff"
 }

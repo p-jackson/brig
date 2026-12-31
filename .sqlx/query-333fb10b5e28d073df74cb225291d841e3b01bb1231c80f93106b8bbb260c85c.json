@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE changes SET declared = ?1 WHERE claim_id = ?2 AND key = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "333fb10b5e28d073df74cb225291d841e3b01bb1231c80f93106b8bbb260c85c"
+}

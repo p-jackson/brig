@@ -20,6 +20,7 @@ use serde::Serialize;
 
 use crate::attachment::{Attachment, WorkersText, new_mark};
 use crate::batch;
+use crate::changes::{Change, print_change, risk_in_words};
 use crate::client::{call, new_value};
 use crate::output::{local_time, print_json, warn};
 
@@ -247,6 +248,8 @@ struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     stage: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    stage_change: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     is_holder_silent: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_stuck: Option<bool>,
@@ -261,7 +264,9 @@ impl Summary {
         match (&self.holder, self.stage) {
             (Some(holder), Some(stage)) => {
                 let (stuck, silent) = (self.stuck_mark(), self.silent_mark());
-                format!("{} by {holder}, {stage}{stuck}{silent}", self.state)
+                let change = self.stage_change.as_ref();
+                let change = change.map_or(String::new(), |key| format!(" {key}"));
+                format!("{} by {holder}, {stage}{change}{stuck}{silent}", self.state)
             }
             _ => self.state_and_why(),
         }
@@ -307,6 +312,9 @@ struct Task {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     dependencies: Vec<Dependency>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    risk_level: Option<&'static str>,
+    changes: Vec<Change>,
     attachments: Vec<Attachment>,
     stuck_reasons: Vec<StuckReason>,
 }
@@ -512,6 +520,10 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let request = GetTaskRequest { id };
     let answer = call(paths, async |client| client.get_task(request).await)?;
     let task = Task {
+        risk_level: answer
+            .risk_level
+            .map(|_| risk_in_words(answer.risk_level())),
+        changes: answer.changes.into_iter().map(Into::into).collect(),
         summary: answer.summary.unwrap_or_default().into(),
         cancel_reason: answer.cancel_reason,
         description: answer.description,
@@ -534,7 +546,10 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         writeln!(stdout, "Worker: {holder}{}", summary.silent_mark())?;
     }
     if let Some(stage) = summary.stage {
-        writeln!(stdout, "Stage: {stage}")?;
+        match &summary.stage_change {
+            Some(change) => writeln!(stdout, "Stage: {stage}, Change {change}")?,
+            None => writeln!(stdout, "Stage: {stage}")?,
+        }
     }
     writeln!(stdout, "Project: {}", summary.project)?;
     writeln!(stdout, "Kind: {}", summary.kind)?;
@@ -544,6 +559,9 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     writeln!(stdout, "Priority: {}", summary.priority)?;
     if let Some(level) = summary.minimum_risk {
         writeln!(stdout, "Minimum Risk Level: {level}")?;
+    }
+    if let Some(level) = task.risk_level {
+        writeln!(stdout, "Risk Level: {level}")?;
     }
     if let Some(ticket) = summary.ticket {
         let part_of = if summary.is_part_of_ticket {
@@ -561,21 +579,30 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
             writeln!(stdout, "  {id:>id_width$}  {state:<state_width$}  {title}")?;
         }
     }
+    let mark = new_mark()?;
+    if !task.changes.is_empty() {
+        writeln!(stdout, "Changes:")?;
+    }
+    for change in &task.changes {
+        print_change(&mut stdout, &mark, change)?;
+    }
     if !task.attachments.is_empty() {
         writeln!(stdout, "Attachments:")?;
         let id_width = widest(task.attachments.iter().map(|each| each.id.to_string()));
         let label_width = widest(task.attachments.iter().map(|each| each.label));
-        for Attachment { id, label, worker } in task.attachments {
-            let author = worker.as_deref().unwrap_or("the host side");
+        for attachment in task.attachments {
+            let Attachment { id, label, .. } = attachment;
+            let author = attachment.worker.as_deref().unwrap_or("the host side");
+            let change = attachment.change;
+            let change = change.map_or(String::new(), |key| format!(", on {key}"));
             writeln!(
                 stdout,
-                "  {id:>id_width$}  {label:<label_width$}  by {author}"
+                "  {id:>id_width$}  {label:<label_width$}  by {author}{change}"
             )?;
         }
     }
     if !task.stuck_reasons.is_empty() {
         writeln!(stdout, "Said to be stuck:")?;
-        let mark = new_mark()?;
         for StuckReason { at_ms, reason } in task.stuck_reasons {
             let text = mark.around(&reason.worker, &reason.text);
             write!(stdout, "{}\n{text}", local_time(at_ms)?)?;
@@ -597,15 +624,19 @@ impl From<host::TaskSummary> for Summary {
             id: task.id,
             kind: TaskKind::from_wire(task.kind()).map_or(UNKNOWN, TaskKind::as_str),
             is_part_of_ticket: task.is_part_of_ticket,
-            minimum_risk: task.minimum_risk.map(|_| {
-                RiskLevel::from_wire(task.minimum_risk()).map_or(UNKNOWN, RiskLevel::as_str)
-            }),
+            minimum_risk: task
+                .minimum_risk
+                .map(|_| risk_in_words(task.minimum_risk())),
             priority: Priority::from_wire(task.priority()).map_or(UNKNOWN, Priority::as_str),
             state: state_in_words(&task),
             stage: task
                 .claim
                 .as_ref()
                 .map(|claim| Stage::from_wire(claim.stage()).map_or(UNKNOWN, Stage::as_str)),
+            stage_change: task
+                .claim
+                .as_ref()
+                .and_then(|claim| claim.stage_change.clone()),
             is_holder_silent: task.claim.as_ref().map(|claim| claim.is_worker_silent),
             is_stuck: task.claim.as_ref().map(|claim| claim.is_stuck),
             holder: task.claim.map(|claim| claim.worker),
