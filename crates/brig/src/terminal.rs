@@ -3,7 +3,12 @@ use std::os::fd::AsFd;
 
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcsetattr};
 
-const LEAVE_THE_ALTERNATE_SCREEN: &[u8] = b"\x1b[?1049l";
+const SAVE_THE_CURSOR: &str = "\x1b7";
+const LEAVE_THE_ALTERNATE_SCREEN: &str = "\x1b[?1049l";
+const SHOW_THE_CURSOR: &str = "\x1b[?25h";
+const REPORT_NO_MOUSE: &str = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
+const REPORT_NO_FOCUS: &str = "\x1b[?1004l";
+const MARK_NO_PASTE: &str = "\x1b[?2004l";
 
 pub struct Terminal {
     modes: Option<Termios>,
@@ -31,12 +36,24 @@ impl Terminal {
 
     fn restore_to(&self, input: impl AsFd, mut output: impl Write) {
         let _ = output
-            .write_all(LEAVE_THE_ALTERNATE_SCREEN)
+            .write_all(put_back().as_bytes())
             .and_then(|()| output.flush());
         if let Some(modes) = &self.modes {
             let _ = tcsetattr(input, OptionalActions::Flush, modes);
         }
     }
+}
+
+fn put_back() -> String {
+    [
+        SAVE_THE_CURSOR,
+        LEAVE_THE_ALTERNATE_SCREEN,
+        SHOW_THE_CURSOR,
+        REPORT_NO_MOUSE,
+        REPORT_NO_FOCUS,
+        MARK_NO_PASTE,
+    ]
+    .concat()
 }
 
 #[cfg(test)]
@@ -74,9 +91,9 @@ mod tests {
 
         let modes = tcgetattr(&program).unwrap().local_modes;
         assert!(modes.contains(LocalModes::ISIG | LocalModes::ICANON | LocalModes::ECHO));
-        let mut shown = vec![0; LEAVE_THE_ALTERNATE_SCREEN.len()];
+        let mut shown = vec![0; put_back().len()];
         screen.read_exact(&mut shown).unwrap();
-        assert_eq!(shown, LEAVE_THE_ALTERNATE_SCREEN);
+        assert_eq!(shown, put_back().as_bytes());
         screen.write_all(b"ls\n").unwrap();
         let mut typed = [0; 16];
         let length = program.read(&mut typed).unwrap();

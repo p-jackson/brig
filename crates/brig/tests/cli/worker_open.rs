@@ -1,4 +1,6 @@
 use std::ffi::OsStr;
+use std::fs::File;
+use std::io::Read;
 use std::process::{Child, Command, Output, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -7,7 +9,9 @@ use anyhow::{Context, Result, ensure};
 use brig_testkit::{
     Answer, BrigHome, SbxStandIn, Signal, live_workers_with_no_repository, one_pending_worker,
 };
+use rustix::fs::{Mode, OFlags, open};
 use rustix::process::{Pid, kill_process};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
 use crate::new_home;
 use crate::worker::{failing, home_with_a_held_task, saying, words, worker};
@@ -95,6 +99,22 @@ impl Drop for Open {
 fn expect_sandbox(stand_in: &SbxStandIn, state: &str) -> Result<()> {
     let listing = format!(r#"[{{ "name": "brig-ada", "status": "{state}" }}]"#);
     stand_in.expect(LS, &saying(&listing))
+}
+
+fn expect_a_stop_that_lasts(stand_in: &SbxStandIn) -> Result<()> {
+    expect_sandbox(stand_in, "running")?;
+    stand_in.expect(PKILL, &failing(""))?;
+    let stop = Answer {
+        lasts_until_let_go: true,
+        ..Answer::default()
+    };
+    stand_in.expect(STOP, &stop)
+}
+
+fn wait_for_the_stop(stand_in: &SbxStandIn) -> Result<()> {
+    wait_until("the Sandbox is stopped", || {
+        Ok(made(stand_in)?.iter().any(|call| call == STOP))
+    })
 }
 
 fn expect_session(stand_in: &SbxStandIn) -> Result<()> {
@@ -363,4 +383,104 @@ fn a_pane_that_another_took_while_the_coordinator_was_away_is_given_up() {
     assert_eq!(made(&first).unwrap(), [LS, RUN]);
     second.let_go().unwrap();
     early.assert_ends(0, "", "").unwrap();
+}
+
+#[test]
+fn a_pane_lost_before_the_session_gets_none() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let coordinator = home.start_coordinator().unwrap();
+    let first = SbxStandIn::new().unwrap();
+    let second = SbxStandIn::new().unwrap();
+    expect_a_stop_that_lasts(&first).unwrap();
+    expect_sandbox(&second, "stopped").unwrap();
+    expect_session(&second).unwrap();
+    let late = Open::start(&home, &first).unwrap();
+    wait_for_the_stop(&first).unwrap();
+    coordinator.stop(Signal::TERM).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let early = Open::with_a_session(&home, &second).unwrap();
+    first.let_go().unwrap();
+    late.assert_ends(
+        1,
+        "",
+        "error: this pane lost the Worker ada while the Coordinator was away: the Coordinator \
+         refused: the Worker `ada` is already open in another pane\n",
+    )
+    .unwrap();
+    assert_eq!(made(&first).unwrap(), [LS, PKILL, STOP]);
+    second.let_go().unwrap();
+    early.assert_ends(0, "", "").unwrap();
+}
+
+#[test]
+fn a_session_waits_for_a_coordinator_that_went_away_before_it() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_a_stop_that_lasts(&stand_in).unwrap();
+    stand_in.expect(RUN, &failing("")).unwrap();
+    let open = Open::start(&home, &stand_in).unwrap();
+    wait_for_the_stop(&stand_in).unwrap();
+    coordinator.stop(Signal::TERM).unwrap();
+    stand_in.let_go().unwrap();
+    sleep(Duration::from_millis(1_500));
+    assert_eq!(made(&stand_in).unwrap(), [LS, PKILL, STOP]);
+    let _coordinator = home.start_coordinator().unwrap();
+    let waited = "warning: no Session is started before the Coordinator is back\n";
+    open.assert_ends(0, "", waited).unwrap();
+    assert_eq!(made(&stand_in).unwrap(), [LS, PKILL, STOP, RUN]);
+}
+
+#[test]
+fn a_task_that_is_gone_before_the_session_gets_none() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_a_stop_that_lasts(&stand_in).unwrap();
+    let open = Open::start(&home, &stand_in).unwrap();
+    wait_for_the_stop(&stand_in).unwrap();
+    home.brig(["task", "cancel", "1"]).assert().code(0);
+    stand_in.let_go().unwrap();
+    open.assert_ends(0, "nothing to do for `ada`\n", "")
+        .unwrap();
+    assert_eq!(made(&stand_in).unwrap(), [LS, PKILL, STOP]);
+}
+
+#[test]
+fn the_terminal_is_put_back_after_a_session_that_kept_its_pane() {
+    let mut screen = File::from(openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap());
+    grantpt(&screen).unwrap();
+    unlockpt(&screen).unwrap();
+    let name = ptsname(&screen, Vec::new()).unwrap();
+    let terminal = open(
+        name,
+        OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .unwrap();
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    let stopped_from_outside = Answer {
+        status: 1,
+        ..saying("\x1b[?1049h\x1b[?25l")
+    };
+    stand_in.expect(RUN, &stopped_from_outside).unwrap();
+    let ended = Command::new(env!("CARGO_BIN_EXE_brig"))
+        .args(["worker", "open", "ada"])
+        .envs(stand_in.environment())
+        .env("BRIG_HOME", home.path())
+        .stdin(terminal.try_clone().unwrap())
+        .stdout(terminal.try_clone().unwrap())
+        .status()
+        .unwrap();
+    assert_eq!(ended.code(), Some(0));
+    drop(terminal);
+    let mut shown = Vec::new();
+    let _ = screen.read_to_end(&mut shown);
+    let shown = String::from_utf8_lossy(&shown).into_owned();
+    let (_, after) = shown.split_once("\x1b[?25l").unwrap();
+    assert!(after.contains("\x1b[?1049l"), "{shown:?}");
+    assert!(after.contains("\x1b[?25h"), "{shown:?}");
 }

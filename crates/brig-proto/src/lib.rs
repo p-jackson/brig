@@ -4,6 +4,7 @@ mod calls;
 mod frames;
 mod hold;
 mod marked;
+mod pane;
 mod refusal;
 mod strict;
 mod version;

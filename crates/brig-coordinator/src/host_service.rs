@@ -440,8 +440,10 @@ fn code_of(error: &ChangeError) -> Code {
 fn not_held(error: HoldPaneError) -> Status {
     match error {
         HoldPaneError::Unknown(unknown) => not_found(&unknown),
-        HoldPaneError::Unfinished(_) | HoldPaneError::AlreadyOpen(_) => {
-            Status::failed_precondition(error.to_string())
+        HoldPaneError::Unfinished(_) => Status::failed_precondition(error.to_string()),
+        HoldPaneError::AlreadyOpen(ref worker) => {
+            let worker = worker.to_string();
+            host::PaneTaken { worker }.status_saying(error.to_string())
         }
         HoldPaneError::Store(error) => failed(error),
     }
