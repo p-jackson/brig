@@ -23,6 +23,7 @@ mod stage;
 mod task;
 mod text;
 mod ticket;
+mod verdict;
 mod waiting;
 mod watched_path;
 mod words;
@@ -52,6 +53,7 @@ pub use repository::{GitHubRepository, NewRepository, RepositoryEdit, Repository
 pub use review::{ChecksResult, GivenReview, ReviewResult, Reviewer};
 pub use stage::Stage;
 pub use task::{NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState};
+pub use verdict::{Cause, CausesOfChange, ChangeInVerdict, GivenVerdict, Recommendation};
 pub use waiting::{NewStuckReason, NewWait};
 pub use watched_path::{
     DefaultWatchedPath, MOST_WATCHED_PATHS, NotAPattern, WatchedPath, WatchedPathEdit,

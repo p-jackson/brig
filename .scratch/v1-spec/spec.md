@@ -326,7 +326,7 @@ Each Move carries a small structured value the Coordinator checks and names the 
 | `Implement` | Change key, head commit, base commit | evidence for each criterion |
 | `Checks` | Change key, commit, result: pass, fail or none found | checks: what was run and a summary of its output |
 | `SelfReview` | Change key, and one result for each required reviewer | self-review: findings and notes, one for each reviewer |
-| `Verdict` | The recommendation; for each Change its commit, whether the Operator should read it and which files; any of the three causes only the Worker can state | Verdict reasons: why, each criterion met or not and how that was checked, which Changes and files to read |
+| `Verdict` | The recommendation; for each Change its commit, whether the Operator should read it, which files, and any of the three causes only the Worker can state | Verdict reasons: why, each criterion met or not and how that was checked, which Changes and files to read |
 | `Opened` | For each Change: pull request URL, branch name, head commit | none |
 | `Report` | Optionally one commit and one branch name | report |
 

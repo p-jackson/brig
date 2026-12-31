@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT worker_id FROM claims_waiting_for_review WHERE task_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "worker_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7b312a59d75c6d3ca8f0046aa6b99569023e54818d8afe3f936bf94a7e348ec2"
+}

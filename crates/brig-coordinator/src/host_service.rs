@@ -41,7 +41,7 @@ use crate::{
     DependenciesNotInLine, Door, Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError,
     HostSideChange, OpenBoardError, PaneStanding, Project, ReadError, RefusalRow,
     RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task, TaskChange, TaskSummary,
-    Unknown, Worker, WorkerStanding,
+    Unknown, Verdict, Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -596,7 +596,7 @@ impl From<Claim> for host::Claim {
         let progress = claim.progress;
         Self {
             worker: claim.worker,
-            stage: host::Stage::from(progress.stage).into(),
+            stage: progress.stage.map(|stage| host::Stage::from(stage).into()),
             stage_change: progress.change.map(|key| key.to_string()),
             stage_round: progress.round,
             is_worker_silent: claim.is_worker_silent,
@@ -611,6 +611,7 @@ impl From<Task> for GetTaskResponse {
         Self {
             risk_level: risk_level.map(|level| host::RiskLevel::from(level).into()),
             changes: task.changes.into_iter().map(Into::into).collect(),
+            verdict: task.verdict.map(Into::into),
             summary: Some(task.summary.into()),
             description: task.description,
             dependencies: task
@@ -671,6 +672,26 @@ impl From<TaskChange> for host::Change {
                 .into_iter()
                 .map(|reviewer| host::Reviewer::from(reviewer).into())
                 .collect(),
+        }
+    }
+}
+
+impl From<Verdict> for host::Verdict {
+    fn from(verdict: Verdict) -> Self {
+        let changes = verdict.changes.into_iter();
+        Self {
+            worker: verdict.worker,
+            recommendation: host::Recommendation::from(verdict.recommendation).into(),
+            changes: changes
+                .map(|(key, said)| host::ChangeInVerdict {
+                    change: key.to_string(),
+                    commit: said.commit.map(|commit| commit.to_string()),
+                    should_be_read: said.should_be_read,
+                    files: said.files,
+                })
+                .collect(),
+            causes: verdict.causes.into_iter().map(Into::into).collect(),
+            reasons_attachment_id: verdict.reasons.0,
         }
     }
 }

@@ -18,6 +18,7 @@ pub enum Label {
     Evidence,
     Checks,
     SelfReview,
+    VerdictReasons,
 }
 
 impl From<Label> for AttachmentLabel {
@@ -29,6 +30,7 @@ impl From<Label> for AttachmentLabel {
             Label::Evidence => Self::Evidence,
             Label::Checks => Self::Checks,
             Label::SelfReview => Self::SelfReview,
+            Label::VerdictReasons => Self::VerdictReasons,
         }
     }
 }

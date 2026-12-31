@@ -23,6 +23,7 @@ use crate::batch;
 use crate::changes::{Change, print_change, risk_in_words};
 use crate::client::{call, new_value};
 use crate::output::{local_time, print_json, warn};
+use crate::verdict::{Verdict, print_verdict, with_its_reasons};
 
 pub const UNKNOWN: &str = "unknown";
 
@@ -263,9 +264,10 @@ impl Summary {
     }
 
     fn standing(&self) -> String {
+        let (stuck, silent) = (self.stuck_mark(), self.silent_mark());
         match (&self.holder, self.stage) {
+            (Some(holder), None) => format!("{}, held by {holder}{stuck}{silent}", self.state),
             (Some(holder), Some(stage)) => {
-                let (stuck, silent) = (self.stuck_mark(), self.silent_mark());
                 let change = self.stage_change.as_ref();
                 let change = change.map_or(String::new(), |key| format!(" {key}"));
                 let round = self.stage_round;
@@ -275,7 +277,7 @@ impl Summary {
                     self.state
                 )
             }
-            _ => self.state_and_why(),
+            (None, _) => self.state_and_why(),
         }
     }
 
@@ -322,6 +324,8 @@ struct Task {
     #[serde(skip_serializing_if = "Option::is_none")]
     risk_level: Option<&'static str>,
     changes: Vec<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verdict: Option<Verdict>,
     attachments: Vec<Attachment>,
     stuck_reasons: Vec<StuckReason>,
 }
@@ -526,7 +530,10 @@ pub fn list(paths: &Paths, filter: Filter, json: bool) -> Result<()> {
 pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let request = GetTaskRequest { id };
     let answer = call(paths, async |client| client.get_task(request).await)?;
+    let verdict = answer.verdict.clone();
+    let verdict = verdict.map(|verdict| with_its_reasons(paths, verdict));
     let task = Task {
+        verdict: verdict.transpose()?,
         risk_level: answer
             .risk_level
             .map(|_| risk_in_words(answer.risk_level())),
@@ -597,21 +604,10 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     for change in &task.changes {
         print_change(&mut stdout, &mark, change)?;
     }
-    if !task.attachments.is_empty() {
-        writeln!(stdout, "Attachments:")?;
-        let id_width = widest(task.attachments.iter().map(|each| each.id.to_string()));
-        let label_width = widest(task.attachments.iter().map(|each| each.label));
-        for attachment in task.attachments {
-            let Attachment { id, label, .. } = attachment;
-            let author = attachment.worker.as_deref().unwrap_or("the host side");
-            let change = attachment.change;
-            let change = change.map_or(String::new(), |key| format!(", on {key}"));
-            writeln!(
-                stdout,
-                "  {id:>id_width$}  {label:<label_width$}  by {author}{change}"
-            )?;
-        }
+    if let Some(verdict) = &task.verdict {
+        print_verdict(&mut stdout, &mark, verdict)?;
     }
+    print_attachments(&mut stdout, task.attachments)?;
     if !task.stuck_reasons.is_empty() {
         writeln!(stdout, "Said to be stuck:")?;
         for StuckReason { at_ms, reason } in task.stuck_reasons {
@@ -621,6 +617,26 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     }
     if let Some(description) = task.description {
         writeln!(stdout, "\n{}", description.trim_end())?;
+    }
+    Ok(())
+}
+
+fn print_attachments(out: &mut impl Write, attachments: Vec<Attachment>) -> io::Result<()> {
+    if attachments.is_empty() {
+        return Ok(());
+    }
+    writeln!(out, "Attachments:")?;
+    let id_width = widest(attachments.iter().map(|each| each.id.to_string()));
+    let label_width = widest(attachments.iter().map(|each| each.label));
+    for attachment in attachments {
+        let Attachment { id, label, .. } = attachment;
+        let author = attachment.worker.as_deref().unwrap_or("the host side");
+        let change = attachment.change;
+        let change = change.map_or(String::new(), |key| format!(", on {key}"));
+        writeln!(
+            out,
+            "  {id:>id_width$}  {label:<label_width$}  by {author}{change}"
+        )?;
     }
     Ok(())
 }
@@ -643,6 +659,7 @@ impl From<host::TaskSummary> for Summary {
             stage: task
                 .claim
                 .as_ref()
+                .filter(|claim| claim.stage.is_some())
                 .map(|claim| Stage::from_wire(claim.stage()).map_or(UNKNOWN, Stage::as_str)),
             stage_change: task
                 .claim

@@ -214,7 +214,9 @@ impl Coordinator {
                 standing: self.standing(&worker),
                 is_listening: self.waits.is_held(worker.id),
                 pane: self.panes.standing(worker.id),
-                is_silent: worker.held_task.is_some() && silence.is_silent(worker.id),
+                is_silent: worker.held_task.is_some()
+                    && !worker.waits_for_review
+                    && silence.is_silent(worker.id),
                 idle_for: worker.idle_since.map(|since| {
                     let idle = silence.now.duration_since(since);
                     idle.try_into().unwrap_or_default()

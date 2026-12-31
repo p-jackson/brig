@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use brig_domain::{
-    AttachmentId, BuiltChange, ChangeKey, ChangeProgress, CheckedChange, CommitId, GivenReview,
-    Move, MoveValues, NewMove, PlannedChange, Progress, ReviewedChange, Reviewer, TaskId, TaskKind,
+    AttachmentId, BuiltChange, CausesOfChange, ChangeInVerdict, ChangeKey, ChangeProgress,
+    CheckedChange, CommitId, GivenReview, GivenVerdict, Move, MoveValues, NewMove, PlannedChange,
+    Progress, ReviewedChange, Reviewer, TaskId, TaskKind,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -46,7 +47,8 @@ impl Store {
         if !is_repeated {
             let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
             let about = allowed.change.as_ref();
-            insert(&mut call.transaction, made, held.claim, about, at).await?;
+            let causes = &allowed.causes;
+            insert(&mut call.transaction, made, held.claim, about, causes, at).await?;
             insert_changes(&mut call.transaction, held.claim, made.changes()).await?;
             end_being_stuck(&mut call.transaction, held.claim, at).await?;
         }
@@ -66,7 +68,12 @@ async fn accepted(
 ) -> Result<Accepted, sqlx::Error> {
     let changes = changes_of_claim(connection, held.claim).await?;
     Ok(Accepted {
-        progress: Progress::of(held.kind, Some(made.kind()), &changes),
+        progress: Progress::of(
+            held.kind,
+            Some(made.kind()),
+            made.recommendation(),
+            &changes,
+        ),
         round: about(&changes, made).and_then(ChangeProgress::round),
     })
 }
@@ -80,6 +87,13 @@ pub struct Allowed {
     pub base: Option<CommitId>,
     pub accepted_next: Vec<worker::Move>,
     change: Option<ChangeProgress>,
+    causes: Vec<CausesOfChange>,
+}
+
+#[derive(Default)]
+struct Grounds {
+    base: Option<CommitId>,
+    causes: Vec<CausesOfChange>,
 }
 
 pub async fn check(
@@ -99,7 +113,15 @@ pub async fn check(
         return Err(refused_about_the_task(refused));
     }
     let changes = changes_of_claim(connection, held.claim).await?;
-    let progress = Progress::of(held.kind, last.map(NewMove::kind), &changes);
+    let recommendation = last.and_then(NewMove::recommendation);
+    let last = last.map(NewMove::kind);
+    let progress = Progress::of(held.kind, last, recommendation, &changes);
+    if recommendation.is_some() {
+        let accepted_next = progress.map_or_else(Vec::new, |progress| progress.accepted_next);
+        let accepted_next = accepted_next.into_iter().map(worker::Move::from);
+        let refusal = Refusal::from(RefusalReason::VerdictAccepted).accepting(accepted_next);
+        return Err(refused_about_the_task(refusal.into()));
+    }
     let change = about(&changes, made);
     let accepted_next = match (change, progress) {
         (Some(change), _) => change.accepted_next().to_vec(),
@@ -110,9 +132,12 @@ pub async fn check(
         let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
         refused_about_the_task(refusal.accepting(accepted_next).into())
     };
-    let is_in_order = match made.change() {
-        Some(_) => !changes.is_empty(),
-        None => accepted_next.contains(&made.kind()),
+    let is_in_order = match &made.values {
+        MoveValues::Implement(_)
+        | MoveValues::Checks(_)
+        | MoveValues::SelfReview(_)
+        | MoveValues::Verdict(_) => !changes.is_empty(),
+        MoveValues::Plan(_) | MoveValues::Report => accepted_next.contains(&made.kind()),
     };
     if let Some(below) = change.and_then(|change| not_implemented_below(&changes, change)) {
         return Err(refusing(below_is_not_implemented(below)));
@@ -132,17 +157,18 @@ pub async fn check(
             None
         };
     }
-    let base = match refused {
-        Some(reason) => Err(reason.into()),
+    let grounds = match refused {
+        Some(reason) => Err(Refusal::from(reason).into()),
         None => for_its_values(held, &changes, made),
     };
-    let base = base.map_err(refusing)?;
+    let Grounds { base, causes } = grounds.map_err(|refusal| refusing(*refusal))?;
     let change = change.cloned();
     let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
     Ok(Allowed {
         base,
         accepted_next: accepted_next.collect(),
         change,
+        causes,
     })
 }
 
@@ -158,21 +184,24 @@ fn for_its_values(
     held: &Held,
     changes: &[ChangeProgress],
     made: &NewMove,
-) -> Result<Option<CommitId>, Refusal> {
+) -> Result<Grounds, Box<Refusal>> {
+    let mut grounds = Grounds::default();
     let change = || {
-        let no_such_change = || Refusal::from(RefusalReason::NoSuchChange).naming("change");
-        about(changes, made).ok_or_else(no_such_change)
+        let no_such_change = Refusal::from(RefusalReason::NoSuchChange);
+        let change = about(changes, made);
+        change.ok_or_else(|| Box::new(no_such_change.naming("change")))
     };
     match &made.values {
         MoveValues::Plan(_) | MoveValues::Report => for_its_changes(held, made)?,
-        MoveValues::Implement(built) => return base_of(changes, built).map(Some),
-        MoveValues::Checks(checked) => change()?.takes_checks_of(&checked.commit)?,
+        MoveValues::Implement(built) => grounds.base = Some(base_of(changes, built)?),
+        MoveValues::Checks(checked) => change()?.takes_commit(&checked.commit)?,
         MoveValues::SelfReview(reviewed) => {
             let reviews = &reviewed.reviews;
             change()?.takes_reviews_of(|reviewer| reviews.contains_key(&reviewer))?;
         }
+        MoveValues::Verdict(verdict) => grounds.causes = verdict.judged_on(changes)?,
     }
-    Ok(None)
+    Ok(grounds)
 }
 
 pub async fn accepted_next(
@@ -183,13 +212,13 @@ pub async fn accepted_next(
     Ok(progress.map_or_else(Vec::new, |progress| progress.accepted_next))
 }
 
-fn for_its_changes(held: &Held, made: &NewMove) -> Result<(), Refusal> {
+fn for_its_changes(held: &Held, made: &NewMove) -> Result<(), Box<Refusal>> {
     if made.task_kind() != held.kind {
         let reason = match held.kind {
             TaskKind::PullRequest => RefusalReason::NoChanges,
             TaskKind::Report => RefusalReason::ChangesNotTaken,
         };
-        return Err(Refusal::from(reason).naming("changes"));
+        return Err(Refusal::from(reason).naming("changes").into());
     }
     let mut changes = made.changes().iter();
     let below = held
@@ -197,7 +226,7 @@ fn for_its_changes(held: &Held, made: &NewMove) -> Result<(), Refusal> {
         .and_then(|minimum| changes.find(|change| change.values.risk_level < minimum));
     below.map_or(Ok(()), |below| {
         let refusal = Refusal::from(RefusalReason::RiskBelowMinimum);
-        Err(refusal.of_change(below.key.as_str()))
+        Err(refusal.of_change(below.key.as_str()).into())
     })
 }
 
@@ -207,7 +236,8 @@ pub async fn last_move(
     task: TaskId,
 ) -> Result<Option<NewMove>, sqlx::Error> {
     let row = query!(
-        r#"SELECT id, kind, change_key, base, head, checks_result,
+        r#"SELECT id, kind, change_key, base, head, checks_result, recommendation,
+               verdict_changes AS "verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
                planned_changes AS "planned_changes: Json<Vec<PlannedChange>>",
                (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)
                    AS "attachment: i64"
@@ -261,6 +291,14 @@ pub async fn last_move(
             MoveValues::SelfReview(ReviewedChange {
                 change: change()?,
                 reviews: reviews_of(connection, row.id).await?,
+            })
+        }
+        Move::Verdict => {
+            let recommendation = row.recommendation.unwrap_or_default();
+            let changes = row.verdict_changes.map(|Json(changes)| changes);
+            MoveValues::Verdict(GivenVerdict {
+                recommendation: recommendation.parse().map_err(undecodable)?,
+                changes: changes.unwrap_or_default(),
             })
         }
     };
@@ -328,11 +366,12 @@ pub async fn insert(
     made: &NewMove,
     claim: i64,
     about: Option<&ChangeProgress>,
+    causes: &[CausesOfChange],
     at: Timestamp,
 ) -> Result<i64, sqlx::Error> {
     let (mut base, mut head, mut result) = (None, None, None);
     let (mut fingerprint, mut values) = (None, None);
-    let mut round = None;
+    let (mut round, mut verdict) = (None, None);
     let last_round = about.and_then(ChangeProgress::round);
     match &made.values {
         MoveValues::Plan(_) | MoveValues::Report => {}
@@ -351,7 +390,11 @@ pub async fn insert(
             values = about.map(|change| Json(change.values.without_judgement_calls()));
             round = last_round;
         }
+        MoveValues::Verdict(given) => verdict = Some(given),
     }
+    let recommendation = verdict.map(|verdict| verdict.recommendation.as_str());
+    let verdict_changes = verdict.map(|verdict| Json(&verdict.changes));
+    let causes = verdict.map(|_| Json(causes));
     let change = made.change().map(ChangeKey::as_str);
     let kind = made.kind().as_str();
     let changes = made.changes();
@@ -360,8 +403,9 @@ pub async fn insert(
     let id = query!(
         "INSERT INTO moves
              (claim_id, kind, accepted_at_ms, planned_changes, change_key, base, head,
-              checks_result, round, reviewed_fingerprint, reviewed_values)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+              checks_result, round, reviewed_fingerprint, reviewed_values, recommendation,
+              verdict_changes, causes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         claim,
         kind,
         at,
@@ -372,7 +416,10 @@ pub async fn insert(
         result,
         round,
         fingerprint,
-        values
+        values,
+        recommendation,
+        verdict_changes,
+        causes
     )
     .execute(&mut *connection)
     .await?

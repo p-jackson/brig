@@ -132,7 +132,7 @@ pub mod tests {
         directory: TempDir,
         pub worker: i64,
         pub task: i64,
-        start: String,
+        pub start: String,
     }
 
     pub fn git(directory: &Path, arguments: &[&str]) -> String {
@@ -149,7 +149,7 @@ pub mod tests {
     }
 
     impl Building {
-        async fn planning(clock: Clock, changes: &[&str]) -> Self {
+        pub async fn planning(clock: Clock, changes: &[&str]) -> Self {
             let served = served(clock).await;
             let coordinator = &served.coordinator;
             register_repository(coordinator, "brig").await;
@@ -401,7 +401,7 @@ pub mod tests {
 
         let shown = building.coordinator().task(TaskId(building.task)).await;
         let claim = shown.unwrap().summary.claim.unwrap();
-        assert_eq!(claim.progress.stage, Stage::Checks);
+        assert_eq!(claim.progress.stage, Some(Stage::Checks));
         assert_eq!(claim.progress.change.unwrap().as_str(), "schema");
         let schema = ImplementedChange {
             base: building.start.clone(),
@@ -1122,6 +1122,46 @@ pub mod tests {
         let ended = call.await.unwrap();
         assert!(matches!(ended, Err(WorkerCallError::NoLongerHeld(_))));
         assert_eq!(building.refs(), [""; 0]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_verdict_accepted_during_the_fetch_covers_the_head_it_named() {
+        let building = Building::of(&["schema"]).await;
+        let first = building.commits(&[("a", "a\n")]);
+        building.implement_first(&first).await.unwrap();
+        let second = building.commits(&[("a", "b\n")]);
+        building.sandbox_runs(
+            "touch \"$HERE/begun\"\n\
+             until test -e \"$HERE/go\"; do sleep 0.01; done\n\
+             exec git upload-pack \"$SANDBOX\"",
+        );
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let made = building.made("schema", Some(&building.start), &second, evidence);
+        let coordinator = std::sync::Arc::clone(&building.served.coordinator);
+        let worker = building.worker;
+        let call = tokio::spawn(async move { coordinator.implement(worker, made).await });
+        let here = building.directory.path();
+        until(|| here.join("begun").exists()).await;
+        let request = worker::VerdictRequest {
+            task_id: building.task,
+            recommendation: worker::Recommendation::ReviewFirst.into(),
+            changes: vec![worker::ChangeInVerdict {
+                change: "schema".into(),
+                commit: Some(first.clone()),
+                ..Default::default()
+            }],
+            reasons_attachment_id: building.attach(AttachmentLabel::VerdictReasons).await,
+        };
+        let verdict = request.try_into().unwrap();
+        let accepted = building.coordinator().make_move(worker, verdict).await;
+        accepted.unwrap();
+        fs::write(here.join("go"), "").unwrap();
+        let refused = call.await.unwrap();
+        assert_eq!(reason(refused), RefusalReason::VerdictAccepted);
+        let changes = building.changes().await;
+        assert_eq!(changes[0].as_ref().unwrap().head, first);
+        let hidden = format!("refs/brig/{}/schema {first}", building.task);
+        assert_eq!(building.refs(), [hidden]);
     }
 
     #[tokio::test]

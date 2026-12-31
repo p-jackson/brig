@@ -16,7 +16,8 @@ use brig_proto::worker::{
     ListProjectTasksRequest, ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask,
     PlanRequest, PlanResponse, Refusal, RefusalReason, ReportRequest, ReportResponse,
     ResumeRequest, ResumeResponse, SelfReviewRequest, SelfReviewResponse, StuckRequest,
-    StuckResponse, TaskTitle, WaitEnd, WaitRequest, WaitResponse, next_task_response,
+    StuckResponse, TaskTitle, VerdictRequest, VerdictResponse, WaitEnd, WaitRequest, WaitResponse,
+    next_task_response,
 };
 use tokio::sync::watch;
 use tonic::body::Body;
@@ -228,7 +229,7 @@ impl WorkerService for Caller {
                 let shown = Shown::from(accepted.progress);
                 PlanResponse {
                     is_held_by_caller: true,
-                    stage: shown.stage,
+                    stage: shown.stage.unwrap_or_default(),
                     accepted_next: shown.accepted_next,
                     stage_change: shown.change,
                     no_longer_held: None,
@@ -263,7 +264,7 @@ impl WorkerService for Caller {
                 let shown = Shown::from(Some(implemented.progress));
                 ImplementResponse {
                     is_held_by_caller: true,
-                    stage: shown.stage,
+                    stage: shown.stage.unwrap_or_default(),
                     accepted_next: shown.accepted_next,
                     stage_change: shown.change,
                     stage_round: shown.round,
@@ -292,7 +293,7 @@ impl WorkerService for Caller {
                 let shown = Shown::from(accepted.progress);
                 ChecksResponse {
                     is_held_by_caller: true,
-                    stage: shown.stage,
+                    stage: shown.stage.unwrap_or_default(),
                     accepted_next: shown.accepted_next,
                     stage_change: shown.change,
                     stage_round: shown.round,
@@ -319,7 +320,7 @@ impl WorkerService for Caller {
                 let shown = Shown::from(accepted.progress);
                 SelfReviewResponse {
                     is_held_by_caller: true,
-                    stage: shown.stage,
+                    stage: shown.stage.unwrap_or_default(),
                     accepted_next: shown.accepted_next,
                     stage_change: shown.change,
                     stage_round: shown.round,
@@ -327,6 +328,30 @@ impl WorkerService for Caller {
                 }
             }
             Err(lost) => SelfReviewResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
+        }))
+    }
+
+    async fn verdict(
+        &self,
+        request: Request<VerdictRequest>,
+    ) -> Result<Response<VerdictResponse>, Status> {
+        let made = NewMove::try_from(request.into_inner());
+        let made = made.map_err(|error| malformed(&error))?;
+        let accepted = self.coordinator.make_move(self.worker, made).await;
+        Ok(Response::new(match unless_lost(accepted)? {
+            Ok(accepted) => {
+                let shown = Shown::from(accepted.progress);
+                VerdictResponse {
+                    is_held_by_caller: true,
+                    stage: shown.stage,
+                    accepted_next: shown.accepted_next,
+                    no_longer_held: None,
+                }
+            }
+            Err(lost) => VerdictResponse {
                 no_longer_held: Some(lost),
                 ..Default::default()
             },
@@ -486,7 +511,7 @@ impl From<LostTask> for worker::LostTask {
 
 #[derive(Default)]
 struct Shown {
-    stage: i32,
+    stage: Option<i32>,
     accepted_next: Vec<i32>,
     change: Option<String>,
     round: Option<u32>,
@@ -499,7 +524,9 @@ impl From<Option<Progress>> for Shown {
         };
         let accepted_next = progress.accepted_next.into_iter();
         Self {
-            stage: worker::Stage::from(progress.stage).into(),
+            stage: progress
+                .stage
+                .map(|stage| worker::Stage::from(stage).into()),
             accepted_next: accepted_next
                 .map(|accepted| worker::Move::from(accepted).into())
                 .collect(),
@@ -1099,7 +1126,7 @@ mod tests {
                 }),
                 report: None,
             }],
-            stage: worker::Stage::Plan.into(),
+            stage: Some(worker::Stage::Plan.into()),
             accepted_next: vec![worker::Move::Plan.into()],
             is_stuck: false,
             changes: vec![],
@@ -1165,7 +1192,7 @@ mod tests {
                 summary: Some(build.clone()),
                 description: Some("Build?".into()),
             }),
-            stage: worker::Stage::Plan.into(),
+            stage: Some(worker::Stage::Plan.into()),
             accepted_next: vec![worker::Move::Plan.into()],
             ..Default::default()
         };

@@ -23,6 +23,7 @@ mod skill;
 mod status;
 mod task;
 mod terminal;
+mod verdict;
 mod watched_path;
 mod worker;
 mod worker_list;

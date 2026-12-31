@@ -151,7 +151,8 @@ impl Coordinator {
     /// Ends a Task for good, and the Claim on it when there is one, and records it.
     pub async fn cancel_task(&self, cancel: &TaskAndReason, door: Door) -> Result<(), ChangeError> {
         let silence = self.silence();
-        self.store.cancel_task(cancel, &silence, door).await?;
+        let waited = self.store.cancel_task(cancel, &silence, door).await?;
+        self.stop_waiting(waited);
         self.waits.look_again();
         self.tidy_up(Some(cancel.task)).await;
         Ok(())
@@ -164,7 +165,8 @@ impl Coordinator {
         door: Door,
     ) -> Result<(), ChangeError> {
         let silence = self.silence();
-        self.store.release_task(release, &silence, door).await?;
+        let waited = self.store.release_task(release, &silence, door).await?;
+        self.stop_waiting(waited);
         self.waits.look_again();
         self.tidy_up(Some(release.task)).await;
         Ok(())

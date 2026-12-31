@@ -73,7 +73,7 @@ impl Store {
         };
         let watched = watched_paths_of(&mut call.transaction, made.task).await?;
         let matched = watched.matched_in(&fetched.files).map_err(undecodable)?;
-        let id = insert(&mut call.transaction, made, claim, None, at).await?;
+        let id = insert(&mut call.transaction, made, claim, None, &[], at).await?;
         record(&mut call.transaction, claim, built, fetched).await?;
         for path in &matched {
             record_match(&mut call.transaction, claim, &built.change, path, id).await?;
@@ -89,7 +89,7 @@ impl Store {
     }
 }
 
-pub fn base_of(changes: &[ChangeProgress], built: &BuiltChange) -> Result<CommitId, Refusal> {
+pub fn base_of(changes: &[ChangeProgress], built: &BuiltChange) -> Result<CommitId, Box<Refusal>> {
     let position = changes
         .iter()
         .position(|change| change.key == built.change)
@@ -97,14 +97,14 @@ pub fn base_of(changes: &[ChangeProgress], built: &BuiltChange) -> Result<Commit
     let below = position.checked_sub(1).and_then(|below| changes.get(below));
     let Some(below) = below else {
         let base = built.base.clone();
-        return base.ok_or_else(|| Refusal::from(RefusalReason::NoBase).naming("base"));
+        return base.ok_or_else(|| Refusal::from(RefusalReason::NoBase).naming("base").into());
     };
     let key = below.key.as_str();
     let head = below.commits.as_ref().map(|commits| &commits.head);
     let head = head.ok_or_else(|| below_is_not_implemented(below))?;
     if built.base.as_ref().is_some_and(|base| base != head) {
         let refusal = Refusal::from(RefusalReason::BaseNotTheHeadBelow);
-        return Err(refusal.naming("base").of_change(key));
+        return Err(refusal.naming("base").of_change(key).into());
     }
     Ok(head.clone())
 }

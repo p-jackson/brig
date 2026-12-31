@@ -33,6 +33,7 @@ mod status;
 mod store;
 mod task;
 mod tidy_up;
+mod verdicts;
 mod waiting;
 mod worker_port;
 mod worker_service;
@@ -67,5 +68,6 @@ pub use task::{
     AddedTasks, Claim, DependenciesNotInLine, Dependency, ImplementedChange, LatestChecks,
     LatestReview, Task, TaskChange, TaskSummary,
 };
+pub use verdicts::Verdict;
 pub use waiting::StuckReason;
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

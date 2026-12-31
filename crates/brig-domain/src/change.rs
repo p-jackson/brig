@@ -16,7 +16,7 @@ use crate::{Malformed, RiskLevel, TaskId};
 pub const LONGEST_CHANGE_KEY: usize = 32;
 pub const LONGEST_AREA_NAME: usize = 48;
 const LONGEST_SENTENCE: u32 = 500;
-const CHANGES_OF_A_PLAN: RangeInclusive<usize> = 0..=12;
+pub const CHANGES_OF_A_PLAN: RangeInclusive<usize> = 0..=12;
 const MOST_CUSTOM_AREAS: usize = 8;
 const MOST_JUDGEMENT_CALLS: usize = 8;
 

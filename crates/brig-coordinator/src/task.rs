@@ -3,7 +3,7 @@ use brig_domain::{
     Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
 };
 
-use crate::{Attachment, StuckReason};
+use crate::{Attachment, StuckReason, Verdict};
 
 /// What came of adding Tasks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +91,8 @@ pub struct Task {
     /// The Changes of the plan accepted under its latest Claim, the lowest first. Empty when that
     /// Claim was released.
     pub changes: Vec<TaskChange>,
+    /// The last Verdict accepted under that Claim, when there is one.
+    pub verdict: Option<Verdict>,
 }
 
 impl Task {

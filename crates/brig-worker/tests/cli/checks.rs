@@ -8,20 +8,26 @@ use snapbox::str;
 use crate::implement::Builder;
 
 impl Builder {
-    fn checks(&self, change: &str, result: &str, attachment: &str, more: &[&str]) -> OutputAssert {
+    pub fn checks(
+        &self,
+        change: &str,
+        result: &str,
+        attachment: &str,
+        more: &[&str],
+    ) -> OutputAssert {
         let checks = ["checks", "--task", "1", "--change", change];
         let values = ["--result", result, "--checks", attachment];
         self.runs(&[&checks[..], &values, more].concat())
     }
 
-    fn reviews(&self, change: &str, text: &str) -> Result<OutputAssert> {
+    pub fn reviews(&self, change: &str, text: &str) -> Result<OutputAssert> {
         let file = self.agent.home.path().join("reviews.toml");
         fs::write(&file, text)?;
         let file = file.display().to_string();
         Ok(self.runs(&["self-review", "--task", "1", "--change", change, &file]))
     }
 
-    fn has_built_schema() -> Result<Self> {
+    pub fn has_built_schema() -> Result<Self> {
         let builder = Self::with_a_plan()?;
         commit(&builder.agent.clone, &[("schema.sql", "1\n")])?;
         builder.attach("evidence")?;
@@ -33,7 +39,7 @@ impl Builder {
         Ok(builder)
     }
 
-    fn attaches(&self, label: &str, text: &str) -> Result<()> {
+    pub fn attaches(&self, label: &str, text: &str) -> Result<()> {
         let file = self.agent.home.path().join("own.md");
         fs::write(&file, text)?;
         let file = file.display().to_string();
@@ -53,7 +59,7 @@ fn a_worker_checks_and_reviews_a_change_round_by_round_and_the_host_side_sees_it
 accepted
 Stage: checks, Change schema, round 1
 Round: 1 of Change schema
-Accepted next: implement, checks
+Accepted next: implement, checks, verdict
 
 "#]]);
     }
@@ -71,7 +77,7 @@ Accepted next: implement, checks
     reviewed.code(0).stdout_eq(str![[r#"
 accepted
 Stage: self-review, Change schema, round 2
-Accepted next: implement, checks, self-review
+Accepted next: implement, checks, self-review, verdict
 
 "#]]);
     let listed = builder.brig(&["task", "list"]);

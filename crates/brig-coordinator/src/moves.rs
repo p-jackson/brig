@@ -27,7 +27,7 @@ impl Coordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use brig_domain::{AttachmentLabel, ChangeKey, Reviewer, Stage, TaskId};
     use brig_proto::worker::{
         self, ChecksRequest, ChecksResult, RefusalReason, ReviewResult, ReviewerResult,
@@ -41,8 +41,9 @@ mod tests {
     use crate::declarations::tests::declare;
     use crate::implementing::tests::{Building, git};
 
-    const PASS: (worker::Reviewer, ReviewResult) = (worker::Reviewer::Code, ReviewResult::Pass);
-    const SAFE: (worker::Reviewer, ReviewResult) = (worker::Reviewer::Security, ReviewResult::Pass);
+    pub const PASS: (worker::Reviewer, ReviewResult) = (worker::Reviewer::Code, ReviewResult::Pass);
+    pub const SAFE: (worker::Reviewer, ReviewResult) =
+        (worker::Reviewer::Security, ReviewResult::Pass);
     const EVERY_MOVE: [worker::Move; 3] = [
         worker::Move::Implement,
         worker::Move::Checks,
@@ -75,11 +76,11 @@ mod tests {
     fn shown(accepted: &Accepted) -> (Stage, Option<&str>, Option<u32>) {
         let progress = accepted.progress.as_ref().unwrap();
         let change = progress.change.as_ref().map(ChangeKey::as_str);
-        (progress.stage, change, progress.round)
+        (progress.stage.unwrap(), change, progress.round)
     }
 
     impl Building {
-        async fn check(
+        pub async fn check(
             &self,
             change: &str,
             commit: &str,
@@ -90,7 +91,7 @@ mod tests {
             self.coordinator().make_move(self.worker, made).await
         }
 
-        async fn review(
+        pub async fn review(
             &self,
             change: &str,
             results: &[(worker::Reviewer, ReviewResult)],
@@ -116,18 +117,18 @@ mod tests {
             request.try_into().unwrap()
         }
 
-        async fn count_of_moves(&self) -> i64 {
+        pub async fn count_of_moves(&self) -> i64 {
             let moves = sqlx::query_scalar("SELECT count(*) FROM moves");
             let pool = self.coordinator().store.pool();
             moves.fetch_one(pool).await.unwrap()
         }
 
-        async fn shows(&self) -> Vec<TaskChange> {
+        pub async fn shows(&self) -> Vec<TaskChange> {
             let task = self.coordinator().task(TaskId(self.task)).await;
             task.unwrap().changes
         }
 
-        async fn stages(&self) -> Vec<Option<Stage>> {
+        pub async fn stages(&self) -> Vec<Option<Stage>> {
             let changes = self.shows().await.into_iter();
             changes.map(|change| change.stage).collect()
         }
@@ -224,7 +225,8 @@ mod tests {
         let accepted = building.review("schema", &[SAFE, changes]).await.unwrap();
         let expected = (Stage::SelfReview, Some("schema"), Some(1));
         assert_eq!(shown(&accepted), expected);
-        assert_eq!(accepted.progress.unwrap().accepted_next.len(), 3);
+        let accepted_next = accepted.progress.unwrap().accepted_next;
+        assert_eq!(accepted_next[2..], [Move::SelfReview, Move::Verdict]);
         let accepted = building.review("schema", &[PASS, SAFE]).await.unwrap();
         assert_eq!(shown(&accepted), (Stage::Verdict, None, None));
 

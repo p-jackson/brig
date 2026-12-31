@@ -4,7 +4,7 @@ use std::time::Duration;
 use prost::Message;
 use tonic::{Code, Status};
 
-use crate::worker::{Move, Refusal, RefusalReason, Reviewer};
+use crate::worker::{CausesOfChange, Move, Refusal, RefusalReason, Reviewer};
 
 const NANOSECONDS_IN_A_MILLISECOND: u128 = 1_000_000;
 
@@ -128,7 +128,12 @@ impl RefusalReason {
             | Self::ChangeNotImplemented
             | Self::CommitNotTheHead
             | Self::ChecksNotPassed
-            | Self::ReviewMissing => RefusalKind::OutOfOrder,
+            | Self::ReviewMissing
+            | Self::VerdictAccepted
+            | Self::ChangeLeftOut
+            | Self::CommitLeftOut
+            | Self::CauseForReview
+            | Self::NoCauseForReview => RefusalKind::OutOfOrder,
             Self::Stopping | Self::NotFetched => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -216,6 +221,18 @@ impl RefusalReason {
                 "the checks of the Change have to pass on its head first, or to be none"
             }
             Self::ReviewMissing => "the Change needs the result of another review too",
+            Self::VerdictAccepted => {
+                "the Verdict on the Task is accepted, and it covers the Changes as they are"
+            }
+            Self::ChangeLeftOut => "the Verdict has to say something of every Change",
+            Self::CommitLeftOut => "the Change is built, so the Verdict has to name its commit",
+            Self::CauseForReview => {
+                "the Verdict cannot be to open while there is a cause for the Operator's review"
+            }
+            Self::NoCauseForReview => {
+                "there is no cause for the Operator's review: recommend to open, or say you are \
+                 stuck when a doubt fits no cause"
+            }
         }
     }
 }
@@ -229,6 +246,7 @@ impl From<RefusalReason> for Refusal {
             wait_ms: None,
             change: None,
             missing_reviews: Vec::new(),
+            causes: Vec::new(),
         }
     }
 }
@@ -263,6 +281,15 @@ impl Refusal {
     pub fn without_reviews(self, missing: impl IntoIterator<Item = Reviewer>) -> Self {
         Self {
             missing_reviews: missing.into_iter().map(Into::into).collect(),
+            ..self
+        }
+    }
+
+    /// The same Refusal, listing the causes for the Operator's review.
+    #[must_use]
+    pub fn because_of(self, causes: impl IntoIterator<Item = CausesOfChange>) -> Self {
+        Self {
+            causes: causes.into_iter().collect(),
             ..self
         }
     }
@@ -353,7 +380,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::ReviewMissing));
+        assert_eq!(last, Some(RefusalReason::NoCauseForReview));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));

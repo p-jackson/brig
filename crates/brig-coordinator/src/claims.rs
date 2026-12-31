@@ -171,8 +171,8 @@ pub mod tests {
 
     use brig_domain::{
         AttachmentId, AttachmentLabel, BuiltChange, CheckedChange, ChecksResult, GivenReview,
-        HistoryFilter, Move, MoveValues, NewMove, NewWorker, Progress, ReviewResult,
-        ReviewedChange, Reviewer, Stage, TaskFilter, TaskState,
+        GivenVerdict, HistoryFilter, Move, MoveValues, NewMove, NewWorker, Progress,
+        Recommendation, ReviewResult, ReviewedChange, Reviewer, Stage, TaskFilter, TaskState,
     };
     use brig_proto::host::{
         self, AddTasksRequest, CancelTaskRequest, EditTaskRequest, Priority, ReleaseTaskRequest,
@@ -328,6 +328,10 @@ pub mod tests {
                     attachment: None,
                 };
             }
+            Move::Verdict => MoveValues::Verdict(GivenVerdict {
+                recommendation: Recommendation::Open,
+                changes: [].into(),
+            }),
         };
         NewMove {
             task: TaskId(task),
@@ -380,7 +384,7 @@ pub mod tests {
         worker: i64,
         task: i64,
         attachment: i64,
-    ) -> [Result<(), WorkerCallError>; 12] {
+    ) -> [Result<(), WorkerCallError>; 13] {
         let id = TaskId(task);
         let read = coordinator.task_in_held_project(worker, id).await;
         let plan = AttachmentLabel::Plan;
@@ -403,6 +407,10 @@ pub mod tests {
                 .map(drop),
             coordinator
                 .make_move(worker, made(Move::SelfReview, task, attachment))
+                .await
+                .map(drop),
+            coordinator
+                .make_move(worker, made(Move::Verdict, task, attachment))
                 .await
                 .map(drop),
             coordinator
@@ -431,7 +439,10 @@ pub mod tests {
 
     pub async fn standing(coordinator: &Coordinator, id: i64) -> (TaskState, Option<Stage>) {
         let task = coordinator.task(TaskId(id)).await.unwrap().summary;
-        (task.state, task.claim.map(|claim| claim.progress.stage))
+        (
+            task.state,
+            task.claim.and_then(|claim| claim.progress.stage),
+        )
     }
 
     pub fn out_of_order<T>(
@@ -543,7 +554,7 @@ pub mod tests {
         let claim = Claim {
             worker: "ada".into(),
             progress: Progress {
-                stage: Stage::Plan,
+                stage: Some(Stage::Plan),
                 change: None,
                 round: None,
                 accepted_next: vec![Move::Plan],

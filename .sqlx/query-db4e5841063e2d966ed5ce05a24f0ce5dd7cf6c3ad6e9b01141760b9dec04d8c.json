@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, kind, change_key, base, head, checks_result,\n               planned_changes AS \"planned_changes: Json<Vec<PlannedChange>>\",\n               (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)\n                   AS \"attachment: i64\"\n           FROM moves\n           WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n               AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL\n           ORDER BY id DESC LIMIT 1",
+  "query": "SELECT id, kind, change_key, base, head, checks_result, recommendation,\n               verdict_changes AS \"verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>\",\n               planned_changes AS \"planned_changes: Json<Vec<PlannedChange>>\",\n               (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)\n                   AS \"attachment: i64\"\n           FROM moves\n           WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n               AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL\n           ORDER BY id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -70,8 +70,30 @@
         }
       },
       {
-        "name": "planned_changes: Json<Vec<PlannedChange>>",
+        "name": "recommendation",
         "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "recommendation"
+          }
+        }
+      },
+      {
+        "name": "verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "verdict_changes"
+          }
+        }
+      },
+      {
+        "name": "planned_changes: Json<Vec<PlannedChange>>",
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "attachment: i64",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -103,8 +125,10 @@
       true,
       true,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "df69d070e381314594d1d11c1b450bc927df485588d0ba7fd558597bd5629a0f"
+  "hash": "db4e5841063e2d966ed5ce05a24f0ce5dd7cf6c3ad6e9b01141760b9dec04d8c"
 }

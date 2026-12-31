@@ -200,6 +200,12 @@ pub enum Malformed {
     /// A review other than that of the interface says that it could not run.
     #[error("`result` is that it could not run, which only the interface review may answer")]
     CouldNotRun,
+    /// A Verdict names files to read of a Change that has none to read.
+    #[error("`files` names some of a Change that has no commit or that nobody has to read")]
+    NothingToRead,
+    /// A Verdict states a cause that it does not state.
+    #[error("`causes` holds one that a Verdict does not state")]
+    CauseNotStated,
     /// A report Move carries a commit from a Worker the Coordinator takes none from.
     #[error("`commit` is set and no commit is taken from this Worker")]
     CommitNotTaken,
@@ -288,6 +294,8 @@ impl Malformed {
             Self::Pattern(_) | Self::IsADefault => "pattern",
             Self::Hold => "hold_ms",
             Self::CouldNotRun => "result",
+            Self::NothingToRead => "files",
+            Self::CauseNotStated => "causes",
             Self::CommitNotTaken => "commit",
             Self::BrigWorkerVersion => "brig_worker_version",
             Self::KitHash => "kit_hash",
@@ -350,6 +358,8 @@ mod tests {
             Malformed::Hold,
             Malformed::CommitId { field: "head" },
             Malformed::CouldNotRun,
+            Malformed::NothingToRead,
+            Malformed::CauseNotStated,
             Malformed::CommitNotTaken,
             Malformed::BrigWorkerVersion,
             Malformed::KitHash,

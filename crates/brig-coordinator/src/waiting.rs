@@ -169,7 +169,7 @@ pub mod tests {
         coordinator.wait(worker, wait).await
     }
 
-    async fn held(
+    pub async fn held(
         coordinator: &Arc<Coordinator>,
         worker: i64,
         task: i64,

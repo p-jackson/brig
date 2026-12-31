@@ -8,7 +8,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::claims::holding;
 use super::implementing::matches_on;
-use super::moves::accepted_next;
+use super::moves::{accepted_next, last_move};
 use super::progress::changes_of_claim;
 use crate::TaskChange;
 use crate::claims::WorkerCallError;
@@ -37,6 +37,10 @@ impl Store {
         let after = before.with(&declaration.added);
         let after = after.map_err(|reason| refused(reason.into()))?;
         if after != before {
+            let last = last_move(&mut call.transaction, worker, task).await?;
+            if last.is_some_and(|last| last.recommendation().is_some()) {
+                return Err(refused(RefusalReason::VerdictAccepted.into()));
+            }
             add(&mut call.transaction, claim, declaration, &after, at).await?;
         }
         let changes = changes_of(&mut call.transaction, task).await?;

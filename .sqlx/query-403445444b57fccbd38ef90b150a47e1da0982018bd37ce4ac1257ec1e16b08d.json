@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.task_id, tasks.title, claims.lost_as AS \"lost_as: ClaimEnd\",\n                   claims.ended_at_ms IS NULL AND EXISTS\n                       (SELECT 1 FROM stuck_reasons\n                        WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"is_waiting!: bool\",\n                   (SELECT min(id) FROM attachments\n                    WHERE task_id = claims.task_id AND claim_id IS NULL\n                        AND id NOT IN (SELECT attachment_id FROM attachment_reads\n                                       WHERE attachment_reads.claim_id = claims.id))\n                       AS \"unread: i64\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1",
+  "query": "SELECT claims.task_id, tasks.title, claims.lost_as AS \"lost_as: ClaimEnd\",\n                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE claim_id = claims.id)\n                       OR claims.ended_at_ms IS NULL AND EXISTS\n                           (SELECT 1 FROM stuck_reasons\n                            WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"is_waiting!: bool\",\n                   (SELECT min(id) FROM attachments\n                    WHERE task_id = claims.task_id AND claim_id IS NULL\n                        AND id NOT IN (SELECT attachment_id FROM attachment_reads\n                                       WHERE attachment_reads.claim_id = claims.id))\n                       AS \"unread: i64\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1",
   "describe": {
     "columns": [
       {
@@ -60,5 +60,5 @@
       true
     ]
   },
-  "hash": "92ee62de582920452a65e9ec1739722a912d8e60736b250f9a4f075645dabf29"
+  "hash": "403445444b57fccbd38ef90b150a47e1da0982018bd37ce4ac1257ec1e16b08d"
 }

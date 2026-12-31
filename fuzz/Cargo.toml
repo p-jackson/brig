@@ -116,6 +116,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "verdict_request"
+path = "fuzz_targets/verdict_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "wait_request"
 path = "fuzz_targets/wait_request.rs"
 test = false
