@@ -147,9 +147,10 @@ impl Coordinator {
 
     /// Adds Tasks, all or none, and records each.
     pub async fn add_tasks(&self, tasks: &NewTasks, door: Door) -> Result<AddedTasks, ChangeError> {
-        let added = self.store.add_tasks(tasks, self.clock.now(), door).await?;
+        let added = self.store.add_tasks(tasks, self.clock.now(), door);
+        let (added, came_from) = added.await?;
         self.waits.look_again();
-        for &id in &added.ids {
+        for &id in added.ids.iter().chain(&came_from) {
             self.feed.tell(Update::Task(id));
         }
         Ok(added)

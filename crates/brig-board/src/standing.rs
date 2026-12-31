@@ -1,5 +1,5 @@
 use brig_coordinator::{Claim, TaskSummary};
-use brig_domain::{Stage, TaskId, TaskKind, TaskState};
+use brig_domain::{Stage, TaskId, TaskState};
 
 pub struct Standing {
     pub tone: &'static str,
@@ -24,11 +24,9 @@ impl Standing {
                 ("going", "In progress", detail)
             }
             (TaskState::Ready, _) => {
-                let detail = match (&task.repository, task.kind) {
-                    (Some(repository), TaskKind::PullRequest) => {
-                        format!("for any {repository} Worker")
-                    }
-                    _ => "for any Worker".into(),
+                let detail = match &task.repository {
+                    Some(repository) => format!("for any {repository} Worker"),
+                    None => "for any Worker".into(),
                 };
                 ("ready", "Ready", detail)
             }
@@ -114,7 +112,7 @@ pub fn numbered(tasks: &[TaskId]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use brig_domain::{Priority, Progress};
+    use brig_domain::{Priority, Progress, TaskKind};
 
     use super::*;
 
@@ -191,9 +189,9 @@ mod tests {
         assert_eq!(in_full(&waits), "Blocked: by cancelled #2, #3");
 
         let mut ready = task(TaskState::Ready, None);
-        assert_eq!(in_full(&ready), "Ready: for any Worker");
-        ready.kind = TaskKind::PullRequest;
         assert_eq!(in_full(&ready), "Ready: for any shop Worker");
+        ready.repository = None;
+        assert_eq!(in_full(&ready), "Ready: for any Worker");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import type { Locator, Page } from "@playwright/test";
 
@@ -253,5 +254,121 @@ test.describe("with Tasks in every state", () => {
     await expect(fold(page)).toHaveAttribute("aria-expanded", "true");
     await row(page, 11).click();
     await expect(panel(page)).toContainText("Shrink the bundle");
+  });
+
+  test("going back while the connection is lost waits until it is there again", async ({
+    home,
+    page,
+  }) => {
+    let isCut = false;
+    const cut: (() => Promise<void>)[] = [];
+    await page.routeWebSocket(/./, (socket) => {
+      if (isCut) void socket.close();
+      else {
+        socket.connectToServer();
+        cut.push(() => socket.close());
+      }
+    });
+    const first = await home.startCoordinator();
+    await home.signIn(page);
+    const loads = countLoads(page);
+    await row(page, 10).click();
+    await expect(panel(page)).toContainText("Alert when a webhook gives up");
+    await row(page, 11).click();
+    await expect(panel(page)).toContainText("Shrink the bundle");
+    const banner = page.getByRole("alert");
+
+    isCut = true;
+    for (const close of cut) await close();
+    await expect(banner).toBeVisible();
+    await first.kill();
+    await page.goBack();
+    await expect(page).toHaveURL(/task=10/);
+    await setTimeout(300);
+    await expect(banner).toBeVisible();
+    await expect(panel(page)).toContainText("Shrink the bundle");
+
+    const { port } = new URL(first.url);
+    await writeFile(join(home.path, "config.toml"), `board_port = ${port}`);
+    await home.startCoordinator();
+    await page.goBack();
+    await expect(page).toHaveURL(/tasks$/);
+    await page.goForward();
+    await setTimeout(300);
+    await expect(banner).toBeVisible();
+    await expect(panel(page)).toContainText("Shrink the bundle");
+
+    isCut = false;
+    await expect(banner).toBeHidden({ timeout: 20_000 });
+    await expect(panel(page)).toContainText("Alert when a webhook gives up");
+    await page.goForward();
+    await expect(panel(page)).toContainText("Shrink the bundle");
+    await row(page, 8).click();
+    await expect(panel(page)).toContainText("Drop the CSV importer");
+    expect(loads()).toBe(0);
+  });
+
+  test("the panel starts at the top for another Task and stays put for the same one", async ({
+    home,
+    page,
+  }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await page.setViewportSize({ width: 1280, height: 300 });
+    await openLive(page, `${url}/tasks?task=10`);
+    const scrollToTheEnd = () =>
+      panel(page).evaluate((panel) => {
+        panel.scrollTop = panel.scrollHeight;
+        return panel.scrollTop;
+      });
+    const scroll = () => panel(page).evaluate((panel) => panel.scrollTop);
+
+    const end = await scrollToTheEnd();
+    expect(end).toBeGreaterThan(0);
+    await home.brig("task", "edit", "10", "--title", "Say when it gives up");
+    await expect(panel(page)).toContainText("Say when it gives up");
+    expect(await scroll()).toBe(end);
+    await row(page, 11).click();
+    await expect(panel(page)).toContainText("Shrink the bundle");
+    await expect.poll(scroll).toBe(0);
+    await scrollToTheEnd();
+    await page.goBack();
+    await expect(panel(page)).toContainText("Say when it gives up");
+    await expect.poll(scroll).toBe(0);
+  });
+
+  test("a title can be read in a window of any width", async ({ home, page }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await page.goto(`${url}/tasks?unfolded=1`);
+    for (const width of [390, 600, 900, 901, 960, 1024, 1100, 1200, 1240, 1280, 1920]) {
+      await page.setViewportSize({ width, height: 800 });
+      const widths = await page.locator(".row .title").evaluateAll((titles) =>
+        titles.map((title) => {
+          const { paddingLeft } = getComputedStyle(title);
+          return title.clientWidth - Number.parseFloat(paddingLeft);
+        }),
+      );
+      expect(widths).toHaveLength(13);
+      expect(Math.min(...widths), `in ${width.toString()}px`).toBeGreaterThanOrEqual(100);
+    }
+  });
+
+  test("closing a Task that is not in the list leaves the focus near where it is", async ({
+    home,
+    page,
+  }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    const close = page.getByRole("link", { name: "Close" });
+    await openLive(page, `${url}/tasks?task=1`);
+    await close.click();
+    await expect(fold(page)).toBeFocused();
+    await expect(fold(page)).toHaveAttribute("aria-expanded", "false");
+    for (const task of ["8", "1", "99"]) {
+      await openLive(page, `${url}/tasks?filter=ready&task=${task}`);
+      await close.click();
+      await expect(page.getByRole("link", { name: "Ready 1" })).toBeFocused();
+    }
   });
 });

@@ -10,6 +10,7 @@ use crate::status::status;
 
 pub const STYLE: Asset = asset!("assets/board.css");
 pub const LOST_CONNECTION: Asset = asset!("assets/lost-connection.js");
+pub const PANEL_SCRIPT: Asset = asset!("assets/panel.js");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -45,13 +46,14 @@ pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
 #[component]
 pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> Result<impl Markup> {
     let shown = view;
-    let is_empty = address.picked.is_none();
+    let picked = address.picked.map(|task| task.to_string());
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">
             <head>
                 head_of_every_page()
                 <script src=(LOST_CONNECTION)></script>
+                <script src=(PANEL_SCRIPT)></script>
                 script()
             </head>
             <body class="board">
@@ -80,7 +82,9 @@ pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> R
                     id=(PANEL)
                     aria-label="Picked Task"
                     tabindex="-1"
-                    if is_empty {
+                    if let Some(task) = &picked {
+                        data-task=(task)
+                    } else {
                         class="empty"
                     }
                 >

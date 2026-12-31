@@ -42,13 +42,17 @@ impl Store {
         tasks: &NewTasks,
         at: Timestamp,
         door: Door,
-    ) -> Result<AddedTasks, ChangeError> {
+    ) -> Result<(AddedTasks, Vec<TaskId>), ChangeError> {
         let mut transaction = self.begin_change().await?;
         let mut origins = Vec::with_capacity(tasks.tasks.len());
         for task in &tasks.tasks {
             let origin = origin_of(&mut transaction, task).await;
             origins.push(origin.map_err(|error| error.in_task(task.key.as_ref()))?);
         }
+        let came_from = origins
+            .iter()
+            .filter_map(|origin| origin.follow_up.as_ref());
+        let came_from = came_from.map(|follow_up| follow_up.task).collect();
         let mut ids = Vec::with_capacity(tasks.tasks.len());
         for (task, origin) in tasks.tasks.iter().zip(origins) {
             let id = insert(&mut transaction, task, &origin).await?;
@@ -76,7 +80,7 @@ impl Store {
         let dependencies = PullRequestDependencies::read(&mut transaction, &ids).await?;
         transaction.commit().await?;
         let not_in_line = dependencies.not_in_line();
-        Ok(AddedTasks { ids, not_in_line })
+        Ok((AddedTasks { ids, not_in_line }, came_from))
     }
 
     pub async fn edit_task(
@@ -637,7 +641,7 @@ mod tests {
         };
         let tasks = request.try_into().unwrap();
         let added = store.add_tasks(&tasks, Timestamp::UNIX_EPOCH, Door::Socket);
-        added.await.unwrap().ids[0].0
+        added.await.unwrap().0.ids[0].0
     }
 
     async fn states(store: &Store) -> Vec<TaskState> {
@@ -736,7 +740,7 @@ mod tests {
         };
         let tasks = tasks.try_into().unwrap();
         let added = store.add_tasks(&tasks, Timestamp::UNIX_EPOCH, Door::Socket);
-        added.await.unwrap()
+        added.await.unwrap().0
     }
 
     #[tokio::test]

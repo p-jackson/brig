@@ -105,12 +105,12 @@ impl Address {
         address.at(PANEL)
     }
 
-    pub fn closing(&self, task: TaskId) -> String {
+    pub fn closing(&self, focused: &str) -> String {
         let address = Self {
             picked: None,
             ..self.clone()
         };
-        address.at(&row_id(task))
+        address.at(focused)
     }
 
     pub fn turning(&self, fold: TaskId) -> String {
@@ -181,7 +181,7 @@ mod tests {
                 "/tasks?filter=ready&task=9&unfolded=1&unfolded=3#panel",
             ),
             (
-                address.closing(TaskId(7)),
+                address.closing(&row_id(TaskId(7))),
                 "/tasks?filter=ready&unfolded=1&unfolded=3#task-7",
             ),
             (
@@ -195,7 +195,7 @@ mod tests {
         ] {
             assert_eq!(link, expected);
         }
-        let closed = Address::default().closing(TaskId(1));
+        let closed = Address::default().closing(&row_id(TaskId(1)));
         assert_eq!(closed, "/tasks#task-1");
     }
 
