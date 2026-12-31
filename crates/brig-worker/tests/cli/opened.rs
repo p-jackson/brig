@@ -220,6 +220,12 @@ Accepted next: implement, checks, self-review, verdict, plan
                 .into(),
         ),
         (
+            both.replace("eng-1/api", "refs/heads/eng-1/api"),
+            "refused: malformed: a branch is named without `refs/heads/`: leave it out: `branch`: \
+             Change `api`\n"
+                .into(),
+        ),
+        (
             both.replace("eng-1/api", "eng-1 api"),
             "refused: malformed: a field does not hold what it should: `branch`: Change `api`\n"
                 .into(),

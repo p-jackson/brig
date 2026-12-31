@@ -228,14 +228,16 @@ pub mod tests {
 
     use brig_domain::{
         CheckedChange, ChecksResult, CommitId, MoveValues, NewAttachment, NewMove, Stage, TaskId,
-        TaskKind,
+        TaskKind, TaskState,
     };
-    use brig_proto::worker::{self, AddAttachmentRequest};
+    use brig_proto::worker::{self, AddAttachmentRequest, OpenedRequest};
     use sqlx::migrate::{Migration, MigrationType};
     use sqlx::{Connection, SqlSafeStr, query_as, query_scalar};
     use tempfile::TempDir;
 
     use super::*;
+    use crate::Clock;
+    use crate::silence::Listening;
 
     pub async fn runs(paths: &Paths) -> Vec<(i64, i64)> {
         pairs(
@@ -384,15 +386,17 @@ pub mod tests {
         assert_eq!(runs(&paths).await, []);
     }
 
-    #[tokio::test]
-    async fn a_task_from_before_checks_and_reviews_goes_on_at_its_checks() {
-        const HEAD: &str = "1111111111111111111111111111111111111111";
-        const VALUES: &str = r#"{"risk_level":"low","sensitive_areas":[],"custom_sensitive_areas":[],
-            "judgement_calls":[],"touches_interface":false}"#;
-        let (_directory, paths) = home();
-        let earlier = MIGRATIONS.iter().filter(|known| known.version <= 26);
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    const VALUES: &str = r#"{"risk_level":"low","sensitive_areas":[],"custom_sensitive_areas":[],
+        "judgement_calls":[],"touches_interface":false}"#;
+
+    async fn before(paths: &Paths, version: i64) -> Store {
+        let earlier = MIGRATIONS.iter().filter(|known| known.version < version);
         let earlier = Migrator::with_migrations(earlier.cloned().collect());
-        let old = Store::open_and_migrate(&paths, &earlier).await.unwrap();
+        Store::open_and_migrate(paths, &earlier).await.unwrap()
+    }
+
+    async fn has_built_a_change(store: &Store) {
         for sql in [
             "INSERT INTO projects VALUES (1, 'web')",
             "INSERT INTO repositories (id, name, path, kits) VALUES (1, 'brig', '/brig', '[]')",
@@ -412,11 +416,19 @@ pub mod tests {
              VALUES (1, 1, 'plan', 1, NULL, NULL, NULL),
                     (2, 1, 'implement', 2, 'api', ?2, ?2)",
             "INSERT INTO move_attachments VALUES (1, 1), (2, 2)",
-            "INSERT INTO changes VALUES (1, 'api', 0, ?1, ?2, ?2, 'one')",
+            "INSERT INTO changes (claim_id, key, position, declared, base, head, fingerprint)
+             VALUES (1, 'api', 0, ?1, ?2, ?2, 'one')",
         ] {
             let inserted = sqlx::query(sql).bind(VALUES).bind(HEAD);
-            inserted.execute(&old.pool).await.unwrap();
+            inserted.execute(&store.pool).await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn a_task_from_before_checks_and_reviews_goes_on_at_its_checks() {
+        let (_directory, paths) = home();
+        let old = before(&paths, 27).await;
+        has_built_a_change(&old).await;
         old.close().await;
 
         let store = Store::open(&paths).await.unwrap();
@@ -461,12 +473,8 @@ pub mod tests {
     #[tokio::test]
     async fn only_the_lowest_change_from_before_revised_splits_stands_on_a_base_of_its_own() {
         const START: &str = "1111111111111111111111111111111111111111";
-        const VALUES: &str = r#"{"risk_level":"low","sensitive_areas":[],"custom_sensitive_areas":[],
-            "judgement_calls":[],"touches_interface":false}"#;
         let (_directory, paths) = home();
-        let earlier = MIGRATIONS.iter().filter(|known| known.version <= 29);
-        let earlier = Migrator::with_migrations(earlier.cloned().collect());
-        let old = Store::open_and_migrate(&paths, &earlier).await.unwrap();
+        let old = before(&paths, 30).await;
         let sql = "INSERT INTO changes VALUES (1, 'schema', 1, ?1, ?2, ?2, 'one'),
                                               (1, 'api', 2, ?1, ?2, ?2, 'two'),
                                               (2, 'web', 1, ?1, NULL, NULL, NULL)";
@@ -493,6 +501,53 @@ pub mod tests {
                 .unwrap();
         assert_eq!(lowest, ["schema"]);
         drop(connection);
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_task_from_before_opened_moves_is_completed_with_its_pull_request() {
+        let (_directory, paths) = home();
+        let old = before(&paths, 31).await;
+        has_built_a_change(&old).await;
+        let changes = format!(
+            r#"{{"api":{{"commit":"{HEAD}","should_be_read":false,"files":[],"causes":[]}}}}"#
+        );
+        for sql in [
+            "UPDATE repositories SET github_owner = 'ada', github_name = 'brig'",
+            "INSERT INTO attachments (id, task_id, claim_id, label, text_hash, added_at_ms, text)
+             VALUES (3, 1, 1, 'verdict-reasons', zeroblob(32), 3, '- All is met')",
+            "INSERT INTO moves (id, claim_id, kind, accepted_at_ms, recommendation, causes,
+                                verdict_changes)
+             VALUES (3, 1, 'verdict', 3, 'open', '[]', ?1)",
+            "INSERT INTO move_attachments VALUES (3, 3)",
+        ] {
+            let done = sqlx::query(sql).bind(&changes);
+            done.execute(&old.pool).await.unwrap();
+        }
+        old.close().await;
+
+        let store = Store::open(&paths).await.unwrap();
+        let listening = Listening::start(&Clock::system());
+        let task = async || store.task(TaskId(1), &listening.silence()).await.unwrap();
+        let claim = task().await.summary.claim.unwrap();
+        assert_eq!(claim.progress.stage, Some(Stage::Open));
+        let url = "https://github.com/ada/brig/pull/7";
+        let request = OpenedRequest {
+            task_id: 1,
+            changes: vec![worker::OpenedChange {
+                change: "api".into(),
+                url: url.into(),
+                branch: "api".into(),
+                head: HEAD.into(),
+            }],
+        };
+        let opened = request.try_into().unwrap();
+        let accepted = store.make_move(1, &opened, at(4)).await.unwrap();
+        assert_eq!(accepted.progress, None);
+        let summary = task().await.summary;
+        assert_eq!(summary.state, TaskState::Complete);
+        assert_eq!(summary.pull_requests.len(), 1);
+        assert_eq!(summary.pull_requests[0].url, url);
         store.close().await;
     }
 

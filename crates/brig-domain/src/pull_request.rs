@@ -12,6 +12,7 @@ use crate::{ChangeKey, CommitId, GitHubRepository, GivenVerdict, Malformed};
 
 pub const LONGEST_PULL_REQUEST_URL: usize = 300;
 pub const LONGEST_BRANCH_NAME: usize = 200;
+const BRANCHES: &str = "refs/heads/";
 
 /// The address of a pull request on `github.com`, which has one shape and no other.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,10 +75,18 @@ impl fmt::Display for PullRequestUrl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchName(String);
 
-/// A text that git does not take as the name of a branch, or that is too long.
+/// Why a text is not the name of a branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a branch name is 1 to {LONGEST_BRANCH_NAME} bytes that git takes as the name of a branch")]
-pub struct NotABranchName;
+pub enum NotABranchName {
+    /// Git does not take it as one, or it is too long.
+    #[error(
+        "a branch name is 1 to {LONGEST_BRANCH_NAME} bytes that git takes as the name of a branch"
+    )]
+    Shape,
+    /// It is the whole name of the branch's ref.
+    #[error("a branch name is given without `{BRANCHES}`")]
+    WholeRef,
+}
 
 impl BranchName {
     /// The name as text.
@@ -91,6 +100,9 @@ impl FromStr for BranchName {
     type Err = NotABranchName;
 
     fn from_str(text: &str) -> Result<Self, NotABranchName> {
+        if text.starts_with(BRANCHES) {
+            return Err(NotABranchName::WholeRef);
+        }
         let is_refused = |character: char| {
             character.is_control()
                 || matches!(character, ' ' | '~' | '^' | ':' | '?' | '*' | '[' | '\\')
@@ -103,7 +115,9 @@ impl FromStr for BranchName {
             && !text.contains("@{")
             && !text.contains(is_refused)
             && text.split('/').all(is_part_of_a_branch_name);
-        is_one.then(|| Self(text.into())).ok_or(NotABranchName)
+        is_one
+            .then(|| Self(text.into()))
+            .ok_or(NotABranchName::Shape)
     }
 }
 
@@ -137,7 +151,7 @@ impl TryFrom<worker::OpenedChange> for PullRequest {
         let branch = sent.branch.parse();
         Ok(Self {
             url: url.map_err(|NotAPullRequestUrl| Malformed::PullRequestUrl)?,
-            branch: branch.map_err(|NotABranchName| Malformed::BranchName)?,
+            branch: branch.map_err(Malformed::BranchName)?,
             head: CommitId::from_field("head", &sent.head)?,
         })
     }
@@ -293,6 +307,10 @@ mod tests {
             "head",
             "a/HEAD",
             "a.locked",
+            "refs/heads",
+            "refs/head/a",
+            "heads/a",
+            "a/refs/heads/b",
             "$(id)",
             "é",
             &longest,
@@ -331,7 +349,12 @@ mod tests {
             "a\\b",
             &too_long,
         ] {
-            assert_eq!(text.parse::<BranchName>(), Err(NotABranchName), "{text:?}");
+            let refused = text.parse::<BranchName>();
+            assert_eq!(refused, Err(NotABranchName::Shape), "{text:?}");
+        }
+        for text in ["refs/heads/a", "refs/heads/", "refs/heads/refs/heads/a"] {
+            let refused = text.parse::<BranchName>();
+            assert_eq!(refused, Err(NotABranchName::WholeRef), "{text:?}");
         }
     }
 
@@ -375,6 +398,7 @@ mod tests {
         for (field, change) in [
             ("url", sent("schema", 0, "schema", "a")),
             ("branch", sent("schema", 7, "sch ema", "a")),
+            ("branch", sent("schema", 7, "refs/heads/schema", "a")),
             ("head", sent("schema", 7, "schema", "A")),
         ] {
             let expected = (field.into(), Some("schema".into()));
