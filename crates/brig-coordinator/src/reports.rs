@@ -55,6 +55,7 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::unix::fs::symlink;
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -69,7 +70,8 @@ mod tests {
     use crate::git::MOST_FETCHED_FOR_A_CLAIM;
     use crate::implementing::tests::{Building, git, until};
     use crate::{
-        Change, DeleteLeftoverError, Door, Edit, HostSideChange, Leftover, OpenReviewError,
+        Change, DeleteLeftoverError, DeletedLeftover, Door, Edit, HostSideChange, Leftover,
+        OpenReviewError, RemainingRef,
     };
 
     impl Building {
@@ -108,7 +110,7 @@ mod tests {
             Ok(review.path)
         }
 
-        async fn deletes_leftover(&self, id: i64) -> Result<(), DeleteLeftoverError> {
+        async fn deletes_leftover(&self, id: i64) -> Result<DeletedLeftover, DeleteLeftoverError> {
             let coordinator = &self.served.coordinator;
             coordinator.delete_leftover(id, Door::Socket).await
         }
@@ -186,10 +188,12 @@ mod tests {
         building.coordinator().tidy_up_worktrees(None).await;
         let kept = building.all_leftovers().await;
         assert_eq!(kept.len(), 1);
-        building.deletes_leftover(kept[0].id).await.unwrap();
+        let deleted = building.deletes_leftover(kept[0].id).await.unwrap();
         assert_eq!(building.refs(), [""; 0]);
         assert_eq!(fs::read_to_string(path.join("a")).unwrap(), "mine\n");
         let left = building.all_leftovers().await;
+        assert_eq!(deleted.worktree.as_ref(), left.first());
+        assert_eq!(deleted.remaining_ref, None);
         assert_eq!((left.len(), &left[0].path), (1, &path));
         assert_eq!(left[0].commit, None);
         building.deletes_leftover(left[0].id).await.unwrap();
@@ -244,16 +248,68 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_commit_whose_checkout_is_gone_can_be_deleted() {
+    async fn the_ref_in_a_checkout_that_is_missing_is_deleted_once_it_is_back() {
         let building = Building::a_report().await;
         let commit = building.commits(&[("a", "1\n")]);
         building.hands_in(&commit).await.unwrap();
-        fs::remove_dir_all(building.checkout()).unwrap();
+        let path = building.lays_out().await.unwrap();
+        let away = building.directory.path().join("away");
+        fs::rename(building.checkout(), &away).unwrap();
         let kept = building.all_leftovers().await;
-        let refused = building.lays_out().await;
-        assert!(matches!(refused, Err(OpenReviewError::Failed { .. })));
+        let refused = building.lays_out().await.unwrap_err();
+        let expected = format!(
+            "the commit of Task {} is kept in the checkout {}, which is missing: put it back, or \
+             `brig leftover delete {}` if you do not want the commit",
+            building.task,
+            building.checkout().display(),
+            kept[0].id
+        );
+        assert_eq!(refused.to_string(), expected);
+        let deleted = building.deletes_leftover(kept[0].id).await.unwrap();
+        let remaining = RemainingRef {
+            name: format!("refs/brig/{}/report", building.task),
+            checkout: building.checkout(),
+        };
+        assert_eq!(deleted.remaining_ref, Some(remaining));
+        let left = building.all_leftovers().await;
+        assert_eq!(deleted.worktree.as_ref(), left.first());
+        assert_eq!((left.len(), &left[0].path), (1, &path));
+
+        fs::create_dir(building.checkout()).unwrap();
+        git(building.directory.path(), &["init", "--quiet"]);
+        let building = building.starts_again().await;
+        fs::remove_dir(building.checkout()).unwrap();
+        fs::rename(&away, building.checkout()).unwrap();
+        assert_eq!(building.refs(), [building.kept(&commit)]);
+        let building = building.starts_again().await;
+        assert_eq!(building.refs(), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn the_commit_outlives_the_tidy_up_of_a_claim_that_knew_the_checkout_by_another_path() {
+        let building = Building::a_report().await;
+        let commit = building.commits(&[("a", "1\n")]);
+        building.hands_in(&commit).await.unwrap();
+        let alias = building.directory.path().join("alias");
+        symlink(building.checkout(), &alias).unwrap();
+        let pool = building.coordinator().store.pool();
+        let grace = live_in(&building.served.coordinator, "grace", "brig").await;
+        sqlx::query("UPDATE workers SET checkout = ?1 WHERE id = ?2")
+            .bind(alias.to_str().unwrap())
+            .bind(grace)
+            .execute(pool)
+            .await
+            .unwrap();
+        let earlier = "INSERT INTO claims (task_id, worker_id, claimed_at_ms, ended_at_ms,
+                           has_fetched, brig_worker_version, kit_hash)
+                       VALUES (?1, ?2, 1, 2, 1, '1', '1')";
+        let earlier = sqlx::query(earlier).bind(building.task).bind(grace);
+        earlier.execute(pool).await.unwrap();
+        let building = building.starts_again().await;
+        assert_eq!(building.refs(), [building.kept(&commit)]);
+        let kept = building.all_leftovers().await;
         building.deletes_leftover(kept[0].id).await.unwrap();
-        assert_eq!(building.all_leftovers().await, []);
+        assert_eq!(building.refs(), [""; 0]);
     }
 
     #[tokio::test]

@@ -46,7 +46,7 @@ impl Coordinator {
         self.worktrees_to_tidy.notify_one();
     }
 
-    async fn tidy_up_refs(&self, task: Option<TaskId>) {
+    pub(crate) async fn tidy_up_refs(&self, task: Option<TaskId>) {
         let untidied = match self.store.untidied(task).await {
             Ok(untidied) => untidied,
             Err(error) => {

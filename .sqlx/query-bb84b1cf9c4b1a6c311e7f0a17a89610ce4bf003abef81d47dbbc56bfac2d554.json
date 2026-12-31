@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM kept_commits\n                   JOIN moves ON moves.id = kept_commits.move_id\n                   JOIN claims ON claims.id = moves.claim_id\n                   WHERE claims.task_id = ?1 AND kept_commits.deleted_at_ms IS NULL)\n               AS \"has_a_kept_commit!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "has_a_kept_commit!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bb84b1cf9c4b1a6c311e7f0a17a89610ce4bf003abef81d47dbbc56bfac2d554"
+}

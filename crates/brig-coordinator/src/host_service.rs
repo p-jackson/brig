@@ -370,8 +370,14 @@ impl HostService for Host {
     ) -> Result<Response<DeleteLeftoverResponse>, Status> {
         let id = request.into_inner().id;
         let deleted = self.coordinator.delete_leftover(id, Door::Socket).await;
-        deleted.map_err(not_deleted)?;
-        Ok(Response::new(DeleteLeftoverResponse {}))
+        let deleted = deleted.map_err(not_deleted)?;
+        Ok(Response::new(DeleteLeftoverResponse {
+            remaining_ref: deleted.remaining_ref.map(|left| host::RemainingRef {
+                name: left.name,
+                checkout: left.checkout.display().to_string(),
+            }),
+            worktree: deleted.worktree.map(Into::into),
+        }))
     }
 
     async fn list_tasks(

@@ -1822,5 +1822,20 @@ message DeleteLeftoverRequest {
   int64 id = 1;
 }
 
-// The Leftover is gone.
-message DeleteLeftoverResponse {}
+// The Leftover is no longer listed, and this is what is left of it.
+message DeleteLeftoverResponse {
+  // The ref that may still hold the commit. Present when its checkout is missing. The
+  // Coordinator deletes it when it starts and the checkout is back.
+  RemainingRef remaining_ref = 1;
+  // The review worktree of the commit, which is now a Leftover of its own because the
+  // Operator edited it or git could not check it. Absent when there is none.
+  Leftover worktree = 2;
+}
+
+// A ref in a checkout that is missing.
+message RemainingRef {
+  // Its full name.
+  string name = 1;
+  // The absolute path where the checkout was.
+  string checkout = 2;
+}

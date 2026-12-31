@@ -524,3 +524,29 @@ fn a_commit_or_a_branch_of_another_shape_is_refused() {
         refused.code(1).stdout_eq(expected);
     }
 }
+
+#[test]
+fn deleting_a_prototype_says_what_is_left_of_it() {
+    let (builder, _) = has_handed_in_a_prototype().unwrap();
+    builder.brig(&["review", "1"]);
+    let home = &builder.agent.home;
+    let worktree = home.path().join("data/review/1");
+    fs::write(worktree.join("cache.rs"), "Mine\n").unwrap();
+    let checkout = home.path().join("checkouts/brig");
+    fs::rename(&checkout, home.path().join("away")).unwrap();
+    let refused = home.brig(["review", "1"]).assert().code(1);
+    refused.stderr_eq(str![[r#"
+error: the Coordinator refused: the commit of Task 1 is kept in the checkout [HOME]/checkouts/brig, which is missing: put it back, or `brig leftover delete 1` if you do not want the commit
+
+"#]]);
+    let deleted = home.brig(["leftover", "delete", "1"]).assert().code(0);
+    deleted
+        .stdout_eq(str![[r#"
+its review worktree was edited or could not be checked, so it is now Leftover 2: [HOME]/data/review/1
+
+"#]])
+        .stderr_eq(str![[r#"
+warning: the checkout [HOME]/checkouts/brig is missing, so `refs/brig/1/report` may still hold the commit there. Once the checkout is back, the Coordinator deletes that ref the next time it starts. If you moved the checkout, run `git -C <its new path> update-ref -d refs/brig/1/report`
+
+"#]]);
+}

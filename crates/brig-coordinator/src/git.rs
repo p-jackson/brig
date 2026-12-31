@@ -17,6 +17,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use crate::Clock;
 use crate::checkout::{git_in, path_of};
 use crate::implementing::EarlierBuild;
+use crate::review_worktree::is_gone;
 
 pub const LONGEST_FETCH: Duration = Duration::from_secs(60);
 const LONGEST_READ: Duration = Duration::from_secs(20);
@@ -221,6 +222,9 @@ impl<'a> RegisteredCheckout<'a> {
     }
 
     pub async fn forget(&self, task: TaskId, but: &BTreeSet<String>) -> Result<(), GitError> {
+        if is_gone(self.path) {
+            return Err(GitError::Failed("the checkout is missing".into()));
+        }
         let prefix = refs_of(task);
         let change = async {
             let mut git = self.git();
@@ -560,6 +564,10 @@ pub async fn within<T, E: From<GitError>>(
         done = work => done,
         () = clock.sleep(limit) => Err(GitError::TimedOut(limit).into()),
     }
+}
+
+pub fn ref_of_a_report(task: TaskId) -> String {
+    format!("{}{OF_A_REPORT}", refs_of(task))
 }
 
 fn refs_of(task: TaskId) -> String {
