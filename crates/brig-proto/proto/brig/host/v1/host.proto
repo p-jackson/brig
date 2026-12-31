@@ -112,15 +112,17 @@ service HostService {
   // read, at the head of its topmost implemented Change. There is one worktree for
   // each Task: calling again moves it, unless the Operator edited it. NOT_FOUND when
   // there is no such Task, and FAILED_PRECONDITION when it has ended or has no
-  // implemented Change, when something else is where the worktree goes, and when git
-  // could not make it.
+  // implemented Change, when something else is where the worktree goes, when the
+  // worktree was moved away with work in it, when git may be running in it, and when
+  // git could not make it.
   rpc OpenReview(OpenReviewRequest) returns (OpenReviewResponse);
   // Lists what is kept of ended Tasks because deleting it could lose work, oldest
   // first.
   rpc ListLeftovers(ListLeftoversRequest) returns (ListLeftoversResponse);
-  // Deletes a Leftover, with what the Operator changed in it. NOT_FOUND when there
-  // is no such Leftover, and FAILED_PRECONDITION when git was told to keep its
-  // worktree or it could not be deleted.
+  // Deletes a Leftover, with what the Operator changed in it, and records it.
+  // NOT_FOUND when there is no such Leftover, and FAILED_PRECONDITION when git was
+  // told to keep its worktree, when its directory was moved away with work in it,
+  // when something else is where it goes, and when not all of it could be deleted.
   rpc DeleteLeftover(DeleteLeftoverRequest) returns (DeleteLeftoverResponse);
   // Lists Tasks, oldest first. NOT_FOUND when there is no such Project.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
@@ -1357,6 +1359,8 @@ message HostSideChange {
     TaskSentBack task_sent_back = 22;
     // A Task was rejected.
     TaskRejected task_rejected = 23;
+    // A Leftover was deleted.
+    LeftoverDeleted leftover_deleted = 24;
   }
 }
 
@@ -1725,6 +1729,14 @@ message FollowUpUnmarked {
   int64 task_id = 2;
 }
 
+// A Leftover was deleted.
+message LeftoverDeleted {
+  // Its id.
+  int64 leftover_id = 1;
+  // The id of the Task it was of.
+  int64 task_id = 2;
+}
+
 // Names the Task to read.
 message OpenReviewRequest {
   // The id of the Task.
@@ -1735,12 +1747,19 @@ message OpenReviewRequest {
 message OpenReviewResponse {
   // The absolute path of the worktree.
   string path = 1;
-  // The commit that the Coordinator last put the worktree at.
+  // The commit that the worktree is at, or that the Coordinator last put it at when
+  // it is at another.
   string commit = 2;
-  // Whether the worktree holds changes of the Operator's, and so was left as it is.
-  bool is_edited = 3;
+  // What the Operator changed in the worktree, in words. Such a worktree is left as
+  // it is. Absent when it is as the Coordinator left it.
+  optional string edit = 3;
   // Every implemented Change, lowest first.
   repeated ReviewedChange changes = 4;
+  // The absolute path of the registered checkout that the worktree belongs to.
+  string checkout = 5;
+  // The git settings that name a program by a relative path. Git run in the worktree,
+  // even `git status`, can run a file of the Worker's because of them.
+  repeated string settings_that_run_its_files = 6;
 }
 
 // The newest commits of a Change. The diff between them is that Change alone.

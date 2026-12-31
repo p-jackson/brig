@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -10,20 +9,27 @@ use jiff::Timestamp;
 use tokio::sync::{self, OwnedMutexGuard};
 
 use crate::git::GitError;
-use crate::review_worktree::{ReviewWorktree, WorktreeError};
+use crate::review_worktree::{
+    Edit, Left, Look, ReviewWorktree, WorktreeError, finish_what_was_cut_short, unfinished,
+};
 use crate::store::{StoredWorktree, ToReview};
 use crate::workers::to_its_end;
-use crate::{Coordinator, StoreError, Unknown};
+use crate::{Change, Coordinator, Door, StoreError, Unknown};
 
 /// A Task's work, laid out in a worktree for the Operator to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     /// Where the worktree is.
     pub path: PathBuf,
-    /// The commit that Brig last put the worktree at.
+    /// The commit that the worktree is at, or that Brig last put it at when it is at another.
     pub commit: CommitId,
-    /// Whether the worktree holds changes of the Operator's, and so was left as it is.
-    pub is_edited: bool,
+    /// What the Operator changed in the worktree, which was then left as it is.
+    pub edit: Option<Edit>,
+    /// The registered checkout it is a worktree of.
+    pub checkout: PathBuf,
+    /// The git settings that name a program by a relative path, so that git run in the worktree
+    /// can run a file of the Worker's.
+    pub settings_that_run_its_files: Vec<String>,
     /// Every implemented Change of the Task, lowest first, with its newest commits.
     pub changes: Vec<ReviewedChange>,
 }
@@ -72,6 +78,42 @@ pub enum OpenReviewError {
     /// Something that Brig did not make is where the worktree goes.
     #[error("{} is in the way, and Brig did not make it: move it first", .0.display())]
     InTheWay(PathBuf),
+    /// The worktree's directory is gone, and git keeps something of the Operator's from it.
+    #[error(
+        "{} is gone, but {edit}, which git still keeps: `git -C {} worktree repair <its new \
+         path>` if you moved it, or `git -C {} worktree remove --force --force {}` to throw that \
+         away",
+        path.display(), checkout.display(), checkout.display(), path.display()
+    )]
+    Moved {
+        /// Where the worktree was.
+        path: PathBuf,
+        /// The checkout it is of.
+        checkout: PathBuf,
+        /// What git keeps.
+        edit: Edit,
+    },
+    /// The checkout that an earlier worktree of the Task belongs to is gone.
+    #[error(
+        "{} belongs to the checkout {}, which is gone, so git cannot say whether you edited it: \
+         `brig leftover delete {leftover}` deletes it",
+        path.display(), checkout.display()
+    )]
+    CheckoutGone {
+        /// Where the worktree is.
+        path: PathBuf,
+        /// Where the checkout was.
+        checkout: PathBuf,
+        /// The id of the Leftover that the worktree is.
+        leftover: i64,
+    },
+    /// Another git may be at work in the worktree.
+    #[error(
+        "{} is there, so git may be running in the worktree: run this again when it has ended, or \
+         delete that file if none is",
+        .0.display()
+    )]
+    Busy(PathBuf),
     /// The commit would fill the disk.
     #[error("the head of Task {0} holds too much to check out")]
     TooLarge(TaskId),
@@ -97,13 +139,19 @@ pub enum DeleteLeftoverError {
     /// The Operator told git to keep the worktree.
     #[error("{} is locked: run `git worktree unlock` on it first", .0.display())]
     Locked(PathBuf),
-    /// The file system failed.
-    #[error("could not delete {}", path.display())]
+    /// Its directory is gone, and git keeps something of the Operator's from it.
+    #[error(transparent)]
+    Moved(OpenReviewError),
+    /// Something that Brig did not make is where the worktree goes.
+    #[error("{} is in the way, and Brig did not make it: move it first", .0.display())]
+    InTheWay(PathBuf),
+    /// Git or the file system failed, and what is left of it is still a Leftover.
+    #[error("could not delete all of {}, which is still a Leftover", path.display())]
     Failed {
         /// Where the Leftover is.
         path: PathBuf,
         /// What the attempt ended in.
-        source: io::Error,
+        source: Box<dyn Error + Send + Sync>,
     },
     /// The database failed.
     #[error(transparent)]
@@ -112,8 +160,8 @@ pub enum DeleteLeftoverError {
 
 enum Found {
     Nothing,
-    AsItWasLeft,
-    Edited(CommitId),
+    AsLeft(CommitId),
+    Edited(Edit, CommitId),
 }
 
 #[derive(Default)]
@@ -166,12 +214,16 @@ impl Coordinator {
             .collect())
     }
 
-    /// Deletes a Leftover, with whatever the Operator changed in it.
+    /// Deletes a Leftover, with whatever the Operator changed in it, and records it.
     ///
     /// Once begun this runs to its end, also when the caller stops waiting for it.
-    pub async fn delete_leftover(self: &Arc<Self>, id: i64) -> Result<(), DeleteLeftoverError> {
+    pub async fn delete_leftover(
+        self: &Arc<Self>,
+        id: i64,
+        door: Door,
+    ) -> Result<(), DeleteLeftoverError> {
         let coordinator = Arc::clone(self);
-        to_its_end(async move { coordinator.delete(id).await }).await
+        to_its_end(async move { coordinator.delete(id, door).await }).await
     }
 
     fn path_of_review(&self, task: TaskId) -> PathBuf {
@@ -194,76 +246,142 @@ impl Coordinator {
         fs::create_dir_all(&self.review_worktrees).map_err(|error| failed(error.into()))?;
         let path = self.path_of_review(task);
         let worktree = self.worktree_at(&wanted.checkout, &path);
-        let mut is_kept = false;
+        let finished = finish_what_was_cut_short(&path).await;
+        if !finished.map_err(|error| failed(error.into()))? {
+            return Err(OpenReviewError::InTheWay(path));
+        }
+        let mut stands_at = None;
         if let Some(before) = self.store.review_worktree_of(task).await? {
-            let found = self.look_at(&before, &wanted, &path).await;
-            match found.map_err(|error| failed(error.into()))? {
-                Found::Edited(commit) => {
+            match self.find(task, &before, &wanted, &path).await? {
+                Found::Edited(edit, commit) => {
+                    let worktree = self.worktree_at(&before.checkout, &path);
+                    let settings = worktree.settings_that_run_its_files().await;
                     return Ok(Review {
                         commit,
-                        is_edited: true,
+                        edit: Some(edit),
+                        settings_that_run_its_files: settings
+                            .map_err(|error| failed(error.into()))?,
+                        checkout: before.checkout,
                         changes: wanted.changes,
                         path,
                     });
                 }
-                Found::AsItWasLeft => is_kept = true,
+                Found::AsLeft(commit) => stands_at = Some(commit),
                 Found::Nothing => {
                     let at = self.clock.now();
                     self.store.record_deleted_worktree(before.id, at).await?;
                 }
             }
         }
-        if !is_kept && worktree.is_there() {
+        if stands_at.is_none() && worktree.is_there() {
             return Err(OpenReviewError::InTheWay(path));
         }
+        if stands_at.is_none()
+            && let Some(left) = self.store.last_left(task).await?
+        {
+            let edit = worktree.forget_the_missing(&left).await;
+            if let Some(edit) = edit.map_err(|error| failed(error.into()))? {
+                return Err(moved(&worktree, edit));
+            }
+        }
+        let is_small_enough = worktree.refuse_what_is_too_large(&wanted.head).await;
+        is_small_enough.map_err(failed)?;
         let at = self.clock.now();
-        let id = self.store.begin_review_worktree(task, &wanted, at).await?;
-        if is_kept {
+        let begun = self
+            .store
+            .begin_review_worktree(task, &wanted, stands_at.as_ref(), at);
+        let id = begun.await?;
+        if stands_at.is_some() {
             worktree.move_to(&wanted.head).await.map_err(failed)?;
         } else if let Err(error) = worktree.make(&wanted.head).await {
-            if worktree.is_there() {
-                let deleted = worktree.delete().await;
-                deleted.map_err(|error| failed(error.into()))?;
-            }
+            let is_in_the_way = worktree.is_there() && {
+                let deleted = worktree.delete_unfinished().await;
+                !deleted.map_err(|error| failed(error.into()))?
+            };
             let at = self.clock.now();
             self.store.record_deleted_worktree(id, at).await?;
-            return Err(failed(error));
+            return Err(if is_in_the_way {
+                OpenReviewError::InTheWay(path)
+            } else {
+                failed(error)
+            });
         }
         let at = self.clock.now();
         let finished = self.store.finish_review_worktree(id, wanted.claim, at);
         finished.await?;
+        let settings = worktree.settings_that_run_its_files().await;
         Ok(Review {
             commit: wanted.head,
-            is_edited: false,
+            edit: None,
+            settings_that_run_its_files: settings.map_err(|error| failed(error.into()))?,
+            checkout: wanted.checkout,
             changes: wanted.changes,
             path,
         })
     }
 
-    async fn look_at(
+    async fn find(
         &self,
+        task: TaskId,
         before: &StoredWorktree,
         wanted: &ToReview,
         path: &Path,
-    ) -> Result<Found, GitError> {
+    ) -> Result<Found, OpenReviewError> {
+        let failed = |error: GitError| could_not_make(task, error.into());
         let worktree = self.worktree_at(&before.checkout, path);
-        if !worktree.is_there() {
-            worktree.forget_unless_moved_on(&before.commits()).await?;
+        let Some(left) = left_at(before) else {
+            if !worktree.is_there() {
+                worktree.forget().await.map_err(failed)?;
+            } else if !worktree.delete_unfinished().await.map_err(failed)? {
+                return Err(OpenReviewError::InTheWay(path.into()));
+            }
             return Ok(Found::Nothing);
+        };
+        if !worktree.is_there() {
+            return match worktree.forget_the_missing(&left).await.map_err(failed)? {
+                None => Ok(Found::Nothing),
+                Some(edit) => Err(moved(&worktree, edit)),
+            };
         }
-        if let Some(commit) = &before.head {
-            if worktree.is_edited(&before.commits()).await? {
-                return Ok(Found::Edited(commit.clone()));
-            }
-            if before.checkout == wanted.checkout {
-                return Ok(Found::AsItWasLeft);
-            }
+        if worktree.checkout_is_gone() && before.is_over {
+            let leftover = if let Some(leftover) = before.leftover {
+                leftover
+            } else {
+                let at = self.clock.now();
+                self.store.keep_as_leftover(before.id, at).await?
+            };
+            return Err(OpenReviewError::CheckoutGone {
+                path: path.into(),
+                checkout: before.checkout.clone(),
+                leftover,
+            });
         }
-        worktree.delete().await?;
-        Ok(Found::Nothing)
+        if before.checkout != wanted.checkout {
+            let edit = worktree.delete_unless_edited(&left).await;
+            return Ok(match edit.map_err(failed)? {
+                None => Found::Nothing,
+                Some(edit) => Found::Edited(edit, left.head),
+            });
+        }
+        let look = worktree.look(&left).await.map_err(failed)?;
+        if let Look::Edited(edit, commit) = look {
+            return Ok(Found::Edited(edit, commit));
+        }
+        let failed = |error| could_not_make(task, error);
+        let was_cut_short = left.next.is_some();
+        let is_free = worktree.refuse_when_busy(was_cut_short).await;
+        is_free.map_err(failed)?;
+        match (look, left.next) {
+            (Look::HalfMoved, Some(next)) => {
+                worktree.finish_moving_to(&next).await.map_err(failed)?;
+                Ok(Found::AsLeft(next))
+            }
+            (Look::AsLeft(commit), _) => Ok(Found::AsLeft(commit)),
+            _ => Ok(Found::AsLeft(left.head)),
+        }
     }
 
-    async fn delete(&self, id: i64) -> Result<(), DeleteLeftoverError> {
+    async fn delete(&self, id: i64, door: Door) -> Result<(), DeleteLeftoverError> {
         let find = async || {
             let leftovers = self.store.leftovers().await?.into_iter();
             let mut wanted = leftovers.filter(|leftover| leftover.id == id);
@@ -277,17 +395,67 @@ impl Coordinator {
         let stored = stored.ok_or(Unknown::Leftover(id))?;
         let path = self.path_of_review(task);
         let worktree = self.worktree_at(&stored.checkout, &path);
+        let failed = |source: GitError| DeleteLeftoverError::Failed {
+            path: path.clone(),
+            source: source.into(),
+        };
+        let finished = finish_what_was_cut_short(&path).await;
+        if !finished.map_err(|error| failed(error.into()))? {
+            return Err(DeleteLeftoverError::InTheWay(path));
+        }
         if worktree.is_there() {
-            if worktree.is_locked().await.unwrap_or_default() {
+            if worktree.is_locked().await.map_err(failed)? {
                 return Err(DeleteLeftoverError::Locked(path));
             }
-            if let Err(source) = worktree.delete().await {
-                return Err(DeleteLeftoverError::Failed { path, source });
+            worktree.delete().await.map_err(failed)?;
+        } else if let Some(left) = left_at(&stored) {
+            let edit = worktree.forget_the_missing(&left).await.map_err(failed)?;
+            if let Some(edit) = edit {
+                return Err(DeleteLeftoverError::Moved(moved(&worktree, edit)));
+            }
+        } else {
+            worktree.forget().await.map_err(failed)?;
+        }
+        let change = Change::LeftoverDeleted {
+            leftover_id: id,
+            task_id: task.0,
+        };
+        let at = self.clock.now();
+        let recorded = self
+            .store
+            .record_deleted_leftover(stored.id, change, at, door);
+        recorded.await?;
+        Ok(())
+    }
+
+    pub(crate) async fn finish_worktrees_that_were_cut_short(&self) {
+        let tasks = match unfinished(&self.review_worktrees) {
+            Ok(tasks) => tasks,
+            Err(error) => {
+                tracing::warn!(%error, "could not look through the review worktrees");
+                return;
+            }
+        };
+        for task in tasks {
+            let _alone = self.reviewing.alone(task).await;
+            let path = self.path_of_review(task);
+            let finished = finish_what_was_cut_short(&path).await;
+            let path = path.display();
+            match finished {
+                Ok(true) => {}
+                Ok(false) => tracing::warn!(%path, "something is in the way of a review worktree"),
+                Err(error) => {
+                    tracing::warn!(%path, %error, "could not finish with a review worktree");
+                }
             }
         }
-        let at = self.clock.now();
-        self.store.record_deleted_worktree(stored.id, at).await?;
-        Ok(())
+    }
+
+    pub(crate) async fn tidy_up_worktrees_when_told(&self) {
+        loop {
+            self.worktrees_to_tidy.notified().await;
+            self.tidy_up_worktrees(None).await;
+        }
     }
 
     pub(crate) async fn tidy_up_worktrees(&self, task: Option<TaskId>) {
@@ -312,46 +480,62 @@ impl Coordinator {
 
     async fn tidy_up_worktree(&self, task: TaskId) -> Result<(), StoreError> {
         let stored = self.store.review_worktree_of(task).await?;
-        let Some(left) = stored.filter(|stored| stored.is_over) else {
+        let Some(over) = stored.filter(|stored| stored.is_over) else {
             return Ok(());
         };
         let path = self.path_of_review(task);
-        let worktree = self.worktree_at(&left.checkout, &path);
-        let at = self.clock.now();
-        if !worktree.is_there() {
-            let forgotten = worktree.forget_unless_moved_on(&left.commits()).await;
-            if let Err(error) = forgotten {
-                let path = path.display();
-                tracing::warn!(%path, %error, "git still lists a review worktree that is gone");
-            }
-            return self.store.record_deleted_worktree(left.id, at).await;
-        }
-        if left.is_leftover {
-            return Ok(());
-        }
-        let deleted = async {
-            let was_told_of = left.head.is_some();
-            if was_told_of && worktree.is_edited(&left.commits()).await? {
+        let worktree = self.worktree_at(&over.checkout, &path);
+        let tidied = async {
+            if !finish_what_was_cut_short(&path).await? {
                 return Ok(false);
             }
-            worktree.delete().await?;
-            Ok::<_, GitError>(true)
-        };
-        match deleted.await {
-            Ok(true) => self.store.record_deleted_worktree(left.id, at).await,
-            Ok(false) => self.store.keep_as_leftover(left.id, at).await,
-            Err(error) => {
-                let path = path.display();
-                tracing::warn!(%path, %error, "kept a review worktree that could not be deleted");
-                self.store.keep_as_leftover(left.id, at).await
+            match left_at(&over) {
+                Some(left) if !worktree.is_there() => {
+                    Ok(worktree.forget_the_missing(&left).await?.is_none())
+                }
+                _ if over.leftover.is_some() => Ok(false),
+                Some(left) => Ok(worktree.delete_unless_edited(&left).await?.is_none()),
+                None if worktree.is_there() => {
+                    worktree.delete_unfinished().await?;
+                    Ok(true)
+                }
+                None => worktree.forget().await.map(|()| true),
             }
+        };
+        let is_gone = tidied.await.unwrap_or_else(|error: GitError| {
+            let path = path.display();
+            tracing::warn!(%path, %error, "kept a review worktree that could not be deleted");
+            false
+        });
+        let at = self.clock.now();
+        if is_gone {
+            self.store.record_deleted_worktree(over.id, at).await?;
+        } else if over.leftover.is_none() {
+            self.store.keep_as_leftover(over.id, at).await?;
         }
+        Ok(())
+    }
+}
+
+fn left_at(stored: &StoredWorktree) -> Option<Left> {
+    Some(Left {
+        head: stored.head.clone()?,
+        next: stored.next_head.clone(),
+    })
+}
+
+fn moved(worktree: &ReviewWorktree<'_>, edit: Edit) -> OpenReviewError {
+    OpenReviewError::Moved {
+        path: worktree.path.into(),
+        checkout: worktree.checkout.into(),
+        edit,
     }
 }
 
 fn could_not_make(task: TaskId, error: WorktreeError) -> OpenReviewError {
     match error {
         WorktreeError::TooLarge => OpenReviewError::TooLarge(task),
+        WorktreeError::Busy(lock) => OpenReviewError::Busy(lock),
         WorktreeError::Git(source) => OpenReviewError::Failed {
             task,
             source: source.into(),
@@ -362,17 +546,20 @@ fn could_not_make(task: TaskId, error: WorktreeError) -> OpenReviewError {
 #[cfg(test)]
 mod tests {
     use std::fmt::Write;
-    use std::fs::Permissions;
+    use std::fs::{File, Permissions};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::process::Command;
+    use std::time::SystemTime;
 
-    use brig_domain::WorkerRemoval;
+    use brig_domain::{HistoryFilter, WorkerRemoval};
     use brig_proto::host::RemoveWorkerRequest;
 
     use super::*;
+    use crate::checkout;
     use crate::claims::tests::{cancel, release, start};
     use crate::implementing::tests::{Building, git};
-    use crate::{Door, checkout};
+
+    type Work = fn(&Path);
 
     impl Building {
         async fn review_worktree(&self) -> Result<Review, OpenReviewError> {
@@ -382,7 +569,7 @@ mod tests {
 
         async fn is_laid_out(&self) -> PathBuf {
             let review = self.review_worktree().await.unwrap();
-            assert!(!review.is_edited);
+            assert_eq!(review.edit, None);
             assert_eq!(head_of(&review.path), review.commit.as_str());
             review.path
         }
@@ -398,6 +585,35 @@ mod tests {
             listed.lines().count() - 1
         }
 
+        async fn is_cancelled(&self) {
+            cancel(self.coordinator(), self.task).await.unwrap();
+            self.coordinator().tidy_up_worktrees(None).await;
+        }
+
+        async fn is_released(&self) {
+            release(self.coordinator(), self.task).await.unwrap();
+            self.coordinator().tidy_up_worktrees(None).await;
+        }
+
+        async fn is_built_again(&self, files: &[(&str, &str)]) {
+            assert_eq!(start(self.coordinator(), self.worker).await, self.task);
+            self.plans(&["schema"]).await;
+            self.builds_first(files).await;
+        }
+
+        async fn deletes(&self, leftover: i64) -> Result<(), DeleteLeftoverError> {
+            let coordinator = &self.served.coordinator;
+            coordinator.delete_leftover(leftover, Door::Socket).await
+        }
+
+        async fn is_cut_short(&self, moving_to: &str) {
+            sqlx::query("UPDATE review_worktrees SET next_head = ?1")
+                .bind(moving_to)
+                .execute(self.coordinator().store.pool())
+                .await
+                .unwrap();
+        }
+
         async fn leftovers(&self) -> Vec<Leftover> {
             self.coordinator().leftovers().await.unwrap()
         }
@@ -405,6 +621,22 @@ mod tests {
 
     fn head_of(worktree: &Path) -> String {
         git(worktree, &["rev-parse", "HEAD"])
+    }
+
+    fn commits(worktree: &Path) {
+        fs::write(worktree.join("a"), "mine\n").unwrap();
+        git(
+            worktree,
+            &["commit", "--quiet", "--all", "--message", "Mine"],
+        );
+    }
+
+    fn throw_away(checkout: &Path, worktree: &Path) {
+        let remove = ["worktree", "remove", "--force", "--force"];
+        git(
+            checkout,
+            &[&remove[..], &[worktree.to_str().unwrap()]].concat(),
+        );
     }
 
     fn read(worktree: &Path, file: &str) -> String {
@@ -426,7 +658,7 @@ mod tests {
         building.implement("api", None, &api).await.unwrap();
 
         let review = building.review_worktree().await.unwrap();
-        assert!(!review.is_edited);
+        assert_eq!(review.edit, None);
         assert_eq!(review.commit.as_str(), api);
         let kept_in = fs::canonicalize(&building.coordinator().review_worktrees);
         let expected = kept_in.unwrap().join(building.task.to_string());
@@ -494,72 +726,142 @@ mod tests {
         let building = Building::of(&["schema"]).await;
         let ignores = [(".gitignore", "*.log\n"), ("a", "1\n"), ("d/b", "1\n")];
         building.builds_first(&ignores).await;
-        let edits: [fn(&Path); 12] = [
-            |path| fs::write(path.join("a"), "mine\n").unwrap(),
-            |path| fs::remove_file(path.join("a")).unwrap(),
-            |path| fs::write(path.join("d/new"), "").unwrap(),
-            |path| fs::write(path.join("notes.log"), "").unwrap(),
-            |path| {
-                fs::write(path.join("a"), "mine\n").unwrap();
-                git(path, &["commit", "--quiet", "--all", "--message", "Mine"]);
-            },
-            |path| drop(git(path, &["switch", "--quiet", "--create", "mine"])),
-            |path| drop(git(path, &["rm", "--quiet", "--cached", "a"])),
-            |path| {
-                git(path, &["update-index", "--assume-unchanged", "a"]);
-                fs::write(path.join("a"), "mine\n").unwrap();
-            },
-            |path| drop(git(&path.join("d"), &["init", "--quiet"])),
-            |path| drop(git(path, &["worktree", "lock", path.to_str().unwrap()])),
-            |path| fs::set_permissions(path.join("a"), Permissions::from_mode(0o755)).unwrap(),
-            |path| fs::remove_file(path.join(".git")).unwrap(),
+        let file = |name: &str| Edit::File(name.into());
+        let edits: [(Work, Edit); 13] = [
+            (
+                |path| fs::write(path.join("a"), "mine\n").unwrap(),
+                file("a"),
+            ),
+            (|path| fs::remove_file(path.join("a")).unwrap(), file("a")),
+            (
+                |path| fs::write(path.join("d/new"), "").unwrap(),
+                file("d/new"),
+            ),
+            (
+                |path| fs::write(path.join("notes.log"), "").unwrap(),
+                file("notes.log"),
+            ),
+            (commits, Edit::Commits),
+            (
+                |path| {
+                    let before = head_of(path);
+                    commits(path);
+                    git(path, &["checkout", "--quiet", "--detach", &before]);
+                },
+                Edit::Commits,
+            ),
+            (
+                |path| drop(git(path, &["switch", "--quiet", "--force-create", "mine"])),
+                Edit::Branch("mine".into()),
+            ),
+            (
+                |path| drop(git(path, &["rm", "--quiet", "--cached", "a"])),
+                file("a"),
+            ),
+            (
+                |path| {
+                    git(path, &["update-index", "--assume-unchanged", "a"]);
+                    fs::write(path.join("a"), "mine\n").unwrap();
+                },
+                file("a"),
+            ),
+            (
+                |path| drop(git(&path.join("d"), &["init", "--quiet"])),
+                file("d/.git"),
+            ),
+            (
+                |path| drop(git(path, &["worktree", "lock", path.to_str().unwrap()])),
+                Edit::Locked,
+            ),
+            (
+                |path| fs::set_permissions(path.join("a"), Permissions::from_mode(0o755)).unwrap(),
+                file("a"),
+            ),
+            (
+                |path| fs::remove_file(path.join(".git")).unwrap(),
+                Edit::NotListed,
+            ),
         ];
-        for (number, edit) in edits.into_iter().enumerate() {
+        for (number, (edit, found)) in edits.into_iter().enumerate() {
             let path = building.is_laid_out().await;
             let before = head_of(&path);
             edit(&path);
             let newest = building.builds_first(&[("c", &number.to_string())]).await;
             let review = building.review_worktree().await.unwrap();
-            assert!(review.is_edited, "{number}");
+            match (review.edit.unwrap(), &found) {
+                (Edit::File(file), Edit::File(inside)) if inside.ends_with(".git") => {
+                    assert!(file.starts_with(inside), "{}", file.display());
+                }
+                (edit, _) => assert_eq!(edit, found),
+            }
             assert_eq!(review.commit.as_str(), before);
             assert_eq!(review.changes[0].head.as_str(), newest);
             assert_ne!(
                 fs::read_to_string(path.join("c")).ok(),
                 Some(number.to_string())
             );
-            let checkout = building.checkout();
-            if number == 9 {
-                git(&checkout, &["worktree", "unlock", path.to_str().unwrap()]);
-                assert_eq!(building.is_laid_out().await, path);
-                continue;
+            if found == Edit::NotListed {
+                fs::remove_dir_all(&path).unwrap();
+            } else {
+                throw_away(&building.checkout(), &path);
             }
-            git(&checkout, &["worktree", "prune"]);
-            fs::remove_dir_all(&path).unwrap();
-            git(&checkout, &["worktree", "prune"]);
         }
     }
 
     #[tokio::test]
-    async fn commits_made_in_a_worktree_that_was_moved_away_are_not_lost() {
+    async fn a_worktree_moved_away_with_work_in_it_keeps_what_git_holds() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let checkout = building.checkout();
+        let stage: Work = |path| {
+            fs::write(path.join("a"), "mine\n").unwrap();
+            git(path, &["add", "a"]);
+        };
+        let lock: Work = |path| drop(git(path, &["worktree", "lock", path.to_str().unwrap()]));
+        for (number, (work, kept)) in [
+            (stage, Edit::Staged),
+            (lock, Edit::Locked),
+            (commits, Edit::Commits),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = building.is_laid_out().await;
+            work(&path);
+            let status = git(&path, &["status", "--porcelain"]);
+            let away = building.directory.path().join(format!("away-{number}"));
+            fs::rename(&path, &away).unwrap();
+            let refused = building.review_worktree().await;
+            let refused = refused.unwrap_err();
+            let OpenReviewError::Moved { edit, .. } = &refused else {
+                panic!("{refused}");
+            };
+            assert_eq!(*edit, kept);
+            if number == 0 {
+                throw_away(&checkout, &path);
+                continue;
+            }
+            let repair = ["worktree", "repair", away.to_str().unwrap()];
+            git(&checkout, &repair);
+            building.is_laid_out().await;
+            assert_eq!(git(&away, &["status", "--porcelain"]), status);
+        }
+        building.is_cancelled().await;
+        assert_eq!(building.worktrees(), 2);
+        assert_eq!(building.leftovers().await, []);
+    }
+
+    #[tokio::test]
+    async fn a_branch_outlives_the_directory_it_was_checked_out_in() {
         let building = Building::of(&["schema"]).await;
         building.builds_first(&[("a", "1\n")]).await;
         let path = building.is_laid_out().await;
-        fs::write(path.join("a"), "mine\n").unwrap();
-        git(&path, &["commit", "--quiet", "--all", "--message", "Mine"]);
+        git(&path, &["switch", "--quiet", "--create", "mine"]);
+        commits(&path);
         let mine = head_of(&path);
-        let away = building.directory.path().join("away");
-        fs::rename(&path, &away).unwrap();
-        let refused = building.review_worktree().await;
-        assert!(matches!(refused, Err(OpenReviewError::Failed { .. })));
-        assert_eq!(head_of(&away), mine);
-        git(
-            &building.checkout(),
-            &["worktree", "repair", away.to_str().unwrap()],
-        );
+        fs::remove_dir_all(&path).unwrap();
         building.is_laid_out().await;
-        cancel(building.coordinator(), building.task).await.unwrap();
-        assert_eq!(head_of(&away), mine);
-        assert!(!path.exists());
+        assert_eq!(git(&building.checkout(), &["rev-parse", "mine"]), mine);
     }
 
     #[tokio::test]
@@ -572,7 +874,7 @@ mod tests {
         building.builds_first(&[("a", "1\n")]).await;
         let path = building.is_laid_out().await;
         assert_eq!(building.worktrees(), 2);
-        release(coordinator, building.task).await.unwrap();
+        building.is_released().await;
         assert!(!path.exists());
         assert_eq!((building.worktrees(), building.refs()), (1, vec![]));
         assert_eq!(held_in(&coordinator.review_worktrees), 0);
@@ -583,9 +885,7 @@ mod tests {
             Err(OpenReviewError::NothingImplemented(_))
         ));
 
-        assert_eq!(start(coordinator, building.worker).await, building.task);
-        building.plans(&["schema"]).await;
-        building.builds_first(&[("a", "2\n")]).await;
+        building.is_built_again(&[("a", "2\n")]).await;
         assert_eq!(building.is_laid_out().await, path);
         let request = RemoveWorkerRequest {
             name: "ada".into(),
@@ -596,8 +896,9 @@ mod tests {
         let coordinator = &building.served.coordinator;
         let removed = coordinator.remove_worker(removal, Door::Socket).await;
         removed.unwrap();
+        coordinator.tidy_up_worktrees(None).await;
         assert!(!path.exists());
-        cancel(coordinator, building.task).await.unwrap();
+        building.is_cancelled().await;
         let refused = building.review_worktree().await;
         assert!(matches!(refused, Err(OpenReviewError::TaskEnded { .. })));
         let refused = coordinator.open_review(TaskId(9)).await;
@@ -613,7 +914,7 @@ mod tests {
         let path = building.is_laid_out().await;
         let (notes, task) = (path.join("notes"), building.task);
         fs::write(&notes, "Mine\n").unwrap();
-        release(building.coordinator(), task).await.unwrap();
+        building.is_released().await;
         assert_eq!(building.refs(), [""; 0]);
         let kept = building.leftovers().await;
         assert_eq!(kept.len(), 1);
@@ -625,33 +926,30 @@ mod tests {
         };
         building.coordinator().tidy_up_after_the_last_run().await;
         assert_eq!(building.leftovers().await, kept);
-        assert_eq!(start(building.coordinator(), building.worker).await, task);
-        building.plans(&["schema"]).await;
-        building.builds_first(&[("a", "2\n")]).await;
-        assert!(building.review_worktree().await.unwrap().is_edited);
+        building.is_built_again(&[("a", "2\n")]).await;
+        assert!(building.review_worktree().await.unwrap().edit.is_some());
         assert_eq!(building.leftovers().await, kept);
         fs::remove_file(&notes).unwrap();
         building.is_laid_out().await;
         assert_eq!(building.leftovers().await, []);
 
         fs::write(&notes, "Mine\n").unwrap();
-        cancel(building.coordinator(), task).await.unwrap();
+        building.is_cancelled().await;
         let again = building.leftovers().await[0].id;
         assert_ne!(again, kept[0].id);
-        let coordinator = &building.served.coordinator;
-        let refused = coordinator.delete_leftover(kept[0].id).await;
+        let refused = building.deletes(kept[0].id).await;
         assert!(matches!(refused, Err(DeleteLeftoverError::Unknown(_))));
         let named = path.to_str().unwrap();
         git(&building.checkout(), &["worktree", "lock", named]);
-        let refused = coordinator.delete_leftover(again).await;
+        let refused = building.deletes(again).await;
         assert!(matches!(refused, Err(DeleteLeftoverError::Locked(_))));
         assert!(notes.exists());
         git(&building.checkout(), &["worktree", "unlock", named]);
-        coordinator.delete_leftover(again).await.unwrap();
-        assert_eq!(held_in(&coordinator.review_worktrees), 0);
+        building.deletes(again).await.unwrap();
+        assert_eq!(held_in(&building.coordinator().review_worktrees), 0);
         assert_eq!(building.leftovers().await, []);
         assert_eq!(building.worktrees(), 0);
-        let refused = coordinator.delete_leftover(again).await;
+        let refused = building.deletes(again).await;
         assert!(matches!(refused, Err(DeleteLeftoverError::Unknown(_))));
     }
 
@@ -662,11 +960,10 @@ mod tests {
         let path = building.is_laid_out().await;
         let away = building.directory.path().join("away");
         fs::rename(building.checkout(), &away).unwrap();
-        cancel(building.coordinator(), building.task).await.unwrap();
+        building.is_cancelled().await;
         assert!(path.exists());
         let kept = building.leftovers().await[0].id;
-        let coordinator = &building.served.coordinator;
-        coordinator.delete_leftover(kept).await.unwrap();
+        building.deletes(kept).await.unwrap();
         assert!(!path.exists());
     }
 
@@ -676,7 +973,7 @@ mod tests {
         building.builds_first(&[("a", "1\n")]).await;
         let path = building.is_laid_out().await;
         fs::write(path.join("a"), "mine\n").unwrap();
-        cancel(building.coordinator(), building.task).await.unwrap();
+        building.is_cancelled().await;
         assert_eq!(building.leftovers().await.len(), 1);
         fs::remove_dir_all(&path).unwrap();
         building.coordinator().tidy_up_after_the_last_run().await;
@@ -694,41 +991,282 @@ mod tests {
         fs::write(path.join("notes"), "Mine\n").unwrap();
         let refused = building.review_worktree().await;
         assert!(matches!(refused, Err(OpenReviewError::InTheWay(_))));
-        cancel(building.coordinator(), building.task).await.unwrap();
+        building.is_cancelled().await;
         building.coordinator().tidy_up_after_the_last_run().await;
         assert_eq!(read(&path, "notes"), "Mine\n");
     }
 
     #[tokio::test]
-    async fn what_an_interruption_left_is_finished_or_replaced() {
+    async fn a_worktree_that_was_not_finished_is_made_again() {
         let building = Building::of(&["schema"]).await;
         building.builds_first(&[("a", "1\n")]).await;
         let path = building.is_laid_out().await;
         let pool = building.coordinator().store.pool();
-        let moved = building.builds_first(&[("a", "2\n")]).await;
-        sqlx::query("UPDATE review_worktrees SET next_head = ?1")
-            .bind(&moved)
-            .execute(pool)
-            .await
-            .unwrap();
-        git(&path, &["checkout", "--quiet", &moved]);
-        building.is_laid_out().await;
-
         let unfinished = "UPDATE review_worktrees SET next_head = head, head = NULL";
-        sqlx::query(unfinished).execute(pool).await.unwrap();
-        fs::remove_file(path.join("a")).unwrap();
+        let cut_short = async || {
+            sqlx::query(unfinished).execute(pool).await.unwrap();
+            fs::remove_file(path.join("a")).unwrap();
+            let lock = ["worktree", "lock", "--reason", "initializing"];
+            let named = path.to_str().unwrap();
+            git(&building.checkout(), &[&lock[..], &[named]].concat());
+        };
+        cut_short().await;
         building.is_laid_out().await;
-        assert_eq!(read(&path, "a"), "2\n");
-
-        let kept_in = &building.coordinator().review_worktrees;
-        fs::create_dir(kept_in.join(".deleted-0123456789abcdef")).unwrap();
-        sqlx::query(unfinished).execute(pool).await.unwrap();
-        fs::remove_file(path.join("a")).unwrap();
-        cancel(building.coordinator(), building.task).await.unwrap();
-        building.coordinator().tidy_up_after_the_last_run().await;
-        assert_eq!(held_in(kept_in), 0);
+        assert_eq!(read(&path, "a"), "1\n");
+        cut_short().await;
+        fs::remove_dir_all(&path).unwrap();
+        building.is_laid_out().await;
+        cut_short().await;
+        building.is_cancelled().await;
+        assert_eq!(held_in(&building.coordinator().review_worktrees), 0);
         assert_eq!(building.leftovers().await, []);
         assert_eq!(building.worktrees(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_move_that_was_cut_short_is_finished_and_not_taken_for_an_edit() {
+        let building = Building::of(&["schema"]).await;
+        building
+            .builds_first(&[("a", "1\n"), ("b", "1\n"), ("gone", "1\n"), ("same", "1\n")])
+            .await;
+        let path = building.is_laid_out().await;
+        fs::remove_file(building.sandbox().join("gone")).unwrap();
+        let next = [("a", "2\n"), ("b", "long\n"), ("c", "2\n"), ("d", "2\n")];
+        let moved = building.builds_first(&next).await;
+        let write = |file: &str, text: &str| fs::write(path.join(file), text).unwrap();
+        let half_done = || {
+            write("a", "2\n");
+            write("b", "lon");
+            write("c", "2\n");
+            fs::remove_file(path.join("gone")).unwrap();
+        };
+        building.is_cut_short(&moved).await;
+        half_done();
+        write("mine", "Mine\n");
+        let review = building.review_worktree().await.unwrap();
+        assert_eq!(review.edit, Some(Edit::File("mine".into())));
+        fs::remove_file(path.join("mine")).unwrap();
+        fs::remove_file(path.join("same")).unwrap();
+        let review = building.review_worktree().await.unwrap();
+        assert_eq!(review.edit, Some(Edit::File("same".into())));
+        write("same", "1\n");
+
+        let lock = building.checkout().join(".git/worktrees");
+        let lock = lock.join(building.task.to_string());
+        let lock = lock.join("index.lock");
+        let made = File::create(&lock).unwrap();
+        let busy = building.review_worktree().await;
+        assert!(matches!(busy, Err(OpenReviewError::Busy(_))));
+        made.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        let newest = building.builds_first(&[("e", "3\n")]).await;
+        assert_eq!(building.is_laid_out().await, path);
+        assert_eq!(head_of(&path), newest);
+        assert_eq!(git(&path, &["status", "--porcelain"]), "");
+        assert!(!path.join("gone").exists());
+
+        fs::write(&lock, "").unwrap();
+        let busy = building.review_worktree().await;
+        assert!(matches!(busy, Err(OpenReviewError::Busy(_))));
+        assert!(lock.exists());
+        fs::remove_file(&lock).unwrap();
+
+        let newer = building.builds_first(&[("e", "4\n")]).await;
+        building.is_cut_short(&newer).await;
+        git(&path, &["checkout", "--quiet", &newer]);
+        write("e", "mine\n");
+        let review = building.review_worktree().await.unwrap();
+        assert_eq!(review.commit.as_str(), newer);
+        write("e", "3\n");
+        building.is_cancelled().await;
+        assert_eq!(building.leftovers().await, []);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn moving_it_again_and_again_is_not_taken_for_the_operators_commits() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        git(&path, &["checkout", "--quiet", "--detach", "HEAD"]);
+        for text in ["2\n", "3\n", "4\n"] {
+            git(
+                &building.sandbox(),
+                &["reset", "--quiet", "--hard", "HEAD~"],
+            );
+            building.builds_first(&[("a", text)]).await;
+            building.is_laid_out().await;
+        }
+        building.is_cancelled().await;
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn an_edit_made_while_it_is_being_deleted_is_kept() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        let (coordinator, checkout) = (building.coordinator(), building.checkout());
+        let worktree = coordinator.worktree_at(&checkout, &path);
+        let stored = coordinator.store.review_worktree_of(TaskId(building.task));
+        let left = left_at(&stored.await.unwrap().unwrap()).unwrap();
+        let aside = path.with_file_name(format!(".checking-{}", building.task));
+        worktree.set_aside().unwrap();
+        fs::write(aside.join("a"), "mine\n").unwrap();
+        let kept = worktree.delete_what_is_aside(&left).await.unwrap();
+        assert_eq!(kept, Some(Edit::File("a".into())));
+        assert_eq!(read(&path, "a"), "mine\n");
+
+        worktree.set_aside().unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("new"), "").unwrap();
+        assert!(worktree.delete_what_is_aside(&left).await.is_err());
+        let refused = building.review_worktree().await;
+        assert!(matches!(refused, Err(OpenReviewError::InTheWay(_))));
+        fs::remove_dir_all(&path).unwrap();
+        coordinator.tidy_up_after_the_last_run().await;
+        assert_eq!(read(&path, "a"), "mine\n");
+        building.is_cancelled().await;
+        assert_eq!(building.leftovers().await.len(), 1);
+        assert_eq!(read(&path, "a"), "mine\n");
+    }
+
+    #[tokio::test]
+    async fn a_leftover_that_cannot_be_deleted_stays_one() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        let kept_in = building.coordinator().review_worktrees.clone();
+        let close = |directory: &Path, mode| {
+            fs::set_permissions(directory, Permissions::from_mode(mode)).unwrap();
+        };
+        fs::create_dir_all(path.join("cache/inner")).unwrap();
+        fs::write(path.join("cache/inner/f"), "").unwrap();
+        building.is_cancelled().await;
+        let kept = building.leftovers().await[0].id;
+        close(&kept_in, 0o555);
+        let refused = building.deletes(kept).await;
+        assert!(matches!(refused, Err(DeleteLeftoverError::Failed { .. })));
+        close(&kept_in, 0o755);
+        assert_eq!(building.leftovers().await[0].id, kept);
+        assert_eq!(read(&path, "cache/inner/f"), "");
+
+        let config = building.checkout().join(".git/config");
+        let whole = fs::read(&config).unwrap();
+        git(
+            &building.checkout(),
+            &["worktree", "lock", path.to_str().unwrap()],
+        );
+        fs::write(&config, "[broken").unwrap();
+        let refused = building.deletes(kept).await;
+        assert!(matches!(refused, Err(DeleteLeftoverError::Failed { .. })));
+        fs::write(&config, whole).unwrap();
+        let refused = building.deletes(kept).await;
+        assert!(matches!(refused, Err(DeleteLeftoverError::Locked(_))));
+        git(
+            &building.checkout(),
+            &["worktree", "unlock", path.to_str().unwrap()],
+        );
+
+        close(&path.join("cache/inner"), 0o555);
+        close(&path.join("cache"), 0o555);
+        building.deletes(kept).await.unwrap();
+        assert_eq!(held_in(&kept_in), 0);
+        assert_eq!(building.worktrees(), 0);
+        let history = HistoryFilter::default();
+        let changes = building.coordinator().history(&history).await.unwrap();
+        let deleted = Change::LeftoverDeleted {
+            leftover_id: kept,
+            task_id: building.task,
+        };
+        assert!(changes.iter().any(|change| change.change == deleted));
+    }
+
+    #[tokio::test]
+    async fn what_a_restart_finds_half_deleted_is_deleted() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        fs::write(path.join("a"), "mine\n").unwrap();
+        building.is_cancelled().await;
+        fs::rename(
+            &path,
+            path.with_file_name(format!(".deleted-{}", building.task)),
+        )
+        .unwrap();
+        building.coordinator().tidy_up_after_the_last_run().await;
+        assert_eq!(held_in(&building.coordinator().review_worktrees), 0);
+        assert_eq!(building.leftovers().await, []);
+        assert_eq!(building.worktrees(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_task_can_be_reviewed_again_after_its_leftover_was_deleted_by_hand() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        fs::write(path.join("a"), "mine\n").unwrap();
+        building.is_released().await;
+        let kept = building.leftovers().await[0].id;
+        fs::remove_dir_all(&path).unwrap();
+        building.deletes(kept).await.unwrap();
+        building.is_built_again(&[("a", "2\n")]).await;
+        building.is_laid_out().await;
+
+        commits(&path);
+        building.is_released().await;
+        let kept = building.leftovers().await[0].id;
+        fs::remove_dir_all(&path).unwrap();
+        let refused = building.deletes(kept).await;
+        assert!(matches!(refused, Err(DeleteLeftoverError::Moved(_))));
+        building.coordinator().tidy_up_worktrees(None).await;
+        assert_eq!(building.leftovers().await[0].id, kept);
+        throw_away(&building.checkout(), &path);
+        building.deletes(kept).await.unwrap();
+        building.is_built_again(&[("a", "3\n")]).await;
+        building.is_laid_out().await;
+    }
+
+    #[tokio::test]
+    async fn a_leftover_of_a_checkout_that_is_gone_is_named_when_it_is_in_the_way() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        let pool = building.coordinator().store.pool();
+        let ended = "UPDATE review_worktrees SET claim_id = (SELECT id FROM claims WHERE ended_at_ms \
+                     IS NOT NULL)";
+        building.is_released().await;
+        building.is_built_again(&[("a", "2\n")]).await;
+        building.is_laid_out().await;
+        sqlx::query(ended).execute(pool).await.unwrap();
+        let away = building.directory.path().join("away");
+        fs::rename(building.checkout(), &away).unwrap();
+        let refused = building.review_worktree().await;
+        let Err(OpenReviewError::CheckoutGone { leftover, .. }) = refused else {
+            panic!("{refused:?}");
+        };
+        building.deletes(leftover).await.unwrap();
+        fs::rename(&away, building.checkout()).unwrap();
+        building.is_laid_out().await;
+        assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn settings_that_run_a_file_of_the_worker_are_named() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let review = building.review_worktree().await.unwrap();
+        assert_eq!(review.settings_that_run_its_files, [""; 0]);
+        let checkout = building.checkout();
+        git(&checkout, &["config", "core.hooksPath", ".githooks"]);
+        git(&checkout, &["config", "filter.x.clean", "tools/clean"]);
+        let review = building.review_worktree().await.unwrap();
+        let named = ["core.hookspath", "filter.x.clean"];
+        assert_eq!(review.settings_that_run_its_files, named);
+        assert_eq!(review.checkout, checkout);
+        fs::write(review.path.join("a"), "mine\n").unwrap();
+        let review = building.review_worktree().await.unwrap();
+        assert!(review.edit.is_some());
+        assert_eq!(review.settings_that_run_its_files, named);
     }
 
     #[tokio::test]
@@ -814,7 +1352,7 @@ mod tests {
         building.implement_first(&second).await.unwrap();
         building.is_laid_out().await;
         assert_eq!(read(&path, "b"), "c\n");
-        cancel(building.coordinator(), building.task).await.unwrap();
+        building.is_cancelled().await;
         assert!(!path.exists());
         assert_eq!(building.leftovers().await, []);
         assert!(!ran.exists());
@@ -846,7 +1384,7 @@ mod tests {
         symlink(&outside, sandbox.join("d")).unwrap();
         building.builds_first(&[]).await;
         building.is_laid_out().await;
-        cancel(building.coordinator(), building.task).await.unwrap();
+        building.is_cancelled().await;
         assert!(!path.exists());
         assert_eq!(held_in(&outside), 1);
         assert_eq!(read(&outside, "f"), "Mine\n");

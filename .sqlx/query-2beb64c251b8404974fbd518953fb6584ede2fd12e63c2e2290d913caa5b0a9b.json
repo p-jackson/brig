@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT head AS \"head!\", next_head FROM review_worktrees\n               WHERE task_id = ?1 AND head IS NOT NULL ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "head!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "head"
+          }
+        }
+      },
+      {
+        "name": "next_head",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "next_head"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "2beb64c251b8404974fbd518953fb6584ede2fd12e63c2e2290d913caa5b0a9b"
+}

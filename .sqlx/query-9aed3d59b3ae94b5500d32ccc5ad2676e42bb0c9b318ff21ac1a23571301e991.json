@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT review_worktrees.id, workers.checkout AS \"checkout!\", head, next_head,\n                   leftover_id IS NOT NULL AS \"is_leftover!: bool\",\n                   claims.ended_at_ms IS NOT NULL AS \"is_over!: bool\"\n               FROM review_worktrees\n                   JOIN claims ON claims.id = review_worktrees.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n               WHERE review_worktrees.task_id = ?1 AND deleted_at_ms IS NULL",
+  "query": "SELECT review_worktrees.id, workers.checkout AS \"checkout!\", head, next_head,\n                   leftover_id AS leftover,\n                   claims.ended_at_ms IS NOT NULL AS \"is_over!: bool\"\n               FROM review_worktrees\n                   JOIN claims ON claims.id = review_worktrees.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n               WHERE review_worktrees.task_id = ?1 AND deleted_at_ms IS NULL",
   "describe": {
     "columns": [
       {
@@ -48,10 +48,15 @@
         }
       },
       {
-        "name": "is_leftover!: bool",
+        "name": "leftover",
         "ordinal": 4,
         "type_info": "Integer",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "review_worktrees",
+            "name": "leftover_id"
+          }
+        }
       },
       {
         "name": "is_over!: bool",
@@ -68,9 +73,9 @@
       true,
       true,
       true,
-      false,
+      true,
       false
     ]
   },
-  "hash": "2c33ab40a702cdda1407d1e12a346b2bdc894705926fa7866bc90965344d0411"
+  "hash": "9aed3d59b3ae94b5500d32ccc5ad2676e42bb0c9b318ff21ac1a23571301e991"
 }
