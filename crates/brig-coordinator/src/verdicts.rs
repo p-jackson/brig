@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_task_that_waits_for_review_is_shown_listed_and_not_edited() {
+    async fn a_task_that_waits_for_review_is_not_edited_and_still_waits_after_a_restart() {
         let building = Building::waits(Clock::system()).await;
         assert_eq!(building.standing().await, WAITING);
         let expected = [Some(Stage::Checks), Some(Stage::Implement)];
@@ -337,9 +337,17 @@ mod tests {
         let refused = coordinator.edit_task(&edit, Door::Socket).await;
         assert!(matches!(refused, Err(ChangeError::TaskClaimed(_))));
 
+        let before = building.verdict().await;
         let served = building.served.restart(async || {}).await;
         let coordinator = &served.coordinator;
         assert_eq!(standing(coordinator, building.task).await, WAITING);
+        let task = coordinator.task(TaskId(building.task)).await.unwrap();
+        assert_eq!(task.verdict, before);
+        let moment = Duration::from_millis(1);
+        let waited = wait(coordinator, building.worker, building.task, moment).await;
+        assert_eq!(waited.unwrap(), Waited::NothingYet);
+        let heard = coordinator.store.holders_to_hear_from().await.unwrap();
+        assert_eq!(heard.len(), 0);
         let next = coordinator.next_task(building.worker).await.unwrap();
         let next = next.unwrap();
         assert!(!next.is_newly_claimed);

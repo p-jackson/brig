@@ -298,6 +298,7 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "h2",
+ "rustix",
  "serde",
  "serde_json",
  "snapbox",

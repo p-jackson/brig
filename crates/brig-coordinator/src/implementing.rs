@@ -120,8 +120,9 @@ pub mod tests {
         add_in, cancel, hand_in_a_report, live_in, next, out_of_order, reason, release, served,
         standing, start,
     };
-    use crate::declarations::tests::{plan, planned};
+    use crate::declarations::tests::{declare, plan, planned};
     use crate::git::{LONGEST_FETCH, MOST_FETCHED_FOR_A_CLAIM};
+    use crate::moves::tests::PASS;
     use crate::server::tests::{Served, register_repository};
     use crate::{Clock, Door, ImplementedChange};
 
@@ -1125,10 +1126,13 @@ pub mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_verdict_accepted_during_the_fetch_covers_the_head_it_named() {
+    async fn a_verdict_to_open_accepted_during_the_fetch_covers_only_what_it_judged() {
         let building = Building::of(&["schema"]).await;
         let first = building.commits(&[("a", "a\n")]);
         building.implement_first(&first).await.unwrap();
+        let checked = building.check("schema", &first, worker::ChecksResult::Pass);
+        checked.await.unwrap();
+        building.review("schema", &[PASS]).await.unwrap();
         let second = building.commits(&[("a", "b\n")]);
         building.sandbox_runs(
             "touch \"$HERE/begun\"\n\
@@ -1144,7 +1148,7 @@ pub mod tests {
         until(|| here.join("begun").exists()).await;
         let request = worker::VerdictRequest {
             task_id: building.task,
-            recommendation: worker::Recommendation::ReviewFirst.into(),
+            recommendation: worker::Recommendation::Open.into(),
             changes: vec![worker::ChangeInVerdict {
                 change: "schema".into(),
                 commit: Some(first.clone()),
@@ -1155,9 +1159,23 @@ pub mod tests {
         let verdict = request.try_into().unwrap();
         let accepted = building.coordinator().make_move(worker, verdict).await;
         accepted.unwrap();
+        let shown = async || {
+            let task = building.coordinator().task(TaskId(building.task)).await;
+            let task = task.unwrap();
+            let stage = task.summary.claim.unwrap().progress.stage;
+            (stage, task.verdict.unwrap(), task.changes)
+        };
+        let before = shown().await;
+        assert_eq!(before.0, Some(Stage::Open));
         fs::write(here.join("go"), "").unwrap();
         let refused = call.await.unwrap();
         assert_eq!(reason(refused), RefusalReason::VerdictAccepted);
+        assert_eq!(shown().await, before);
+        let coordinator = building.coordinator();
+        let declared = declare(coordinator, worker, building.task, "schema", |_| ());
+        let refused = declared.await;
+        assert_eq!(reason(refused), RefusalReason::VerdictAccepted);
+        assert_eq!(shown().await, before);
         let changes = building.changes().await;
         assert_eq!(changes[0].as_ref().unwrap().head, first);
         let hidden = format!("refs/brig/{}/schema {first}", building.task);

@@ -10,7 +10,7 @@ use crate::implement::Builder;
 const PASSED: &str = "[[review]]\nreviewer = \"code\"\nresult = \"pass\"\nattachment = ";
 
 impl Builder {
-    fn recommends(&self, text: &str) -> Result<OutputAssert> {
+    pub fn recommends(&self, text: &str) -> Result<OutputAssert> {
         let file = self.agent.home.path().join("verdict.toml");
         fs::write(&file, text)?;
         let file = file.display().to_string();
@@ -25,7 +25,7 @@ impl Builder {
         head(&self.agent.clone)
     }
 
-    fn has_high_risk_and_no_checks_on_api() -> Result<(Self, [String; 2])> {
+    pub fn has_high_risk_and_no_checks_on_api() -> Result<(Self, [String; 2])> {
         let builder = Self::has_built_schema()?;
         let schema = builder.gets_schema_through()?;
         let api = commit(&builder.agent.clone, &[("api.rs", "1\n")])?;
@@ -39,7 +39,7 @@ impl Builder {
     }
 }
 
-fn verdict_on([schema, api]: &[String; 2], recommendation: &str) -> String {
+pub fn verdict_on([schema, api]: &[String; 2], recommendation: &str) -> String {
     format!(
         "recommendation = \"{recommendation}\"\nreasons = 6\n\n\
          [[change]]\nkey = \"schema\"\ncommit = \"{schema}\"\nread = false\n\n\
