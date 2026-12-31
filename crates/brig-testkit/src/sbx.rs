@@ -16,6 +16,8 @@ use tempfile::TempDir;
 use crate::program::built_program;
 
 const PROGRAM: &str = "sbx-stand-in";
+const SBX: &str = "sbx";
+const HERDR: &str = "herdr";
 const LET_GO: &str = "let-go";
 const PAUSE: Duration = Duration::from_millis(5);
 
@@ -53,11 +55,21 @@ impl SbxStandIn {
         }
         File::create(root.join("lock"))?;
         let bin = root.join("bin");
-        symlink(built_program("brig-testkit", PROGRAM)?, bin.join("sbx"))?;
+        let program = built_program("brig-testkit", PROGRAM)?;
+        for name in [SBX, HERDR] {
+            symlink(&program, bin.join(name))?;
+        }
         let inherited = env::var_os("PATH");
         let path =
             env::join_paths(iter::once(bin).chain(inherited.iter().flat_map(env::split_paths)))?;
         Ok(Self { directory, path })
+    }
+
+    pub fn without_herdr(mut self) -> Result<Self> {
+        let bin = self.directory.path().join("bin");
+        fs::remove_file(bin.join(HERDR))?;
+        self.path = bin.into();
+        Ok(self)
     }
 
     #[must_use]
@@ -131,8 +143,15 @@ impl Drop for SbxStandIn {
 }
 
 pub fn answer_sbx_call() -> Result<ExitCode> {
-    let root = called_root()?;
-    let arguments: Vec<OsString> = env::args_os().skip(1).collect();
+    let called_as = env::args_os().next().map(PathBuf::from);
+    let called_as = called_as.context("the sbx stand-in was called with no name")?;
+    let root = called_root(&called_as)?;
+    let herdr = called_as.file_name().filter(|name| *name == HERDR);
+    let arguments: Vec<OsString> = herdr
+        .map(ToOwned::to_owned)
+        .into_iter()
+        .chain(env::args_os().skip(1))
+        .collect();
     let mut input = Vec::new();
     if passes_input_on(&arguments) {
         io::stdin().read_to_end(&mut input)?;
@@ -184,16 +203,15 @@ fn send(mut stream: impl Write, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
-fn called_root() -> Result<PathBuf> {
+fn called_root(called_as: &Path) -> Result<PathBuf> {
     let program = env::current_exe()?.canonicalize()?;
-    let called_as = env::args_os().next().map(PathBuf::from);
+    let name = called_as.file_name().unwrap_or_default();
     let path = env::var_os("PATH");
     let on_path = path
         .iter()
         .flat_map(env::split_paths)
-        .map(|directory| directory.join("sbx"));
-    let link = called_as
-        .into_iter()
+        .map(|directory| directory.join(name));
+    let link = iter::once(called_as.to_owned())
         .chain(on_path)
         .find(|link| link.canonicalize().is_ok_and(|target| target == program))
         .context("the sbx stand-in cannot tell which test it was called from")?;
@@ -252,11 +270,15 @@ fn variable_of_create(root: &Path, name: &OsStr) -> Result<OsString> {
 }
 
 fn unexpected_message(arguments: &[OsString]) -> String {
+    let (program, arguments) = match arguments.split_first() {
+        Some((first, rest)) if first == HERDR => (HERDR, rest),
+        _ => (SBX, arguments),
+    };
     let quoted = arguments
         .iter()
         .map(|argument| format!("{:?}", argument.to_string_lossy()));
-    let words: Vec<String> = iter::once("sbx".to_owned()).chain(quoted).collect();
-    format!("unexpected call: {}", words.join(" "))
+    let words: Vec<String> = quoted.collect();
+    format!("unexpected call: {program} {}", words.join(" "))
 }
 
 fn lock(root: &Path) -> Result<File> {

@@ -4,6 +4,7 @@ mod command_line;
 mod configuration;
 mod coordinator;
 mod github_token;
+mod herdr;
 mod history;
 mod one_file;
 mod project;

@@ -1,9 +1,9 @@
 use std::os::unix::net::UnixListener;
-use std::process::Command;
 use std::{io, thread};
 
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{GetStatusRequest, GetStatusResponse};
+use brig_testkit::outside_herdr;
 use snapbox::str;
 use tokio::runtime::Runtime;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -122,7 +122,7 @@ fn output_nobody_reads_does_not_hide_that_there_is_no_coordinator() {
     let home = new_home().unwrap();
     let (reader, writer) = io::pipe().unwrap();
     drop(reader);
-    let output = Command::new(env!("CARGO_BIN_EXE_brig"))
+    let output = outside_herdr(env!("CARGO_BIN_EXE_brig"))
         .arg("status")
         .env("BRIG_HOME", home.path())
         .stdout(writer)

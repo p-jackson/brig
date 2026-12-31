@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use brig_testkit::{
     Answer, BrigHome, SbxStandIn, Signal, live_workers_with_no_repository, one_pending_worker,
+    outside_herdr,
 };
 use rustix::fs::{Mode, OFlags, open};
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -34,6 +35,16 @@ pub fn wait_until(what: &str, mut is_so: impl FnMut() -> Result<bool>) -> Result
     Ok(())
 }
 
+pub fn open_ada(home: &BrigHome, stand_in: &SbxStandIn) -> Command {
+    let mut command = outside_herdr(env!("CARGO_BIN_EXE_brig"));
+    command
+        .args(["worker", "open", "ada"])
+        .envs(stand_in.environment())
+        .env("BRIG_HOME", home.path())
+        .env("HOME", home.path());
+    command
+}
+
 pub struct Open {
     child: Option<Child>,
     stdout: NamedTempFile,
@@ -41,14 +52,13 @@ pub struct Open {
 
 impl Open {
     pub fn start(home: &BrigHome, stand_in: &SbxStandIn, more: &[&str]) -> Result<Self> {
+        Self::spawn(open_ada(home, stand_in).args(more))
+    }
+
+    pub fn spawn(command: &mut Command) -> Result<Self> {
         let stdout = NamedTempFile::new()?;
-        let child = Command::new(env!("CARGO_BIN_EXE_brig"))
-            .args(["worker", "open", "ada"])
-            .args(more)
+        let child = command
             .process_group(0)
-            .envs(stand_in.environment())
-            .env("BRIG_HOME", home.path())
-            .env("HOME", home.path())
             .env("SSH_AUTH_SOCK", "/agent")
             .stdin(Stdio::null())
             .stdout(stdout.reopen()?)
@@ -489,10 +499,7 @@ fn the_terminal_is_put_back_after_a_session_that_kept_its_pane() {
         ..saying("\x1b[?1049h\x1b[?25l")
     };
     stand_in.expect(RUN, &stopped_from_outside).unwrap();
-    let ended = Command::new(env!("CARGO_BIN_EXE_brig"))
-        .args(["worker", "open", "ada"])
-        .envs(stand_in.environment())
-        .env("BRIG_HOME", home.path())
+    let ended = open_ada(&home, &stand_in)
         .stdin(terminal.try_clone().unwrap())
         .stdout(terminal.try_clone().unwrap())
         .status()
@@ -563,10 +570,7 @@ fn a_terminal_that_is_gone_ends_the_session() {
     let stand_in = SbxStandIn::new().unwrap();
     expect_sandbox(&stand_in, "stopped").unwrap();
     expect_session(&stand_in).unwrap();
-    let mut open = Command::new(env!("CARGO_BIN_EXE_brig"))
-        .args(["worker", "open", "ada"])
-        .envs(stand_in.environment())
-        .env("BRIG_HOME", home.path())
+    let mut open = open_ada(&home, &stand_in)
         .stdin(terminal)
         .stdout(Stdio::null())
         .spawn()

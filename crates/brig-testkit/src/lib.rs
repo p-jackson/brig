@@ -8,7 +8,7 @@ mod scenario;
 pub use browser::stand_in_for_browser;
 pub use checkout::{fixture_checkout, git};
 pub use home::{BrigHome, CoordinatorWithSetClock, RunningCoordinator};
-pub use program::built_program;
+pub use program::{built_program, outside_herdr};
 pub use rustix::process::Signal;
 pub use sbx::{Answer, Call, SbxStandIn, answer_sbx_call};
 pub use scenario::{

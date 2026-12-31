@@ -1,4 +1,6 @@
 use std::env;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -11,6 +13,17 @@ pub fn built_program(package: &str, name: &str) -> Result<PathBuf> {
         .map(|directory| directory.join(name))
         .find(|program| program.is_file());
     beside_the_test.map_or_else(|| build(package, name), Ok)
+}
+
+#[must_use]
+pub fn outside_herdr(program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(program);
+    for (name, _) in env::vars_os() {
+        if name.as_bytes().starts_with(b"HERDR_") {
+            command.env_remove(name);
+        }
+    }
+    command
 }
 
 fn build(package: &str, name: &str) -> Result<PathBuf> {

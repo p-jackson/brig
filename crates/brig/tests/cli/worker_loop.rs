@@ -18,7 +18,7 @@ use crate::worker_open::{
 const RUN: &[&str] = &["run", "--name", "brig-ada", "--", "/brig-work"];
 const WAITING: &str = "waiting for a Task for `ada`\n";
 
-fn expect_session_until(stand_in: &SbxStandIn, call: &[&str]) -> Result<()> {
+pub fn expect_session_until(stand_in: &SbxStandIn, call: &[&str]) -> Result<()> {
     let session = Answer {
         status: 1,
         lasts_until_call: call.iter().map(Into::into).collect(),
@@ -27,12 +27,12 @@ fn expect_session_until(stand_in: &SbxStandIn, call: &[&str]) -> Result<()> {
     stand_in.expect(RUN, &session)
 }
 
-fn expect_the_end(stand_in: &SbxStandIn) -> Result<()> {
+pub fn expect_the_end(stand_in: &SbxStandIn) -> Result<()> {
     stand_in.expect(PKILL, &Answer::default())?;
     stand_in.expect(STOP, &Answer::default())
 }
 
-fn wait_for_calls(stand_in: &SbxStandIn, calls: &[&[&str]]) {
+pub fn wait_for_calls(stand_in: &SbxStandIn, calls: &[&[&str]]) {
     let mut last = Vec::new();
     let waited = wait_until("the calls are made", || {
         last = made(stand_in)?;
@@ -41,7 +41,9 @@ fn wait_for_calls(stand_in: &SbxStandIn, calls: &[&[&str]]) {
     assert_eq!(last, calls, "{waited:?}");
 }
 
-fn home_with_workers(names: &[&str]) -> Result<(BrigHome, Vec<LiveWorker>, RunningCoordinator)> {
+pub fn home_with_workers(
+    names: &[&str],
+) -> Result<(BrigHome, Vec<LiveWorker>, RunningCoordinator)> {
     let home = new_home()?;
     let workers = live_workers_with_no_repository(home.paths(), names)?;
     let coordinator = home.start_coordinator()?;
@@ -49,7 +51,7 @@ fn home_with_workers(names: &[&str]) -> Result<(BrigHome, Vec<LiveWorker>, Runni
     Ok((home, workers, coordinator))
 }
 
-fn add_task(home: &BrigHome) {
+pub fn add_task(home: &BrigHome) {
     home.brig(["task", "add", "--project", "web", "--kind", "report"])
         .args(["--title", "Look", "--description", "Why?"])
         .assert()
