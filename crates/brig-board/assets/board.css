@@ -403,8 +403,13 @@ aside dt {
   margin-left: auto;
 }
 
+.hint + .document {
+  margin-top: 10px;
+}
+
 .document {
   max-width: 72ch;
+  overflow-x: auto;
   contain: content;
   padding: 2px 0 2px 16px;
   border-left: 3px solid var(--line);
@@ -435,8 +440,24 @@ aside dt {
   margin-top: 0;
 }
 
-.document :is(ul, ol) {
+.document :is(blockquote, li) {
+  min-width: 20ch;
+}
+
+.document ul {
   padding-left: 22px;
+}
+
+.document ol {
+  padding-left: 4ch;
+}
+
+.document ol:has(> li:nth-child(100)) {
+  padding-left: 8ch;
+}
+
+.document ol[data-wide] {
+  padding-left: 12ch;
 }
 
 .document ul {
@@ -459,6 +480,10 @@ aside dt {
   color: var(--dim);
 }
 
+.document blockquote blockquote blockquote blockquote blockquote blockquote {
+  padding-left: 2px;
+}
+
 .document code {
   padding: 1px 4px;
   border-radius: 4px;
@@ -474,6 +499,24 @@ aside dt {
 
 .document pre code {
   padding: 0;
+}
+
+.document[data-as-written] pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.document[data-as-written] code {
+  display: block;
+  contain-intrinsic-height: auto 11000px;
+  content-visibility: auto;
+}
+
+.document small {
+  display: block;
+  margin: 0 0 2px;
+  color: var(--dim);
+  font-size: 12px;
 }
 
 .document table {
@@ -494,6 +537,7 @@ aside dt {
 }
 
 .document img {
+  display: block;
   max-width: 100%;
 }
 

@@ -1,39 +1,111 @@
+use std::borrow::Cow;
+use std::ops::Range;
+
 use pulldown_cmark::{
-    Alignment, CowStr, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
+    Alignment, CodeBlockKind, CowStr, Event, HeadingLevel, LinkType, OffsetIter, Options, Parser,
+    Tag, TagEnd,
 };
 
+const SHOWS_IMAGES: bool = true;
 const MOST_NESTED: usize = 32;
-const MOST_TABLE_CELLS: usize = 50_000;
+const MOST_ELEMENTS: usize = 20_000;
+const LAST_NARROW_NUMBER: u64 = 99;
+const MOST_LINES: usize = 50_000;
+const LINES_IN_A_PIECE: usize = 500;
 const LONGEST_SUMMARY_LINE: usize = 160;
 
-/// The HTML of a markdown document. Only the renderer makes one, so it is safe to put in a page as
-/// it is, whatever the document held.
+/// The HTML of a markdown document. Only the renderer makes one, so it is safe to put in a page,
+/// whatever the document held.
 ///
 /// The only elements in it are `p`, `h3` to `h6`, `blockquote`, `ul`, `ol`, `li`, `pre`, `code`,
-/// `em`, `strong`, `del`, `br`, `hr`, `img` and those of a table. The only attributes are `start`
-/// on a list, `align` on a cell, and `src`, `alt` and `referrerpolicy` on an image. Everything else
-/// the document held is escaped text.
+/// `small`, `em`, `strong`, `del`, `br`, `hr`, `img` and those of a table. The only attributes are
+/// `id` on every element, `start` and `data-wide` on a list, `align` on a cell, and `src`, `alt` and
+/// `referrerpolicy` on an image. None of their values comes from the document but the address of an
+/// image and the number a list starts at.
+///
+/// The ids are `d1`, `d2` and so on, in the order the elements open. A browser that merges a page
+/// into the one it shows compares each element without an id to every sibling after it, and a
+/// document of ten thousand short paragraphs then stops it for a quarter of a minute.
+///
+/// The words of the document are in it as escaped text. What markdown would leave out is there too:
+/// the address and title of a link or an image, the language of a code block, a table cell that has
+/// no column, and the definitions of links. Left out are the marks of markdown itself, among them
+/// the level of a heading beyond the fourth, the label by which a link names its definition, and
+/// the number of each list item but the first. A control character, or one that turns the direction
+/// of the text around, is shown as U+FFFD, and each kind of line end is a line feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RenderedMarkdown(String);
+pub struct RenderedMarkdown {
+    html: String,
+    is_as_written: bool,
+}
 
 impl RenderedMarkdown {
     /// Renders a document. Raw HTML becomes text, a link becomes its text followed by its address,
-    /// and so does an image whose address is not `https`. Tables stay text in a document that would
-    /// have more cells than anyone reads, because a short text can ask for billions.
+    /// and so does an image, which is itself shown before them when its address is `https`. A
+    /// document of more elements or lines than a browser lays out at once, or of deeper nesting than anyone
+    /// reads, is given as it was written.
     #[must_use]
     pub fn of(text: &str) -> Self {
-        let mut writer = Writer::default();
-        for event in events(text) {
-            writer.write(event);
+        let text = &*with_one_kind_of_line_end(text);
+        let laid_out = laid_out(text);
+        let is_as_written = laid_out.is_none();
+        let html = laid_out.unwrap_or_else(|| as_written(text));
+        Self {
+            html,
+            is_as_written,
         }
-        Self(writer.html)
     }
 
     /// The HTML.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.html
     }
+
+    /// Whether the document was too large or too deep to lay out, so that this is its text with
+    /// every mark of markdown in it.
+    #[must_use]
+    pub fn is_as_written(&self) -> bool {
+        self.is_as_written
+    }
+}
+
+fn with_one_kind_of_line_end(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n").into()
+    } else {
+        text.into()
+    }
+}
+
+fn as_written(text: &str) -> String {
+    let mut writer = Writer::of(text);
+    writer.element("pre", "");
+    let mut lines = text.split_inclusive('\n').peekable();
+    while lines.peek().is_some() {
+        writer.element("code", "");
+        for line in lines.by_ref().take(LINES_IN_A_PIECE) {
+            writer.text(line);
+        }
+        writer.tag("</code>");
+    }
+    writer.tag("</pre>");
+    writer.html
+}
+
+fn laid_out(text: &str) -> Option<String> {
+    if text.matches('\n').count() > MOST_LINES || table_cells_at_most(text) > MOST_ELEMENTS {
+        return None;
+    }
+    let mut writer = Writer::of(text);
+    for (event, place) in events(text) {
+        writer.write(event, place);
+        if writer.nested > MOST_NESTED || writer.elements > MOST_ELEMENTS {
+            return None;
+        }
+    }
+    writer.definitions_before(text.len());
+    Some(writer.html)
 }
 
 /// The first line of the summary that a document opens with, as plain text that is not escaped. A
@@ -41,14 +113,15 @@ impl RenderedMarkdown {
 /// document is enough to find it.
 #[must_use]
 pub fn summary_line(opening: &str) -> String {
+    let opening = &*with_one_kind_of_line_end(opening);
     let mut heading = String::new();
     let mut found = String::new();
-    let mut addresses = Vec::new();
-    for event in events(opening) {
+    let mut addresses: Vec<String> = Vec::new();
+    for (event, _) in events(opening) {
         match event {
-            Event::Start(tag) if is_inline(tag.to_end()) => addresses.extend(address_in(&tag)),
+            Event::Start(tag) if is_inline(tag.to_end()) => addresses.extend(address_in(tag)),
             Event::End(TagEnd::Link | TagEnd::Image) => {
-                found.push_str(&after_its_text(addresses.pop()));
+                found.push_str(&addresses.pop().unwrap_or_default());
             }
             Event::End(TagEnd::Heading(_)) => {
                 if heading.is_empty() {
@@ -81,20 +154,20 @@ pub fn summary_line(opening: &str) -> String {
     line.chars().map(shown).collect()
 }
 
-fn events(text: &str) -> Parser<'_> {
-    let mut options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    options.set(Options::ENABLE_TABLES, has_few_table_cells(text));
-    Parser::new_ext(text, options)
+fn events(text: &str) -> OffsetIter<'_> {
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    Parser::new_ext(text, options).into_offset_iter()
 }
 
-fn has_few_table_cells(text: &str) -> bool {
+fn table_cells_at_most(text: &str) -> usize {
     let is_between_columns = |line: &str| {
         let mut characters = line.chars();
         line.contains('|')
             && characters.all(|each| matches!(each, '|' | '-' | ':' | '>' | ' ' | '\t'))
     };
     let (mut columns, mut cells) = (0, 0);
-    for line in text.split(['\n', '\r']) {
+    for line in text.split('\n') {
         if line.trim_matches([' ', '\t']).is_empty() {
             columns = 0;
         } else if is_between_columns(line) {
@@ -102,7 +175,7 @@ fn has_few_table_cells(text: &str) -> bool {
         }
         cells += columns;
     }
-    cells <= MOST_TABLE_CELLS
+    cells
 }
 
 fn is_inline(tag: TagEnd) -> bool {
@@ -112,21 +185,24 @@ fn is_inline(tag: TagEnd) -> bool {
     )
 }
 
-fn address_in<'a>(tag: &Tag<'a>) -> Option<CowStr<'a>> {
+fn address_in(tag: Tag<'_>) -> Option<String> {
     match tag {
         Tag::Link {
             link_type: LinkType::Autolink | LinkType::Email,
             ..
-        } => Some("".into()),
-        Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => Some(dest_url.clone()),
+        } => Some(String::new()),
+        Tag::Link {
+            dest_url, title, ..
+        }
+        | Tag::Image {
+            dest_url, title, ..
+        } => Some(match (&*dest_url, &*title) {
+            ("", "") => String::new(),
+            ("", title) => format!(" (\"{title}\")"),
+            (address, "") => format!(" ({address})"),
+            (address, title) => format!(" ({address} \"{title}\")"),
+        }),
         _ => None,
-    }
-}
-
-fn after_its_text(address: Option<CowStr<'_>>) -> String {
-    match address {
-        Some(address) if !address.is_empty() => format!(" ({address})"),
-        _ => String::new(),
     }
 }
 
@@ -162,75 +238,170 @@ fn shown(character: char) -> char {
     }
 }
 
+fn is_shown_as_an_image(address: &str) -> bool {
+    SHOWS_IMAGES && is_https(address)
+}
+
 fn is_https(address: &str) -> bool {
     let scheme = address.get(.."https://".len());
     scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
         && !address.contains(|each: char| each.is_whitespace() || is_misleading(each))
 }
 
-#[derive(Default)]
 struct Writer<'a> {
+    source: &'a str,
+    seen: usize,
     html: String,
     nested: usize,
-    addresses: Vec<CowStr<'a>>,
-    images: usize,
-    alt: String,
+    elements: usize,
+    addresses: Vec<String>,
     alignments: Vec<Alignment>,
     column: usize,
+    is_in_table: bool,
     is_in_table_head: bool,
 }
 
 impl<'a> Writer<'a> {
-    fn write(&mut self, event: Event<'a>) {
-        match event {
-            Event::Start(tag) => self.start(tag),
-            Event::End(tag) => self.end(tag),
-            Event::Rule => self.tag("<hr>"),
-            Event::Code(text) => {
-                self.tag("<code>");
-                self.text(&text);
-                self.tag("</code>");
-            }
-            Event::HardBreak => self.tag("<br>"),
-            event => self.text(&text_in(event)),
+    fn of(source: &'a str) -> Self {
+        Self {
+            source,
+            seen: 0,
+            html: String::new(),
+            nested: 0,
+            elements: 0,
+            addresses: Vec::new(),
+            alignments: Vec::new(),
+            column: 0,
+            is_in_table: false,
+            is_in_table_head: false,
         }
     }
 
+    fn write(&mut self, event: Event<'a>, place: Range<usize>) {
+        match event {
+            Event::Start(tag) => {
+                self.definitions_before(place.start);
+                if let Tag::CodeBlock(_) = tag {
+                    self.seen = place.end;
+                }
+                self.start(tag);
+            }
+            Event::End(tag) => {
+                match tag {
+                    TagEnd::TableRow => self.cells_with_no_column(place.end),
+                    tag if is_inline(tag) => {}
+                    _ => self.definitions_before(place.end),
+                }
+                self.seen = self.seen.max(place.end);
+                self.end(tag);
+            }
+            event => {
+                self.definitions_before(place.start);
+                self.seen = self.seen.max(place.end);
+                match event {
+                    Event::Rule => self.element("hr", ""),
+                    Event::HardBreak => self.element("br", ""),
+                    Event::Code(text) => {
+                        self.element("code", "");
+                        self.text(&text);
+                        self.tag("</code>");
+                    }
+                    event => self.text(&text_in(event)),
+                }
+            }
+        }
+    }
+
+    fn definitions_before(&mut self, place: usize) {
+        let passed_over = self.source.get(self.seen..place).unwrap_or_default();
+        self.seen = self.seen.max(place);
+        if !self.is_in_table && passed_over.contains("]:") {
+            self.source(passed_over.trim());
+        }
+    }
+
+    fn cells_with_no_column(&mut self, end_of_row: usize) {
+        let passed_over = self.source.get(self.seen..end_of_row).unwrap_or_default();
+        let cells = passed_over.trim_matches(|each: char| each == '|' || each.is_whitespace());
+        if !cells.is_empty() {
+            self.element("td", "");
+            self.text(cells);
+            self.tag("</td>");
+        }
+    }
+
+    fn source(&mut self, text: &str) {
+        self.element("pre", "");
+        self.element("code", "");
+        self.text(text);
+        self.tag("</code></pre>");
+    }
+
     fn start(&mut self, tag: Tag<'a>) {
-        self.addresses.extend(address_in(&tag));
         match tag {
-            Tag::Paragraph | Tag::HtmlBlock => self.tag("<p>"),
-            Tag::Heading { level, .. } => self.tag(match level {
-                HeadingLevel::H1 => "<h3>",
-                HeadingLevel::H2 => "<h4>",
-                HeadingLevel::H3 => "<h5>",
-                HeadingLevel::H4 | HeadingLevel::H5 | HeadingLevel::H6 => "<h6>",
-            }),
-            Tag::BlockQuote(_) => self.open("<blockquote>"),
-            Tag::CodeBlock(_) => self.tag("<pre><code>"),
-            Tag::List(None) => self.open("<ul>"),
-            Tag::List(Some(first)) => self.open(&format!("<ol start=\"{first}\">")),
-            Tag::Item => self.open("<li>"),
-            Tag::Emphasis => self.open("<em>"),
-            Tag::Strong => self.open("<strong>"),
-            Tag::Strikethrough => self.open("<del>"),
+            Tag::Paragraph | Tag::HtmlBlock => self.element("p", ""),
+            Tag::Heading { level, .. } => self.element(
+                match level {
+                    HeadingLevel::H1 => "h3",
+                    HeadingLevel::H2 => "h4",
+                    HeadingLevel::H3 => "h5",
+                    HeadingLevel::H4 | HeadingLevel::H5 | HeadingLevel::H6 => "h6",
+                },
+                "",
+            ),
+            Tag::BlockQuote(_) => self.open("blockquote", ""),
+            Tag::CodeBlock(kind) => {
+                if let CodeBlockKind::Fenced(language) = kind
+                    && !language.trim().is_empty()
+                {
+                    self.element("small", "");
+                    self.text(&language);
+                    self.tag("</small>");
+                }
+                self.element("pre", "");
+                self.element("code", "");
+            }
+            Tag::List(None) => self.open("ul", ""),
+            Tag::List(Some(first)) => {
+                let wide = if first > LAST_NARROW_NUMBER {
+                    " data-wide=\"\""
+                } else {
+                    ""
+                };
+                self.open("ol", &format!(" start=\"{first}\"{wide}"));
+            }
+            Tag::Item => self.open("li", ""),
+            Tag::Emphasis => self.open("em", ""),
+            Tag::Strong => self.open("strong", ""),
+            Tag::Strikethrough => self.open("del", ""),
             Tag::Table(alignments) => {
                 self.alignments = alignments;
-                self.tag("<table>");
+                self.is_in_table = true;
+                self.element("table", "");
             }
             Tag::TableHead => {
                 self.is_in_table_head = true;
                 self.column = 0;
-                self.tag("<thead><tr>");
+                self.element("thead", "");
+                self.element("tr", "");
             }
             Tag::TableRow => {
                 self.column = 0;
-                self.tag("<tr>");
+                self.element("tr", "");
             }
             Tag::TableCell => self.start_of_cell(),
-            Tag::Image { .. } => self.images += 1,
-            Tag::Link { .. }
-            | Tag::FootnoteDefinition(_)
+            Tag::Image { ref dest_url, .. } => {
+                if is_shown_as_an_image(dest_url) {
+                    self.begin("img");
+                    self.html.push_str(" src=\"");
+                    self.text(dest_url);
+                    self.html
+                        .push_str("\" alt=\"\" referrerpolicy=\"no-referrer\">");
+                }
+                self.addresses.extend(address_in(tag));
+            }
+            Tag::Link { .. } => self.addresses.extend(address_in(tag)),
+            Tag::FootnoteDefinition(_)
             | Tag::DefinitionList
             | Tag::DefinitionListTitle
             | Tag::DefinitionListDefinition
@@ -257,17 +428,20 @@ impl<'a> Writer<'a> {
             TagEnd::Emphasis => self.close("</em>"),
             TagEnd::Strong => self.close("</strong>"),
             TagEnd::Strikethrough => self.close("</del>"),
-            TagEnd::Table => self.tag("</tbody></table>"),
+            TagEnd::Table => {
+                self.is_in_table = false;
+                self.tag("</tbody></table>");
+            }
             TagEnd::TableHead => {
                 self.is_in_table_head = false;
-                self.tag("</tr></thead><tbody>");
+                self.tag("</tr></thead>");
+                self.element("tbody", "");
             }
             TagEnd::TableRow => self.tag("</tr>"),
             TagEnd::TableCell if self.is_in_table_head => self.tag("</th>"),
             TagEnd::TableCell => self.tag("</td>"),
-            TagEnd::Image => self.end_of_image(),
-            TagEnd::Link => {
-                let address = after_its_text(self.addresses.pop());
+            TagEnd::Image | TagEnd::Link => {
+                let address = self.addresses.pop().unwrap_or_default();
                 self.text(&address);
             }
             TagEnd::FootnoteDefinition
@@ -281,61 +455,43 @@ impl<'a> Writer<'a> {
     }
 
     fn start_of_cell(&mut self) {
-        self.tag(if self.is_in_table_head { "<th" } else { "<td" });
-        self.tag(match self.alignments.get(self.column) {
-            Some(Alignment::Left) => " align=\"left\">",
-            Some(Alignment::Center) => " align=\"center\">",
-            Some(Alignment::Right) => " align=\"right\">",
-            Some(Alignment::None) | None => ">",
-        });
+        let name = if self.is_in_table_head { "th" } else { "td" };
+        let align = match self.alignments.get(self.column) {
+            Some(Alignment::Left) => " align=\"left\"",
+            Some(Alignment::Center) => " align=\"center\"",
+            Some(Alignment::Right) => " align=\"right\"",
+            Some(Alignment::None) | None => "",
+        };
+        self.element(name, align);
         self.column += 1;
     }
 
-    fn end_of_image(&mut self) {
-        let address = self.addresses.pop().unwrap_or("".into());
-        self.images -= 1;
-        if self.images > 0 {
-            self.text(&after_its_text(Some(address)));
-            return;
-        }
-        let alt = std::mem::take(&mut self.alt);
-        if is_https(&address) {
-            self.tag("<img src=\"");
-            self.text(&address);
-            self.tag("\" alt=\"");
-            self.text(&alt);
-            self.tag("\" referrerpolicy=\"no-referrer\">");
-        } else {
-            self.text(&alt);
-            self.text(&after_its_text(Some(address)));
-        }
-    }
-
-    fn open(&mut self, tag: &str) {
+    fn open(&mut self, name: &str, attributes: &str) {
         self.nested += 1;
-        if self.nested <= MOST_NESTED {
-            self.tag(tag);
-        }
+        self.element(name, attributes);
     }
 
     fn close(&mut self, tag: &str) {
-        if self.nested <= MOST_NESTED {
-            self.tag(tag);
-        }
         self.nested -= 1;
+        self.tag(tag);
+    }
+
+    fn element(&mut self, name: &str, attributes: &str) {
+        self.begin(name);
+        self.html.extend([attributes, ">"]);
+    }
+
+    fn begin(&mut self, name: &str) {
+        self.elements += 1;
+        let id = self.elements.to_string();
+        self.html.extend(["<", name, " id=\"d", &id, "\""]);
     }
 
     fn tag(&mut self, tag: &str) {
-        if self.images == 0 {
-            self.html.push_str(tag);
-        }
+        self.html.push_str(tag);
     }
 
     fn text(&mut self, text: &str) {
-        if self.images > 0 {
-            self.alt.push_str(text);
-            return;
-        }
         for character in text.chars() {
             match character {
                 '&' => self.html.push_str("&amp;"),
@@ -355,8 +511,20 @@ mod tests {
 
     fn assert_rendered(cases: &[(&str, &str)]) {
         for (text, expected) in cases {
-            assert_eq!(RenderedMarkdown::of(text).as_str(), *expected, "{text:?}");
+            assert_eq!(without_ids(text), *expected, "{text:?}");
         }
+    }
+
+    fn without_ids(text: &str) -> String {
+        let rendered = RenderedMarkdown::of(text);
+        let mut parts = rendered.as_str().split(" id=\"d");
+        let mut html = parts.next().unwrap().to_owned();
+        for (at, part) in parts.enumerate() {
+            let (number, rest) = part.split_once('"').unwrap();
+            assert_eq!(number, (at + 1).to_string());
+            html.push_str(rest);
+        }
+        html
     }
 
     #[test]
@@ -372,12 +540,16 @@ mod tests {
                  <ol start=\"4\"><li>c</li><li>d</li></ol>",
             ),
             (
+                "99. a\n\n---\n\n100. b",
+                "<ol start=\"99\"><li>a</li></ol><hr><ol start=\"100\" data-wide=\"\"><li>b</li></ol>",
+            ),
+            (
                 "> a\\\n> b\n> c\n\n---",
                 "<blockquote><p>a<br>b\nc</p></blockquote><hr>",
             ),
             (
                 "`a < b`\n\n```rust onclick=x\n<b>\n```",
-                "<p><code>a &lt; b</code></p><pre><code>&lt;b&gt;\n</code></pre>",
+                "<p><code>a &lt; b</code></p><small>rust onclick=x</small><pre><code>&lt;b&gt;\n</code></pre>",
             ),
             (
                 "~~a~~\n\n- [ ] b\n- [x] c",
@@ -418,49 +590,77 @@ mod tests {
 
     #[test]
     fn a_link_is_its_text_and_its_address() {
+        let definition = "<pre><code>[r]: https://a.example/?b&amp;c &quot;d&quot;</code></pre>";
+        let r = "(https://a.example/?b&amp;c &quot;d&quot;)";
         assert_rendered(&[
             (
                 "[*a*](javascript:alert(1) \"<b>\")",
-                "<p><em>a</em> (javascript:alert(1))</p>",
+                "<p><em>a</em> (javascript:alert(1) &quot;&lt;b&gt;&quot;)</p>",
             ),
             (
                 "[a][r] [r][] [r]\n\n[r]: https://a.example/?b&c \"d\"",
-                "<p>a (https://a.example/?b&amp;c) r (https://a.example/?b&amp;c) \
-                 r (https://a.example/?b&amp;c)</p>",
+                &format!("<p>a {r} r {r} r {r}</p>{definition}"),
             ),
             (
                 "<https://a.example> <ada@a.example> https://b.example",
                 "<p>https://a.example ada@a.example https://b.example</p>",
             ),
             ("[a]() [](b)", "<p>a  (b)</p>"),
-            ("[[a]] [^1]\n\n[^1]: b", "<p>[[a]] ^1 (b)</p>"),
+            (
+                "[[a]] [^1]\n\n[^1]: b",
+                "<p>[[a]] ^1 (b)</p><pre><code>[^1]: b</code></pre>",
+            ),
         ]);
     }
 
     #[test]
-    fn an_image_is_kept_only_when_its_address_is_https() {
-        let image = |address: &str, alt: &str| {
-            format!("<p><img src=\"{address}\" alt=\"{alt}\" referrerpolicy=\"no-referrer\"></p>")
-        };
+    fn what_markdown_leaves_out_is_shown() {
         assert_rendered(&[
             (
-                "![a *b* <i>\"](https://a.example/b.png?c=\"&d \"title\")",
-                &image(
-                    "https://a.example/b.png?c=&quot;&amp;d",
-                    "a b &lt;i&gt;&quot;",
-                ),
-            ),
-            ("![a](HTTPS://a.example)", &image("HTTPS://a.example", "a")),
-            (
-                "![a ![b](https://b.example) [c](http://c.example)](https://a.example)",
-                &image(
-                    "https://a.example",
-                    "a b (https://b.example) c (http://c.example)",
-                ),
+                "[//]: # (one)\n[a]: b\n[a]: c\n\nd",
+                "<pre><code>[//]: # (one)\n[a]: b\n[a]: c</code></pre><p>d</p>",
             ),
             (
-                "[![a](https://a.example)](https://b.example)",
-                &image("https://a.example", "a").replace("</p>", " (https://b.example)</p>"),
+                "- a\n\n  [b]: c\n- [d]: e\n  f",
+                "<ul><li><p>a</p><pre><code>[b]: c</code></pre></li>\
+                 <li><pre><code>- [d]: e</code></pre><p>f</p></li></ul>",
+            ),
+            (
+                "|a|b|\n|-|-|\n|c|d|e \\| f | g|\n|h|i| |",
+                "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>\
+                 <tr><td>c</td><td>d</td><td>e \\| f | g</td></tr>\
+                 <tr><td>h</td><td>i</td></tr></tbody></table>",
+            ),
+            (
+                "~~~ rust <b>\na\n~~~",
+                "<small>rust &lt;b&gt;</small><pre><code>a\n</code></pre>",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn an_image_is_shown_only_when_its_address_is_https() {
+        let image =
+            |address| format!("<img src=\"{address}\" alt=\"\" referrerpolicy=\"no-referrer\">");
+        assert_rendered(&[
+            (
+                "![a *b* <i>](https://a.example/b.png?c=\"&d \"title\")",
+                &format!(
+                    "<p>{}a <em>b</em> &lt;i&gt; \
+                     (https://a.example/b.png?c=&quot;&amp;d &quot;title&quot;)</p>",
+                    image("https://a.example/b.png?c=&quot;&amp;d")
+                ),
+            ),
+            (
+                "![a](HTTPS://a.example)",
+                &format!("<p>{}a (HTTPS://a.example)</p>", image("HTTPS://a.example")),
+            ),
+            (
+                "[![a ![b](http://b.example)](https://a.example)](c)",
+                &format!(
+                    "<p>{}a b (http://b.example) (https://a.example) (c)</p>",
+                    image("https://a.example")
+                ),
             ),
         ]);
         for address in [
@@ -481,7 +681,7 @@ mod tests {
                 format!("![a](<{address}>)"),
                 format!("![a]\n\n[a]: <{address}>"),
             ] {
-                let html = RenderedMarkdown::of(&image).0;
+                let html = without_ids(&image);
                 assert!(!html.contains("<img"), "{html}");
                 assert!(html.starts_with("<p>a ("), "{html}");
             }
@@ -495,42 +695,52 @@ mod tests {
                 "a\u{202e}b\u{2069}&#x202b;&#8;&#0;\u{7f}",
                 "<p>a\u{fffd}b\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}</p>",
             ),
+            ("x <b\r\n a>\r\ny", "<p>x &lt;b\n a&gt;\ny</p>"),
+            ("\ta\n\rb\rc", "<pre><code>a\n</code></pre><p>b\nc</p>"),
+            ("&#13;", "<p>\u{fffd}</p>"),
             ("שלום\u{200f}", "<p>שלום\u{200f}</p>"),
         ]);
         assert_eq!(summary_line("- a\u{202e}b&#8;"), "a\u{fffd}b\u{fffd}");
     }
 
     #[test]
-    fn nesting_stops_and_the_text_goes_on() {
-        for (text, tag) in [
-            (">".repeat(100_000) + " deep", "<blockquote>"),
-            ("- ".repeat(100) + "deep", "<ul>"),
-            ("*a ".repeat(1_000) + "deep" + &" a*".repeat(1_000), "<em>"),
-        ] {
-            let html = RenderedMarkdown::of(&text).0;
-            assert!((16..=32).contains(&html.matches(tag).count()), "{html}");
-            let closing = tag.replace('<', "</");
-            assert_eq!(html.matches(tag).count(), html.matches(&closing).count());
-            assert!(html.contains("deep"), "{html}");
-        }
-    }
-
-    #[test]
-    fn tables_that_would_fill_the_memory_stay_text() {
+    fn a_document_too_deep_or_too_large_to_lay_out_is_given_as_it_was_written() {
         let table = |columns: usize, rows: usize| {
             let line = |cell: &str| cell.repeat(columns) + "\n";
             line("a|") + &line("-|") + &"b\n".repeat(rows) + "\n"
         };
-        let is_a_table = |text: &str| RenderedMarkdown::of(text).0.contains("<table>");
-        assert!(is_a_table(&table(8, 1_000)));
-        let many = table(400, 400).repeat(400);
-        assert!(!is_a_table(&many));
-        assert!(!is_a_table(&format!(
-            "- a\n\n{}",
-            many.replace('\n', "\n\t")
-        )));
-        let narrower_row = table(400, 400).replacen("b\n", "-|\n", 1);
-        assert!(!is_a_table(&narrower_row));
+        let many_tables = table(400, 400).repeat(400);
+        for laid_out in [
+            ">".repeat(32) + " deep",
+            "- ".repeat(16) + "deep",
+            "a\n\n".repeat(20_000),
+            table(8, 1_000),
+            format!("~~~\n{}", "a\n".repeat(49_999)),
+        ] {
+            assert!(!RenderedMarkdown::of(&laid_out).is_as_written());
+        }
+        for as_written in [
+            ">".repeat(33) + " deep",
+            "- ".repeat(17) + "deep",
+            "*a ".repeat(33) + &" a*".repeat(33),
+            ">".repeat(100_000),
+            "a\n\n".repeat(20_001),
+            "*a* ".repeat(20_001),
+            "a  \n".repeat(20_001),
+            format!("- a\n\n{}", many_tables.replace('\n', "\n\t")),
+            table(400, 400).replacen("b\n", "-|\n", 1),
+            many_tables,
+            format!("~~~\n{}", "a\n".repeat(50_000)),
+        ] {
+            let rendered = RenderedMarkdown::of(&as_written);
+            assert!(rendered.is_as_written());
+            let escaped = as_written.replace('>', "&gt;");
+            let html = without_ids(&as_written);
+            assert_eq!(
+                html.replace("</code><code>", ""),
+                format!("<pre><code>{escaped}</code></pre>")
+            );
+        }
     }
 
     #[test]
@@ -547,7 +757,7 @@ mod tests {
             ("One\n\nTwo", "One"),
             ("# Plan\n\n## More", "Plan"),
             ("- [x] [a](http://b) <b>", "☑ a (http://b) <b>"),
-            ("- ![a](https://b)", "a (https://b)"),
+            ("- ![a](https://b \"c\")", "a (https://b \"c\")"),
             ("a|b\n-|-\nc|d", "a"),
             ("---\n\n[r]: x", ""),
             (&long, &cut),
