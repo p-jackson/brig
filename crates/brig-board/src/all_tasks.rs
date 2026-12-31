@@ -227,7 +227,7 @@ fn counted(count: usize, noun: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::time::Duration;
 
     use brig_coordinator::Door;
@@ -239,17 +239,17 @@ mod tests {
     use crate::server::tests::{Pages, on_pages};
 
     const DAY: Duration = Duration::from_hours(24);
-    const MARKUP: &str = "<b>&\"'</b>";
-    const ESCAPED: &str = "&lt;b&gt;&amp;";
+    pub const MARKUP: &str = "<b>&\"'</b>";
+    pub const ESCAPED: &str = "&lt;b&gt;&amp;";
 
     impl Pages {
-        async fn create(&self, project: &str) {
+        pub async fn create(&self, project: &str) {
             let project = project.parse().unwrap();
             let created = self.coordinator.create_project(&project, Door::Socket);
             created.await.unwrap();
         }
 
-        async fn add(&self, project: &str, title: &str, depends_on: &[i64]) -> i64 {
+        pub async fn add(&self, project: &str, title: &str, depends_on: &[i64]) -> i64 {
             let task = NewTask {
                 project: project.into(),
                 kind: TaskKind::Report.into(),
@@ -282,12 +282,12 @@ mod tests {
         rows.collect()
     }
 
-    fn part<'a>(page: &'a str, start: &str, end: &str) -> &'a str {
+    pub fn part<'a>(page: &'a str, start: &str, end: &str) -> &'a str {
         let (_, part) = page.split_once(start).unwrap();
         part.split_once(end).unwrap().0
     }
 
-    fn panel(page: &str) -> &str {
+    pub fn panel(page: &str) -> &str {
         part(page, "<aside", "</aside>")
     }
 

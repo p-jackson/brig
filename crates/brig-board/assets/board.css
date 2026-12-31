@@ -332,6 +332,176 @@ aside dt {
   white-space: pre-wrap;
 }
 
+#attachments a {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr) fit-content(30%);
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 20px;
+  text-decoration: none;
+}
+
+#attachments a:hover {
+  background: var(--background);
+}
+
+#attachments .label {
+  font-weight: 600;
+}
+
+#attachments .summary {
+  overflow: clip;
+}
+
+#attachments .summary,
+#attachments .writer {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.reader {
+  position: sticky;
+  z-index: 1;
+  top: -18px;
+  margin: -18px -22px 14px;
+  padding: 12px 22px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+
+.reader nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.board .reader a {
+  float: none;
+  margin: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+.board .reader a:hover {
+  border-color: var(--dim);
+}
+
+.board .reader a[aria-disabled] {
+  border-color: var(--line);
+  color: var(--dim);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.board .reader .close {
+  margin-left: auto;
+}
+
+.document {
+  max-width: 72ch;
+  contain: content;
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid var(--line);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.document[data-untrusted] {
+  border-left-color: var(--you);
+}
+
+.document > *,
+.document blockquote > *,
+.document li > :is(p, pre, blockquote, table) {
+  margin: 0 0 10px;
+}
+
+.document :is(h3, h4, h5, h6) {
+  margin: 20px 0 6px;
+  font-size: 16px;
+}
+
+.document :is(h5, h6) {
+  font-size: 14px;
+}
+
+.document > :first-child {
+  margin-top: 0;
+}
+
+.document :is(ul, ol) {
+  padding-left: 22px;
+}
+
+.document ul {
+  list-style: disc;
+}
+
+.document ol {
+  list-style: decimal;
+}
+
+.document > ul:first-child {
+  padding: 10px 14px 10px 32px;
+  border-radius: 8px;
+  background: var(--background);
+}
+
+.document blockquote {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--dim);
+}
+
+.document code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--background);
+}
+
+.document pre {
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--background);
+}
+
+.document pre code {
+  padding: 0;
+}
+
+.document table {
+  display: block;
+  overflow: auto;
+  overflow-wrap: break-word;
+  border-collapse: collapse;
+}
+
+.document :is(th, td) {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.document th:not([align]) {
+  text-align: left;
+}
+
+.document img {
+  max-width: 100%;
+}
+
+.document hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
 .related li,
 .history li {
   padding: 7px 0;

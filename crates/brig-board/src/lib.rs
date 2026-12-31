@@ -2,6 +2,7 @@
 
 mod address;
 mod all_tasks;
+mod attachments;
 mod connections;
 mod history;
 mod page;

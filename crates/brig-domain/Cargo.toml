@@ -11,6 +11,7 @@ publish.workspace = true
 brig-proto.workspace = true
 globset.workspace = true
 jiff.workspace = true
+pulldown-cmark.workspace = true
 serde.workspace = true
 sha2.workspace = true
 subtle.workspace = true

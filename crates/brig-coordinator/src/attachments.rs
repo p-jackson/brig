@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use brig_domain::{AttachmentId, AttachmentLabel, NewAttachment, NewGuidance, TaskId};
 
 use crate::claims::WorkerCallError;
@@ -24,6 +26,17 @@ impl Coordinator {
         self.store.attachment(id).await
     }
 
+    /// How the text of each Attachment on a Task begins, for telling them apart without reading
+    /// every one in full. With `after`, only of those added after that one. The words of a Worker
+    /// are not to be trusted here either.
+    pub async fn openings_of_attachments(
+        &self,
+        task: TaskId,
+        after: Option<AttachmentId>,
+    ) -> Result<BTreeMap<AttachmentId, String>, ReadError> {
+        self.store.openings_of_attachments(task, after).await
+    }
+
     /// Adds guidance to a Task that has not ended, and records it. A Worker that waits on the Task
     /// hears of it at once.
     pub async fn add_guidance(
@@ -45,7 +58,11 @@ impl Coordinator {
     ) -> Result<AttachmentId, WorkerCallError> {
         let (most, at) = (self.config.attachments_per_claim, self.clock.now());
         let added = self.store.add_attachment(worker, attachment, most, at);
-        self.answer(worker, added).await
+        let (id, is_new) = self.answer(worker, added).await?;
+        if is_new {
+            self.feed.tell(Update::Task(attachment.task));
+        }
+        Ok(id)
     }
 
     pub(crate) async fn attachment_for_worker(
@@ -144,6 +161,29 @@ pub mod tests {
         let kept = coordinator.task(TaskId(task)).await.unwrap().attachments;
         let kept: Vec<_> = kept.iter().map(|attachment| attachment.id.0).collect();
         assert_eq!(kept, [first, second, under_the_new_claim]);
+    }
+
+    #[tokio::test]
+    async fn how_each_attachment_begins_is_read_without_the_rest() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let other = add(coordinator, "web", Priority::Normal, &[]).await;
+        guide(coordinator, other, "- Elsewhere").await.unwrap();
+        let first = guide(coordinator, task, "- One\n- Two").await.unwrap();
+        let long = "é".repeat(2_000);
+        let second = guide(coordinator, task, &long).await.unwrap();
+        let first = (AttachmentId(first), "- One\n- Two".to_owned());
+        let second = (AttachmentId(second), "é".repeat(1_024));
+        let openings = async |task, after| {
+            let read = coordinator.openings_of_attachments(TaskId(task), after);
+            read.await.unwrap().into_iter().collect::<Vec<_>>()
+        };
+        let after = Some(first.0);
+        let all = openings(task, None).await;
+        assert_eq!(all, [first, second]);
+        assert_eq!(openings(task, after).await, all[1..]);
+        assert_eq!(openings(99, None).await, []);
     }
 
     #[tokio::test]

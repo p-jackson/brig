@@ -46,7 +46,10 @@ pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
 #[component]
 pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> Result<impl Markup> {
     let shown = view;
-    let picked = address.picked.map(|task| task.to_string());
+    let in_the_panel = address.picked.map(|task| match address.opened {
+        Some(attachment) => format!("{task}/{attachment}"),
+        None => task.to_string(),
+    });
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">
@@ -82,8 +85,8 @@ pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> R
                     id=(PANEL)
                     aria-label="Picked Task"
                     tabindex="-1"
-                    if let Some(task) = &picked {
-                        data-task=(task)
+                    if let Some(shown) = &in_the_panel {
+                        data-shown=(shown)
                     } else {
                         class="empty"
                     }

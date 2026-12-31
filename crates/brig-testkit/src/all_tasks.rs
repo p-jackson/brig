@@ -3,18 +3,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use brig_coordinator::{Clock, ClockHands, Coordinator, Door, Paths, run};
+use anyhow::Result;
+use brig_coordinator::{Clock, ClockHands, Coordinator, Door, Paths};
 use brig_domain::sandbox_name;
 use brig_proto::host::{
-    AddTasksRequest, CancelTaskRequest, EditTaskRequest, NewTask, Priority, RiskLevel, TaskKind,
+    CancelTaskRequest, EditTaskRequest, NewTask, Priority, RiskLevel, TaskKind,
 };
 use jiff::Timestamp;
-use tokio::runtime::Builder;
-use tokio::sync::oneshot;
 
 use crate::checkout::{commit, git, head};
-use crate::scenario::{empty, live_worker, register_a_fixture};
+use crate::scenario::{add_task, build_while_it_runs, live_worker, register_a_fixture};
 use crate::worker::CallingWorker;
 
 const DAY: Duration = Duration::from_hours(24);
@@ -25,21 +23,10 @@ struct Scene<'a> {
 }
 
 pub fn all_tasks(paths: &Paths) -> Result<()> {
-    empty(paths)?;
     let (time, clock) = Clock::set_at(Timestamp::now().checked_sub(30 * DAY)?);
-    let (done, is_done) = oneshot::channel();
-    let runtime = Builder::new_multi_thread().enable_all().build()?;
-    let mut built = None;
-    let board = async |coordinator: Arc<Coordinator>, _listener, _stop| {
-        let coordinator = &coordinator;
-        built = Some(Scene { coordinator, paths }.build(&time).await);
-        let _ = done.send(());
-    };
-    let stop = async {
-        let _ = is_done.await;
-    };
-    runtime.block_on(run(paths, clock, board, stop))?;
-    built.context("the Coordinator stopped first")?
+    build_while_it_runs(paths, clock, async |coordinator| {
+        Scene { coordinator, paths }.build(&time).await
+    })
 }
 
 impl Scene<'_> {
@@ -152,9 +139,7 @@ impl Scene<'_> {
     }
 
     async fn add(&self, task: NewTask) -> Result<i64> {
-        let tasks = AddTasksRequest { tasks: vec![task] }.try_into()?;
-        let added = self.coordinator.add_tasks(&tasks, Door::Socket).await?;
-        Ok(added.ids.first().context("no Task was added")?.0)
+        add_task(self.coordinator, task).await
     }
 
     async fn cancel(&self, id: i64, reason: Option<&str>) -> Result<()> {

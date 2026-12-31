@@ -1,0 +1,3 @@
+[a](javascript:alert(1) "t") <https://a.example> <ada@a.example> [b][r] [r]
+
+[r]: https://b.example/?c&d '"'

@@ -1,4 +1,4 @@
-//! Everything pure that decides: domain types, the checked conversion from wire messages, and validators. No I/O.
+//! Everything pure that decides: domain types, the checked conversion from wire messages, validators and the markdown renderer. No I/O.
 
 mod attachment;
 mod batch;
@@ -11,6 +11,7 @@ mod edit;
 mod hex;
 mod history;
 mod malformed;
+mod markdown;
 mod matched_files;
 mod moves;
 mod name;
@@ -46,6 +47,7 @@ pub use duration::in_words;
 pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
+pub use markdown::{RenderedMarkdown, summary_line};
 pub use matched_files::{MOST_FILES_NAMED, MatchedPath, cut_files};
 pub use moves::{
     BuiltChange, CheckedChange, Move, MoveValues, NewMove, ReportedWork, ReviewedChange,

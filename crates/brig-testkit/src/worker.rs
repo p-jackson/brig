@@ -141,10 +141,20 @@ impl CallingWorker {
     }
 
     async fn attaches(&mut self, task_id: i64, label: AttachmentLabel) -> Result<i64> {
+        let text = format!("- {WRITTEN_BY_A_WORKER}");
+        self.writes(task_id, label, &text).await
+    }
+
+    pub async fn writes(
+        &mut self,
+        task_id: i64,
+        label: AttachmentLabel,
+        text: &str,
+    ) -> Result<i64> {
         let request = AddAttachmentRequest {
             task_id,
             label: label.into(),
-            text: format!("- {WRITTEN_BY_A_WORKER}"),
+            text: text.into(),
             change: None,
         };
         let added = self.attachments.add_attachment(request).await?;

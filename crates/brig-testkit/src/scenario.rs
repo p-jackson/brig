@@ -3,12 +3,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use brig_coordinator::{Clock, Coordinator, Door, Paths, with_coordinator};
+use brig_coordinator::{Clock, Coordinator, Door, Paths, run, with_coordinator};
 use brig_domain::{NewWorker, RepositoryName};
 use brig_proto::host::{AddRepositoryRequest, AddTasksRequest, NewTask, TaskKind};
 use tokio::runtime::Builder;
+use tokio::sync::oneshot;
 
 use crate::all_tasks::all_tasks;
+use crate::attachments::attachments;
 use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
 
@@ -28,6 +30,7 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
     match name {
         "empty" => empty(paths),
         "all-tasks" => all_tasks(paths),
+        "attachments" => attachments(paths),
         "held-task" => held_task(paths),
         "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),
         _ => bail!("there is no scenario named {name}"),
@@ -124,12 +127,17 @@ pub fn worker_holding_a_pull_request_task(paths: &Paths) -> Result<LiveWorker> {
     })
 }
 
+pub async fn add_task(coordinator: &Coordinator, task: NewTask) -> Result<i64> {
+    let tasks = AddTasksRequest { tasks: vec![task] }.try_into()?;
+    let added = coordinator.add_tasks(&tasks, Door::Socket).await?;
+    Ok(added.ids.first().context("no Task was added")?.0)
+}
+
 async fn hand_over(coordinator: &Coordinator, worker: &LiveWorker, task: NewTask) -> Result<()> {
     coordinator
         .create_project(&"web".parse()?, Door::Socket)
         .await?;
-    let tasks = AddTasksRequest { tasks: vec![task] }.try_into()?;
-    coordinator.add_tasks(&tasks, Door::Socket).await?;
+    add_task(coordinator, task).await?;
     let claimed = coordinator.next_task(worker.id).await?;
     claimed.context("the Worker was handed no Task")?;
     Ok(())
@@ -143,6 +151,26 @@ fn build<T>(paths: &Paths, act: impl AsyncFnOnce(&Arc<Coordinator>) -> Result<T>
         Clock::system(),
         async |coordinator| act(coordinator).await,
     ))?
+}
+
+pub fn build_while_it_runs(
+    paths: &Paths,
+    clock: Clock,
+    act: impl AsyncFnOnce(&Arc<Coordinator>) -> Result<()>,
+) -> Result<()> {
+    empty(paths)?;
+    let (done, is_done) = oneshot::channel();
+    let runtime = Builder::new_multi_thread().enable_all().build()?;
+    let mut built = None;
+    let board = async |coordinator: Arc<Coordinator>, _listener, _stop| {
+        built = Some(act(&coordinator).await);
+        let _ = done.send(());
+    };
+    let stop = async {
+        let _ = is_done.await;
+    };
+    runtime.block_on(run(paths, clock, board, stop))?;
+    built.context("the Coordinator stopped first")?
 }
 
 pub async fn register_a_fixture(

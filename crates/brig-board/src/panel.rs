@@ -1,5 +1,5 @@
 use brig_coordinator::{Coordinator, Door, HostSideChange, ReadError, Task, TaskSummary, Unknown};
-use brig_domain::{HistoryFilter, TaskFilter, TaskId, TaskState};
+use brig_domain::{AttachmentId, HistoryFilter, TaskFilter, TaskId, TaskState};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use topcoat::Result;
@@ -9,12 +9,24 @@ use topcoat::view::{View, component, emit, live, view};
 
 use crate::address::{Address, filter_id, fold_id, row_id};
 use crate::all_tasks::changes_a_task;
+use crate::attachments::{Document, Listed, Texts, document, list_of_attachments, no_attachment};
 use crate::history::entry_of;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::Standing;
 
+#[derive(PartialEq)]
+enum Shown {
+    Nothing,
+    NoTask(TaskId),
+    NoAttachment(TaskId, AttachmentId, Option<String>),
+    Overview(Box<Overview>),
+    Document(Box<Document>),
+}
+
+#[derive(PartialEq)]
 struct Overview {
     task: Task,
+    attachments: Vec<Listed>,
     standing: Standing,
     dependencies: Vec<Related>,
     holds_up: Vec<Related>,
@@ -22,17 +34,68 @@ struct Overview {
     place_in_list: Option<String>,
 }
 
+#[derive(PartialEq)]
 struct Related {
     id: TaskId,
     title: String,
     standing: String,
 }
 
-async fn read(cx: &Cx, address: &Address, picked: TaskId) -> Result<Option<Overview>, ReadError> {
-    match overview(cx, address, picked).await {
+async fn read(
+    cx: &Cx,
+    updates: &SignedInUpdates<'_>,
+    address: &Address,
+    texts: &mut Texts,
+) -> Result<Shown> {
+    let Some(picked) = address.picked else {
+        return Ok(Shown::Nothing);
+    };
+    let Some(opened) = address.opened else {
+        let Some(mut overview) = updates.read(|| read_overview(cx, address, picked)).await? else {
+            return Ok(Shown::NoTask(picked));
+        };
+        texts.read_openings(cx, updates, picked).await?;
+        overview.attachments = texts.listed(&overview.task.attachments);
+        return Ok(Shown::Overview(Box::new(overview)));
+    };
+    let read = updates.read(|| read_task(cx, address, picked)).await?;
+    let Some((task, place_in_list)) = read else {
+        return Ok(Shown::NoTask(picked));
+    };
+    let Some(document) = Document::of(task, opened, place_in_list.clone()) else {
+        return Ok(Shown::NoAttachment(picked, opened, place_in_list));
+    };
+    texts.read_document(cx, updates, opened).await?;
+    Ok(Shown::Document(Box::new(document)))
+}
+
+fn unless_unknown<T>(read: Result<T, ReadError>) -> Result<Option<T>, ReadError> {
+    match read {
         Err(ReadError::Unknown(Unknown::Task(_))) => Ok(None),
-        overview => overview.map(Some),
+        read => read.map(Some),
     }
+}
+
+async fn read_task(
+    cx: &Cx,
+    address: &Address,
+    picked: TaskId,
+) -> Result<Option<(Task, Option<String>)>, ReadError> {
+    let coordinator = coordinator(cx);
+    let Some(task) = unless_unknown(coordinator.task(picked).await)? else {
+        return Ok(None);
+    };
+    let all = coordinator.tasks(&TaskFilter::default()).await?;
+    let place = place_in_list(coordinator, address, &all, &task.summary);
+    Ok(Some((task, place)))
+}
+
+async fn read_overview(
+    cx: &Cx,
+    address: &Address,
+    picked: TaskId,
+) -> Result<Option<Overview>, ReadError> {
+    unless_unknown(overview(cx, address, picked).await)
 }
 
 async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview, ReadError> {
@@ -66,6 +129,7 @@ async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview
         dependencies: dependencies.map(|on| related(&on.task)).collect(),
         holds_up,
         history,
+        attachments: Vec::new(),
         place_in_list: place_in_list(coordinator, address, &all, &task.summary),
         task,
     })
@@ -92,34 +156,50 @@ fn place_in_list(
 pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
     Ok(live! {
         let mut updates = SignedInUpdates::follow(cx).await?;
+        let mut texts = Texts::default();
+        let mut shown = read(cx, &updates, &address, &mut texts).await?;
         loop {
-            let overview = match address.picked {
-                Some(picked) => updates.read(|| read(cx, &address, picked)).await?,
-                None => None,
-            };
             let token = emit! {
-                match (&overview, address.picked) {
-                    (Some(overview), Some(_)) => {
+                match &shown {
+                    Shown::Overview(overview) => {
                         close(address: &address, place: overview.place_in_list.as_deref())
                         overview_of(overview: overview, address: &address)
                     },
-                    (None, Some(picked)) => {
+                    Shown::Document(shown) => {
+                        document(document: shown, html: texts.document(), address: &address)
+                    },
+                    Shown::NoTask(picked) => {
                         close(address: &address, place: None)
                         <p class="hint">"There is no Task " (picked.to_string()) "."</p>
                     },
-                    _ => <p class="hint">"Pick a Task to see it here."</p>,
+                    Shown::NoAttachment(picked, opened, place) => {
+                        no_attachment(
+                            task: *picked,
+                            attachment: *opened,
+                            place_in_list: place.as_deref(),
+                            address: &address,
+                        )
+                    },
+                    Shown::Nothing => <p class="hint">"Pick a Task to see it here."</p>,
                 }
             }?;
             if !connected(cx) {
                 break Ok(token);
             }
-            updates.wait_for(changes_a_task).await?;
+            loop {
+                updates.wait_for(changes_a_task).await?;
+                let now = read(cx, &updates, &address, &mut texts).await?;
+                if now != shown {
+                    shown = now;
+                    break;
+                }
+            }
         }
     })
 }
 
 #[component]
-async fn close(cx: &Cx, address: &Address, place: Option<&str>) -> Result<impl View> {
+pub async fn close(cx: &Cx, address: &Address, place: Option<&str>) -> Result<impl View> {
     let filter = filter_id(address.filter);
     let link = address.closing(place.unwrap_or(&filter));
     Ok(view! {
@@ -140,6 +220,7 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
         dependencies,
         holds_up,
         history,
+        attachments,
         place_in_list: _,
     } = overview;
     let summary = &task.summary;
@@ -192,6 +273,7 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
             <h3>"Description"</h3>
             <p class="written">(description.trim_end())</p>
         }
+        list_of_attachments(attachments: attachments, address: address)
         related(id: "depends-on", heading: "Depends on", tasks: dependencies, address: address)
         related(id: "holds-up", heading: "Holds up", tasks: holds_up, address: address)
         <h3>"History"</h3>
