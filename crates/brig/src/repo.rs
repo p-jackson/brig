@@ -101,11 +101,6 @@ pub fn edit(paths: &Paths, name: &str, edit: Edit) -> Result<()> {
     let has_new_kits = edit.no_kits || !edit.kits.is_empty();
     let kits = kits_from_anywhere(edit.kits)?;
     let gives_a_command = edit.no_github_token_command || edit.github_token_command.is_some();
-    let command_before = if gives_a_command {
-        find(paths, name)?.and_then(|repository| repository.github_token_command)
-    } else {
-        None
-    };
     let request = EditRepositoryRequest {
         name: name.into(),
         path: edit.path.as_deref().map(from_the_root).transpose()?,
@@ -128,11 +123,12 @@ pub fn edit(paths: &Paths, name: &str, edit: Edit) -> Result<()> {
         client.edit_repository(request).await
     })?;
     if gives_a_command {
-        let edited = registered(paths, name)?;
-        if edited.github_token_command != command_before {
-            github_token::refresh_for_each_worker(paths, &edited)
-                .with_context(|| format!("the Repository {name} is edited"))?;
-        }
+        github_token::refresh_for_each_worker(paths, name).with_context(|| {
+            format!(
+                "the Repository {name} is edited, but its Workers still need `brig repo \
+                 refresh-token {name}`"
+            )
+        })?;
     }
     Ok(())
 }
@@ -154,15 +150,13 @@ pub fn check_checkout(paths: &Paths, name: &str) -> Result<(), CallError> {
 }
 
 pub fn registered(paths: &Paths, name: &str) -> Result<host::Repository> {
-    find(paths, name)?.with_context(|| format!("there is no Repository named `{name}`"))
-}
-
-fn find(paths: &Paths, name: &str) -> Result<Option<host::Repository>, CallError> {
     let answer = call(paths, async |client| {
         client.list_repositories(ListRepositoriesRequest {}).await
     })?;
     let mut repositories = answer.repositories.into_iter();
-    Ok(repositories.find(|repository| repository.name == name))
+    repositories
+        .find(|repository| repository.name == name)
+        .with_context(|| format!("there is no Repository named `{name}`"))
 }
 
 pub fn check(paths: &Paths, name: &str) -> Result<()> {

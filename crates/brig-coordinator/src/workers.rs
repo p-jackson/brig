@@ -38,8 +38,9 @@ pub struct Worker {
     pub brig_worker_version: String,
     /// The hash of the `brig-worker` kit the Worker was registered with.
     pub kit_hash: String,
-    /// The kits of its own that the Worker was registered with.
-    pub kits: Vec<String>,
+    /// The kits of its own that the Worker was registered with. None when it was registered before
+    /// they were kept.
+    pub kits: Option<Vec<String>>,
     /// Whether the Worker can work, and if not, why.
     pub standing: WorkerStanding,
     /// When the Coordinator last accepted a call from it. None when it never has.
@@ -265,7 +266,7 @@ mod tests {
 
     use super::*;
     use crate::attachments::tests::attach;
-    use crate::claims::tests::{add, live, next, release, served, start};
+    use crate::claims::tests::{add, execute, live, next, release, served, start};
     use crate::server::tests::{Served, new_worker, register_repository};
     use crate::{Change, Clock};
 
@@ -335,7 +336,7 @@ mod tests {
             repository_name: Some("brig".into()),
             brig_worker_version: "0.1.0".into(),
             kit_hash: "c0ffee".into(),
-            kits: vec!["org/one:1".into()],
+            kits: Some(vec!["org/one:1".into()]),
             standing: WorkerStanding::Live,
             last_check_in_at: None,
             is_listening: false,
@@ -686,6 +687,17 @@ mod tests {
             .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_worker_whose_kits_were_never_kept_is_told_from_one_with_none() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        live(coordinator, "ada").await;
+        let kits = async || coordinator.workers().await.unwrap().remove(0).kits;
+        assert_eq!(kits().await, Some(Vec::new()));
+        execute(coordinator, "UPDATE workers SET kits = NULL").await;
+        assert_eq!(kits().await, None);
     }
 
     #[tokio::test]

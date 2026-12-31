@@ -62,7 +62,7 @@ struct FromTheHost {
 }
 
 impl Ready {
-    fn new(paths: &Paths, repository: Option<&str>) -> Result<Self> {
+    fn new(paths: &Paths, repository: Option<&str>, own_kits: &[String]) -> Result<Self> {
         let embedded = embedded::kits(paths.data_directory())
             .context("could not unpack the kits")?
             .context(
@@ -70,16 +70,22 @@ impl Ready {
                  `cargo xtask build`",
             )?;
         warn_of_another_version()?;
+        let from_the_host = FromTheHost::read()?;
+        let repository = repository
+            .map(|name| ForRepository::ready(paths, name))
+            .transpose()?;
+        let its_kits = repository.iter().flat_map(|made| &made.registered.kits);
+        for kit in its_kits.chain(own_kits) {
+            refuse_a_missing_kit(kit)?;
+        }
         Ok(Self {
             embedded,
-            from_the_host: FromTheHost::read()?,
-            repository: repository
-                .map(|name| ForRepository::ready(paths, name))
-                .transpose()?,
+            from_the_host,
+            repository,
         })
     }
 
-    fn make(self, paths: &Paths, name: Option<String>, kits: Vec<String>) -> Result<()> {
+    fn make(self, paths: &Paths, name: Option<String>, kits: Vec<String>) -> Result<String> {
         let repository = self.repository.as_ref();
         let request = RegisterWorkerRequest {
             name,
@@ -100,21 +106,26 @@ impl Ready {
         making
             .provision(&kits_for(repository, self.embedded, kits))
             .with_context(|| format!("could not make the Worker {}", worker.name))?;
-        let mut stdout = io::stdout().lock();
-        writeln!(
-            stdout,
-            "Made the Worker {} in the Sandbox {}",
-            worker.name,
-            sandbox.name()
-        )?;
-        writeln!(stdout, "Next: brig worker open {}", worker.name)?;
-        Ok(())
+        Ok(worker.name)
     }
+}
+
+fn say_made(name: &str) -> Result<()> {
+    let sandbox = Sandbox::of_worker(name);
+    let mut stdout = io::stdout().lock();
+    writeln!(
+        stdout,
+        "Made the Worker {name} in the Sandbox {}",
+        sandbox.name()
+    )?;
+    writeln!(stdout, "Next: brig worker open {name}")?;
+    Ok(())
 }
 
 pub fn add(paths: &Paths, add: Add) -> Result<()> {
     let kits = repo::kits_from_anywhere(add.kits)?;
-    Ready::new(paths, add.repository.as_deref())?.make(paths, add.name, kits)
+    let ready = Ready::new(paths, add.repository.as_deref(), &kits)?;
+    say_made(&ready.make(paths, add.name, kits)?)
 }
 
 pub fn remove(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
@@ -124,19 +135,43 @@ pub fn remove(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
 }
 
 pub fn recreate(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
+    let worker =
+        find(paths, name)?.with_context(|| format!("there is no Worker named `{name}`"))?;
+    let repository = worker.repository.as_deref();
+    let kits = worker.kits.map(|kits| kits.kits);
+    let is_sure_of_kits = kits.is_some();
+    let kits = kits.unwrap_or_default();
+    let ready = Ready::new(paths, repository, &kits)?;
+    if !is_sure_of_kits {
+        let add = command_that_adds(name, repository, &[]);
+        warn(&format!(
+            "the Worker {name} is from before Brig kept the kits given to `brig worker add`, so it \
+             is made again without any: if it had some, run `brig worker remove {name}` and then \
+             `{add}` with a `--kit` for each"
+        ));
+    }
+    take_away(paths, name, is_forced, "recreate")?;
+    let add = command_that_adds(name, repository, &kits);
+    let made = ready.make(paths, Some(name.into()), kits);
+    say_made(&made.map_err(|error| {
+        let advice = match find(paths, name) {
+            Ok(None) => format!("only `{add}` makes it again"),
+            Ok(Some(_)) => format!("`brig worker recreate {name}` tries again to make a new one"),
+            Err(_) => format!(
+                "what makes a new one is `brig worker recreate {name}` when `brig worker list` \
+                 still shows it, and `{add}` when it does not"
+            ),
+        };
+        error.context(format!("the old Worker {name} is gone, and {advice}"))
+    })?)
+}
+
+fn find(paths: &Paths, name: &str) -> Result<Option<host::Worker>, CallError> {
     let known = call(paths, async |client| {
         client.list_workers(ListWorkersRequest {}).await
     })?;
     let mut known = known.workers.into_iter();
-    let worker = known
-        .find(|worker| worker.name == name)
-        .with_context(|| format!("there is no Worker named `{name}`"))?;
-    let ready = Ready::new(paths, worker.repository.as_deref())?;
-    take_away(paths, name, is_forced, "recreate")?;
-    let add = command_that_adds(&worker);
-    ready
-        .make(paths, Some(worker.name), worker.kits)
-        .with_context(|| format!("the Worker {name} is gone, and only `{add}` makes it again"))
+    Ok(known.find(|worker| worker.name == name))
 }
 
 fn take_away(paths: &Paths, name: &str, is_forced: bool, command: &str) -> Result<()> {
@@ -157,13 +192,13 @@ fn take_away(paths: &Paths, name: &str, is_forced: bool, command: &str) -> Resul
         .with_context(|| format!("the Worker {name} is removed, but its name is not free yet"))
 }
 
-fn command_that_adds(worker: &host::Worker) -> String {
+fn command_that_adds(name: &str, repository: Option<&str>, kits: &[String]) -> String {
     let words = ["brig", "worker", "add"].into_iter();
-    let repository = worker.repository.iter().flat_map(|name| ["--repo", name]);
-    let kits = worker.kits.iter().flat_map(|kit| ["--kit", kit]);
+    let repository = repository.into_iter().flat_map(|name| ["--repo", name]);
+    let kits = kits.iter().flat_map(|kit| ["--kit", kit]);
     words
         .chain(repository)
-        .chain(["--name", &worker.name])
+        .chain(["--name", name])
         .chain(kits)
         .map(in_shell_quotes)
         .collect::<Vec<_>>()
@@ -367,6 +402,18 @@ fn confirm(paths: &Paths, worker: &str) -> Result<(), CallError> {
     .map(|_| ())
 }
 
+fn refuse_a_missing_kit(kit: &str) -> Result<()> {
+    let path = Path::new(kit);
+    if path.is_absolute()
+        && !path
+            .try_exists()
+            .with_context(|| format!("could not look for the kit {kit}"))?
+    {
+        bail!("there is no kit at {kit}")
+    }
+    Ok(())
+}
+
 fn refuse_a_taken_name(sandbox: &Sandbox) -> Result<()> {
     if sandbox.exists()? {
         bail!(
@@ -522,17 +569,11 @@ mod tests {
 
     #[test]
     fn the_command_that_adds_a_worker_again_is_safe_to_paste() {
-        let worker = |repository: Option<&str>, kits: &[&str]| host::Worker {
-            name: "ada".into(),
-            repository: repository.map(Into::into),
-            kits: kits.iter().copied().map(Into::into).collect(),
-            ..Default::default()
-        };
-        let least = command_that_adds(&worker(None, &[]));
+        let least = command_that_adds("ada", None, &[]);
         assert_eq!(least, "brig worker add --name ada");
-        let full = worker(Some("web"), &["org/one:1", "/srv/ada's kit", "$(id)"]);
+        let kits = ["org/one:1", "/srv/ada's kit", "$(id)"].map(String::from);
         assert_eq!(
-            command_that_adds(&full),
+            command_that_adds("ada", Some("web"), &kits),
             r"brig worker add --repo web --name ada --kit org/one:1 --kit '/srv/ada'\''s kit' --kit '$(id)'"
         );
     }

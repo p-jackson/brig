@@ -190,6 +190,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "snapbox",
+ "sqlx",
  "tempfile",
  "thiserror",
  "tokio",

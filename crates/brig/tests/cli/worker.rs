@@ -1,4 +1,3 @@
-use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
@@ -17,6 +16,8 @@ use brig_testkit::{
 use serde_json::{Value, json};
 use snapbox::cmd::{Command, OutputAssert};
 use snapbox::str;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection};
 use tokio::runtime::Runtime;
 
 use crate::{built_program, new_home};
@@ -97,11 +98,6 @@ fn expect_steps(stand_in: &SbxStandIn, steps: &[&[&str]]) -> Result<()> {
         stand_in.expect(*step, &answer)?;
     }
     Ok(())
-}
-
-pub fn from_here(path: &str) -> String {
-    let here = env::current_dir().unwrap_or_default();
-    here.join(path).to_string_lossy().into()
 }
 
 pub fn is(call: &Call, command: &str) -> bool {
@@ -208,6 +204,17 @@ pub fn assert_history(home: &BrigHome, changes: &str) {
         .stdout_eq(changes);
 }
 
+fn assert_only_create_is_given_the_token(calls: &[Call], token: &str) {
+    for call in calls {
+        let name = OsStr::new("SSH_AUTH_SOCK");
+        assert!(!call.environment.contains_key(name));
+        assert!(!words(call).iter().any(|word| word.contains(token)));
+        let name = OsStr::new("BRIG_WORKER_TOKEN");
+        let has_token = call.environment.contains_key(name);
+        assert_eq!(has_token, is(call, "create"));
+    }
+}
+
 #[test]
 fn a_brig_with_no_brig_worker_in_it_refuses_and_touches_nothing() {
     let home = new_home().unwrap();
@@ -232,7 +239,10 @@ fn it_makes_a_worker_with_these_calls_to_sbx() {
     let stand_in = SbxStandIn::new().unwrap();
     expect_steps(&stand_in, &STEPS).unwrap();
     let _coordinator = home.start_coordinator().unwrap();
+    let one = &home.path().join("one");
+    fs::create_dir(one).unwrap();
     worker_add(&home, &stand_in, &["--kit", "./one", "--kit", "org/two:1"])
+        .current_dir(home.path())
         .assert()
         .code(0)
         .stdout_eq(str![[r#"
@@ -245,14 +255,7 @@ Next: brig worker open research-1
     let calls = stand_in.calls().unwrap();
     let (port, token) = port_and_token(&calls).unwrap();
     assert_eq!(token.len(), 64);
-    for call in &calls {
-        let name = OsStr::new("SSH_AUTH_SOCK");
-        assert!(!call.environment.contains_key(name));
-        assert!(!words(call).iter().any(|word| word.contains(&token)));
-        let name = OsStr::new("BRIG_WORKER_TOKEN");
-        let has_token = call.environment.contains_key(name);
-        assert_eq!(has_token, is(call, "create"));
-    }
+    assert_only_create_is_given_the_token(&calls, &token);
 
     let made: Vec<_> = calls.iter().map(words).collect();
     let kit = &kit(&calls).unwrap();
@@ -283,7 +286,7 @@ Next: brig worker open research-1
             "--kit",
             kit,
             "--kit",
-            &from_here("one"),
+            one.to_str().unwrap(),
             "--kit",
             "org/two:1",
             "--env",
@@ -702,6 +705,18 @@ fn expect_removal(stand_in: &SbxStandIn, sandbox: &str) -> Result<()> {
     stand_in.expect(["rm", "--force", sandbox], &Answer::default())
 }
 
+fn forget_the_kits(home: &BrigHome) -> Result<()> {
+    let options =
+        SqliteConnectOptions::new().filename(home.paths().data_directory().join("brig.db"));
+    Runtime::new()?.block_on(async {
+        let mut connection = options.connect().await?;
+        sqlx::query("UPDATE workers SET kits = NULL")
+            .execute(&mut connection)
+            .await?;
+        Ok(connection.close().await?)
+    })
+}
+
 fn home_with_a_held_task() -> Result<(BrigHome, LiveWorker)> {
     with_a_held_task(new_home()?)
 }
@@ -951,6 +966,28 @@ Next: brig worker open ada
     home.brig(["task", "history", "1"]).assert().stdout_eq(
         "[..]  socket  added Task 1 [..]\n[..]  socket  removed Worker ada, which held Task 1\n",
     );
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn a_worker_whose_kits_were_never_kept_is_recreated_with_a_warning() {
+    let home = built_home().unwrap();
+    live_workers_with_no_repository(home.paths(), &["ada"]).unwrap();
+    forget_the_kits(&home).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    stand_in.expect(["version"], &saying(VERSION)).unwrap();
+    stand_in.expect(["ls"], &saying("brig-ada\n")).unwrap();
+    stand_in.expect(["rm"], &failing("in use")).unwrap();
+    worker(&home, &stand_in, &["recreate", "ada"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+warning: the Worker ada is from before Brig kept the kits given to `brig worker add`, so it is made again without any: if it had some, run `brig worker remove ada` and then `brig worker add --name ada` with a `--kit` for each
+warning: could not remove the Sandbox brig-ada: [..]
+error: the Worker ada is removed, but not all [..]
+
+"#]]);
 }
 
 #[test]

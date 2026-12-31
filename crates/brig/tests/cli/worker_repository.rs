@@ -8,8 +8,8 @@ use brig_testkit::{Answer, BrigHome, RunningCoordinator, SbxStandIn, fixture_che
 use snapbox::str;
 
 use crate::worker::{
-    STOCK_SETTINGS, VERSION, assert_history, built_home, failing, from_here, is, port_and_token,
-    saying, words, worker, worker_add,
+    STOCK_SETTINGS, VERSION, assert_history, built_home, failing, is, port_and_token, saying,
+    words, worker, worker_add,
 };
 
 const ON_GITHUB: &str = "git@github.com:p-jackson/brig.git";
@@ -147,8 +147,11 @@ fn it_makes_a_worker_for_a_repository_with_these_calls_to_sbx() {
     let home = &registered.home;
     let stand_in = SbxStandIn::new().unwrap();
     expect(&stand_in, &steps()).unwrap();
-    registered
-        .add(&stand_in, &["--kit", "./one"])
+    let one = home.path().join("one");
+    fs::create_dir(&one).unwrap();
+    worker_add(home, &stand_in, &["--repo", "brig", "--kit", "./one"])
+        .current_dir(home.path())
+        .assert()
         .code(0)
         .stdout_eq(str![[r#"
 Made the Worker brig-1 in the Sandbox brig-brig-1
@@ -175,7 +178,7 @@ Next: brig worker open brig-1
     let expected = [
         &["create", "claude", "--name", SANDBOX, "--skills", "off"][..],
         &["--kit", &brig_worker, "--kit", &gh_stack],
-        &["--kit", "org/node:1", "--kit", &from_here("one")],
+        &["--kit", "org/node:1", "--kit", one.to_str().unwrap()],
         &["--env", &url, "--env", "BRIG_WORKER_TOKEN"],
         &["--clone", clone],
     ];
@@ -392,7 +395,7 @@ fn with_a_worker_and_an_edited_repository() -> Result<(Registered, u16)> {
         .home
         .brig(["repo", "edit", "brig", "--kit", "org/node:2"])
         .args(["--setup", "other"])
-        .args(["--github-token-command", "pass show b"])
+        .args(["--github-token-command", "echo b"])
         .current_dir(registered.home.path())
         .envs(stand_in.environment())
         .assert()
@@ -426,7 +429,7 @@ Next: brig worker open brig-1
     let kits = made[4].iter().skip_while(|word| *word != "org/node:2");
     let kits: Vec<_> = kits.step_by(2).take(3).collect();
     assert_eq!(kits, ["org/node:2", "org/own:1", "an own kit"]);
-    assert_eq!(made[6].last().unwrap(), "pass show b");
+    assert_eq!(made[6].last().unwrap(), "echo b");
     assert!(registered.home.path().join("other.told").exists());
     assert!(!registered.has_ref(LEFT_BY_SBX));
 }
@@ -445,11 +448,52 @@ fn a_recreation_that_fails_says_which_step_and_that_the_worker_is_gone() {
         .code(1)
         .stdout_eq("")
         .stderr_eq(str![[r#"
-error: the Worker brig-1 is gone, and only `brig worker add --repo brig --name brig-1 --kit org/own:1 --kit 'an own kit'` makes it again: could not make the Worker brig-1: adding the network rule failed: `sbx policy` ended with exit status: 1: no luck
+error: the old Worker brig-1 is gone, and only `brig worker add --repo brig --name brig-1 --kit org/own:1 --kit 'an own kit'` makes it again: could not make the Worker brig-1: adding the network rule failed: `sbx policy` ended with exit status: 1: no luck
 
 "#]]);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     worker(home, &stand_in, &["list"]).code(0).stdout_eq("");
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn a_recreation_that_leaves_its_name_taken_is_run_again() {
+    let (registered, _) = with_a_worker_and_an_edited_repository().unwrap();
+    let recreate =
+        |stand_in: &SbxStandIn| worker(&registered.home, stand_in, &["recreate", "brig-1"]);
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in).unwrap();
+    expect(&stand_in, &steps()[..2]).unwrap();
+    stand_in.expect(["policy"], &failing("no luck")).unwrap();
+    stand_in.expect(["ls"], &saying("brig-brig-1\n")).unwrap();
+    stand_in.expect(["rm"], &failing("in use")).unwrap();
+    recreate(&stand_in).code(1).stdout_eq("").stderr_eq(str![[r#"
+warning: could not remove the Sandbox brig-brig-1: [..]
+error: the old Worker brig-1 is gone, and `brig worker recreate brig-1` tries again to make a new one: could not make the Worker brig-1: adding the network rule failed: [..]
+
+"#]]);
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in).unwrap();
+    expect(&stand_in, &steps()).unwrap();
+    recreate(&stand_in).code(0);
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn a_worker_whose_kit_is_gone_is_not_removed() {
+    let (registered, port) = with_a_worker_and_an_edited_repository().unwrap();
+    let home = &registered.home;
+    home.brig(["repo", "edit", "brig", "--kit", "./gone"])
+        .current_dir(home.path())
+        .assert()
+        .code(0);
+    let stand_in = SbxStandIn::new().unwrap();
+    expect(&stand_in, &[]).unwrap();
+    worker(home, &stand_in, &["recreate", "brig-1"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq("error: there is no kit at [HOME]/gone\n");
+    TcpStream::connect(("127.0.0.1", port)).unwrap();
 }
 
 #[test]
