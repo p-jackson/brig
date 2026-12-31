@@ -91,21 +91,12 @@ test.describe("with Tasks in every state", () => {
     expect(box?.width).toBeCloseTo(1280 * 0.4, 0);
     const written = /written by a worker|named-by-a-worker/i;
     for (let task = 1; task <= 13; task += 1) {
-      await page.goto(`${url}/tasks?unfolded=1&task=${task.toString()}`);
+      await openLive(page, `${url}/tasks?unfolded=1&task=${task.toString()}`);
       await expect(panel(page).getByRole("heading", { name: "History" })).toBeVisible();
       const attachments = page.locator("#attachments");
-      if (await attachments.isVisible()) {
-        await expect(attachments).toContainText("by Worker");
-        await attachments.evaluate((list) => {
-          list.remove();
-        });
-      }
-      const table = page.locator("table.changes");
-      if (await table.isVisible()) {
+      if (await attachments.isVisible()) await expect(attachments).toContainText("by Worker");
+      if (await page.locator("table.changes").isVisible()) {
         await expect(panel(page)).toContainText("the own account of Worker shop-");
-        await table.evaluate((table) => {
-          table.remove();
-        });
       }
       const causes = page.locator(".causes");
       if (await causes.isVisible()) {
@@ -114,11 +105,14 @@ test.describe("with Tasks in every state", () => {
           "Written by a Worker",
           "Written by a Worker",
         ]);
-        await causes.evaluate((causes) => {
-          causes.remove();
-        });
       }
-      expect(await page.content()).not.toMatch(written);
+      const rest = await page.evaluate(() => {
+        const copy = document.documentElement.cloneNode(true) as HTMLElement;
+        const marked = copy.querySelectorAll("#attachments, table.changes, .causes");
+        for (const part of marked) part.remove();
+        return copy.outerHTML;
+      });
+      expect(rest).not.toMatch(written);
     }
     expect(await home.brig("task", "show", "9")).toMatch(written);
   });

@@ -1,20 +1,11 @@
 {
+  const FORM = "form[data-decision]";
   const drafts = new WeakMap();
-  let isSending = false;
+  const underWay = new Map();
+  const untold = new Map();
 
   const page = () => `${location.pathname}${location.search}`;
   let spoken = { on: page(), words: "" };
-
-  const repeat = () => {
-    if (spoken.on !== page()) return;
-    const said = document.getElementById("said");
-    if (said !== null && said.textContent !== spoken.words) said.textContent = spoken.words;
-  };
-
-  const say = (words) => {
-    spoken = { on: page(), words };
-    repeat();
-  };
 
   const kept = {
     read: (name) => {
@@ -35,22 +26,65 @@
   };
 
   const draftOf = (form) => `written in ${form.id}`;
+  const nameOf = (form) => `${form.id} for Verdict ${form.elements.verdict.value}`;
+  const boxOf = (send) => {
+    const form = document.querySelector(FORM);
+    return form !== null && nameOf(form) === send.name ? form.elements.text : null;
+  };
+
+  const isAbout = (send) => {
+    if (new URLSearchParams(location.search).get("task") !== send.task) return false;
+    return document.querySelector(FORM) === null || boxOf(send) !== null;
+  };
+
+  const speak = () => {
+    if (spoken.on !== page()) spoken = { on: page(), words: "" };
+    for (const [send, words] of untold) {
+      if (!isAbout(send)) continue;
+      spoken.words = words;
+      untold.delete(send);
+    }
+    const isSending = [...underWay.values()].some(isAbout);
+    const words = spoken.words || (isSending ? "Sending\u2026" : "");
+    const said = document.getElementById("said");
+    if (said !== null && said.textContent !== words) said.textContent = words;
+  };
+
+  const say = (words) => {
+    spoken = { on: page(), words };
+    speak();
+  };
+
+  const tell = (send, words) => {
+    untold.set(send, words);
+    speak();
+  };
 
   const restore = () => {
-    for (const box of document.querySelectorAll("form[data-decision] textarea")) {
+    for (const box of document.querySelectorAll(`${FORM} textarea`)) {
       const name = draftOf(box.form);
-      if (drafts.get(box) === name) continue;
-      const isNew = !drafts.has(box);
-      drafts.set(box, name);
-      if (isNew && box.value !== "") kept.write(name, box.value);
-      else box.value = kept.read(name);
+      if (drafts.get(box) !== name) {
+        const isNew = !drafts.has(box);
+        drafts.set(box, name);
+        if (isNew && box.value !== "") kept.write(name, box.value);
+        else box.value = kept.read(name);
+      }
+      const isSending = underWay.has(nameOf(box.form));
+      if (box.readOnly !== isSending) box.readOnly = isSending;
     }
   };
 
   const keep = ({ target }) => {
-    if (!target.matches("form[data-decision] textarea")) return;
+    if (!target.matches(`${FORM} textarea`)) return;
     drafts.set(target, draftOf(target.form));
     kept.write(draftOf(target.form), target.value);
+  };
+
+  const forget = (send) => {
+    const box = boxOf(send);
+    if (box === null && document.getElementById(send.form) !== null) return;
+    if (kept.read(send.draft) === send.text) kept.write(send.draft, "");
+    if (box?.value === send.text) box.value = "";
   };
 
   const go = (address) => {
@@ -63,44 +97,57 @@
     link.remove();
   };
 
-  const send = async (event) => {
-    const form = event.target;
-    if (!form.matches("form[data-decision]")) return;
-    event.preventDefault();
-    if (isSending) return;
-    const name = draftOf(form);
-    const from = location.href;
-    const body = new URLSearchParams(new FormData(form));
-    isSending = true;
-    say("Sending\u2026");
+  const outcomeOf = async (send, action, body) => {
+    const of = `your Decision on Task ${send.task}`;
     try {
-      const answer = await fetch(form.action, { method: "POST", body });
-      if (!answer.redirected) {
-        const isWords = answer.headers.get("content-type")?.startsWith("text/plain");
-        const words = isWords && answer.status === 400 ? await answer.text() : "";
-        say(words || "The Coordinator could not take this. What you wrote is still here.");
-        return;
+      const answer = await fetch(action, { method: "POST", body });
+      if (answer.redirected) {
+        const to = new URL(answer.url);
+        const names = to.searchParams;
+        if (names.has("decided") || names.has("decided-unheard")) {
+          return { words: `Y${of.slice(1)} is recorded.`, to: `${to.pathname}${to.search}#decided` };
+        }
+        const why = `Verdict ${send.verdict} does not wait for you any more`;
+        return { words: `Y${of.slice(1)} was not recorded: ${why}. What you wrote is kept.` };
       }
-      const to = new URL(answer.url);
-      const isDecided = to.searchParams.has("decided") || to.searchParams.has("decided-unheard");
-      if (!isDecided) {
-        say("Not sent. The box says why.");
-        return;
-      }
-      kept.write(name, "");
-      const box = document.getElementById(form.id)?.querySelector("textarea");
-      if (box) box.value = "";
-      say(`Your Decision on Task ${body.get("task")} is recorded.`);
-      if (location.href === from) go(`${to.pathname}${to.search}#decided`);
+      const isWords = answer.headers.get("content-type")?.startsWith("text/plain");
+      const words = isWords && answer.status === 400 ? await answer.text() : "";
+      return { words: words || `The Coordinator could not take ${of}. What you wrote is kept.` };
     } catch {
-      say(
-        "The answer was lost, so it is not known whether your Decision was recorded. What you " +
-          "wrote is still here. Once the Coordinator answers, this page says how the Task stands. " +
-          "While it still waits for you, send it again: a Verdict takes one Decision only.",
-      );
-    } finally {
-      isSending = false;
+      return {
+        words:
+          `The answer was lost, so it is not known whether ${of} was recorded. What you wrote is ` +
+          "kept. Once the Coordinator answers, this page says how the Task stands. While it still " +
+          "waits for you, send it again: a Verdict takes one Decision only.",
+      };
     }
+  };
+
+  const submit = async (event) => {
+    const form = event.target;
+    if (!form.matches(FORM)) return;
+    event.preventDefault();
+    const { task, verdict, text } = form.elements;
+    const send = {
+      name: nameOf(form),
+      form: form.id,
+      draft: draftOf(form),
+      task: task.value,
+      verdict: verdict.value,
+      text: text.value,
+    };
+    if (underWay.has(send.name)) return;
+    const body = new URLSearchParams(new FormData(form));
+    underWay.set(send.name, send);
+    restore();
+    say("");
+    const { words, to } = await outcomeOf(send, form.action, body);
+    underWay.delete(send.name);
+    if (to !== undefined) forget(send);
+    restore();
+    const isHere = boxOf(send) !== null;
+    tell(send, words);
+    if (to !== undefined && isHere) go(to);
   };
 
   const select = (element) => {
@@ -130,14 +177,14 @@
     }
   };
 
-  document.addEventListener("submit", send);
+  document.addEventListener("submit", submit);
   document.addEventListener("input", keep);
   document.addEventListener("click", copy);
   new MutationObserver(() => {
     restore();
-    repeat();
+    speak();
   }).observe(document, {
-    attributeFilter: ["id"],
+    attributeFilter: ["id", "readonly", "value"],
     childList: true,
     subtree: true,
   });

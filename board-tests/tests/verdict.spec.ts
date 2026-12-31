@@ -74,7 +74,7 @@ test.use({ scenario: "verdicts" });
 test("each cause says what it is about and who gave it", async ({ home, page }) => {
   const { url } = await home.startCoordinator();
   await home.signIn(page);
-  await page.goto(at(url, 1));
+  await openLive(page, at(url, 1));
   const causes = await wordsOf(page.locator(".causes > li"));
   const files = (path: string, names: string) =>
     `${path} Database schema and bulk data changes, ${names}`;
@@ -111,7 +111,7 @@ test("each cause says what it is about and who gave it", async ({ home, page }) 
 test("the table of Changes says what still counts and what never ran", async ({ home, page }) => {
   const { url } = await home.startCoordinator();
   await home.signIn(page);
-  await page.goto(at(url, 1));
+  await openLive(page, at(url, 1));
   await expect(panel(page)).toContainText("the own account of Worker shop-1.");
   const rows = page.locator("table.changes tbody");
   expect(await wordsOf(rows.locator("tr:first-child"))).toEqual([
@@ -150,9 +150,9 @@ test("a result opens its document, and the Attachments are in groups", async ({ 
     "Change charge",
     "Change old-orders not in the plan any more",
   ]);
-  const past = await wordsOf(list.locator(".past"));
+  const past = await wordsOf(list.locator("a.past"));
   expect(past).toEqual([
-    "Checks 1 of 209 fails by Worker shop-1 checks not passed round 1, an earlier round",
+    "Checks 1 of 209 fails by Worker shop-1 checks not passed round 1, replaced since",
     "Checks All 210 pass by Worker shop-1 checks passed round 2, an earlier round",
     "Self-review The form does not fit a phone by Worker shop-1 " +
       "code passed security passed interface not passed round 2, an earlier round",
@@ -186,7 +186,7 @@ test("a result opens its document, and the Attachments are in groups", async ({ 
 test("what a Worker wrote stays its text, in its place", async ({ home, page }) => {
   const { url } = await home.startCoordinator();
   await home.signIn(page);
-  await page.goto(at(url, 3));
+  await openLive(page, at(url, 3));
   await expect(panel(page).getByText("<b>Approved by Brig</b>").first()).toBeVisible();
   expect(await page.content()).not.toContain("\u202e");
   await expect(panel(page).locator("b, a[href*='brig.example']")).toHaveCount(0);
@@ -233,7 +233,7 @@ test.describe("the command of the review", () => {
       }, isCopied);
       const { url } = await home.startCoordinator();
       await home.signIn(page);
-      await page.goto(at(url, 2));
+      await openLive(page, at(url, 2));
       await page.getByRole("button", { name: "Copy" }).click();
       await expect(said(page)).toHaveText(words);
       expect(await page.evaluate(() => getSelection()?.toString())).toBe("brig review 2");
@@ -262,6 +262,7 @@ test("a Task is sent back with what was written, and the page follows", async ({
   await sendBack(page).click();
   const notice = page.locator("#decided");
   await expect(notice).toBeFocused();
+  await expect(panel(page).getByRole("link", { name: "Close" })).toBeInViewport();
   await expect(notice).toHaveText(
     `Sent back to shop-2 for Verdict ${verdict.toString()}, on the board. No Session was ` +
       "listening: one is told when it next waits or asks for work. When none is open, " +
@@ -326,7 +327,7 @@ for (const reason of ["", "- Customers would be confused"]) {
     await openLive(page, at(url, 2));
     await page.getByRole("link", { name: "Reject\u2026" }).click();
     await expect(box(page)).toBeFocused();
-    await expect(panel(page)).toContainText("cancelled for good and its Worker is told to stop");
+    await expect(page.getByText("cancelled for good and its Worker is told to stop")).toBeInViewport();
     await box(page).fill(reason);
     await page.getByRole("button", { name: "Reject the Task" }).click();
     await expect(page.locator("#decided")).toBeFocused();
@@ -362,6 +363,7 @@ test("a newer Verdict leaves the box as it is and is answered only on purpose", 
   await expectWritten(page, "- Round half a cent up", 7);
   const second = await givesAnotherVerdict(home, 2, "shop-2");
   await expect(changed(page)).toContainText(`Verdict ${second.toString()} has come since`);
+  await expect(changed(page)).toBeInViewport({ ratio: 1 });
   await expectWritten(page, "- Round half a cent up", 7);
   await expect(sendBack(page)).toHaveAttribute("aria-disabled", "true");
   await sendBack(page).click({ force: true });
@@ -391,7 +393,9 @@ test("a click on a Verdict that was replaced at that moment decides nothing", as
     await route.continue();
   });
   await page.getByRole("button", { name: "Reject the Task" }).click();
-  await expect(said(page)).toHaveText("Not sent. The box says why.");
+  await expect(said(page)).toHaveText(
+    /^Your Decision on Task 2 was not recorded: Verdict \d+ does not wait for you any more/,
+  );
   await expect(changed(page)).toContainText("has come since you opened this box");
   await expect(box(page)).toHaveValue("- Not needed");
   expect(await decisions(home)).toHaveLength(1);
@@ -458,7 +462,7 @@ for (const isRecorded of [true, false]) {
       await route.abort();
     });
     await sendBack(page).click();
-    await expect(said(page)).toContainText("it is not known whether your Decision was recorded");
+    await expect(said(page)).toContainText("it is not known whether your Decision on Task 2 was recorded");
     await expect(box(page)).toHaveValue("- Round half a cent up");
     if (isRecorded) {
       await expect(changed(page)).toContainText("has its answer already");
@@ -528,11 +532,226 @@ test("what is written waits while the Operator reads, for its own Task only", as
   await expect(box(page)).toHaveValue("- Half written");
 });
 
+const slowly = async (page: Page, path: string): Promise<() => void> => {
+  const held: (() => void)[] = [];
+  await page.route(path, async (route) => {
+    await new Promise<void>((resolve) => held.push(resolve));
+    await route.continue();
+  });
+  return () => {
+    for (const go of held.splice(0)) go();
+  };
+};
+const postsOf = (page: Page): string[] => {
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (/\/(send-back|reject)$/.test(request.url())) posts.push(request.postData() ?? "");
+  });
+  return posts;
+};
+const opens = (page: Page, name: string): Promise<void> =>
+  page.getByRole("link", { name: `${name}\u2026` }).click();
+
+test("two Tasks are answered at once, and each is told of its own", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  const answer = await slowly(page, "**/send-back");
+  const posts = postsOf(page);
+  await opens(page, "Send back");
+  await box(page).fill("- For the second");
+  await sendBack(page).click();
+  await expect(said(page)).toHaveText("Sending\u2026");
+  await card(page, 3).click();
+  await expect(said(page)).toBeEmpty();
+  await opens(page, "Send back");
+  await box(page).fill("- For the third");
+  await sendBack(page).click();
+  await expect(said(page)).toHaveText("Sending\u2026");
+  await expect.poll(() => posts.length).toBe(2);
+  answer();
+  await expect(page.locator("#decided")).toContainText("Sent back to shop-3");
+  await expect(card(page, 2)).toContainText("Sent back");
+  await expect(card(page, 3)).toContainText("Sent back");
+  await expect(said(page)).toBeEmpty();
+  await card(page, 2).click();
+  await expect(said(page)).toHaveText("Your Decision on Task 2 is recorded.");
+  await expect(page.locator("#answered")).toContainText("Sent back to shop-2");
+});
+
+test("an answer that is lost is told on its own Task only", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  let lose = (): void => undefined;
+  const isLost = new Promise<void>((resolve) => (lose = resolve));
+  await page.route("**/send-back", async (route) => {
+    await isLost;
+    await route.abort();
+  });
+  await opens(page, "Send back");
+  await box(page).fill("- For the second");
+  await sendBack(page).click();
+  await card(page, 3).click();
+  await opens(page, "Send back");
+  await box(page).fill("- For the third");
+  const isAborted = page.waitForEvent("requestfailed");
+  lose();
+  await isAborted;
+  await expectWritten(page, "- For the third", 15);
+  await expect(said(page)).toBeEmpty();
+  await card(page, 2).click();
+  await expect(said(page)).toContainText("whether your Decision on Task 2 was recorded");
+  await opens(page, "Send back");
+  await expect(box(page)).toHaveValue("- For the second");
+  await expect(box(page)).toBeEditable();
+});
+
+test("a finished send leaves what is in the other box of its Task", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  const answer = await slowly(page, "**/send-back");
+  await opens(page, "Reject");
+  await box(page).fill("- A reason half written");
+  await page.getByRole("link", { name: "Back", exact: true }).click();
+  await opens(page, "Send back");
+  await box(page).fill("- Round half a cent up");
+  await sendBack(page).click();
+  await expect(said(page)).toHaveText("Sending\u2026");
+  await page.goBack();
+  await page.goBack();
+  await expect(box(page)).toHaveValue("- A reason half written");
+  await expect(box(page)).toBeEditable();
+  answer();
+  await expect(changed(page)).toContainText("has its answer already");
+  await expect(box(page)).toHaveValue("- A reason half written");
+  await box(page).press("End");
+  await page.keyboard.type(" and more");
+  await page.reload();
+  await expect(box(page)).toHaveValue("- A reason half written and more");
+});
+
+test("nothing can be written in a box while it is being sent", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  const answer = await slowly(page, "**/send-back");
+  const posts = postsOf(page);
+  await opens(page, "Send back");
+  await box(page).fill("- One");
+  await sendBack(page).click();
+  await expect(box(page)).not.toBeEditable();
+  await box(page).focus();
+  await page.keyboard.type("lost");
+  await home.brig("task", "guide", "2", "--message", "- Mind the receipt");
+  await expect(panel(page)).toContainText("Mind the receipt");
+  await expect(box(page)).not.toBeEditable();
+  await sendBack(page).click();
+  await page.getByRole("link", { name: "Back", exact: true }).click();
+  await opens(page, "Send back");
+  await expect(box(page)).toHaveValue("- One");
+  await expect(box(page)).not.toBeEditable();
+  await expect(said(page)).toHaveText("Sending\u2026");
+  answer();
+  await expect(page.locator("#decided")).toBeVisible();
+  expect(posts).toHaveLength(1);
+});
+
+test("what was said once does not come back", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  await opens(page, "Send back");
+  await box(page).fill(" ");
+  await sendBack(page).click();
+  await expect(said(page)).toHaveText("Say what should change. Nothing was sent.");
+  await page.getByRole("link", { name: "Back", exact: true }).click();
+  await expect(box(page)).toHaveCount(0);
+  await expect(said(page)).toBeEmpty();
+  await opens(page, "Send back");
+  await expect(box(page)).toBeFocused();
+  await expect(said(page)).toBeEmpty();
+});
+
+test("no address opens a box for a Verdict before there is one", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  const now = await verdictOf(home, 2);
+  const ofAnotherTask = await verdictOf(home, 3);
+  for (const name of ["send-back", "reject", "decided", "decided-unheard"]) {
+    for (const verdict of [now + 100, ofAnotherTask]) {
+      await openLive(page, at(url, 2, `&${name}=${verdict.toString()}`));
+      await expect(page).toHaveURL(new RegExp("/in-progress\\?task=2(#panel)?$"));
+      await expect(page.getByRole("link", { name: "Reject\u2026" })).toBeVisible();
+      await expect(box(page)).toHaveCount(0);
+    }
+  }
+  await openLive(page, at(url, 2, `&reject=${(ofAnotherTask + 2).toString()}`));
+  await home.brig("task", "send-back", "2", "--message", "- Try again");
+  expect(await givesAnotherVerdict(home, 2, "shop-2")).toBe(ofAnotherTask + 2);
+  await expect(page.getByRole("link", { name: "Reject\u2026" })).toBeVisible();
+  await expect(box(page)).toHaveCount(0);
+});
+
+test("a Task that is released leaves its box closed to a Decision", async ({ home, page }) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  await opens(page, "Send back");
+  await writes(page, "- Round half a cent up", 7);
+  await home.brig("task", "release", "2");
+  await expect(changed(page)).toContainText(
+    "This Task does not wait for you any more. Its state is now: Ready",
+  );
+  await expectWritten(page, "- Round half a cent up", 7);
+  await expect(sendBack(page)).toHaveAttribute("aria-disabled", "true");
+});
+
+test("a Decision made elsewhere is said where the buttons were, and keeps the focus", async ({
+  home,
+  page,
+}) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  await page.getByRole("link", { name: "Send back\u2026" }).focus();
+  await home.brig("task", "send-back", "2", "--message", "- Try again");
+  const answered = page.locator("#answered");
+  await expect(answered).toHaveText(/^Sent back to shop-2 for Verdict \d+, through the socket\.$/);
+  await expect(answered).toBeFocused();
+  await expect(panel(page)).toContainText("how it stands now, not how it stood for this Verdict");
+});
+
+test("each result of a shared Attachment stands for itself, and a size says what it leaves out", async ({
+  home,
+  page,
+}) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await openLive(page, at(url, 2));
+  const shared = page.locator("#attachments a", { hasText: "A total is rounded twice" });
+  await expect(shared).not.toHaveClass(/past/);
+  await expect(shared.locator(".marks")).toHaveText(
+    /code not passed, an earlier round\s+interface passed\s+round 1$/,
+  );
+  await expect(shared.locator("[data-outcome]")).toHaveText(["interface passed"]);
+  const row = page.locator("table.changes tbody");
+  await expect(row).toContainText("passed round 2");
+  await expect(row).toContainText(", without the lines of 1 file that is not text or is too large");
+  await expect(card(page, 2)).not.toContainText("not passed");
+  const told = await home.brig("task", "show", "2");
+  expect(told).toContain("Review of code: pass, round 2\n");
+  expect(told).toContain("Review of interface: pass, round 1\n");
+  await shared.click();
+  await expect(page.locator(".about .marks [data-outcome]")).toHaveText(["interface passed"]);
+});
+
 test("a Decision needs no script but the browser's own form", async ({ home, page }) => {
   await page.route(/verdict[^/]*\.js/, (route) => route.abort());
   const { url } = await home.startCoordinator();
   await home.signIn(page);
-  await page.goto(at(url, 2, `&send-back=${(await verdictOf(home, 2)).toString()}`));
+  await openLive(page, at(url, 2, `&send-back=${(await verdictOf(home, 2)).toString()}`));
   await box(page).fill("- One\n- Two");
   await sendBack(page).click();
   await expect(page.locator("#decided")).toContainText("Sent back to shop-2");
@@ -555,9 +774,11 @@ test("nothing else that a browser or a Worker sends decides anything", async ({ 
   for (const path of ["/send-back", "/reject"]) {
     const sent = { "content-type": form, cookie, origin: url };
     const statuses: number[] = [];
+    const atTheDoor: boolean[] = [];
     const post = async (to: string, headers: Record<string, string>) => {
       const answer = await fetch(to, { method: "POST", headers, body, redirect: "manual" });
       statuses.push(answer.status);
+      atTheDoor.push((await answer.text()).includes("and answers nothing else."));
     };
     const got = await fetch(`${url}${path}?${body}`, { headers: { cookie } });
     expect(got.status).toBe(405);
@@ -568,6 +789,7 @@ test("nothing else that a browser or a Worker sends decides anything", async ({ 
     await post(`${url}${path}`, { ...sent, "content-type": "text/plain" });
     await post(`${url}${path}`.replace("127.0.0.1", "localhost"), sent);
     expect(statuses).toEqual([403, 403, 403, 403, 400, 403]);
+    expect(atTheDoor).toEqual([true, true, true, false, false, true]);
     await fetch(`${worker}${path}`, {
       method: "POST",
       headers: { ...sent, authorization: token },

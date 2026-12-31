@@ -43,12 +43,13 @@ use crate::server::tests::{Served, register_repository};
 use crate::worker_service::Caller;
 use crate::{ChangeError, Clock, ClockHands, Door};
 
-const COLUMNS_OF_A_BUILD: [&str; 7] = [
+const COLUMNS_OF_A_BUILD: [&str; 8] = [
     "base",
     "head",
     "fingerprint",
     "built_as_lowest",
     "files_changed",
+    "files_not_counted",
     "lines_added",
     "lines_removed",
 ];

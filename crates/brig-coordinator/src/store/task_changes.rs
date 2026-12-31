@@ -122,7 +122,7 @@ pub async fn revise_changes(
         query!(
             "UPDATE changes SET dropped_by = ?1, base = NULL, head = NULL, fingerprint = NULL,
                  built_as_lowest = 0, files_changed = NULL, lines_added = NULL,
-                 lines_removed = NULL
+                 lines_removed = NULL, files_not_counted = NULL
              WHERE claim_id = ?2 AND key = ?3",
             plan,
             claim,
@@ -196,7 +196,8 @@ async fn size_of(
     key: &str,
 ) -> Result<Option<ChangeSize>, sqlx::Error> {
     let kept = query!(
-        r#"SELECT files_changed AS "files: u64", lines_added AS "added: u64",
+        r#"SELECT files_changed AS "files: u64",
+               files_not_counted AS "not_counted: u64", lines_added AS "added: u64",
                lines_removed AS "removed: u64"
            FROM changes WHERE claim_id = ?1 AND key = ?2"#,
         claim,
@@ -205,8 +206,10 @@ async fn size_of(
     .fetch_one(connection)
     .await?;
     let lines = kept.added.zip(kept.removed);
-    Ok(kept.files.zip(lines).map(|(files, lines)| ChangeSize {
-        files,
+    let files = kept.files.zip(kept.not_counted);
+    Ok(files.zip(lines).map(|(files, lines)| ChangeSize {
+        files: files.0,
+        files_not_counted: files.1,
         lines_added: lines.0,
         lines_removed: lines.1,
     }))

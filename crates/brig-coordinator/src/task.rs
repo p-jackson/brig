@@ -261,9 +261,12 @@ pub struct ImplementedChange {
 pub struct ChangeSize {
     /// How many files it changes.
     pub files: u64,
-    /// How many lines it adds. A file that is not text has none.
+    /// How many of those files have no lines counted, because git takes them for something other
+    /// than text or finds them too large.
+    pub files_not_counted: u64,
+    /// How many lines it adds in the other files.
     pub lines_added: u64,
-    /// How many lines it removes.
+    /// How many lines it removes in the other files.
     pub lines_removed: u64,
 }
 

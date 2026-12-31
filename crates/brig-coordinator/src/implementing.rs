@@ -461,6 +461,7 @@ pub mod tests {
             head,
             size: Some(ChangeSize {
                 files: 2,
+                files_not_counted: 0,
                 lines_added: 2,
                 lines_removed: 0,
             }),
@@ -476,33 +477,40 @@ pub mod tests {
         let size_of = async |position: usize| {
             let changes = building.changes().await;
             let size = changes[position].as_ref().and_then(|built| built.size);
-            size.map(|size| (size.files, size.lines_added, size.lines_removed))
+            size.map(|size| {
+                (
+                    size.files,
+                    size.files_not_counted,
+                    size.lines_added,
+                    size.lines_removed,
+                )
+            })
         };
         assert_eq!(size_of(0).await, None);
         let schema = building.commits(&[
             ("README.md", "Another\nstart\n"),
-            ("one, two 3 deletions(-)", "1\n2\n3\n"),
+            ("one\t2\t3", "1\n2\n3\n"),
             ("image.png", "\0\u{1}\0"),
         ]);
         building.implement_first(&schema).await.unwrap();
-        assert_eq!(size_of(0).await, Some((3, 5, 1)));
+        assert_eq!(size_of(0).await, Some((3, 1, 5, 1)));
 
-        fs::remove_file(building.sandbox().join("one, two 3 deletions(-)")).unwrap();
+        fs::remove_file(building.sandbox().join("one\t2\t3")).unwrap();
         let api = building.commits_all();
         building.implement("api", None, &api).await.unwrap();
-        assert_eq!(size_of(1).await, Some((1, 0, 3)));
-        assert_eq!(size_of(0).await, Some((3, 5, 1)));
+        assert_eq!(size_of(1).await, Some((1, 0, 0, 3)));
+        assert_eq!(size_of(0).await, Some((3, 1, 5, 1)));
 
         let empty = building.commits_all();
         building.implement("api", None, &empty).await.unwrap();
         git(&building.sandbox(), &["revert", "--no-edit", &api]);
         let nothing = git(&building.sandbox(), &["rev-parse", "HEAD"]);
         building.implement("api", None, &nothing).await.unwrap();
-        assert_eq!(size_of(1).await, Some((0, 0, 0)));
+        assert_eq!(size_of(1).await, Some((0, 0, 0, 0)));
 
         building.plans(&["schema"]).await;
         let cleared = "SELECT files_changed IS NULL AND lines_added IS NULL
-                           AND lines_removed IS NULL FROM changes WHERE key = 'api'";
+                           AND lines_removed IS NULL AND files_not_counted IS NULL FROM changes WHERE key = 'api'";
         let cleared = sqlx::query_scalar::<_, bool>(cleared);
         let pool = building.coordinator().store.pool();
         assert!(cleared.fetch_one(pool).await.unwrap());

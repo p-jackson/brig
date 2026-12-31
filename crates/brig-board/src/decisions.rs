@@ -24,6 +24,18 @@ use crate::verdict::command_of_review;
 const SEND_BACK: &str = "/send-back";
 const REJECT: &str = "/reject";
 
+pub async fn only_on_a_verdict_there_is(cx: &Cx, address: &Address) -> Result<()> {
+    let (Some(task), Some(decision)) = (address.picked, address.decision) else {
+        return Ok(());
+    };
+    let (Decision::Open(_, verdict) | Decision::Made { of: verdict, .. }) = decision;
+    if logged(coordinator(cx).has_verdict(task, verdict).await)? {
+        Ok(())
+    } else {
+        Err(see_other(address.deciding_nothing()).into())
+    }
+}
+
 #[derive(Deserialize)]
 struct Sent {
     task: i64,
@@ -112,6 +124,7 @@ fn in_words(malformed: &Malformed) -> String {
 
 pub enum Shown {
     None,
+    Answered(String),
     Choice(VerdictId),
     Open {
         kind: DecisionKind,
@@ -176,7 +189,14 @@ impl Shown {
         let current = task.verdict.as_ref().map(|verdict| verdict.id);
         let current = current.filter(|_| task.summary.state == TaskState::WaitingForReview);
         let Some(Decision::Open(kind, verdict)) = address.decision else {
-            return current.map_or(Self::None, Self::Choice);
+            if let Some(current) = current {
+                return Self::Choice(current);
+            }
+            let latest = task.verdict.as_ref().map(|verdict| verdict.id);
+            let is_told = |of| matches!(address.decision, Some(Decision::Made { of: told, .. }) if told == of);
+            let untold = latest.filter(|&latest| !is_told(latest));
+            let answer = untold.and_then(|latest| answer_to(history, latest));
+            return answer.map_or(Self::None, Self::Answered);
         };
         let answer = answer_to(history, verdict);
         let stands = match (current, answer) {
@@ -268,6 +288,9 @@ pub async fn decision(
             <section class="decision" id="decision" aria-label="Your Decision">
                 match shown {
                     Shown::None => {},
+                    Shown::Answered(answer) => {
+                        <p id="answered" tabindex="-1">(answer) "."</p>
+                    },
                     Shown::Choice(verdict) => {
                         <p class="choice">
                             choose(
@@ -437,6 +460,12 @@ mod tests {
         }
     }
 
+    fn assert_refused_at_the_door(answer: &Answer) {
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        let words = "The board is at http://127.0.0.1:24700 and answers nothing else.";
+        assert_eq!(answer.body, words);
+    }
+
     #[tokio::test]
     async fn only_a_form_that_the_board_posts_reaches_a_decision() {
         on_pages(async |pages| {
@@ -466,20 +495,20 @@ mod tests {
                     headers.insert(header::ORIGIN, origin.parse().unwrap());
                     let request = request.header(header::CONTENT_TYPE, FORM);
                     let answer = pages.send(request, body.clone()).await;
-                    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{origin}");
+                    assert_refused_at_the_door(&answer);
                 }
                 let mut request = pages.signed_in(Method::POST, path);
                 request.headers_mut().unwrap().remove(header::ORIGIN);
                 let request = request.header(header::CONTENT_TYPE, FORM);
                 let answer = pages.send(request, body.clone()).await;
-                assert_eq!(answer.status, StatusCode::FORBIDDEN);
+                assert_refused_at_the_door(&answer);
                 for host in ["brig.example", "host.docker.internal:24700"] {
                     let mut request = pages.signed_in(Method::POST, path);
                     let headers = request.headers_mut().unwrap();
                     headers.insert(header::HOST, host.parse().unwrap());
                     let request = request.header(header::CONTENT_TYPE, FORM);
                     let answer = pages.send(request, body.clone()).await;
-                    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{host}");
+                    assert_refused_at_the_door(&answer);
                 }
             }
             assert_eq!(pages.count_of_changes().await, count);
@@ -528,7 +557,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_decision_on_a_task_that_does_not_wait_leads_back_to_why() {
+    async fn a_verdict_that_no_task_was_given_is_neither_decided_nor_shown() {
         on_pages(async |pages| {
             pages.create("web").await;
             let task = pages.add("web", "One", &[]).await;
@@ -547,18 +576,20 @@ mod tests {
                     let to = format!("{view}task={task}&{name}=7#{name}-{task}-text");
                     assert_eq!(answer.header(header::LOCATION), Some(&*to));
                 }
-                let page = pages.read(&format!("/tasks?task={task}&{name}=7")).await;
-                let why = "This Task does not wait for you any more. Its state is now: Ready: for \
-                           any Worker. Nothing of what is written here was sent.";
-                assert!(page.contains(why), "{page}");
-                assert!(page.contains("aria-disabled=\"true\""), "{page}");
+                for name in [name, "decided", "decided-unheard"] {
+                    let link = format!("/tasks?filter=ready&task={task}&{name}=7");
+                    let answer = pages.ask(Method::GET, &link).await;
+                    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+                    let to = format!("/tasks?filter=ready&task={task}#panel");
+                    assert_eq!(answer.header(header::LOCATION), Some(&*to));
+                }
                 let page = pages.read(&format!("/tasks?task={task}")).await;
                 assert!(!page.contains("id=\"decision\""), "{page}");
                 assert!(!page.contains("brig review"), "{page}");
             }
             let unknown = pages.post(SEND_BACK, "task=99&verdict=7&text=No&at=").await;
             assert_eq!(unknown.status, StatusCode::SEE_OTHER);
-            let page = pages.read("/in-progress?task=99&send-back=7").await;
+            let page = pages.read("/in-progress?task=99").await;
             assert!(page.contains("There is no Task 99."), "{page}");
             assert_eq!(pages.count_of_changes().await, count);
         })

@@ -143,7 +143,8 @@ pub async fn why_it_came(cx: &Cx, task: &Task, address: &Address) -> Result<impl
                 ", by Worker "
                 (&verdict.worker)
                 if is_answered {
-                    ". It does not wait for you any more"
+                    ". It does not wait for you any more, and what is said below of each Change is how \
+                     it stands now, not how it stood for this Verdict"
                 }
                 ". "
                 <a (link_attrs(cx, address.opening(verdict.reasons, PANEL), PrefetchMode::Never))>
@@ -162,12 +163,12 @@ pub async fn why_it_came(cx: &Cx, task: &Task, address: &Address) -> Result<impl
 #[component]
 async fn one_cause(cx: &Cx, cause: Shown<'_>, worker: &str) -> Result<impl View> {
     let id = format!(
-        "cause-{}-{}",
+        "cause-{}.{}",
         cause.change.unwrap_or_default(),
         cause.cause.as_str()
     );
     let of = id.clone();
-    let named = move |what: &str| format!("{of}-{what}");
+    let named = move |what: &str| format!("{of}.{what}");
     Ok(view! {
         <li id=(&id)>
             <p>

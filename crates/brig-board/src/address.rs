@@ -185,6 +185,14 @@ impl Address {
         Some(Self::from_query(view, query))
     }
 
+    pub fn deciding_nothing(&self) -> String {
+        let address = Self {
+            decision: None,
+            ..self.clone()
+        };
+        address.at(PANEL)
+    }
+
     pub fn at_the_panel(&self) -> String {
         self.at(PANEL)
     }

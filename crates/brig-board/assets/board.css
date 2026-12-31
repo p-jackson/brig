@@ -287,6 +287,10 @@ code {
   margin-right: 6px;
 }
 
+.marks .past {
+  color: var(--dim);
+}
+
 .marks [data-outcome="passed"] {
   color: var(--ok);
 }
@@ -545,6 +549,7 @@ button:hover,
 }
 
 .decision p + p,
+.decision #answered + .command,
 .decision .choice {
   margin-top: 8px;
 }
@@ -572,6 +577,12 @@ button:hover,
   display: block;
   margin: 8px 0 4px;
   font-weight: 600;
+}
+
+.decision textarea,
+.decision .button,
+#decided {
+  scroll-margin-top: min(340px, 50vh);
 }
 
 .decision textarea {

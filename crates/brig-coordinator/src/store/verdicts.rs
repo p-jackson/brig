@@ -7,8 +7,23 @@ use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
 use sqlx::{query, query_scalar};
 
+use super::Store;
 use super::moves::undecodable;
 use crate::{TaskChange, Verdict};
+
+impl Store {
+    pub async fn has_verdict(&self, task: TaskId, verdict: VerdictId) -> Result<bool, sqlx::Error> {
+        query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM moves JOIN claims ON claims.id = moves.claim_id
+                              WHERE moves.id = ?1 AND claims.task_id = ?2
+                                  AND moves.recommendation IS NOT NULL) AS "has: bool""#,
+            verdict.0,
+            task.0
+        )
+        .fetch_one(&self.pool)
+        .await
+    }
+}
 
 pub async fn verdict_on(
     connection: &mut SqliteConnection,

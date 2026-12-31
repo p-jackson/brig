@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use brig_domain::{AttachmentId, NewRejection, NewSendBack, TaskId};
+use brig_domain::{AttachmentId, NewRejection, NewSendBack, TaskId, VerdictId};
 
 use crate::workers::to_its_end;
-use crate::{ChangeError, Coordinator, Door, Update};
+use crate::{ChangeError, Coordinator, Door, ReadError, Update};
 
 /// The last time the Operator sent a claimed Task back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +30,11 @@ pub struct AnsweredWorker {
 }
 
 impl Coordinator {
+    /// Whether a Task was ever given this Verdict, under any Claim.
+    pub async fn has_verdict(&self, task: TaskId, verdict: VerdictId) -> Result<bool, ReadError> {
+        Ok(self.store.has_verdict(task, verdict).await?)
+    }
+
     /// Sends a Task back with feedback for the Worker that holds it, and records it. Gives the
     /// Attachment that holds the feedback. Once begun this runs to its end, also when the caller
     /// stops waiting for it.

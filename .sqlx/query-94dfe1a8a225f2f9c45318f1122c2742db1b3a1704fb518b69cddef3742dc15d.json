@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM moves JOIN claims ON claims.id = moves.claim_id\n                              WHERE moves.id = ?1 AND claims.task_id = ?2\n                                  AND moves.recommendation IS NOT NULL) AS \"has: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "has: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "94dfe1a8a225f2f9c45318f1122c2742db1b3a1704fb518b69cddef3742dc15d"
+}

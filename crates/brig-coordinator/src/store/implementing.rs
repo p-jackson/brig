@@ -208,11 +208,16 @@ async fn record(
     let base = built.base.as_ref().map(CommitId::as_str);
     let (head, key) = (built.head.as_str(), built.change.as_str());
     let size = fetched.size;
-    let [files, added, removed] = [size.files, size.lines_added, size.lines_removed]
-        .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
+    let [files, not_counted, added, removed] = [
+        size.files,
+        size.files_not_counted,
+        size.lines_added,
+        size.lines_removed,
+    ]
+    .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
     query!(
         "UPDATE changes SET base = ?1, head = ?2, fingerprint = ?3,
-             files_changed = ?6, lines_added = ?7, lines_removed = ?8,
+             files_changed = ?6, lines_added = ?7, lines_removed = ?8, files_not_counted = ?9,
              built_as_lowest = NOT EXISTS
                  (SELECT 1 FROM changes AS below
                   WHERE below.claim_id = changes.claim_id AND below.dropped_by IS NULL
@@ -225,7 +230,8 @@ async fn record(
         key,
         files,
         added,
-        removed
+        removed,
+        not_counted
     )
     .execute(&mut *connection)
     .await?;
