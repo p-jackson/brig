@@ -350,7 +350,7 @@ A report Task's plan Move names only the plan Attachment.
 - **Revising the split** is a second plan Move with a new plan Attachment. It is accepted whenever an implement Move is.
   - A key that stays keeps its values and results. The new plan may add to its values and never take away: one that lowers the Risk Level, leaves out a Sensitive Area or no longer marks the interface is refused. Judgement Calls it leaves out stay, because a plan need not have room for all of them.
   - A new key starts fresh. A dropped key is not used again under the same Claim.
-  - A Change whose place in the order changed falls due again by [the base rule](#implement). One that is now the first and was not when it was built needs an implement Move that says its base.
+  - A Change whose place in the order changed falls due again by [the base rule](#implement). One that is now the first needs an implement Move that says its base, unless it was the last to be built as the first.
   - A dropped key loses its results. Every Sensitive Area and Judgement Call declared on it, a Risk Level of high and the Watched Paths that matched stay on the Task and still force "review first", so a cause cannot be shed by re-splitting.
 
 ### Starting point
@@ -374,7 +374,7 @@ The skill chooses where a Task's work starts, always from `origin` and never fro
   - The Coordinator fetches the head by id into the Change's hidden ref, inside the call. A failed fetch is a Refusal the Worker may retry.
   - The base must be an ancestor of the head.
   - For a Change above another, the base must be the recorded head of the one below. When a lower Change moves, the ones above fall due again by this rule alone.
-  - For the first Change the base is whatever the Worker says.
+  - For the first Change the base is whatever the Worker says, unless it holds commits that an implement Move under the same Claim gave to another Change, a dropped one included: no Change's own diff would show them. The Refusal names the base to give.
 - **The Change's own diff** is base to head. The answer names the Watched Paths that matched, their labels and the files.
 - **The limit.** A Worker could name a later base to hide a file. Watched Paths catch misjudgement.
 - **Before the Verdict only commands that do not push may run:** plain git, or `gh stack init`, `add` and `rebase --no-trunk`. Plain `gh stack rebase` is never used before the Verdict, because it would move a Task onto a newer `main` in the middle of its work.
@@ -941,7 +941,7 @@ The calls outside the Moves, which [the factory loop](#4-the-factory-loop) sets 
 - **`NextTask`** claims and resumes. The answer is none, newly claimed or resumed. A Worker that already holds a Task gets that Task as resumed. With a Task the answer carries:
   - the host-written fields: title, description, Task Kind, Repository, priority, Ticket identifier, "part of" mark, minimum Risk Level;
   - each dependency with what it produced: the pull request, branch and head commit of each Change, or the report;
-  - the Task's standing: its Changes with their values and results, whether it is stuck, whether it was sent back before, whether an approval was dropped, and the Decision if there is one;
+  - the Task's standing: its Changes with their values and results, the dropped Changes that still give a cause for the Operator's review, whether it is stuck, whether it was sent back before, whether an approval was dropped, and the Decision if there is one;
   - the Moves the Coordinator would accept next, so a resuming Session does not work out for itself where it is.
 - **`ConfirmStart`** is made once the clone reset has succeeded. Until then `NextTask` keeps answering "newly claimed".
 - **`CheckIn`** answers the Task the Worker holds, or the id and title of the Task it last held and how that Claim ended: cancelled, rejected or released.

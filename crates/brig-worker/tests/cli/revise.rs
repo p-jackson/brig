@@ -1,7 +1,7 @@
 use std::fs;
 
 use anyhow::Result;
-use brig_testkit::commit;
+use brig_testkit::{commit, git, head};
 use snapbox::cmd::OutputAssert;
 use snapbox::str;
 
@@ -165,4 +165,24 @@ Changes:
 Accepted next: implement, plan
 
 "#]]);
+}
+
+#[test]
+fn a_base_that_holds_a_dropped_change_is_refused_with_the_base_to_give() {
+    let builder = Builder::has_dropped_api().unwrap();
+    let clone = &builder.agent.clone;
+    let top = head(clone).unwrap();
+    git(clone, ["checkout", "--quiet", "HEAD~1"]).unwrap();
+    let schema = head(clone).unwrap();
+    git(clone, ["checkout", "--quiet", &top]).unwrap();
+    builder.plans("5", &split(&["web"])).unwrap().code(0);
+    builder.uploads().unwrap();
+    builder.attach("evidence").unwrap();
+    let refused = builder.implements("web", "6", &["--base", &schema]);
+    let expected = format!(
+        "refused: out of order: the base holds commits of another Change: `base`: Change \
+         `schema`: the base to give is {}\nAccepted next: implement\n",
+        builder.start
+    );
+    refused.code(1).stdout_eq(expected);
 }

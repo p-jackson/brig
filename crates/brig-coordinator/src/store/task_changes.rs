@@ -13,6 +13,8 @@ use super::progress::{changes_of_claim, dropped_of_claim};
 use crate::claims::WorkerCallError;
 use crate::{DroppedTaskChange, TaskChange};
 
+const MOST_PATTERNS_OF_A_DROPPED_CHANGE: usize = 5;
+
 impl Store {
     pub async fn declare(
         &self,
@@ -193,19 +195,22 @@ pub async fn dropped_changes_of(
     let mut matched = Vec::new();
     let mut counts = Vec::with_capacity(dropped.len());
     for change in &dropped {
-        let of_change = matches_on(connection, claim.id, change.key.as_str()).await?;
-        counts.push(of_change.len());
+        let mut of_change = matches_on(connection, claim.id, change.key.as_str()).await?;
+        let all = of_change.len();
+        of_change.truncate(MOST_PATTERNS_OF_A_DROPPED_CHANGE);
+        counts.push((of_change.len(), all));
         matched.extend(of_change);
     }
     cut_files(&mut matched);
     let mut matched = matched.into_iter();
     let dropped = dropped.into_iter().zip(counts);
     Ok(dropped
-        .map(|(change, count)| DroppedTaskChange {
+        .map(|(change, (count, all))| DroppedTaskChange {
             worker: claim.worker.clone(),
             key: change.key.to_string(),
             values: change.values,
             watched_paths: matched.by_ref().take(count).collect(),
+            all_watched_paths: all,
         })
         .collect())
 }

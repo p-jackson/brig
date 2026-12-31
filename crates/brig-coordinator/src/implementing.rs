@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use brig_domain::{CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId};
+use brig_domain::{ChangeKey, CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId};
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
 use crate::Coordinator;
@@ -12,9 +12,19 @@ pub enum Begun {
     ToFetch(ToFetch),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierBuild {
+    pub change: ChangeKey,
+    pub base: CommitId,
+    pub head: CommitId,
+}
+
 pub struct ToFetch {
+    pub claim: i64,
     pub room: u64,
     pub base: CommitId,
+    pub is_lowest: bool,
+    pub builds_of_others: Vec<EarlierBuild>,
     pub accepted_next: Vec<worker::Move>,
     pub worker_name: String,
     pub checkout: PathBuf,
@@ -59,14 +69,24 @@ impl Coordinator {
             return Err(refused(task, reason, &found.accepted_next));
         };
         let checkout = RegisteredCheckout::at(&self.clock, &found.checkout);
-        let fetched = checkout.fetch(&found.worker_name, task, &found.base, &head, found.room);
-        let fetched = fetched
-            .await
-            .map_err(|error| refused(task, reason_for(task, &error), &found.accepted_next))?;
+        let (base, builds) = (&found.base, &found.builds_of_others[..]);
+        let not_below = if found.is_lowest { builds } else { &[] };
+        let fetched = checkout.fetch(&found.worker_name, task, base, &head, found.room, not_below);
+        let refusing = |refusal: Refusal| {
+            let refusal = refusal.accepting(found.accepted_next.iter().copied());
+            WorkerCallError::from(refusal).about(task)
+        };
+        let fetched = fetched.await.map_err(|error| match error {
+            FetchError::BaseHoldsAnotherChange(other) => refusing(base_holds(&other, builds)),
+            error => refusing(reason_for(task, &error).into()),
+        })?;
+        self.store.count_fetched(found.claim, fetched.bytes).await?;
+        let let_out = fetched.let_out();
+        let_out.map_err(|error| refusing(not_fetched(task, &error).into()))?;
         let keep = checkout.keep(task, &change, &head);
         let at = self.clock.now();
         self.store
-            .finish_implement(worker, &made, &found.base, &fetched, at, keep)
+            .finish_implement(worker, &made, &found, &fetched, at, keep)
             .await
     }
 }
@@ -80,10 +100,26 @@ pub fn refused(
     WorkerCallError::from(refusal).about(task)
 }
 
+pub fn base_holds(held: &EarlierBuild, builds: &[EarlierBuild]) -> Refusal {
+    let refusal = Refusal::from(RefusalReason::BaseHoldsAnotherChange).naming("base");
+    let refusal = refusal.of_change(held.change.as_str());
+    refusal.with_base(base_below(&held.base, builds).as_str())
+}
+
+pub fn base_below<'a>(base: &'a CommitId, builds: &'a [EarlierBuild]) -> &'a CommitId {
+    let mut left: Vec<_> = builds.iter().collect();
+    let mut base = base;
+    while let Some(ends_there) = left.iter().position(|build| build.head == *base) {
+        base = &left.remove(ends_there).base;
+    }
+    base
+}
+
 fn reason_for(task: TaskId, error: &FetchError) -> RefusalReason {
     match error {
         FetchError::HeadNotACommit => RefusalReason::HeadNotACommit,
         FetchError::BaseNotAnAncestor => RefusalReason::BaseNotAnAncestor,
+        FetchError::BaseHoldsAnotherChange(_) => RefusalReason::BaseHoldsAnotherChange,
         FetchError::TooLarge => RefusalReason::ChangeTooLarge,
         FetchError::TooManyBytes => RefusalReason::TooManyBytes,
         FetchError::Git(error) => not_fetched(task, error),
