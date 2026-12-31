@@ -48,7 +48,7 @@ pub use config::{BoardPort, Config, ConfigError, WorkerPorts};
 pub use coordinator::Coordinator;
 pub use feed::{Update, Updates};
 pub use follow_ups::FollowUp;
-pub use panes::HoldPaneError;
+pub use panes::{HoldPaneError, PaneStanding};
 pub use paths::{Paths, PathsError};
 pub use project::Project;
 pub use refusals::RefusalRow;

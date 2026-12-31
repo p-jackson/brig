@@ -39,8 +39,9 @@ use crate::server::hold;
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
     DependenciesNotInLine, Door, Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError,
-    HostSideChange, OpenBoardError, Project, ReadError, RefusalRow, RegisterWorkerError,
-    RemovedWorker, Repository, StuckReason, Task, TaskSummary, Unknown, Worker, WorkerStanding,
+    HostSideChange, OpenBoardError, PaneStanding, Project, ReadError, RefusalRow,
+    RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task, TaskSummary, Unknown,
+    Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -165,10 +166,11 @@ impl HostService for Host {
         let caller = caller.ok_or_else(|| RefusalReason::CoordinatorFailed.status())?;
         let wanted: PaneHold = checked(request)?;
         let answer = self.coordinator.hold_pane(&wanted, &caller);
-        let standing = hold(self.stopped.clone(), answer).await?;
-        let standing = standing.map_err(not_held)?;
+        let answer = hold(self.stopped.clone(), answer).await?;
+        let (standing, task) = answer.map_err(not_held)?;
         Ok(Response::new(HoldPaneResponse {
             standing: host::WorkStanding::from(standing).into(),
+            task_id: task.map(|task| task.0),
         }))
     }
 
@@ -499,10 +501,10 @@ impl From<Worker> for host::Worker {
             WorkerStanding::Live => host::WorkerStanding::Live,
             WorkerStanding::Removed => host::WorkerStanding::Removed,
         };
-        let pane = if worker.is_pane_open {
-            host::PaneStanding::PaneOpen
-        } else {
-            host::PaneStanding::NoPane
+        let pane = match worker.pane {
+            PaneStanding::NoPane => host::PaneStanding::NoPane,
+            PaneStanding::PaneOpen => host::PaneStanding::PaneOpen,
+            PaneStanding::Looping => host::PaneStanding::Looping,
         };
         Self {
             name: worker.name,

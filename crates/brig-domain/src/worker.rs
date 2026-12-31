@@ -8,7 +8,7 @@ use brig_proto::host::{
 use crate::name::{NotAName, checked_name};
 use crate::repository::kits;
 use crate::words::words;
-use crate::{Malformed, RepositoryName};
+use crate::{Malformed, RepositoryName, TaskId};
 
 pub const LONGEST_VERSION: usize = 48;
 pub const KIT_HASH_DIGITS: usize = 64;
@@ -111,6 +111,22 @@ pub struct PaneHold {
     pub name: WorkerName,
     /// What the holder knows. It is answered once this is no longer so.
     pub known: Option<WorkStanding>,
+    /// The Task the holder knows the Worker holds. With none, any Task is the same to it.
+    pub known_task: Option<TaskId>,
+    /// Whether the holder runs a Session for each Task.
+    pub is_looping: bool,
+}
+
+impl PaneHold {
+    /// Whether the holder knows this already, so that there is nothing to answer.
+    #[must_use]
+    pub fn knows(&self, standing: WorkStanding, task: Option<TaskId>) -> bool {
+        let is_another = self
+            .known_task
+            .zip(task)
+            .is_some_and(|(known, task)| known != task);
+        self.known == Some(standing) && !is_another
+    }
 }
 
 impl TryFrom<HoldPaneRequest> for PaneHold {
@@ -126,6 +142,8 @@ impl TryFrom<HoldPaneRequest> for PaneHold {
                     WorkStanding::from_wire(request.known()).ok_or(Malformed::Unspecified { field })
                 })
                 .transpose()?,
+            known_task: request.known_task_id.map(TaskId),
+            is_looping: request.is_looping,
         })
     }
 }
@@ -219,8 +237,11 @@ mod tests {
         use brig_proto::host;
 
         let hold = |known| {
-            let name = "ada".into();
-            PaneHold::try_from(HoldPaneRequest { name, known })
+            PaneHold::try_from(HoldPaneRequest {
+                name: "ada".into(),
+                known,
+                ..Default::default()
+            })
         };
         assert_eq!(hold(None).unwrap().known, None);
         let removed = host::WorkStanding::Removed.into();
@@ -228,6 +249,28 @@ mod tests {
         assert_eq!(known, Some(WorkStanding::Removed));
         for unknown in [0, 99] {
             assert_eq!(hold(Some(unknown)).unwrap_err().field(), "known");
+        }
+    }
+
+    #[test]
+    fn a_holder_that_names_no_task_knows_every_task() {
+        use WorkStanding::{HoldingTask, NothingToDo};
+
+        let hold = |known_task| PaneHold {
+            name: "ada".parse().unwrap(),
+            known: Some(HoldingTask),
+            known_task,
+            is_looping: false,
+        };
+        let one = Some(TaskId(1));
+        for (known_task, standing, task, is_known) in [
+            (None, HoldingTask, one, true),
+            (one, HoldingTask, one, true),
+            (one, HoldingTask, Some(TaskId(2)), false),
+            (one, NothingToDo, None, false),
+        ] {
+            let known = hold(known_task).knows(standing, task);
+            assert_eq!(known, is_known, "{known_task:?} {standing:?} {task:?}");
         }
     }
 

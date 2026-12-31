@@ -1,19 +1,23 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::git_in;
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::process;
+use tokio::time::sleep;
 
 pub const SSH_AGENT: &str = "SSH_AUTH_SOCK";
 const PROGRAM: &str = "sbx";
 const TESTED_VERSION: &str = "v0.57.0";
+const LIST: [&str; 2] = ["ls", "--json"];
+const NOT_A_LISTING: &str = "could not understand what `sbx ls --json` printed";
 const STOPPED: &str = "stopped";
 const TIME_TO_SEND_ITS_USAGE: Duration = Duration::from_secs(1);
 const NO_SECRET: &str = "no secret found for service";
@@ -63,6 +67,11 @@ impl Sandbox {
                 sandboxes.get(&self.name).cloned().unwrap_or(State::Missing)
             }
         }
+    }
+
+    pub async fn state_now(&self) -> Result<State> {
+        let listing = Listing::parse(&answer_apart(sbx(LIST)).await?).context(NOT_A_LISTING)?;
+        Ok(self.state(Some(&listing)))
     }
 
     pub fn delete_leftover_refs(&self, checkout: &Path) -> Result<()> {
@@ -157,11 +166,25 @@ impl Sandbox {
         sbx(["run", "--name", &self.name])
     }
 
-    pub fn end_what_runs_in_it(&self) -> Result<()> {
-        if self.run(&["pkill", "-TERM", "-x", "claude"]).is_ok() {
-            thread::sleep(TIME_TO_SEND_ITS_USAGE);
+    pub fn session_that_works(&self) -> Command {
+        sbx(["run", "--name", &self.name, "--", "/brig-work"])
+    }
+
+    pub async fn end_what_runs_in_it(&self) -> Result<()> {
+        if self.end_claude().await.is_ok() {
+            sleep(TIME_TO_SEND_ITS_USAGE).await;
         }
-        answer_of(&mut sbx(["stop", &self.name]))?;
+        self.stop().await
+    }
+
+    pub async fn end_claude(&self) -> Result<()> {
+        let words = ["exec", &self.name, "pkill", "-TERM", "-x", "claude"];
+        answer_apart(sbx(words)).await?;
+        Ok(())
+    }
+
+    pub async fn stop(&self) -> Result<()> {
+        answer_apart(sbx(["stop", &self.name])).await?;
         Ok(())
     }
 
@@ -188,8 +211,7 @@ impl State {
 
 impl Listing {
     pub fn read() -> Result<Self> {
-        Self::parse(&answer_of(&mut sbx(["ls", "--json"]))?)
-            .context("could not understand what `sbx ls --json` printed")
+        Self::parse(&answer_of(&mut sbx(LIST))?).context(NOT_A_LISTING)
     }
 
     fn parse(answer: &str) -> serde_json::Result<Self> {
@@ -258,6 +280,15 @@ fn given(command: &mut Command, input: &[u8]) -> io::Result<(Output, io::Result<
 fn answer_of(command: &mut Command) -> Result<String> {
     let output = command.output().context("could not start `sbx`")?;
     checked(command, &output)?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+async fn answer_apart(mut command: Command) -> Result<String> {
+    command.stdin(Stdio::null()).process_group(0);
+    let mut command = process::Command::from(command);
+    let output = command.kill_on_drop(true).output().await;
+    let output = output.context("could not start `sbx`")?;
+    checked(command.as_std(), &output)?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 

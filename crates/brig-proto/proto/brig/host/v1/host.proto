@@ -310,8 +310,10 @@ enum PaneStanding {
   PANE_STANDING_UNSPECIFIED = 0;
   // None is.
   PANE_STANDING_NO_PANE = 1;
-  // One is.
+  // One is, and it runs one Session.
   PANE_STANDING_PANE_OPEN = 2;
+  // One is, and it runs a Session for each Task.
+  PANE_STANDING_LOOPING = 3;
 }
 
 // The Worker whose pane to hold.
@@ -321,12 +323,19 @@ message HoldPaneRequest {
   // What the caller was answered last. The call is held for as long as this is so.
   // When absent, it is answered at once.
   optional WorkStanding known = 2;
+  // The Task the caller was told last that the Worker holds. The call is answered
+  // too when it holds another. When absent, any Task it holds is the same.
+  optional int64 known_task_id = 3;
+  // Whether the caller runs a Session for each Task, which is how the pane is listed.
+  bool is_looping = 4;
 }
 
 // What there is for the Worker to do.
 message HoldPaneResponse {
-  // Never the one the caller knew.
+  // Never the one the caller knew, unless the Worker holds another Task.
   WorkStanding standing = 1;
+  // The Task it holds, when it holds one.
+  optional int64 task_id = 2;
 }
 
 // The detail of a refused HoldPane that says another connection holds the pane.

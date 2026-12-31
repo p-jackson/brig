@@ -28,6 +28,10 @@ impl Terminal {
         }
     }
 
+    pub fn is_gone(&self) -> bool {
+        self.modes.is_some() && tcgetattr(io::stdin()).is_err()
+    }
+
     fn save_of(input: impl AsFd) -> Self {
         Self {
             modes: tcgetattr(input).ok(),

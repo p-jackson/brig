@@ -1,10 +1,21 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use brig_domain::{PaneHold, WorkStanding, WorkerName};
+use brig_domain::{PaneHold, TaskId, WorkStanding, WorkerName};
 
 use crate::connection::Caller;
 use crate::{Coordinator, StoreError, Unknown};
+
+/// Whether a pane is open on a Worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneStanding {
+    /// None is.
+    NoPane,
+    /// One is, and it runs one Session.
+    PaneOpen,
+    /// One is, and it runs a Session for each Task.
+    Looping,
+}
 
 /// Why a Worker's pane was not held.
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +48,7 @@ pub struct Panes(Mutex<BTreeMap<i64, Pane>>);
 struct Pane {
     holder: Weak<()>,
     call: Arc<()>,
+    is_looping: bool,
 }
 
 struct HeldPane<'a> {
@@ -51,11 +63,15 @@ impl Panes {
         Self(Mutex::default())
     }
 
-    pub fn is_open(&self, worker: i64) -> bool {
-        self.lock().get(&worker).is_some_and(Pane::is_held)
+    pub fn standing(&self, worker: i64) -> PaneStanding {
+        match self.lock().get(&worker) {
+            Some(pane) if pane.is_held() && pane.is_looping => PaneStanding::Looping,
+            Some(pane) if pane.is_held() => PaneStanding::PaneOpen,
+            _ => PaneStanding::NoPane,
+        }
     }
 
-    fn hold(&self, worker: i64, caller: &Caller) -> Option<HeldPane<'_>> {
+    fn hold(&self, worker: i64, caller: &Caller, is_looping: bool) -> Option<HeldPane<'_>> {
         let holder = Arc::downgrade(&caller.0);
         let mut panes = self.lock();
         let older = panes.get(&worker);
@@ -66,6 +82,7 @@ impl Panes {
         let pane = Pane {
             holder,
             call: Arc::clone(&call),
+            is_looping,
         };
         panes.insert(worker, pane);
         Some(HeldPane {
@@ -105,18 +122,18 @@ impl Coordinator {
         &self,
         wanted: &PaneHold,
         caller: &Caller,
-    ) -> Result<WorkStanding, HoldPaneError> {
+    ) -> Result<(WorkStanding, Option<TaskId>), HoldPaneError> {
         let mut changes = self.waits.changes();
         let worker = self.store.worker_to_open(&wanted.name).await?;
         let mut held = self
             .panes
-            .hold(worker, caller)
+            .hold(worker, caller, wanted.is_looping)
             .ok_or_else(|| HoldPaneError::AlreadyOpen(wanted.name.clone()))?;
         loop {
-            let standing = self.store.work_standing(worker, &self.silence()).await?;
-            if wanted.known != Some(standing) {
+            let (standing, task) = self.store.work_standing(worker, &self.silence()).await?;
+            if !wanted.knows(standing, task) {
                 held.is_answered = true;
-                return Ok(standing);
+                return Ok((standing, task));
             }
             let _ = changes.changed().await;
         }
@@ -152,6 +169,7 @@ mod tests {
         HoldPaneRequest {
             name: "ada".into(),
             known: known.map(|known| host::WorkStanding::from(known).into()),
+            ..Default::default()
         }
     }
 
@@ -234,7 +252,7 @@ mod tests {
         let mut first = connected(&served).await;
         let mut second = connected(&served).await;
         let nothing = ask(&mut first).await.unwrap();
-        assert!(panes.is_open(ada));
+        assert_eq!(panes.standing(ada), PaneStanding::PaneOpen);
         let refused = ask(&mut second).await.unwrap_err();
         assert_eq!(refused.code(), Code::FailedPrecondition);
         assert_eq!(
@@ -246,17 +264,46 @@ mod tests {
         assert!(ask(&mut second).await.is_err());
         assert!(!held.is_finished());
         held.abort();
-        while panes.is_open(ada) {
+        while panes.standing(ada) != PaneStanding::NoPane {
             yield_now().await;
         }
         ask(&mut second).await.unwrap();
         assert!(ask(&mut first).await.is_err());
 
         drop(second);
-        while panes.is_open(ada) {
+        while panes.standing(ada) != PaneStanding::NoPane {
             yield_now().await;
         }
         ask(&mut first).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_looping_holder_is_told_which_task_is_held() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let ada = live(coordinator, "ada").await;
+        let mut client = connected(&served).await;
+        let first = add(coordinator, "web", Priority::Normal, &[]).await;
+        let second = add(coordinator, "web", Priority::Low, &[]).await;
+        next(coordinator, ada).await.unwrap();
+        let looping = |known: Option<WorkStanding>, known_task_id| HoldPaneRequest {
+            known_task_id,
+            is_looping: true,
+            ..request(known)
+        };
+        let answer = client.hold_pane(looping(None, None)).await.unwrap();
+        assert_eq!(answer.into_inner().task_id, Some(first));
+        assert_eq!(coordinator.panes.standing(ada), PaneStanding::Looping);
+
+        cancel(coordinator, first).await.unwrap();
+        next(coordinator, ada).await.unwrap();
+        let known = looping(Some(WorkStanding::HoldingTask), Some(first));
+        let answer = client.hold_pane(known).await.unwrap().into_inner();
+        assert_eq!(answer.standing(), host::WorkStanding::HoldingTask);
+        assert_eq!(answer.task_id, Some(second));
+
+        ask(&mut client).await.unwrap();
+        assert_eq!(coordinator.panes.standing(ada), PaneStanding::PaneOpen);
     }
 
     #[tokio::test]
@@ -271,7 +318,8 @@ mod tests {
         assert_eq!(refused.code(), Code::Unavailable);
         let detail = Refusal::from_status(&refused).unwrap();
         assert_eq!(detail.reason(), RefusalReason::Stopping);
-        assert!(!served.coordinator.panes.is_open(ada));
+        let pane = served.coordinator.panes.standing(ada);
+        assert_eq!(pane, PaneStanding::NoPane);
         let mut another = connected(&served).await;
         ask(&mut another).await.unwrap();
     }

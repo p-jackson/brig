@@ -26,6 +26,7 @@ pub struct Answer {
     pub status: u8,
     pub variable_of_create: String,
     pub lasts_until_let_go: bool,
+    pub lasts_until_call: Vec<OsString>,
 }
 
 pub struct Call {
@@ -79,6 +80,10 @@ impl SbxStandIn {
         if answer.lasts_until_let_go {
             File::create(entry.join("lasts"))?;
         }
+        fs::write(
+            entry.join("lasts-until-call"),
+            encode(&answer.lasts_until_call),
+        )?;
         Ok(())
     }
 
@@ -131,7 +136,7 @@ pub fn answer_sbx_call() -> Result<ExitCode> {
     if passes_input_on(&arguments) {
         io::stdin().read_to_end(&mut input)?;
     }
-    let Some(answer) = record_and_claim(&root, &arguments, &input)? else {
+    let Some((call, answer)) = record_and_claim(&root, &arguments, &input)? else {
         eprintln!("{}", unexpected_message(&arguments));
         return Ok(ExitCode::FAILURE);
     };
@@ -142,7 +147,25 @@ pub fn answer_sbx_call() -> Result<ExitCode> {
             thread::sleep(PAUSE);
         }
     }
+    if !answer.lasts_until_call.is_empty() {
+        while root.exists() && !is_followed_by(&root, &call, &answer.lasts_until_call)? {
+            thread::sleep(PAUSE);
+        }
+    }
     Ok(ExitCode::from(answer.status))
+}
+
+fn is_followed_by(root: &Path, call: &Path, first_arguments: &[OsString]) -> Result<bool> {
+    let _lock = lock(root)?;
+    for later in entries(&root.join("calls"))?.iter().rev() {
+        if later.as_path() <= call {
+            break;
+        }
+        if read_call(later)?.arguments.starts_with(first_arguments) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn passes_input_on(arguments: &[OsString]) -> bool {
@@ -180,7 +203,11 @@ fn called_root() -> Result<PathBuf> {
         .to_owned())
 }
 
-fn record_and_claim(root: &Path, arguments: &[OsString], input: &[u8]) -> Result<Option<Answer>> {
+fn record_and_claim(
+    root: &Path,
+    arguments: &[OsString],
+    input: &[u8],
+) -> Result<Option<(PathBuf, Answer)>> {
     let _lock = lock(root)?;
     let environment = env::vars_os().flat_map(|(name, value)| [name, value]);
     let call = new_entry(&root.join("calls"))?;
@@ -206,7 +233,7 @@ fn record_and_claim(root: &Path, arguments: &[OsString], input: &[u8]) -> Result
     }
     File::create_new(entry.join("claimed"))?;
     File::create_new(call.join("expected"))?;
-    Ok(Some(answer))
+    Ok(Some((call, answer)))
 }
 
 fn variable_of_create(root: &Path, name: &OsStr) -> Result<OsString> {
@@ -258,6 +285,7 @@ fn read_answer(entry: &Path) -> Result<Answer> {
         status: *status.first().context("a scripted answer has no status")?,
         variable_of_create: fs::read_to_string(entry.join("variable"))?,
         lasts_until_let_go: entry.join("lasts").exists(),
+        lasts_until_call: decode(&fs::read(entry.join("lasts-until-call"))?),
     })
 }
 

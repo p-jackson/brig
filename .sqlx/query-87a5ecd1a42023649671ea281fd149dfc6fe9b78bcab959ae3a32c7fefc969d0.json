@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\"\n               FROM workers WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "is_removed!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "held_task: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "87a5ecd1a42023649671ea281fd149dfc6fe9b78bcab959ae3a32c7fefc969d0"
+}

@@ -204,6 +204,36 @@ fn a_call_that_lasts_ends_when_it_is_let_go_or_the_stand_in_is_gone() {
 }
 
 #[test]
+fn a_call_can_last_until_a_certain_one_is_made_after_it() {
+    let stand_in = SbxStandIn::new().unwrap();
+    let session = Answer {
+        lasts_until_call: vec!["stop".into(), "w1".into()],
+        ..printing("banner")
+    };
+    stand_in.expect(["run"], &session).unwrap();
+    for _ in 0..3 {
+        stand_in.expect(["stop"], &Answer::default()).unwrap();
+    }
+    let stop = |name| {
+        let stopped = command("sbx", &stand_in).args(["stop", name]).status();
+        assert!(stopped.unwrap().success());
+    };
+    stop("w1");
+    let mut child = command("sbx", &stand_in)
+        .arg("run")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut banner = [0; 6];
+    let mut stdout = child.stdout.take().unwrap();
+    stdout.read_exact(&mut banner).unwrap();
+    stop("w2");
+    assert_eq!(child.try_wait().unwrap(), None);
+    stop("w1");
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
 fn an_unexpected_call_fails_the_test_and_is_named() {
     let stand_in = SbxStandIn::new().unwrap();
     stand_in.expect(["rm", "w1"], &Answer::default()).unwrap();
