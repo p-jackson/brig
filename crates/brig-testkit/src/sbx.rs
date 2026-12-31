@@ -8,7 +8,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
-use std::{env, iter, path, thread};
+use std::{env, iter, path, process, thread};
 
 use anyhow::{Context, Result, bail};
 use tempfile::TempDir;
@@ -33,6 +33,7 @@ pub struct Call {
     pub arguments: Vec<OsString>,
     pub environment: BTreeMap<OsString, OsString>,
     pub input: Vec<u8>,
+    pub process: u32,
     pub expected: bool,
 }
 
@@ -214,6 +215,7 @@ fn record_and_claim(
     fs::write(call.join("arguments"), encode(arguments))?;
     fs::write(call.join("environment"), encode(environment))?;
     fs::write(call.join("input"), input)?;
+    fs::write(call.join("process"), process::id().to_string())?;
     let mut fitting = Vec::new();
     for entry in entries(&root.join("script"))? {
         let first_arguments = decode(&fs::read(entry.join("arguments"))?);
@@ -296,6 +298,7 @@ fn read_call(entry: &Path) -> Result<Call> {
         arguments: decode(&fs::read(entry.join("arguments"))?),
         environment: variables.iter().cloned().map(Into::into).collect(),
         input: fs::read(entry.join("input"))?,
+        process: fs::read_to_string(entry.join("process"))?.parse()?,
         expected: entry.join("expected").exists(),
     })
 }

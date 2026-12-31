@@ -260,7 +260,13 @@ mod tests {
             "the Worker `ada` is already open in another pane"
         );
 
+        let replaced = hold(&served, &first, nothing).await;
         let held = hold(&served, &first, nothing).await;
+        replaced.abort();
+        assert!(replaced.await.unwrap_err().is_cancelled());
+        for _ in 0..100 {
+            yield_now().await;
+        }
         assert!(ask(&mut second).await.is_err());
         assert!(!held.is_finished());
         held.abort();

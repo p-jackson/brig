@@ -11,7 +11,7 @@ use brig_coordinator::git_in;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::process;
-use tokio::time::sleep;
+use tokio::time::timeout;
 
 pub const SSH_AGENT: &str = "SSH_AUTH_SOCK";
 const PROGRAM: &str = "sbx";
@@ -19,7 +19,8 @@ const TESTED_VERSION: &str = "v0.57.0";
 const LIST: [&str; 2] = ["ls", "--json"];
 const NOT_A_LISTING: &str = "could not understand what `sbx ls --json` printed";
 const STOPPED: &str = "stopped";
-const TIME_TO_SEND_ITS_USAGE: Duration = Duration::from_secs(1);
+const TIME_TO_END_CLAUDE: Duration = Duration::from_secs(5);
+const TIME_TO_ANSWER: Duration = Duration::from_secs(15);
 const NO_SECRET: &str = "no secret found for service";
 
 pub struct Sandbox {
@@ -70,7 +71,8 @@ impl Sandbox {
     }
 
     pub async fn state_now(&self) -> Result<State> {
-        let listing = Listing::parse(&answer_apart(sbx(LIST)).await?).context(NOT_A_LISTING)?;
+        let listing = Listing::parse(&answer_apart(sbx(LIST), TIME_TO_ANSWER).await?)
+            .context(NOT_A_LISTING)?;
         Ok(self.state(Some(&listing)))
     }
 
@@ -170,21 +172,14 @@ impl Sandbox {
         sbx(["run", "--name", &self.name, "--", "/brig-work"])
     }
 
-    pub async fn end_what_runs_in_it(&self) -> Result<()> {
-        if self.end_claude().await.is_ok() {
-            sleep(TIME_TO_SEND_ITS_USAGE).await;
-        }
-        self.stop().await
-    }
-
     pub async fn end_claude(&self) -> Result<()> {
         let words = ["exec", &self.name, "pkill", "-TERM", "-x", "claude"];
-        answer_apart(sbx(words)).await?;
+        answer_apart(sbx(words), TIME_TO_END_CLAUDE).await?;
         Ok(())
     }
 
     pub async fn stop(&self) -> Result<()> {
-        answer_apart(sbx(["stop", &self.name])).await?;
+        answer_apart(sbx(["stop", &self.name]), TIME_TO_ANSWER).await?;
         Ok(())
     }
 
@@ -283,10 +278,17 @@ fn answer_of(command: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-async fn answer_apart(mut command: Command) -> Result<String> {
+async fn answer_apart(mut command: Command, limit: Duration) -> Result<String> {
     command.stdin(Stdio::null()).process_group(0);
     let mut command = process::Command::from(command);
-    let output = command.kill_on_drop(true).output().await;
+    let Ok(output) = timeout(limit, command.kill_on_drop(true).output()).await else {
+        let word = command.as_std().get_args().next().unwrap_or_default();
+        bail!(
+            "`sbx {}` did not end within {} seconds",
+            word.display(),
+            limit.as_secs()
+        )
+    };
     let output = output.context("could not start `sbx`")?;
     checked(command.as_std(), &output)?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())

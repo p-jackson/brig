@@ -1,13 +1,16 @@
 use std::fs;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use brig_testkit::{
     Answer, BrigHome, LiveWorker, RunningCoordinator, SbxStandIn, Signal, built_program,
     live_workers_with_no_repository,
 };
+use rustix::process::{Pid, kill_process, test_kill_process};
 
 use crate::new_home;
-use crate::worker::{failing, home_with_a_held_task, worker};
+use crate::worker::{failing, home_with_a_held_task, saying, worker};
 use crate::worker_open::{
     LS, Open, PKILL, STOP, expect_sandbox, made, pane_of_ada, wait_for_pane, wait_until,
 };
@@ -272,4 +275,107 @@ fn a_loop_whose_worker_another_pane_took_leaves_that_ones_session_alone() {
     )
     .unwrap();
     assert_eq!(made(&first).unwrap(), [LS, RUN]);
+}
+
+#[test]
+fn a_sandbox_that_does_not_answer_is_stopped_all_the_same() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    expect_session_until(&stand_in, STOP).unwrap();
+    let open = Open::start(&home, &stand_in, &["--loop"]).unwrap();
+    wait_for_calls(&stand_in, &[LS, RUN]);
+    let hangs = Answer {
+        lasts_until_let_go: true,
+        ..Answer::default()
+    };
+    stand_in.expect(PKILL, &hangs).unwrap();
+    stand_in.expect(STOP, &Answer::default()).unwrap();
+    home.brig(["task", "cancel", "1"]).assert().code(0);
+    open.wait_until_it_said(WAITING).unwrap();
+    open.signal(Signal::TERM).unwrap();
+    open.assert_ends(143, WAITING, "").unwrap();
+    assert_eq!(made(&stand_in).unwrap(), [LS, RUN, PKILL, STOP]);
+}
+
+#[test]
+fn a_signal_leaves_no_sbx_run_behind_that_ignores_being_ended() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    let session = Answer {
+        lasts_until_let_go: true,
+        ..Answer::default()
+    };
+    stand_in.expect(RUN, &session).unwrap();
+    let open = Open::start(&home, &stand_in, &["--loop"]).unwrap();
+    wait_for_calls(&stand_in, &[LS, RUN]);
+    let session = stand_in.calls().unwrap()[1].process;
+    let session = Pid::from_raw(session.try_into().unwrap()).unwrap();
+    kill_process(session, Signal::STOP).unwrap();
+    for _ in 0..2 {
+        stand_in.expect(PKILL, &failing("")).unwrap();
+        stand_in.expect(STOP, &Answer::default()).unwrap();
+    }
+    home.brig(["task", "cancel", "1"]).assert().code(0);
+    wait_for_calls(&stand_in, &[LS, RUN, PKILL, STOP]);
+    sleep(Duration::from_millis(500));
+    open.signal(Signal::TERM).unwrap();
+    open.assert_ends(143, "", "").unwrap();
+    assert!(test_kill_process(session).is_err());
+    assert_eq!(
+        made(&stand_in).unwrap(),
+        [LS, RUN, PKILL, STOP, PKILL, STOP]
+    );
+}
+
+#[test]
+fn claude_gets_time_to_send_its_usage_when_sbx_run_is_gone_before_it() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    expect_session_until(&stand_in, STOP).unwrap();
+    let open = Open::start(&home, &stand_in, &["--loop"]).unwrap();
+    wait_for_calls(&stand_in, &[LS, RUN]);
+    expect_the_end(&stand_in).unwrap();
+    open.signal_all(Signal::HUP).unwrap();
+    wait_for_calls(&stand_in, &[LS, RUN, PKILL]);
+    let ended = Instant::now();
+    wait_for_calls(&stand_in, &[LS, RUN, PKILL, STOP]);
+    assert!(ended.elapsed() > Duration::from_millis(800));
+    open.assert_ends(129, "", "").unwrap();
+}
+
+#[test]
+fn short_sessions_are_not_counted_against_a_later_task() {
+    let (home, _, _coordinator) = home_with_workers(&["ada"]).unwrap();
+    add_task(&home);
+    let stand_in = SbxStandIn::new().unwrap();
+    for _ in 0..2 {
+        expect_sandbox(&stand_in, "stopped").unwrap();
+        stand_in.expect(RUN, &failing("")).unwrap();
+    }
+    let slow = Answer {
+        lasts_until_let_go: true,
+        ..saying(r#"[{ "name": "brig-ada", "status": "stopped" }]"#)
+    };
+    stand_in.expect(LS, &slow).unwrap();
+    let open = Open::start(&home, &stand_in, &["--loop"]).unwrap();
+    wait_for_calls(&stand_in, &[LS, RUN, LS, RUN, LS]);
+    home.brig(["task", "cancel", "1"]).assert().code(0);
+    stand_in.let_go().unwrap();
+    open.wait_until_it_said(WAITING).unwrap();
+
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    stand_in.expect(RUN, &failing("")).unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    expect_session_until(&stand_in, PKILL).unwrap();
+    add_task(&home);
+    wait_for_calls(&stand_in, &[LS, RUN, LS, RUN, LS, LS, RUN, LS, RUN]);
+    expect_the_end(&stand_in).unwrap();
+    open.signal(Signal::TERM).unwrap();
+    open.assert_ends(143, WAITING, "").unwrap();
 }
