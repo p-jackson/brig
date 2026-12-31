@@ -15,6 +15,7 @@ mod project;
 mod refusal;
 mod repo;
 mod sbx;
+mod signals;
 mod skill;
 mod status;
 mod task;
@@ -34,6 +35,7 @@ use jiff::civil::Date;
 
 use crate::batch::BadBatch;
 use crate::client::CallError;
+use crate::signals::Signalled;
 
 const FAILED: u8 = 1;
 const BAD_USAGE: u8 = 2;
@@ -260,7 +262,14 @@ enum WorkerCommand {
     #[command(about = "Make a Worker, for a Repository or for none, in a new Sandbox of its own")]
     Add(worker::Add),
     #[command(about = "Open a Worker in this pane: one Session, when there is a Task for it")]
-    Open { name: String },
+    Open {
+        name: String,
+        #[arg(
+            long = "loop",
+            help = "Wait for Tasks and give each one a Session of its own"
+        )]
+        is_looping: bool,
+    },
     #[command(about = "List the Workers, how each is and the state of its Sandbox")]
     List(Output),
     #[command(about = "Take a Worker away, with its token and its Sandbox")]
@@ -293,6 +302,9 @@ fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if let Some(signalled) = error.downcast_ref::<Signalled>() {
+                return ExitCode::from(signalled.exit_code());
+            }
             let _ = writeln!(io::stderr(), "error: {}", format!("{error:#}").trim_end());
             ExitCode::from(exit_code(&error))
         }
@@ -357,7 +369,9 @@ fn run(command: Command) -> Result<()> {
         },
         Command::Worker(command) => match command {
             WorkerCommand::Add(worker) => worker::add(&paths, worker),
-            WorkerCommand::Open { name } => worker_open::open(&paths, &name),
+            WorkerCommand::Open { name, is_looping } => {
+                worker_open::open(&paths, &name, is_looping)
+            }
             WorkerCommand::List(output) => worker_list::list(&paths, output.json),
             WorkerCommand::Remove { name, force } => worker::remove(&paths, &name, force),
             WorkerCommand::Recreate { name, force } => worker::recreate(&paths, &name, force),

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use anyhow::{Error, anyhow};
+use anyhow::{Error, Result, anyhow, bail};
 use brig_coordinator::Paths;
-use brig_proto::host::{HoldPaneRequest, PaneTaken, WorkStanding};
+use brig_proto::host::{HoldPaneRequest, HoldPaneResponse, PaneTaken, WorkStanding};
 use tokio::time::{sleep, timeout};
 use tonic::{Code, Status};
 
@@ -10,40 +10,68 @@ use crate::client::{CALL_LIMIT, CallError, Client, connect};
 use crate::output::warn;
 
 const BEFORE_ASKING_AGAIN: Duration = Duration::from_secs(1);
+const BEFORE_CHECKING_AGAIN: Duration = Duration::from_millis(50);
+const TIME_TO_CHECK: Duration = Duration::from_secs(1);
 
 pub struct Pane {
     client: Client,
     worker: String,
+    is_looping: bool,
 }
 
 impl Pane {
-    pub async fn open(paths: &Paths, worker: &str) -> Result<(Self, WorkStanding), CallError> {
+    pub async fn open(
+        paths: &Paths,
+        worker: &str,
+        is_looping: bool,
+    ) -> Result<(Self, HoldPaneResponse)> {
         let client = connect(paths, None).await?;
         let mut pane = Self {
             client,
             worker: worker.into(),
+            is_looping,
         };
-        let standing = timeout(CALL_LIMIT, pane.hold(None)).await;
-        let standing = standing.map_err(|_| CallError::TookTooLong)??;
-        Ok((pane, standing))
+        let answer = timeout(CALL_LIMIT, pane.hold(None)).await;
+        let answer = answer.map_err(|_| CallError::TookTooLong)?;
+        let answer = pane.understood(answer.map_err(CallError::from)?)?;
+        Ok((pane, answer))
     }
 
-    pub async fn hold_again(&mut self) -> Result<WorkStanding, Error> {
+    pub async fn hold_again(&mut self) -> Result<HoldPaneResponse> {
+        self.hold_until_answered(None).await
+    }
+
+    pub async fn hold_until_another(
+        &mut self,
+        known: HoldPaneResponse,
+    ) -> Result<HoldPaneResponse> {
+        self.hold_until_answered(Some(known)).await
+    }
+
+    async fn hold_until_answered(
+        &mut self,
+        known: Option<HoldPaneResponse>,
+    ) -> Result<HoldPaneResponse> {
         let mut has_said_so = false;
         loop {
-            let answer = timeout(CALL_LIMIT, self.hold(None)).await;
-            let status = match answer.map_err(|_| CallError::TookTooLong)? {
-                Ok(standing) => return Ok(standing),
-                Err(status) => status,
+            let answer = match known {
+                Some(_) => Ok(self.hold(known).await),
+                None => timeout(CALL_LIMIT, self.hold(None)).await,
             };
-            if let Some(lost) = self.lost(&status) {
-                return Err(lost);
-            }
-            match CallError::from(status) {
-                CallError::NotReachable(_) if has_said_so => {}
-                CallError::NotReachable(_) => {
-                    warn("no Session is started before the Coordinator is back");
-                    has_said_so = true;
+            let error = match answer {
+                Ok(Ok(answer)) => return self.understood(answer),
+                Ok(Err(status)) => match self.lost(&status) {
+                    Some(lost) => return Err(lost),
+                    None => CallError::from(status),
+                },
+                Err(_) => CallError::TookTooLong,
+            };
+            match error {
+                CallError::NotReachable(_) | CallError::TookTooLong => {
+                    if !has_said_so {
+                        warn("no Session is started before the Coordinator is back");
+                        has_said_so = true;
+                    }
                 }
                 error => return Err(error.into()),
             }
@@ -51,38 +79,73 @@ impl Pane {
         }
     }
 
-    pub async fn hold_until_lost(&mut self, mut known: WorkStanding) -> Error {
-        while known != WorkStanding::Removed {
-            match self.hold(Some(known)).await {
-                Ok(standing) => known = standing,
+    pub async fn hold_until_over(&mut self, known: &mut HoldPaneResponse) -> Result<()> {
+        loop {
+            match self.hold(Some(*known)).await {
+                Ok(answer) if answer.standing() == WorkStanding::Removed => {
+                    return Err(self.removed());
+                }
+                Ok(answer) => {
+                    let is_over = is_over(*known, answer);
+                    *known = answer;
+                    if is_over && self.is_looping {
+                        return Ok(());
+                    }
+                }
                 Err(status) => match self.lost(&status) {
-                    Some(lost) => return lost,
+                    Some(lost) => return Err(lost),
                     None => sleep(BEFORE_ASKING_AGAIN).await,
                 },
             }
         }
-        self.removed()
     }
 
-    pub async fn check_not_lost(&mut self) -> Result<(), Error> {
+    pub async fn check_not_lost(&mut self) -> Result<()> {
         match timeout(CALL_LIMIT, self.hold(None)).await {
-            Ok(Ok(WorkStanding::Removed)) => Err(self.removed()),
+            Ok(Ok(answer)) => self.understood(answer).map(|_| ()),
             Ok(Err(status)) => self.lost(&status).map_or(Ok(()), Err),
-            Ok(Ok(_)) | Err(_) => Ok(()),
+            Err(_) => Ok(()),
         }
     }
 
-    pub fn removed(&self) -> Error {
+    pub async fn is_lost(&mut self) -> bool {
+        let check = async {
+            loop {
+                match self.hold(None).await {
+                    Ok(answer) => return answer.standing() == WorkStanding::Removed,
+                    Err(status) if self.lost(&status).is_some() => return true,
+                    Err(_) => sleep(BEFORE_CHECKING_AGAIN).await,
+                }
+            }
+        };
+        timeout(TIME_TO_CHECK, check).await.unwrap_or(false)
+    }
+
+    fn removed(&self) -> Error {
         anyhow!("the Worker {} is removed", self.worker)
     }
 
-    async fn hold(&mut self, known: Option<WorkStanding>) -> Result<WorkStanding, Status> {
+    fn understood(&self, answer: HoldPaneResponse) -> Result<HoldPaneResponse> {
+        match answer.standing() {
+            WorkStanding::Removed => Err(self.removed()),
+            WorkStanding::Unspecified => bail!(
+                "the running Coordinator gave an answer this command does not know: restart the \
+                 Coordinator"
+            ),
+            WorkStanding::NothingToDo | WorkStanding::TaskClaimable | WorkStanding::HoldingTask => {
+                Ok(answer)
+            }
+        }
+    }
+
+    async fn hold(&mut self, known: Option<HoldPaneResponse>) -> Result<HoldPaneResponse, Status> {
         let request = HoldPaneRequest {
             name: self.worker.clone(),
-            known: known.map(Into::into),
+            known: known.map(|known| known.standing),
+            known_task_id: known.and_then(|known| known.task_id),
+            is_looping: self.is_looping,
         };
-        let answer = self.client.hold_pane(request).await?;
-        Ok(answer.into_inner().standing())
+        Ok(self.client.hold_pane(request).await?.into_inner())
     }
 
     fn lost(&self, status: &Status) -> Option<Error> {
@@ -98,13 +161,22 @@ impl Pane {
     }
 }
 
+pub fn is_over(known: HoldPaneResponse, now: HoldPaneResponse) -> bool {
+    let was_holding = known.standing() == WorkStanding::HoldingTask;
+    match now.standing() {
+        WorkStanding::NothingToDo => true,
+        WorkStanding::TaskClaimable => was_holding,
+        WorkStanding::HoldingTask => was_holding && known.task_id != now.task_id,
+        WorkStanding::Removed | WorkStanding::Unspecified => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::Mutex;
 
-    use brig_proto::host::HoldPaneResponse;
     use brig_proto::host::host_service_server::{HostService, HostServiceServer};
     use brig_proto::worker::RefusalReason;
     use tokio::net::UnixListener;
@@ -123,6 +195,31 @@ mod tests {
             _: Request<HoldPaneRequest>,
         ) -> Result<Response<HoldPaneResponse>, Status> {
             Err(self.0.lock().unwrap().pop_front().unwrap())
+        }
+    }
+
+    fn answer(standing: WorkStanding, task_id: Option<i64>) -> HoldPaneResponse {
+        HoldPaneResponse {
+            standing: standing.into(),
+            task_id,
+        }
+    }
+
+    #[test]
+    fn a_session_is_over_when_its_task_is_or_when_there_is_none_for_it() {
+        let nothing = answer(WorkStanding::NothingToDo, None);
+        let claimable = answer(WorkStanding::TaskClaimable, None);
+        let [first, second] = [1, 2].map(|task| answer(WorkStanding::HoldingTask, Some(task)));
+        for (known, now, expected) in [
+            (claimable, nothing, true),
+            (claimable, claimable, false),
+            (claimable, first, false),
+            (first, nothing, true),
+            (first, claimable, true),
+            (first, first, false),
+            (first, second, true),
+        ] {
+            assert_eq!(is_over(known, now), expected, "{known:?} {now:?}");
         }
     }
 
@@ -151,8 +248,10 @@ mod tests {
         let mut pane = Pane {
             client: connect(&paths, None).await.unwrap(),
             worker: "ada".into(),
+            is_looping: false,
         };
-        let lost = pane.hold_until_lost(WorkStanding::HoldingTask).await;
+        let mut known = answer(WorkStanding::HoldingTask, Some(1));
+        let lost = pane.hold_until_over(&mut known).await.unwrap_err();
         assert!(lost.to_string().starts_with("this pane lost"), "{lost:#}");
         pane.check_not_lost().await.unwrap();
         let lost = pane.check_not_lost().await.unwrap_err();

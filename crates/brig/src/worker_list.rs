@@ -88,6 +88,7 @@ impl Worker {
         let pane = match worker.pane() {
             PaneStanding::NoPane => "no_pane",
             PaneStanding::PaneOpen => "pane_open",
+            PaneStanding::Looping => "looping",
             PaneStanding::Unspecified => UNKNOWN,
         };
         let sandbox = Sandbox::of_worker(&worker.name);

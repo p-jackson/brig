@@ -147,25 +147,26 @@ impl Store {
         &self,
         worker: i64,
         silence: &Silence<'_>,
-    ) -> Result<WorkStanding, StoreError> {
+    ) -> Result<(WorkStanding, Option<TaskId>), StoreError> {
         let mut transaction = self.pool.begin().await?;
         let found = query!(
             r#"SELECT removed_at_ms IS NOT NULL AS "is_removed!: bool",
-                   EXISTS (SELECT 1 FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
-                       AS "is_holding!: bool"
+                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
+                       AS "held_task: i64"
                FROM workers WHERE id = ?1"#,
             worker
         )
         .fetch_one(&mut *transaction)
         .await?;
         if found.is_removed {
-            return Ok(WorkStanding::Removed);
+            return Ok((WorkStanding::Removed, None));
         }
-        if found.is_holding {
-            return Ok(WorkStanding::HoldingTask);
+        if let Some(task) = found.held_task {
+            return Ok((WorkStanding::HoldingTask, Some(TaskId(task))));
         }
         let claimable = first_claimable(&mut transaction, worker, silence).await?;
-        Ok(claimable.map_or(WorkStanding::NothingToDo, |_| WorkStanding::TaskClaimable))
+        let standing = claimable.map_or(WorkStanding::NothingToDo, |_| WorkStanding::TaskClaimable);
+        Ok((standing, None))
     }
 
     pub async fn holders(&self) -> Result<Vec<Holder>, StoreError> {

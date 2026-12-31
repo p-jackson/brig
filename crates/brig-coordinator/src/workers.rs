@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::coordinator::Coordinator;
 use crate::store::StoredWorker;
 use crate::worker_port::{WorkerPort, listen_on_free_port};
-use crate::{ChangeError, Door, StoreError};
+use crate::{ChangeError, Door, PaneStanding, StoreError};
 
 /// What a Worker needs to reach the Coordinator. The token is shown here and never again.
 #[derive(Debug, Clone)]
@@ -48,7 +48,7 @@ pub struct Worker {
     /// Whether one of its Sessions is listening, because a `Wait` is held for the Worker.
     pub is_listening: bool,
     /// Whether a pane is open on it, because a `HoldPane` is held for the Worker.
-    pub is_pane_open: bool,
+    pub pane: PaneStanding,
     /// The Worker's own port on `127.0.0.1`.
     pub port: u16,
     /// The Task it holds, when it holds one.
@@ -212,7 +212,7 @@ impl Coordinator {
             .map(|worker| Worker {
                 standing: self.standing(&worker),
                 is_listening: self.waits.is_held(worker.id),
-                is_pane_open: self.panes.is_open(worker.id),
+                pane: self.panes.standing(worker.id),
                 is_silent: worker.held_task.is_some() && silence.is_silent(worker.id),
                 idle_for: worker.idle_since.map(|since| {
                     let idle = silence.now.duration_since(since);
@@ -343,7 +343,7 @@ mod tests {
             standing: WorkerStanding::Live,
             last_check_in_at: None,
             is_listening: false,
-            is_pane_open: false,
+            pane: PaneStanding::NoPane,
             port: first.port,
             task: None,
             is_silent: false,
