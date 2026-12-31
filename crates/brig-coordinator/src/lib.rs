@@ -27,6 +27,8 @@ mod opening;
 mod panes;
 mod paths;
 mod project;
+#[cfg(test)]
+mod random_calls;
 mod refusals;
 mod reports;
 mod repositories;
