@@ -40,8 +40,8 @@ use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
     DependenciesNotInLine, Door, Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError,
     HostSideChange, OpenBoardError, PaneStanding, Project, ReadError, RefusalRow,
-    RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task, TaskSummary, Unknown,
-    Worker, WorkerStanding,
+    RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task, TaskChange, TaskSummary,
+    Unknown, Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -596,6 +596,7 @@ impl From<Claim> for host::Claim {
         Self {
             worker: claim.worker,
             stage: host::Stage::from(claim.stage).into(),
+            stage_change: claim.stage_change,
             is_worker_silent: claim.is_worker_silent,
             is_stuck: claim.is_stuck,
         }
@@ -604,7 +605,10 @@ impl From<Claim> for host::Claim {
 
 impl From<Task> for GetTaskResponse {
     fn from(task: Task) -> Self {
+        let risk_level = task.risk_level();
         Self {
+            risk_level: risk_level.map(|level| host::RiskLevel::from(level).into()),
+            changes: task.changes.into_iter().map(Into::into).collect(),
             summary: Some(task.summary.into()),
             description: task.description,
             dependencies: task
@@ -615,6 +619,16 @@ impl From<Task> for GetTaskResponse {
             attachments: task.attachments.into_iter().map(Into::into).collect(),
             cancel_reason: task.cancel_reason,
             stuck_reasons: task.stuck_reasons.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<TaskChange> for host::Change {
+    fn from(change: TaskChange) -> Self {
+        Self {
+            worker: change.worker,
+            key: change.key,
+            values: Some(change.values.into()),
         }
     }
 }
@@ -636,6 +650,7 @@ impl From<Attachment> for host::Attachment {
             task_id: attachment.task.0,
             label: host::AttachmentLabel::from(attachment.label).into(),
             worker: attachment.worker,
+            change: attachment.change,
         }
     }
 }

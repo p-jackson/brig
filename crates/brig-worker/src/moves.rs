@@ -1,25 +1,28 @@
 use std::io::{self, Write};
+use std::path::Path;
 
 use anyhow::Result;
 use brig_proto::worker::{PlanRequest, ReportRequest};
 
+use crate::changes::read_plan;
 use crate::client::{Coordinator, still_held};
-use crate::tasks::{print_accepted_next, stage_in_words};
+use crate::tasks::{print_accepted_next, print_stage};
 
-pub async fn plan(task_id: i64, plan_attachment_id: i64) -> Result<()> {
+pub async fn plan(task_id: i64, plan_attachment_id: i64, file: Option<&Path>) -> Result<()> {
     let request = PlanRequest {
         task_id,
         plan_attachment_id,
+        changes: file.map(read_plan).transpose()?.unwrap_or_default(),
     };
     let answer = Coordinator::from_environment()?
-        .call(async |client| client.plan(request).await)
+        .call(async |client| client.plan(request.clone()).await)
         .await?;
     let accepted_next: Vec<_> = answer.accepted_next().collect();
-    let stage = stage_in_words(answer.stage());
+    let stage = answer.stage();
     still_held(answer.no_longer_held)?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
-    writeln!(stdout, "Stage: {stage}")?;
+    print_stage(&mut stdout, stage, answer.stage_change.as_deref())?;
     print_accepted_next(&mut stdout, &accepted_next)?;
     Ok(())
 }

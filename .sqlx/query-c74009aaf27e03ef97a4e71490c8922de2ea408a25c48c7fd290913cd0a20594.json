@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, attachments.label,\n               workers.name AS \"worker?\"\n           FROM attachments LEFT JOIN claims ON claims.id = attachments.claim_id\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE attachments.id = ?1",
+  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, attachments.label,\n               workers.name AS \"worker?\", attachments.change_key\n           FROM attachments LEFT JOIN claims ON claims.id = attachments.claim_id\n               LEFT JOIN workers ON workers.id = claims.worker_id\n           WHERE attachments.id = ?1",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "name"
           }
         }
+      },
+      {
+        "name": "change_key",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "change_key"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "f3edb70e57da83debe6e962d4e5e43d73f8db40b5d4cf85c8ab55abe9bd84a9d"
+  "hash": "c74009aaf27e03ef97a4e71490c8922de2ea408a25c48c7fd290913cd0a20594"
 }

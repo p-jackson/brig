@@ -81,7 +81,11 @@ pub async fn show(task_id: i64) -> Result<()> {
     for attachment in &answer.attachments {
         let label = label_in_words(attachment.label());
         let author = attachment.worker.as_deref().unwrap_or("the host side");
-        writeln!(stdout, "  {}  {label}  by {author}", attachment.id)?;
+        let id = attachment.id;
+        match &attachment.change {
+            Some(change) => writeln!(stdout, "  {id}  {label}  by {author}, on {change}")?,
+            None => writeln!(stdout, "  {id}  {label}  by {author}")?,
+        }
     }
     print_description(&mut stdout, task.description.as_deref())
 }
@@ -141,8 +145,12 @@ pub fn lost_in_words(lost: &LostTask) -> String {
     format!("Task {} was {end}: {}", lost.id, lost.title)
 }
 
-pub fn stage_in_words(stage: Stage) -> String {
-    words(stage.as_str_name(), "STAGE_")
+pub fn print_stage(out: &mut impl Write, stage: Stage, change: Option<&str>) -> io::Result<()> {
+    let stage = words(stage.as_str_name(), "STAGE_");
+    match change {
+        Some(change) => writeln!(out, "Stage: {stage}, Change {change}"),
+        None => writeln!(out, "Stage: {stage}"),
+    }
 }
 
 pub fn label_in_words(label: AttachmentLabel) -> String {
@@ -190,7 +198,7 @@ fn priority_in_words(priority: Priority) -> String {
     words(priority.as_str_name(), "PRIORITY_")
 }
 
-fn words(name: &str, prefix: &str) -> String {
+pub fn words(name: &str, prefix: &str) -> String {
     let word = name.strip_prefix(prefix).unwrap_or(name);
     word.to_ascii_lowercase().replace('_', "-")
 }

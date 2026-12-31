@@ -189,15 +189,15 @@ error: this is not a Sandbox, and the command deletes files that only a Sandbox 
     run_as(&home, ada, &["check-in"]).code(0).stdout_eq("");
 }
 
-struct AgentWithAClone {
-    home: BrigHome,
-    worker: LiveWorker,
+pub struct AgentWithAClone {
+    pub home: BrigHome,
+    pub worker: LiveWorker,
     clone: PathBuf,
     _coordinator: RunningCoordinator,
 }
 
 impl AgentWithAClone {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let home = new_home()?;
         let worker = one_live_worker(home.paths())?;
         let coordinator = start_with_a_project(&home)?;
@@ -212,7 +212,7 @@ impl AgentWithAClone {
         })
     }
 
-    fn next(&self) -> Command {
+    pub fn next(&self) -> Command {
         let url = format!("http://127.0.0.1:{}", self.worker.port);
         brig_worker(&self.home, &url, &self.worker.token)
             .env("WORKSPACE_DIR", &self.clone)
@@ -294,6 +294,7 @@ Kind: pull-request
 Repository: brig
 Priority: normal
 Stage: plan
+Accepted next: plan
 
 - For a minute
 

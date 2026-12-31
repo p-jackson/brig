@@ -100,16 +100,24 @@ impl RefusalReason {
             | Self::Field
             | Self::TextTooLong
             | Self::ControlCharacter
-            | Self::CommitNotTaken => RefusalKind::Malformed,
+            | Self::CommitNotTaken
+            | Self::NoChanges
+            | Self::ChangesNotTaken => RefusalKind::Malformed,
             Self::NotAllowed => RefusalKind::NotAllowed,
-            Self::TooManyAttachments | Self::TooManyStuckReasons => RefusalKind::Count,
+            Self::TooManyAttachments
+            | Self::TooManyStuckReasons
+            | Self::TooManySensitiveAreas
+            | Self::TooManyJudgementCalls => RefusalKind::Count,
             Self::NoTaskHeld
             | Self::WorkerPending
             | Self::StartNotConfirmed
             | Self::MoveOutOfOrder
             | Self::AttachmentOfAnotherClaim
             | Self::AttachmentLabel
-            | Self::AttachmentUsed => RefusalKind::OutOfOrder,
+            | Self::AttachmentUsed
+            | Self::NoSuchChange
+            | Self::RiskBelowMinimum
+            | Self::RiskLowered => RefusalKind::OutOfOrder,
             Self::Stopping => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -129,6 +137,7 @@ impl From<RefusalReason> for Refusal {
             field: None,
             accepted_next: Vec::new(),
             wait_ms: None,
+            change: None,
         }
     }
 }
@@ -145,6 +154,15 @@ impl Refusal {
     pub fn naming(self, field: &'static str) -> Self {
         Self {
             field: Some(field.into()),
+            ..self
+        }
+    }
+
+    /// The same Refusal, naming the Change of a plan that failed by its key.
+    #[must_use]
+    pub fn of_change(self, key: impl Into<String>) -> Self {
+        Self {
+            change: Some(key.into()),
             ..self
         }
     }
@@ -242,9 +260,29 @@ impl fmt::Display for Refusal {
             RefusalReason::TooManyStuckReasons => {
                 "this Worker has given as many reasons for being stuck on the Task as it may"
             }
+            RefusalReason::NoSuchChange => "the Task has no Change with that key",
+            RefusalReason::NoChanges => {
+                "the plan of a pull-request Task has to list the Changes the work is split into"
+            }
+            RefusalReason::ChangesNotTaken => "the plan lists Changes, and a report Task has none",
+            RefusalReason::RiskBelowMinimum => {
+                "the Risk Level of a Change is below the Task's minimum"
+            }
+            RefusalReason::RiskLowered => {
+                "the Risk Level is lower than the one the Change has, and it can only be raised"
+            }
+            RefusalReason::TooManySensitiveAreas => {
+                "the Change has as many custom Sensitive Areas as it may"
+            }
+            RefusalReason::TooManyJudgementCalls => {
+                "the Change has as many Judgement Calls as it may"
+            }
         })?;
         if let Some(field) = &self.field {
             write!(formatter, ": `{field}`")?;
+        }
+        if let Some(change) = &self.change {
+            write!(formatter, ": Change `{change}`")?;
         }
         if let Some(wait_ms) = self.wait_ms {
             write!(formatter, ": wait {wait_ms} ms")?;
@@ -266,7 +304,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::TooManyStuckReasons));
+        assert_eq!(last, Some(RefusalReason::TooManyJudgementCalls));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));
@@ -298,6 +336,17 @@ mod tests {
         assert_eq!(
             read.to_string(),
             "a field does not hold what it should: `task_id`"
+        );
+    }
+
+    #[test]
+    fn the_change_that_failed_is_carried_and_named() {
+        let refusal = Refusal::of_field("chosen").of_change("api");
+        let read = Refusal::from_status(&refusal.status()).unwrap();
+        assert_eq!(read, refusal);
+        assert_eq!(
+            read.to_string(),
+            "a field does not hold what it should: `chosen`: Change `api`"
         );
     }
 

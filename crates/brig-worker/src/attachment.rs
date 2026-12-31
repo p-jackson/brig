@@ -27,7 +27,7 @@ impl From<Label> for AttachmentLabel {
     }
 }
 
-pub async fn add(task_id: i64, label: Label, file: &Path) -> Result<()> {
+pub async fn add(task_id: i64, label: Label, change: Option<&str>, file: &Path) -> Result<()> {
     let text = fs::read_to_string(file).map_err(|source| UsageError::NotReadable {
         path: file.to_owned(),
         source,
@@ -36,6 +36,7 @@ pub async fn add(task_id: i64, label: Label, file: &Path) -> Result<()> {
         task_id,
         label: AttachmentLabel::from(label).into(),
         text,
+        change: change.map(Into::into),
     };
     let answer = Coordinator::from_environment()?
         .upload(async |client| client.add_attachment(request.clone()).await)
@@ -62,6 +63,9 @@ pub async fn show(attachment_id: i64) -> Result<()> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
     write!(stdout, "Attachment {id}: {label} on Task {task}")?;
+    if let Some(change) = &attachment.change {
+        write!(stdout, ", Change {change}")?;
+    }
     if let Some(worker) = &attachment.worker {
         let mut bits = [0; 16];
         getrandom::fill(&mut bits).context("could not mark the text as a Worker's")?;

@@ -14,6 +14,16 @@ macro_rules! words {
                 }
             }
         }
+
+        impl $name {
+            #[must_use]
+            pub const fn from_worker(sent: brig_proto::worker::$name) -> Option<Self> {
+                match sent {
+                    brig_proto::worker::$name::Unspecified => None,
+                    $(brig_proto::worker::$name::$variant => Some(Self::$variant)),+
+                }
+            }
+        }
     };
     (host $name:ident { $($variant:ident = $word:literal),+ $(,)? }) => {
         $crate::words::words!(only $name { $($variant = $word),+ });

@@ -3,19 +3,19 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, Malformed, Move, NewAttachment, NewMove, NewStuckReason, NewWait, Stage, TaskId,
-    TaskKind,
+    AttachmentId, Malformed, Move, NewAttachment, NewDeclaration, NewMove, NewStuckReason, NewWait,
+    Stage, TaskId, TaskKind,
 };
 use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
 use brig_proto::worker::{
     self, AddAttachmentRequest, AddAttachmentResponse, CheckInRequest, CheckInResponse,
-    ConfirmStartRequest, ConfirmStartResponse, GetAttachmentRequest, GetAttachmentResponse,
-    GetTaskRequest, GetTaskResponse, HeldTask, HelloRequest, HelloResponse,
-    ListProjectTasksRequest, ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask,
-    PlanRequest, PlanResponse, Refusal, RefusalReason, ReportRequest, ReportResponse,
-    ResumeRequest, ResumeResponse, StuckRequest, StuckResponse, TaskTitle, WaitEnd, WaitRequest,
-    WaitResponse, next_task_response,
+    ConfirmStartRequest, ConfirmStartResponse, DeclareRequest, DeclareResponse,
+    GetAttachmentRequest, GetAttachmentResponse, GetTaskRequest, GetTaskResponse, HeldTask,
+    HelloRequest, HelloResponse, ListProjectTasksRequest, ListProjectTasksResponse,
+    NextTaskRequest, NextTaskResponse, NoTask, PlanRequest, PlanResponse, Refusal, RefusalReason,
+    ReportRequest, ReportResponse, ResumeRequest, ResumeResponse, StuckRequest, StuckResponse,
+    TaskTitle, WaitEnd, WaitRequest, WaitResponse, next_task_response,
 };
 use tokio::sync::watch;
 use tonic::body::Body;
@@ -198,15 +198,42 @@ impl WorkerService for Caller {
         }))
     }
 
+    async fn declare(
+        &self,
+        request: Request<DeclareRequest>,
+    ) -> Result<Response<DeclareResponse>, Status> {
+        let declaration = NewDeclaration::try_from(request.into_inner());
+        let declaration = declaration.map_err(|error| malformed(&error))?;
+        let declared = self.coordinator.declare(self.worker, &declaration).await;
+        Ok(Response::new(match unless_lost(declared)? {
+            Ok(values) => DeclareResponse {
+                is_held_by_caller: true,
+                change: Some(worker::Change {
+                    key: declaration.change.to_string(),
+                    values: Some(values.into()),
+                }),
+                no_longer_held: None,
+            },
+            Err(lost) => DeclareResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
+        }))
+    }
+
     async fn plan(&self, request: Request<PlanRequest>) -> Result<Response<PlanResponse>, Status> {
-        let made = NewMove::from(request.into_inner());
+        let made = NewMove::try_from(request.into_inner());
+        let made = made.map_err(|error| malformed(&error))?;
+        let kind = made.task_kind();
+        let stage = Stage::after(kind, Some(made.kind()));
+        let lowest = made.changes().first().map(|change| change.key.to_string());
         let accepted = self.coordinator.make_move(self.worker, made).await;
-        let stage = Stage::after(Some(made.kind));
         Ok(Response::new(match unless_lost(accepted)? {
             Ok(()) => PlanResponse {
                 is_held_by_caller: true,
                 stage: on_the_wire(stage),
-                accepted_next: accepted_next(TaskKind::Report, stage),
+                accepted_next: accepted_next(kind, stage),
+                stage_change: lowest,
                 no_longer_held: None,
             },
             Err(lost) => PlanResponse {
@@ -291,7 +318,13 @@ impl From<Task> for HeldTask {
     fn from(task: Task) -> Self {
         let claim = task.summary.claim.as_ref();
         let stage = claim.map(|claim| claim.stage);
+        let changes = task.changes.into_iter().map(|change| worker::Change {
+            key: change.key,
+            values: Some(change.values.into()),
+        });
         Self {
+            changes: changes.collect(),
+            stage_change: claim.and_then(|claim| claim.stage_change.clone()),
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
             stage: on_the_wire(stage),
             accepted_next: accepted_next(task.summary.kind, stage),
@@ -356,6 +389,7 @@ impl From<Attachment> for worker::Attachment {
             task_id: attachment.task.0,
             label: worker::AttachmentLabel::from(attachment.label).into(),
             worker: attachment.worker,
+            change: attachment.change,
         }
     }
 }
@@ -932,6 +966,8 @@ mod tests {
             stage: worker::Stage::Plan.into(),
             accepted_next: vec![worker::Move::Plan.into()],
             is_stuck: false,
+            changes: vec![],
+            stage_change: None,
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
         let newly_claimed = Answer::NewlyClaimed(held.clone());
@@ -993,6 +1029,7 @@ mod tests {
                 description: Some("Build?".into()),
             }),
             stage: worker::Stage::Plan.into(),
+            accepted_next: vec![worker::Move::Plan.into()],
             ..Default::default()
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
@@ -1002,6 +1039,126 @@ mod tests {
         let repositories = listed.iter().map(|task| task.repository.as_deref());
         assert_eq!(repositories.collect::<Vec<_>>(), [None, None, Some("brig")]);
         assert_eq!(listed.last(), Some(&build));
+    }
+
+    fn planned(key: &str) -> worker::PlannedChange {
+        worker::PlannedChange {
+            key: key.into(),
+            values: Some(worker::ChangeValues {
+                risk_level: worker::RiskLevel::Low.into(),
+                custom_sensitive_areas: vec!["tax-rules".into()],
+                judgement_calls: vec![worker::JudgementCall {
+                    kind: worker::JudgementCallKind::Product.into(),
+                    chosen: "Round up".into(),
+                    rejected: "Round down".into(),
+                }],
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_and_the_host_side_are_told_the_changes_of_a_task() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let ada = coordinator_with_tasks(&served).await;
+        let mut client = client(&ada).await;
+        client.next_task(NextTaskRequest {}).await.unwrap();
+        let task_id = 1;
+        let started = ConfirmStartRequest { task_id };
+        client.confirm_start(started).await.unwrap();
+        register_repository(coordinator, "brig").await;
+        sqlx::query("UPDATE tasks SET kind = 'pull-request', repository_id = 1 WHERE id = 1")
+            .execute(coordinator.store.pool())
+            .await
+            .unwrap();
+        let mut uploads = uploads(&ada).await;
+        let plan = document(task_id, worker::AttachmentLabel::Plan, "- How");
+        uploads.add_attachment(plan).await.unwrap();
+        let plan = PlanRequest {
+            task_id,
+            plan_attachment_id: 1,
+            changes: vec![planned("schema"), planned("api")],
+        };
+        let expected = PlanResponse {
+            is_held_by_caller: true,
+            stage: worker::Stage::Implement.into(),
+            accepted_next: vec![],
+            stage_change: Some("schema".into()),
+            no_longer_held: None,
+        };
+        for _ in 0..2 {
+            let accepted = client.plan(plan.clone()).await.unwrap();
+            assert_eq!(accepted.into_inner(), expected);
+        }
+        let declaration = DeclareRequest {
+            task_id,
+            change: "api".into(),
+            risk_level: Some(worker::RiskLevel::High.into()),
+            sensitive_areas: vec![worker::SensitiveArea::Money.into()],
+            touches_interface: true,
+            ..Default::default()
+        };
+        let [schema, api] = ["schema", "api"].map(|key| worker::Change {
+            key: key.into(),
+            values: planned(key).values,
+        });
+        let api = worker::Change {
+            values: api.values.map(|values| worker::ChangeValues {
+                risk_level: worker::RiskLevel::High.into(),
+                sensitive_areas: vec![worker::SensitiveArea::Money.into()],
+                touches_interface: true,
+                ..values
+            }),
+            ..api
+        };
+        let expected = DeclareResponse {
+            is_held_by_caller: true,
+            change: Some(api.clone()),
+            no_longer_held: None,
+        };
+        for _ in 0..2 {
+            let declared = client.declare(declaration.clone()).await.unwrap();
+            assert_eq!(declared.into_inner(), expected);
+        }
+        let more = AddAttachmentRequest {
+            change: Some("api".into()),
+            ..document(task_id, worker::AttachmentLabel::FollowUp, "- More")
+        };
+        uploads.add_attachment(more).await.unwrap();
+        let read = client.get_task(GetTaskRequest { task_id }).await.unwrap();
+        let attachments = read.into_inner().attachments;
+        let about: Vec<_> = attachments.iter().map(worker::Attachment::change).collect();
+        assert_eq!(about, ["", "api"]);
+
+        let next = client.next_task(NextTaskRequest {}).await.unwrap();
+        let Some(Answer::Resumed(held)) = next.into_inner().answer else {
+            panic!("the Task is not resumed");
+        };
+        assert_eq!(held.stage(), worker::Stage::Implement);
+        assert_eq!(held.stage_change(), "schema");
+        assert_eq!(held.changes, [schema, api]);
+
+        let task = coordinator.task(TaskId(task_id)).await.unwrap();
+        let shown = host::GetTaskResponse::from(task);
+        assert_eq!(shown.risk_level(), host::RiskLevel::High);
+        let claim = shown.summary.unwrap().claim.unwrap();
+        assert_eq!(claim.stage_change(), "schema");
+        let keys: Vec<_> = shown.changes.iter().map(|change| &*change.key).collect();
+        assert_eq!(keys, ["schema", "api"]);
+        let api = shown.changes[1].values.as_ref().unwrap();
+        assert_eq!(api.custom_sensitive_areas, ["tax-rules"]);
+        assert_eq!(api.judgement_calls[0].rejected, "Round down");
+        assert_eq!(shown.changes[1].worker, "ada");
+        assert_eq!(shown.attachments[1].change(), "api");
+
+        let declaration = DeclareRequest {
+            risk_level: Some(worker::RiskLevel::Low.into()),
+            ..declaration
+        };
+        let refused = client.declare(declaration).await.unwrap_err();
+        let expected = (Code::FailedPrecondition, RefusalReason::RiskLowered);
+        assert_eq!(told(&refused), expected);
     }
 
     #[tokio::test]
@@ -1070,6 +1227,7 @@ mod tests {
             task_id,
             label: label.into(),
             text: text.into(),
+            change: None,
         }
     }
 
@@ -1188,11 +1346,13 @@ mod tests {
             let plan = PlanRequest {
                 task_id: 1,
                 plan_attachment_id: 1,
+                changes: vec![],
             };
             let expected = PlanResponse {
                 is_held_by_caller: true,
                 stage: worker::Stage::Investigate.into(),
                 accepted_next: vec![worker::Move::Report.into()],
+                stage_change: None,
                 no_longer_held: None,
             };
             let accepted = client.plan(plan).await.unwrap();
@@ -1288,6 +1448,7 @@ mod tests {
         let plan = PlanRequest {
             task_id: 1,
             plan_attachment_id: 1,
+            changes: vec![],
         };
         client.plan(plan).await.unwrap_err();
 
@@ -1511,6 +1672,7 @@ mod tests {
             let plan = PlanRequest {
                 task_id,
                 plan_attachment_id: 1,
+                changes: vec![],
             };
             let expected = PlanResponse {
                 no_longer_held: lost.clone(),
@@ -1518,6 +1680,18 @@ mod tests {
             };
             let planned = client.plan(plan).await.unwrap();
             assert_eq!(planned.into_inner(), expected);
+            let declaration = DeclareRequest {
+                task_id,
+                change: "api".into(),
+                touches_interface: true,
+                ..Default::default()
+            };
+            let expected = DeclareResponse {
+                no_longer_held: lost.clone(),
+                ..Default::default()
+            };
+            let declared = client.declare(declaration).await.unwrap();
+            assert_eq!(declared.into_inner(), expected);
             let report = ReportRequest {
                 task_id,
                 report_attachment_id: 1,

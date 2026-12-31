@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 
-use brig_domain::{TaskId, TaskKind, TaskState, WorkStanding};
+use brig_domain::{RiskLevel, TaskId, TaskKind, TaskState, WorkStanding};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
@@ -26,6 +26,7 @@ pub struct Held {
     pub task: TaskId,
     pub kind: TaskKind,
     pub project: i64,
+    pub minimum_risk: Option<RiskLevel>,
     title: String,
     pub is_start_confirmed: bool,
     pub is_stuck: bool,
@@ -193,7 +194,7 @@ impl Store {
         }
         let latest = query!(
             r#"SELECT claims.id AS "id!", claims.task_id, tasks.kind, tasks.project_id,
-                   tasks.title,
+                   tasks.title, tasks.minimum_risk,
                    claims.start_confirmed_at_ms IS NOT NULL AS "is_start_confirmed!: bool",
                    claims.ended_at_ms IS NULL AS "is_open!: bool",
                    claims.lost_as AS "lost_as: ClaimEnd",
@@ -212,15 +213,17 @@ impl Store {
         if let Some(row) = latest {
             has_asked_again = row.has_asked_again;
             let (task, title) = (TaskId(row.task_id), row.title);
+            let undecodable = |error| sqlx::Error::Decode(Box::new(error));
             if row.is_open {
                 held = Some(Held {
                     claim: row.id,
                     task,
-                    kind: row
-                        .kind
-                        .parse()
-                        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
+                    kind: row.kind.parse().map_err(undecodable)?,
                     project: row.project_id,
+                    minimum_risk: row
+                        .minimum_risk
+                        .map(|level| level.parse().map_err(undecodable))
+                        .transpose()?,
                     title,
                     is_start_confirmed: row.is_start_confirmed,
                     is_stuck: row.is_stuck,

@@ -45,6 +45,11 @@ pub enum UsageError {
     NotASandbox,
     #[error("could not read the text of {}", path.display())]
     NotReadable { path: PathBuf, source: io::Error },
+    #[error("{} is not the TOML file this command takes", path.display())]
+    NotToml {
+        path: PathBuf,
+        source: Box<toml::de::Error>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]

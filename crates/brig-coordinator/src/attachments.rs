@@ -14,6 +14,8 @@ pub struct Attachment {
     pub label: AttachmentLabel,
     /// The name of the Worker that wrote it. None when the host side did.
     pub worker: Option<String>,
+    /// The key of the Change it is about. None when it is about the whole Task.
+    pub change: Option<String>,
 }
 
 impl Coordinator {
@@ -80,6 +82,7 @@ pub mod tests {
             task_id,
             label: worker::AttachmentLabel::from(label).into(),
             text: text.into(),
+            change: None,
         };
         let checked = NewAttachment::checked(request, coordinator.config.attachment_bytes);
         let added = coordinator.add_attachment(worker, &checked.unwrap()).await;
@@ -203,6 +206,7 @@ pub mod tests {
                 task: TaskId(task),
                 label,
                 worker: Some(worker.into()),
+                change: None,
             };
             let found = read(coordinator, grace, id).await.unwrap();
             assert_eq!(found, (expected, text.to_owned()));
@@ -245,6 +249,7 @@ pub mod tests {
             task: TaskId(task),
             label: AttachmentLabel::Guidance,
             worker: None,
+            change: None,
         };
         assert_eq!(after.attachments, [guidance(first), guidance(second)]);
         after.attachments.clear();

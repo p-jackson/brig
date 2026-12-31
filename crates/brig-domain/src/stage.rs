@@ -8,33 +8,37 @@ pub enum Stage {
     Plan,
     /// Finding out what the report will say.
     Investigate,
+    /// Building a Change.
+    Implement,
 }
 
 words!(Stage {
     Plan = "plan",
     Investigate = "investigate",
+    Implement = "implement",
 });
 
 impl Stage {
-    /// The Stage a Task is in after the last Move accepted under its Claim. None when that Move
+    /// The Stage a Task of this kind is in after the last Move accepted under its Claim. None when that Move
     /// completed the Task.
     #[must_use]
-    pub const fn after(last: Option<Move>) -> Option<Self> {
-        match last {
-            None => Some(Self::Plan),
-            Some(Move::Plan) => Some(Self::Investigate),
-            Some(Move::Report) => None,
+    pub const fn after(kind: TaskKind, last: Option<Move>) -> Option<Self> {
+        match (kind, last) {
+            (_, None) => Some(Self::Plan),
+            (TaskKind::PullRequest, Some(Move::Plan)) => Some(Self::Implement),
+            (TaskKind::Report, Some(Move::Plan)) => Some(Self::Investigate),
+            (_, Some(Move::Report)) => None,
         }
     }
 
     /// The Moves the Coordinator accepts from here on a Task of this kind. A pull-request Task has
-    /// none yet.
+    /// none yet once its plan is accepted.
     #[must_use]
     pub const fn accepted_next(self, kind: TaskKind) -> &'static [Move] {
         match (kind, self) {
-            (TaskKind::PullRequest, _) => &[],
-            (TaskKind::Report, Self::Plan) => &[Move::Plan],
+            (_, Self::Plan) => &[Move::Plan],
             (TaskKind::Report, Self::Investigate) => &[Move::Report],
+            (TaskKind::PullRequest, _) | (_, Self::Implement) => &[],
         }
     }
 }
@@ -47,7 +51,7 @@ mod tests {
     fn a_report_task_goes_from_plan_to_investigate_to_complete() {
         let mut last = None;
         let mut stages = Vec::new();
-        while let Some(stage) = Stage::after(last) {
+        while let Some(stage) = Stage::after(TaskKind::Report, last) {
             stages.push(stage);
             let [next] = stage.accepted_next(TaskKind::Report) else {
                 panic!("{stage:?} accepts more than one Move");
@@ -59,9 +63,13 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_request_task_starts_at_plan_and_goes_no_further_yet() {
-        let stage = Stage::after(None).unwrap();
+    fn a_pull_request_task_goes_from_plan_to_implement_and_no_further_yet() {
+        let kind = TaskKind::PullRequest;
+        let stage = Stage::after(kind, None).unwrap();
         assert_eq!(stage, Stage::Plan);
-        assert_eq!(stage.accepted_next(TaskKind::PullRequest), []);
+        assert_eq!(stage.accepted_next(kind), [Move::Plan]);
+        let stage = Stage::after(kind, Some(Move::Plan)).unwrap();
+        assert_eq!(stage, Stage::Implement);
+        assert_eq!(stage.accepted_next(kind), []);
     }
 }

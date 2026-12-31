@@ -690,6 +690,22 @@ message GetTaskResponse {
   optional string cancel_reason = 5;
   // Every reason a Worker gave for being stuck on it, oldest first.
   repeated StuckReason stuck_reasons = 6;
+  // The Changes of the plan accepted under its latest Claim, the lowest first.
+  // Empty when that Claim was released.
+  repeated Change changes = 7;
+  // The highest Risk Level of those Changes. Absent when there are none.
+  optional RiskLevel risk_level = 8;
+}
+
+// A Change of a Task.
+message Change {
+  // The name of the Worker that declared it.
+  string worker = 1;
+  // What it is named by: 1 to 32 bytes of lower-case letters, digits and `-`,
+  // starting with a letter.
+  string key = 2;
+  // What was declared about it.
+  ChangeValues values = 3;
 }
 
 // What a Worker said when it could not carry on.
@@ -727,6 +743,8 @@ message Attachment {
   AttachmentLabel label = 3;
   // The name of the Worker that wrote it. Absent when the host side did.
   optional string worker = 4;
+  // The key of the Change it is about. Absent when it is about the whole Task.
+  optional string change = 5;
 }
 
 // What kind of document an Attachment is.
@@ -826,6 +844,9 @@ message Claim {
   bool is_worker_silent = 3;
   // Whether the Worker said that it is stuck and has not carried on since.
   bool is_stuck = 4;
+  // The key of the Change the Stage is about. Absent when it is about the whole
+  // Task.
+  optional string stage_change = 5;
 }
 
 // What a Task is expected to produce.
@@ -862,6 +883,74 @@ enum RiskLevel {
   RISK_LEVEL_HIGH = 3;
 }
 
+// What a Worker declared about a Change. Values are only ever added.
+message ChangeValues {
+  // How much could go wrong with it.
+  RiskLevel risk_level = 1;
+  // The Sensitive Areas of the fixed list that it touches.
+  repeated SensitiveArea sensitive_areas = 2;
+  // The names of the Sensitive Areas outside that list that it touches. They are a
+  // Worker's own and not to be trusted.
+  repeated string custom_sensitive_areas = 3;
+  // The Judgement Calls made in it.
+  repeated JudgementCall judgement_calls = 4;
+  // Whether it touches the interface.
+  bool touches_interface = 5;
+}
+
+// A choice that nothing had settled for the Worker and that later work will have
+// to live with.
+message JudgementCall {
+  // What it is about.
+  JudgementCallKind kind = 1;
+  // What was chosen, in one line. It is a Worker's own and not to be trusted.
+  string chosen = 2;
+  // What was rejected, in one line. It is a Worker's own and not to be trusted.
+  string rejected = 3;
+}
+
+// What a Judgement Call is about.
+enum JudgementCallKind {
+  // No kind. Never sent.
+  JUDGEMENT_CALL_KIND_UNSPECIFIED = 0;
+  // A behaviour users will notice.
+  JUDGEMENT_CALL_KIND_PRODUCT = 1;
+  // A structure or format the repository did not have.
+  JUDGEMENT_CALL_KIND_DESIGN = 2;
+}
+
+// A kind of code or configuration where a mistake is costly or hard to spot. Each
+// is touched by what a Change does and not by the name of a file.
+enum SensitiveArea {
+  // No area. Never sent.
+  SENSITIVE_AREA_UNSPECIFIED = 0;
+  // Who can sign in, or what a signed-in party may do.
+  SENSITIVE_AREA_ACCESS_CONTROL = 1;
+  // A secret, cryptography, or a protection that is in place.
+  SENSITIVE_AREA_SECURITY_CONTROLS = 2;
+  // What is charged, to whom, or what is free.
+  SENSITIVE_AREA_MONEY = 3;
+  // What runs on a pull request, or what publishes.
+  SENSITIVE_AREA_RELEASE_PIPELINE = 4;
+  // Where or how the software runs.
+  SENSITIVE_AREA_DEPLOYMENT = 5;
+  // Code that runs without being called by name, such as an install script or a
+  // git hook.
+  SENSITIVE_AREA_UNASKED_SCRIPTS = 6;
+  // A dependency or other code of a third party that was not there.
+  SENSITIVE_AREA_NEW_DEPENDENCIES = 7;
+  // The database schema, or stored data in bulk.
+  SENSITIVE_AREA_DATABASE_SCHEMA = 8;
+  // What is sent to real people, to whom or when.
+  SENSITIVE_AREA_MESSAGES_TO_PEOPLE = 9;
+  // Personal or confidential data that goes somewhere new.
+  SENSITIVE_AREA_PERSONAL_DATA = 10;
+  // What tells agents what to do, or decides how changes are reviewed.
+  SENSITIVE_AREA_AGENT_RULES = 11;
+  // The bar the Change is measured against, lowered.
+  SENSITIVE_AREA_WEAKENED_VERIFICATION = 12;
+}
+
 // Where a Task stands.
 enum TaskState {
   // No state. Refused.
@@ -886,6 +975,8 @@ enum Stage {
   STAGE_PLAN = 1;
   // Finding out what the report will say.
   STAGE_INVESTIGATE = 2;
+  // Building a Change.
+  STAGE_IMPLEMENT = 3;
 }
 
 // Which part of the record to read.

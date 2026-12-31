@@ -1,12 +1,13 @@
 use brig_proto::LONGEST_HOLD;
 use brig_proto::worker::{Refusal, RefusalReason};
 
+use crate::change::{LONGEST_AREA_NAME, LONGEST_CHANGE_KEY};
 use crate::reason::LONGEST_REASON;
 use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 use crate::watched_path::LONGEST_LABEL;
 use crate::worker::{KIT_HASH_DIGITS, LONGEST_VERSION};
-use crate::{AttachmentId, NotAName, NotAPattern, TaskId, TaskKey};
+use crate::{AttachmentId, ChangeKey, NotAName, NotAPattern, TaskId, TaskKey};
 
 /// Why a message from the wire could not be converted into domain types.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -145,6 +146,45 @@ pub enum Malformed {
         /// The field, as the message calls it.
         field: &'static str,
     },
+    /// A text is not one line of plain text.
+    #[error("`{field}` has a line break or another control character")]
+    NotOneLine {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// The key of a Change is not one.
+    #[error(
+        "`{field}` is not the key of a Change: a key is 1 to {LONGEST_CHANGE_KEY} bytes of \
+         lower-case letters, digits and `-`, starting with a letter"
+    )]
+    ChangeKey {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// The name of a custom Sensitive Area is not one.
+    #[error(
+        "`custom_sensitive_areas` holds what is not a name of its own: a name is 1 to \
+         {LONGEST_AREA_NAME} bytes of lower-case letters, digits and `-`, starting with a letter, \
+         and is not on the fixed list"
+    )]
+    CustomArea,
+    /// A list holds something twice.
+    #[error("`{field}` holds the same thing twice")]
+    Twice {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
+    /// A call that adds values to a Change has none.
+    #[error("`risk_level` is missing, and so is every other value")]
+    NothingDeclared,
+    /// One of the Changes of a plan is refused.
+    #[error("Change `{key}`: {reason}")]
+    InChange {
+        /// Its key.
+        key: ChangeKey,
+        /// Why it is refused.
+        reason: Box<Malformed>,
+    },
     /// A `Wait` is to be held for no time or for too long.
     #[error("`hold_ms` is not a time to hold a call for: it is 1 to {}", LONGEST_HOLD.as_millis())]
     Hold,
@@ -210,6 +250,9 @@ impl Malformed {
             | Self::BlankText { field }
             | Self::TextTooLong { field, .. }
             | Self::ControlCharacter { field }
+            | Self::NotOneLine { field }
+            | Self::ChangeKey { field }
+            | Self::Twice { field }
             | Self::NotADefault { field } => field,
             Self::Title => "title",
             Self::Description | Self::NothingDescribed => "description",
@@ -223,7 +266,11 @@ impl Malformed {
             }
             Self::DependencyAddedAndRemoved(_) => "no_longer_depends_on",
             Self::FollowUpTaken(_) => "follow_up",
-            Self::InTask { reason, .. } | Self::InTaskAt { reason, .. } => reason.field(),
+            Self::InTask { reason, .. }
+            | Self::InTaskAt { reason, .. }
+            | Self::InChange { reason, .. } => reason.field(),
+            Self::CustomArea => "custom_sensitive_areas",
+            Self::NothingDeclared => "risk_level",
             Self::LabelNotTaken | Self::WatchedPathLabel => "label",
             Self::Pattern(_) | Self::IsADefault => "pattern",
             Self::Hold => "hold_ms",
@@ -237,6 +284,9 @@ impl Malformed {
 impl From<&Malformed> for Refusal {
     fn from(malformed: &Malformed) -> Self {
         let reason = match malformed {
+            Malformed::InChange { key, reason } => {
+                return Self::from(&**reason).of_change(key.as_str());
+            }
             Malformed::TextTooLong { .. } => RefusalReason::TextTooLong,
             Malformed::ControlCharacter { .. } => RefusalReason::ControlCharacter,
             Malformed::CommitNotTaken => RefusalReason::CommitNotTaken,
@@ -276,6 +326,13 @@ mod tests {
                 found: 2,
             },
             Malformed::ControlCharacter { field: "text" },
+            Malformed::NotOneLine { field: "chosen" },
+            Malformed::ChangeKey { field: "change" },
+            Malformed::CustomArea,
+            Malformed::Twice {
+                field: "sensitive_areas",
+            },
+            Malformed::NothingDeclared,
             Malformed::Hold,
             Malformed::CommitNotTaken,
             Malformed::BrigWorkerVersion,

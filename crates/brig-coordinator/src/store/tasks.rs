@@ -16,6 +16,7 @@ use super::in_line::PullRequestDependencies;
 use super::projects::project_id;
 use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
+use super::task_changes::changes_of;
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
 use crate::{
@@ -240,6 +241,7 @@ pub async fn task(
     .fetch_one(&mut *connection)
     .await?;
     let stuck_reasons = stuck_reasons(connection, id).await?;
+    let changes = changes_of(connection, id).await?;
     let attachments = of_task_and_reports_of_its_dependencies(connection, id).await?;
     let (attachments, mut reports): (Vec<_>, Vec<_>) = attachments
         .into_iter()
@@ -259,6 +261,7 @@ pub async fn task(
         attachments,
         cancel_reason: texts.cancel_reason,
         stuck_reasons,
+        changes,
     }))
 }
 
@@ -478,6 +481,8 @@ pub async fn summaries(
                workers.name AS "holder?", workers.id AS "holder_id?",
                (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)
                    AS "last_move?",
+               (SELECT key FROM changes WHERE claim_id = claims.id ORDER BY position LIMIT 1)
+                   AS "lowest_change?",
                EXISTS (SELECT 1 FROM stuck_reasons
                        WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
                    AS "is_stuck!: bool"
@@ -494,8 +499,9 @@ pub async fn summaries(
     )
     .try_map(|row| {
         let undecodable = |error| sqlx::Error::Decode(Box::new(error));
+        let kind = row.kind.parse().map_err(undecodable)?;
         let last_move = row.last_move.map(|kind| kind.parse::<Move>());
-        let stage = Stage::after(last_move.transpose().map_err(undecodable)?);
+        let stage = Stage::after(kind, last_move.transpose().map_err(undecodable)?);
         let end = if row.is_complete {
             Some(TaskEnd::Complete)
         } else {
@@ -504,7 +510,7 @@ pub async fn summaries(
         Ok(TaskSummary {
             id: TaskId(row.id),
             project: row.project,
-            kind: row.kind.parse().map_err(undecodable)?,
+            kind,
             repository: row.repository,
             title: row.title,
             ticket: row.ticket,
@@ -523,6 +529,7 @@ pub async fn summaries(
                 .map(|((worker, id), stage)| Claim {
                     worker,
                     stage,
+                    stage_change: row.lowest_change,
                     is_worker_silent: silence.is_silent(id),
                     is_stuck: row.is_stuck,
                 }),

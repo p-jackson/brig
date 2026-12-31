@@ -43,6 +43,13 @@ service WorkerService {
   // depends on, or one the host side wrote on any Task of that Project.
   // PERMISSION_DENIED for any other, whether or not it exists.
   rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse);
+  // Adds to what the caller declared about one Change of the Task it holds. It is
+  // not a Move and needs no Attachment. FAILED_PRECONDITION when the Task has no
+  // such Change, or for a Risk Level lower than the Change has.
+  // RESOURCE_EXHAUSTED when the Change has as many values of a kind as it may. What
+  // the Change has already is not added again, and making the last accepted call
+  // again is answered in the same way.
+  rpc Declare(DeclareRequest) returns (DeclareResponse);
   // Makes the Move that ends the plan Stage. FAILED_PRECONDITION when the Stage
   // of the Task does not accept it or it cannot rest on the Attachment it names.
   // Making the last accepted Move again is answered in the same way.
@@ -56,8 +63,9 @@ service WorkerService {
 // other calls because its messages may be far longer.
 service AttachmentService {
   // Adds an Attachment to the Task the caller holds. The same text with the same
-  // label under the same Claim is added once, and answered with the same id each
-  // time. RESOURCE_EXHAUSTED when the Claim has as many as it may.
+  // label and Change under the same Claim is added once, and answered with the same
+  // id each time. FAILED_PRECONDITION when the Task has no such Change.
+  // RESOURCE_EXHAUSTED when the Claim has as many as it may.
   rpc AddAttachment(AddAttachmentRequest) returns (AddAttachmentResponse);
 }
 
@@ -101,10 +109,25 @@ message HeldTask {
   // The Stage it is in.
   Stage stage = 3;
   // The Moves the Coordinator would accept next, once the start is confirmed.
-  // Empty for a pull-request Task, whose Moves are not here yet.
+  // Empty for a pull-request Task past its plan, whose other Moves are not here
+  // yet.
   repeated Move accepted_next = 4;
   // Whether the caller said that it is stuck and has not carried on since.
   bool is_stuck = 5;
+  // The Changes of its accepted plan, the lowest first. Empty before that, and for
+  // a report Task.
+  repeated Change changes = 6;
+  // The key of the Change the Stage is about. Absent when it is about the whole
+  // Task.
+  optional string stage_change = 7;
+}
+
+// A Change of a Task the caller holds.
+message Change {
+  // What every call names it by.
+  string key = 1;
+  // What was declared about it.
+  ChangeValues values = 2;
 }
 
 // A Task that another depends on, with what it produced.
@@ -290,6 +313,8 @@ message AddAttachmentRequest {
   // character but newline and tab, and is at most 1 MiB unless the Coordinator
   // is configured otherwise.
   string text = 3;
+  // The key of the Change it is about. Absent when it is about the whole Task.
+  optional string change = 4;
 }
 
 // The Attachment was added, or was there already.
@@ -302,13 +327,53 @@ message AddAttachmentResponse {
   optional LostTask no_longer_held = 3;
 }
 
-// The plan Move of a report Task.
+// What to add to a Change. At least one value is there.
+message DeclareRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // The key of the Change.
+  string change = 2;
+  // Its Risk Level from now on, which is not lower than the one it has.
+  optional RiskLevel risk_level = 3;
+  // Sensitive Areas of the fixed list that it touches, none of them twice.
+  repeated SensitiveArea sensitive_areas = 4;
+  // Sensitive Areas outside that list that it touches, as ChangeValues has them.
+  repeated string custom_sensitive_areas = 5;
+  // A Judgement Call made in it.
+  optional JudgementCall judgement_call = 6;
+  // Whether to mark it as touching the interface. False takes no mark away.
+  bool touches_interface = 7;
+}
+
+// The values were added.
+message DeclareResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // The Change with all that is declared about it now.
+  Change change = 2;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 3;
+}
+
+// The plan Move.
 message PlanRequest {
   // The id of the Task the caller holds.
   int64 task_id = 1;
   // The id of an Attachment labelled plan, written under this Claim and named by
   // no Move before.
   int64 plan_attachment_id = 2;
+  // The Changes the work is split into, each built on the one before it: 1 to 12
+  // for a pull-request Task, and none for a report Task.
+  repeated PlannedChange changes = 3;
+}
+
+// A Change as the plan has it.
+message PlannedChange {
+  // What every later call names it by: 1 to 32 bytes of lower-case letters, digits
+  // and `-`, starting with a letter. No other Change of the plan has it.
+  string key = 1;
+  // What is declared about it. Its Risk Level is not below the Task's minimum.
+  ChangeValues values = 2;
 }
 
 // The plan Move was accepted.
@@ -321,6 +386,9 @@ message PlanResponse {
   repeated Move accepted_next = 3;
   // Set when the host side ended the caller's Claim on the Task.
   optional LostTask no_longer_held = 4;
+  // The key of the Change the Stage is about. Absent when it is about the whole
+  // Task.
+  optional string stage_change = 5;
 }
 
 // The report Move.
@@ -353,6 +421,8 @@ message Attachment {
   AttachmentLabel label = 3;
   // The name of the Worker that wrote it. Absent when the host side did.
   optional string worker = 4;
+  // The key of the Change it is about. Absent when it is about the whole Task.
+  optional string change = 5;
 }
 
 // What the host side wrote about a Task, and where it stands.
@@ -428,7 +498,7 @@ enum Priority {
 
 // How much could go wrong with a Change.
 enum RiskLevel {
-  // No level. Never sent.
+  // No level. Refused.
   RISK_LEVEL_UNSPECIFIED = 0;
   // Little.
   RISK_LEVEL_LOW = 1;
@@ -436,6 +506,76 @@ enum RiskLevel {
   RISK_LEVEL_MEDIUM = 2;
   // A lot.
   RISK_LEVEL_HIGH = 3;
+}
+
+// What a Worker declared about a Change. Values are only ever added.
+message ChangeValues {
+  // How much could go wrong with it.
+  RiskLevel risk_level = 1;
+  // The Sensitive Areas of the fixed list that it touches, none of them twice.
+  repeated SensitiveArea sensitive_areas = 2;
+  // The Sensitive Areas outside that list that it touches, by the names the
+  // repository's own instructions give them: at most 8, none of them twice. A
+  // name is 1 to 48 bytes of lower-case letters, digits and `-`, starting with a
+  // letter, and is not the name of one of the fixed list.
+  repeated string custom_sensitive_areas = 3;
+  // The Judgement Calls made in it: at most 8, none of them twice.
+  repeated JudgementCall judgement_calls = 4;
+  // Whether it touches the interface.
+  bool touches_interface = 5;
+}
+
+// A choice that nothing had settled for the Worker and that later work will have
+// to live with.
+message JudgementCall {
+  // What it is about.
+  JudgementCallKind kind = 1;
+  // What was chosen: one line of 1 to 500 bytes.
+  string chosen = 2;
+  // What was rejected: one line of 1 to 500 bytes.
+  string rejected = 3;
+}
+
+// What a Judgement Call is about.
+enum JudgementCallKind {
+  // No kind. Refused.
+  JUDGEMENT_CALL_KIND_UNSPECIFIED = 0;
+  // A behaviour users will notice.
+  JUDGEMENT_CALL_KIND_PRODUCT = 1;
+  // A structure or format the repository did not have.
+  JUDGEMENT_CALL_KIND_DESIGN = 2;
+}
+
+// A kind of code or configuration where a mistake is costly or hard to spot. Each
+// is touched by what a Change does and not by the name of a file.
+enum SensitiveArea {
+  // No area. Refused.
+  SENSITIVE_AREA_UNSPECIFIED = 0;
+  // Who can sign in, or what a signed-in party may do.
+  SENSITIVE_AREA_ACCESS_CONTROL = 1;
+  // A secret, cryptography, or a protection that is in place.
+  SENSITIVE_AREA_SECURITY_CONTROLS = 2;
+  // What is charged, to whom, or what is free.
+  SENSITIVE_AREA_MONEY = 3;
+  // What runs on a pull request, or what publishes.
+  SENSITIVE_AREA_RELEASE_PIPELINE = 4;
+  // Where or how the software runs.
+  SENSITIVE_AREA_DEPLOYMENT = 5;
+  // Code that runs without being called by name, such as an install script or a
+  // git hook.
+  SENSITIVE_AREA_UNASKED_SCRIPTS = 6;
+  // A dependency or other code of a third party that was not there.
+  SENSITIVE_AREA_NEW_DEPENDENCIES = 7;
+  // The database schema, or stored data in bulk.
+  SENSITIVE_AREA_DATABASE_SCHEMA = 8;
+  // What is sent to real people, to whom or when.
+  SENSITIVE_AREA_MESSAGES_TO_PEOPLE = 9;
+  // Personal or confidential data that goes somewhere new.
+  SENSITIVE_AREA_PERSONAL_DATA = 10;
+  // What tells agents what to do, or decides how changes are reviewed.
+  SENSITIVE_AREA_AGENT_RULES = 11;
+  // The bar the Change is measured against, lowered.
+  SENSITIVE_AREA_WEAKENED_VERIFICATION = 12;
 }
 
 // Where a Task stands.
@@ -462,6 +602,8 @@ enum Stage {
   STAGE_PLAN = 1;
   // Finding out what the report will say.
   STAGE_INVESTIGATE = 2;
+  // Building a Change.
+  STAGE_IMPLEMENT = 3;
 }
 
 // A Worker's statement that a Stage has ended.
@@ -488,6 +630,9 @@ message Refusal {
   // How long to wait before the same call can be accepted, in milliseconds.
   // Absent unless the caller made too many calls.
   optional uint64 wait_ms = 4;
+  // The key of the Change of a plan that failed. Absent when no one Change did, or
+  // when its key is what failed.
+  optional string change = 5;
 }
 
 // Every reason a Refusal can give.
@@ -541,4 +686,18 @@ enum RefusalReason {
   REFUSAL_REASON_TOO_MANY_CALLS = 21;
   // The Claim has as many stuck reasons as it may.
   REFUSAL_REASON_TOO_MANY_STUCK_REASONS = 22;
+  // The Task has no Change with the key the call names.
+  REFUSAL_REASON_NO_SUCH_CHANGE = 23;
+  // The plan of a pull-request Task lists no Change.
+  REFUSAL_REASON_NO_CHANGES = 24;
+  // The plan lists Changes, and a report Task has none.
+  REFUSAL_REASON_CHANGES_NOT_TAKEN = 25;
+  // The Risk Level of a Change is below the Task's minimum.
+  REFUSAL_REASON_RISK_BELOW_MINIMUM = 26;
+  // The Risk Level is lower than the one the Change has.
+  REFUSAL_REASON_RISK_LOWERED = 27;
+  // The Change has as many custom Sensitive Areas as it may.
+  REFUSAL_REASON_TOO_MANY_SENSITIVE_AREAS = 28;
+  // The Change has as many Judgement Calls as it may.
+  REFUSAL_REASON_TOO_MANY_JUDGEMENT_CALLS = 29;
 }

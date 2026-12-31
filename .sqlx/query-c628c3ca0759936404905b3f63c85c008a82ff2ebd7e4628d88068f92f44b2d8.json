@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO declarations (claim_id, change_key, added, accepted_at_ms)\n             VALUES (?1, ?2, ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "c628c3ca0759936404905b3f63c85c008a82ff2ebd7e4628d88068f92f44b2d8"
+}

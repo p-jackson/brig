@@ -9,6 +9,7 @@ mod projects;
 mod refusals;
 mod repositories;
 mod stuck;
+mod task_changes;
 mod tasks;
 mod workers;
 

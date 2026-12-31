@@ -8,13 +8,16 @@ const LONGEST_NAME: usize = 48;
 )]
 pub struct NotAName;
 
-pub fn checked_name(text: &str) -> Result<String, NotAName> {
-    let is_name = text.len() <= LONGEST_NAME
+pub fn has_the_shape_of_a_name(text: &str, longest: usize) -> bool {
+    text.len() <= longest
         && text.starts_with(|first: char| first.is_ascii_lowercase())
         && text
             .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'));
-    if is_name {
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+}
+
+pub fn checked_name(text: &str) -> Result<String, NotAName> {
+    if has_the_shape_of_a_name(text, LONGEST_NAME) {
         Ok(text.to_owned())
     } else {
         Err(NotAName)

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\" FROM attachments\n               WHERE claim_id = ?1 AND label = ?2 AND text_hash = ?3",
+  "query": "SELECT id AS \"id!\" FROM attachments\n               WHERE claim_id = ?1 AND label = ?2 AND text_hash = ?3\n                   AND change_key IS ?4",
   "describe": {
     "columns": [
       {
@@ -16,11 +16,11 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 4
     },
     "nullable": [
       false
     ]
   },
-  "hash": "475f2355dbce278a405d5bea8affd65f671462579583679d99608d4b8beb5ce3"
+  "hash": "78071b6a9f1354367c08d32cff8977df54bdc36539ab54899b990d8ad8797196"
 }

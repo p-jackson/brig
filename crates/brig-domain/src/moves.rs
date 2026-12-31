@@ -1,7 +1,8 @@
 use brig_proto::worker::{self, PlanRequest, ReportRequest};
 
+use crate::change::planned_changes;
 use crate::words::words;
-use crate::{AttachmentId, AttachmentLabel, Malformed, TaskId};
+use crate::{AttachmentId, AttachmentLabel, Malformed, PlannedChange, TaskId, TaskKind};
 
 /// A Worker's statement that a Stage has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,24 +38,65 @@ impl From<Move> for worker::Move {
     }
 }
 
+/// The values a Move carries beside its Attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveValues {
+    /// Those of a plan: its Changes in order, the lowest first. A report Task has none.
+    Plan(Vec<PlannedChange>),
+    /// Those of a report, which are none.
+    Report,
+}
+
 /// A Move as a Worker makes it. Two that are equal are the same Move made twice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMove {
     /// The Task whose Stage has ended.
     pub task: TaskId,
-    /// Which Move it is.
-    pub kind: Move,
+    /// Which Move it is, with its values.
+    pub values: MoveValues,
     /// The Attachment it rests on.
     pub attachment: AttachmentId,
 }
 
-impl From<PlanRequest> for NewMove {
-    fn from(request: PlanRequest) -> Self {
-        Self {
-            task: TaskId(request.task_id),
-            kind: Move::Plan,
-            attachment: AttachmentId(request.plan_attachment_id),
+impl NewMove {
+    /// Which Move it is.
+    #[must_use]
+    pub const fn kind(&self) -> Move {
+        match self.values {
+            MoveValues::Plan(_) => Move::Plan,
+            MoveValues::Report => Move::Report,
         }
+    }
+
+    /// The Changes of a plan. Empty for every other Move.
+    #[must_use]
+    pub fn changes(&self) -> &[PlannedChange] {
+        match &self.values {
+            MoveValues::Plan(changes) => changes,
+            MoveValues::Report => &[],
+        }
+    }
+
+    /// The kind of Task the Move is for.
+    #[must_use]
+    pub fn task_kind(&self) -> TaskKind {
+        if self.changes().is_empty() {
+            TaskKind::Report
+        } else {
+            TaskKind::PullRequest
+        }
+    }
+}
+
+impl TryFrom<PlanRequest> for NewMove {
+    type Error = Malformed;
+
+    fn try_from(request: PlanRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            task: TaskId(request.task_id),
+            values: MoveValues::Plan(planned_changes(request.changes)?),
+            attachment: AttachmentId(request.plan_attachment_id),
+        })
     }
 }
 
@@ -67,7 +109,7 @@ impl TryFrom<ReportRequest> for NewMove {
         }
         Ok(Self {
             task: TaskId(request.task_id),
-            kind: Move::Report,
+            values: MoveValues::Report,
             attachment: AttachmentId(request.report_attachment_id),
         })
     }
@@ -86,7 +128,7 @@ mod tests {
         };
         let expected = NewMove {
             task: TaskId(1),
-            kind: Move::Report,
+            values: MoveValues::Report,
             attachment: AttachmentId(2),
         };
         assert_eq!(NewMove::try_from(request.clone()), Ok(expected));
