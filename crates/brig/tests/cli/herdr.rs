@@ -119,37 +119,70 @@ fn a_loop_that_gives_up_clears_the_name() {
 }
 
 #[test]
-fn a_herdr_that_refuses_or_is_missing_stops_no_session() {
+fn a_loop_names_its_pane_again_until_herdr_takes_the_name() {
     let (home, _) = home_with_a_held_task().unwrap();
     let _coordinator = home.start_coordinator().unwrap();
-    let refusing = SbxStandIn::new().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    stand_in.expect(NAME, &failing("busy")).unwrap();
     for call in [NAME, CLEAR] {
-        refusing.expect(call, &failing("pane_not_found")).unwrap();
+        stand_in.expect(call, &Answer::default()).unwrap();
     }
-    let missing = SbxStandIn::new().unwrap().without_herdr().unwrap();
-    for (stand_in, calls, reason) in [
-        (
-            refusing,
-            &[LS, NAME, RUN, CLEAR][..],
-            "`herdr pane` ended with exit status: 1: pane_not_found",
-        ),
-        (
-            missing,
-            &[LS, RUN],
-            "could not start `herdr`: No such file or directory (os error 2)",
-        ),
-    ] {
-        expect_sandbox(&stand_in, "stopped").unwrap();
-        stand_in.expect(RUN, &failing("")).unwrap();
-        let open = Open::spawn(&mut open_in_herdr(&home, &stand_in)).unwrap();
-        let warned = format!(
-            "warning: herdr was not told the Worker's name: {reason}\n\
-             warning: herdr was not told to forget the Worker's name: {reason}\n"
-        );
-        open.assert_ends(0, "", &warned).unwrap();
-        assert_eq!(made(&stand_in).unwrap(), calls);
-        assert_only_sessions_have_the_hint(&stand_in).unwrap();
+    for _ in 0..3 {
+        stand_in.expect(RUN_LOOPING, &failing("")).unwrap();
     }
+    let open = Open::spawn(open_in_herdr(&home, &stand_in).arg("--loop")).unwrap();
+    let ended = open.ended().unwrap();
+    assert_eq!(ended.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert_eq!(said.matches("warning: ").count(), 1, "{said}");
+    assert_eq!(
+        made(&stand_in).unwrap(),
+        [LS, NAME, RUN_LOOPING, NAME, RUN_LOOPING, RUN_LOOPING, CLEAR]
+    );
+}
+
+#[test]
+fn a_herdr_that_refuses_stops_no_session() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    stand_in.expect(RUN, &failing("")).unwrap();
+    for call in [NAME, CLEAR] {
+        stand_in.expect(call, &failing("pane_not_found")).unwrap();
+    }
+    let open = Open::spawn(&mut open_in_herdr(&home, &stand_in)).unwrap();
+    let reason = "`herdr pane` ended with exit status: 1: pane_not_found";
+    let warned = format!(
+        "warning: herdr was not told the Worker's name: {reason}\n\
+         warning: herdr was not told to forget the Worker's name: {reason}\n"
+    );
+    open.assert_ends(0, "", &warned).unwrap();
+    assert_eq!(made(&stand_in).unwrap(), [LS, NAME, RUN, CLEAR]);
+    assert_only_sessions_have_the_hint(&stand_in).unwrap();
+}
+
+#[test]
+fn a_herdr_that_is_missing_is_said_once_and_stops_no_session() {
+    let (home, _) = home_with_a_held_task().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap().without_herdr().unwrap();
+    expect_sandbox(&stand_in, "stopped").unwrap();
+    for _ in 0..3 {
+        stand_in.expect(RUN_LOOPING, &failing("")).unwrap();
+    }
+    let open = Open::spawn(open_in_herdr(&home, &stand_in).arg("--loop")).unwrap();
+    let ended = open.ended().unwrap();
+    let said = String::from_utf8_lossy(&ended.stderr);
+    let warning = "warning: herdr was not told the Worker's name: could not start `herdr`: No such \
+                   file or directory (os error 2)\nerror: gave up on the Worker ada: ";
+    assert!(said.starts_with(warning), "{said}");
+    assert_eq!(
+        made(&stand_in).unwrap(),
+        [LS, RUN_LOOPING, RUN_LOOPING, RUN_LOOPING]
+    );
+    assert_only_sessions_have_the_hint(&stand_in).unwrap();
 }
 
 #[test]
