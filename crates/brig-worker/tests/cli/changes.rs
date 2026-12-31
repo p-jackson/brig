@@ -120,8 +120,10 @@ Accepted next: implement
 accepted
 Changes:
   api
+    Stage: implement
     Risk Level: high
     Touches the interface: yes
+    Reviews needed: code, security, interface
     Sensitive Areas: access-control
     Custom Sensitive Areas: seasons
     Judgement Call: product
@@ -157,16 +159,20 @@ Stage: implement, Change schema
 Accepted next: implement
 Changes:
   schema
+    Stage: implement
     Risk Level: medium
     Touches the interface: no
+    Reviews needed: code, security
     Sensitive Areas: money, database-schema
     Custom Sensitive Areas: tax-rules
     Judgement Call: design
       Chosen: A table for each kind
       Rejected: One table with a kind column
   api
+    Stage: implement
     Risk Level: high
     Touches the interface: yes
+    Reviews needed: code, security, interface
     Sensitive Areas: access-control
     Custom Sensitive Areas: seasons
     Judgement Call: product
@@ -213,8 +219,10 @@ Priority: normal
 Risk Level: high
 Changes:
   schema
+    Stage: implement
     Risk Level: medium
     Touches the interface: no
+    Reviews needed: code, security
     Sensitive Areas: money, database-schema
     Custom Sensitive Areas:
 --- begin text by Worker brig-1, [..] ---
@@ -226,8 +234,10 @@ Chosen: A table for each kind
 Rejected: One table with a kind column
 --- end text by Worker brig-1, [..] ---
   api
+    Stage: implement
     Risk Level: high
     Touches the interface: yes
+    Reviews needed: code, security, interface
     Judgement Call: product
 --- begin text by Worker brig-1, [..] ---
 Chosen: Round up
@@ -267,6 +277,7 @@ fn the_host_side_reads_the_changes_as_json_with_who_wrote_each_text() {
   "changes": [
     {
       "key": "schema",
+      "stage": "implement",
       "risk_level": "medium",
       "touches_interface": false,
       "sensitive_areas": [
@@ -295,7 +306,13 @@ fn the_host_side_reads_the_changes_as_json_with_who_wrote_each_text() {
       "base": null,
       "head": null,
       "is_due_again": false,
-      "watched_paths": []
+      "watched_paths": [],
+      "checks": null,
+      "required_reviews": [
+        "code",
+        "security"
+      ],
+      "reviews": []
     },
 ...
       "worker": "brig-1",

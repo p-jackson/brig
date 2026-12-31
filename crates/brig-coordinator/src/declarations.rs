@@ -156,7 +156,7 @@ pub mod tests {
         assert_eq!(keys(&shown), ["schema", "api"]);
         assert_eq!(shown.risk_level(), Some(RiskLevel::Medium));
         let claim = shown.summary.claim.unwrap();
-        assert_eq!(claim.stage_change.as_deref(), Some("schema"));
+        assert_eq!(claim.progress.change.unwrap().as_str(), "schema");
         let kept: Vec<(i64, String)> =
             sqlx::query_as("SELECT accepted_at_ms, planned_changes FROM moves")
                 .fetch_all(coordinator.store.pool())

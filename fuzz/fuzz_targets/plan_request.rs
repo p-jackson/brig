@@ -29,7 +29,7 @@ fuzz_target!(|wire: &[u8]| {
     if let Ok(made) = made {
         assert_eq!(made.kind(), Move::Plan);
         assert_eq!(made.task.0, task);
-        assert_eq!(made.attachment.0, attachment);
+        assert_eq!(made.attachment.map(|id| id.0), Some(attachment));
         assert_eq!(made.task_kind() == TaskKind::Report, sent.is_empty());
         assert_eq!(made.changes().len(), sent.len());
         for (kept, sent) in made.changes().iter().zip(sent) {

@@ -1,6 +1,6 @@
 use brig_domain::{
-    BuiltChange, ChangeKey, CommitId, MatchedPath, MoveValues, NewMove, TaskId, WatchedPath,
-    WatchedPaths, cut_files,
+    BuiltChange, ChangeKey, ChangeProgress, CommitId, MatchedPath, MoveValues, NewMove, TaskId,
+    WatchedPath, WatchedPaths, cut_files,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -9,8 +9,9 @@ use sqlx::types::Json;
 use sqlx::{query, query_scalar};
 
 use super::Store;
-use super::claims::holding;
+use super::claims::{Held, holding};
 use super::moves::{check, insert, last_move, undecodable};
+use super::progress::progress_of;
 use super::stuck::end_being_stuck;
 use crate::claims::WorkerCallError;
 use crate::git::{Fetched, GitError, MOST_FETCHED_FOR_A_CLAIM};
@@ -27,11 +28,11 @@ impl Store {
         let last = last_move(&mut call.transaction, worker, made.task).await?;
         let held = holding(call.held.as_ref(), made.task)?;
         if let Some(last) = last.as_ref().filter(|last| made.repeats(last)) {
-            let implemented = implemented(&mut call.transaction, held.claim, last).await?;
+            let implemented = implemented(&mut call.transaction, held, last).await?;
             call.transaction.commit().await?;
             return Ok(Begun::Accepted(implemented));
         }
-        let base = check(&mut call.transaction, held, last.as_ref(), made).await?;
+        let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
         let of_worker = query!("SELECT name, checkout FROM workers WHERE id = ?1", worker)
             .fetch_one(&mut *call.transaction)
             .await?;
@@ -42,7 +43,7 @@ impl Store {
         let fetched_bytes = u64::try_from(fetched_bytes).unwrap_or_default();
         Ok(Begun::ToFetch(ToFetch {
             room: MOST_FETCHED_FOR_A_CLAIM.saturating_sub(fetched_bytes),
-            base: base.ok_or(sqlx::Error::RowNotFound)?,
+            base: allowed.base.ok_or(sqlx::Error::RowNotFound)?,
             worker_name: of_worker.name,
             checkout: of_worker.checkout.ok_or(sqlx::Error::RowNotFound)?.into(),
         }))
@@ -61,7 +62,7 @@ impl Store {
         let held = holding(call.held.as_ref(), made.task)?;
         let claim = held.claim;
         if let Some(last) = last.as_ref().filter(|last| made.repeats(last)) {
-            let implemented = implemented(&mut call.transaction, claim, last).await?;
+            let implemented = implemented(&mut call.transaction, held, last).await?;
             call.transaction.commit().await?;
             return Ok(implemented);
         }
@@ -71,13 +72,13 @@ impl Store {
         };
         let watched = watched_paths_of(&mut call.transaction, made.task).await?;
         let matched = watched.matched_in(&fetched.files).map_err(undecodable)?;
-        let id = insert(&mut call.transaction, made, claim, at).await?;
+        let id = insert(&mut call.transaction, made, claim, None, at).await?;
         record(&mut call.transaction, claim, built, fetched).await?;
         for path in &matched {
             record_match(&mut call.transaction, claim, &built.change, path, id).await?;
         }
         end_being_stuck(&mut call.transaction, claim, at).await?;
-        let implemented = implemented(&mut call.transaction, claim, made).await?;
+        let implemented = implemented(&mut call.transaction, held, made).await?;
         keep.await
             .map_err(|error| not_fetched(made.task, &error).about(made.task))?;
         call.transaction.commit().await?;
@@ -85,41 +86,27 @@ impl Store {
     }
 }
 
-pub async fn base_of(
-    connection: &mut SqliteConnection,
-    claim: i64,
-    built: &BuiltChange,
-) -> Result<Result<CommitId, Refusal>, sqlx::Error> {
-    let key = built.change.as_str();
-    let found = query!(
-        r#"SELECT below.key AS "below?", below.head
-           FROM changes LEFT JOIN changes AS below
-               ON below.claim_id = changes.claim_id AND below.position = changes.position - 1
-           WHERE changes.claim_id = ?1 AND changes.key = ?2"#,
-        claim,
-        key
-    )
-    .fetch_optional(connection)
-    .await?;
-    let Some(found) = found else {
-        return Ok(Err(
-            Refusal::from(RefusalReason::NoSuchChange).naming("change")
-        ));
-    };
-    let Some(below) = found.below else {
+pub fn base_of(changes: &[ChangeProgress], built: &BuiltChange) -> Result<CommitId, Refusal> {
+    let position = changes
+        .iter()
+        .position(|change| change.key == built.change)
+        .ok_or_else(|| Refusal::from(RefusalReason::NoSuchChange).naming("change"))?;
+    let below = position.checked_sub(1).and_then(|below| changes.get(below));
+    let Some(below) = below else {
         let base = built.base.clone();
-        return Ok(base.ok_or_else(|| Refusal::from(RefusalReason::NoBase).naming("base")));
+        return base.ok_or_else(|| Refusal::from(RefusalReason::NoBase).naming("base"));
     };
-    let Some(head) = found.head else {
+    let key = below.key.as_str();
+    let Some(commits) = &below.commits else {
         let reason = RefusalReason::ChangeBelowNotImplemented;
-        return Ok(Err(Refusal::from(reason).of_change(below)));
+        return Err(Refusal::from(reason).of_change(key));
     };
-    let head: CommitId = head.parse().map_err(undecodable)?;
-    if built.base.as_ref().is_some_and(|base| *base != head) {
+    let head = &commits.head;
+    if built.base.as_ref().is_some_and(|base| base != head) {
         let refusal = Refusal::from(RefusalReason::BaseNotTheHeadBelow);
-        return Ok(Err(refusal.naming("base").of_change(below)));
+        return Err(refusal.naming("base").of_change(key));
     }
-    Ok(Ok(head))
+    Ok(head.clone())
 }
 
 async fn watched_paths_of(
@@ -222,19 +209,15 @@ async fn record_match(
 
 async fn implemented(
     connection: &mut SqliteConnection,
-    claim: i64,
+    held: &Held,
     last: &NewMove,
 ) -> Result<Implemented, sqlx::Error> {
+    let claim = held.claim;
     let base = match &last.values {
         MoveValues::Implement(built) => built.base.clone(),
-        MoveValues::Plan(_) | MoveValues::Report => None,
+        _ => None,
     };
-    let stage_change = query_scalar!(
-        "SELECT key FROM changes WHERE claim_id = ?1 ORDER BY position LIMIT 1",
-        claim
-    )
-    .fetch_one(&mut *connection)
-    .await?;
+    let progress = progress_of(connection, claim, held.kind).await?;
     let watched_paths = query!(
         r#"SELECT pattern, label, files AS "files: Json<Vec<String>>", matches
            FROM watched_path_matches
@@ -251,7 +234,7 @@ async fn implemented(
     .await?;
     Ok(Implemented {
         base: base.ok_or(sqlx::Error::RowNotFound)?,
-        stage_change,
+        progress: progress.ok_or(sqlx::Error::RowNotFound)?,
         watched_paths,
     })
 }

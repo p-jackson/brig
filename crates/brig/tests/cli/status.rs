@@ -50,7 +50,7 @@ fn a_running_coordinator_is_shown() {
         .code(0)
         .stdout_eq(str![[r#"
 Version: [VERSION] ([COMMIT])
-Protocol version: 12
+Protocol version: 13
 Up for: [..]s
 Lead's skills: not installed: run `brig skill install`
 
@@ -70,7 +70,7 @@ fn json_holds_the_same() {
   "reachable": true,
   "version": "[VERSION]",
   "commit": "[COMMIT]",
-  "protocol_version": 12,
+  "protocol_version": 13,
   "uptime_ms": [..],
   "lead_skills": "not_installed"
 }

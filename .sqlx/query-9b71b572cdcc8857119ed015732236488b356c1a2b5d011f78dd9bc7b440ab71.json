@@ -1,0 +1,81 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT key, declared AS \"declared: Json<ChangeValues>\", base, head, fingerprint,\n               EXISTS (SELECT 1 FROM watched_path_matches\n                       WHERE claim_id = changes.claim_id AND change_key = changes.key)\n                   AS \"is_watched!: bool\"\n           FROM changes WHERE claim_id = ?1 ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "name": "key",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "declared: Json<ChangeValues>",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "declared"
+          }
+        }
+      },
+      {
+        "name": "base",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "base"
+          }
+        }
+      },
+      {
+        "name": "head",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "head"
+          }
+        }
+      },
+      {
+        "name": "fingerprint",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "fingerprint"
+          }
+        }
+      },
+      {
+        "name": "is_watched!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "9b71b572cdcc8857119ed015732236488b356c1a2b5d011f78dd9bc7b440ab71"
+}

@@ -1,9 +1,15 @@
-use brig_proto::worker::{self, ImplementRequest, PlanRequest, ReportRequest};
+use std::collections::BTreeMap;
+
+use brig_proto::worker::{
+    self, ChecksRequest, ImplementRequest, PlanRequest, ReportRequest, SelfReviewRequest,
+};
 
 use crate::change::planned_changes;
+use crate::review::given_reviews;
 use crate::words::words;
 use crate::{
-    AttachmentId, AttachmentLabel, ChangeKey, CommitId, Malformed, PlannedChange, TaskId, TaskKind,
+    AttachmentId, AttachmentLabel, ChangeKey, ChecksResult, CommitId, GivenReview, Malformed,
+    PlannedChange, Reviewer, TaskId, TaskKind,
 };
 
 /// A Worker's statement that a Stage has ended.
@@ -15,22 +21,30 @@ pub enum Move {
     Report,
     /// A Change is built.
     Implement,
+    /// The repository's checks ran on a Change.
+    Checks,
+    /// Every required reviewer looked at a Change.
+    SelfReview,
 }
 
 words!(only Move {
     Plan = "plan",
     Report = "report",
     Implement = "implement",
+    Checks = "checks",
+    SelfReview = "self-review",
 });
 
 impl Move {
-    /// The label of the Attachment the Move rests on.
+    /// The label of the Attachments the Move rests on.
     #[must_use]
     pub const fn rests_on(self) -> AttachmentLabel {
         match self {
             Self::Plan => AttachmentLabel::Plan,
             Self::Report => AttachmentLabel::Report,
             Self::Implement => AttachmentLabel::Evidence,
+            Self::Checks => AttachmentLabel::Checks,
+            Self::SelfReview => AttachmentLabel::SelfReview,
         }
     }
 }
@@ -41,6 +55,8 @@ impl From<Move> for worker::Move {
             Move::Plan => Self::Plan,
             Move::Report => Self::Report,
             Move::Implement => Self::Implement,
+            Move::Checks => Self::Checks,
+            Move::SelfReview => Self::SelfReview,
         }
     }
 }
@@ -54,6 +70,10 @@ pub enum MoveValues {
     Report,
     /// Those of an implement Move.
     Implement(BuiltChange),
+    /// Those of a checks Move.
+    Checks(CheckedChange),
+    /// Those of a Self-review Move.
+    SelfReview(ReviewedChange),
 }
 
 /// What a Worker says of a Change it built.
@@ -67,6 +87,26 @@ pub struct BuiltChange {
     pub head: CommitId,
 }
 
+/// What a Worker says of the repository's checks on a Change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedChange {
+    /// The key of the Change.
+    pub change: ChangeKey,
+    /// The commit they ran on.
+    pub commit: CommitId,
+    /// What they said.
+    pub result: ChecksResult,
+}
+
+/// What the reviewers of a Worker say of a Change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedChange {
+    /// The key of the Change.
+    pub change: ChangeKey,
+    /// What each of them says.
+    pub reviews: BTreeMap<Reviewer, GivenReview>,
+}
+
 /// A Move as a Worker makes it. Two that are equal are the same Move made twice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewMove {
@@ -74,8 +114,8 @@ pub struct NewMove {
     pub task: TaskId,
     /// Which Move it is, with its values.
     pub values: MoveValues,
-    /// The Attachment it rests on.
-    pub attachment: AttachmentId,
+    /// The Attachment it rests on. None for a Self-review, which has one with each review.
+    pub attachment: Option<AttachmentId>,
 }
 
 impl NewMove {
@@ -86,6 +126,31 @@ impl NewMove {
             MoveValues::Plan(_) => Move::Plan,
             MoveValues::Report => Move::Report,
             MoveValues::Implement(_) => Move::Implement,
+            MoveValues::Checks(_) => Move::Checks,
+            MoveValues::SelfReview(_) => Move::SelfReview,
+        }
+    }
+
+    /// The Attachments it rests on.
+    #[must_use]
+    pub fn attachments(&self) -> Vec<AttachmentId> {
+        let of_reviews = match &self.values {
+            MoveValues::SelfReview(reviewed) => Some(&reviewed.reviews),
+            _ => None,
+        };
+        let of_reviews = of_reviews.into_iter().flat_map(BTreeMap::values);
+        let of_reviews = of_reviews.map(|review| review.attachment);
+        self.attachment.into_iter().chain(of_reviews).collect()
+    }
+
+    /// The key of the one Change it is about. None for a Move about the whole Task.
+    #[must_use]
+    pub const fn change(&self) -> Option<&ChangeKey> {
+        match &self.values {
+            MoveValues::Plan(_) | MoveValues::Report => None,
+            MoveValues::Implement(built) => Some(&built.change),
+            MoveValues::Checks(checked) => Some(&checked.change),
+            MoveValues::SelfReview(reviewed) => Some(&reviewed.change),
         }
     }
 
@@ -94,7 +159,7 @@ impl NewMove {
     pub fn changes(&self) -> &[PlannedChange] {
         match &self.values {
             MoveValues::Plan(changes) => changes,
-            MoveValues::Report | MoveValues::Implement(_) => &[],
+            _ => &[],
         }
     }
 
@@ -104,7 +169,7 @@ impl NewMove {
         match &self.values {
             MoveValues::Plan(changes) if changes.is_empty() => TaskKind::Report,
             MoveValues::Report => TaskKind::Report,
-            MoveValues::Plan(_) | MoveValues::Implement(_) => TaskKind::PullRequest,
+            _ => TaskKind::PullRequest,
         }
     }
 
@@ -131,7 +196,7 @@ impl TryFrom<PlanRequest> for NewMove {
         Ok(Self {
             task: TaskId(request.task_id),
             values: MoveValues::Plan(planned_changes(request.changes)?),
-            attachment: AttachmentId(request.plan_attachment_id),
+            attachment: Some(AttachmentId(request.plan_attachment_id)),
         })
     }
 }
@@ -150,7 +215,39 @@ impl TryFrom<ImplementRequest> for NewMove {
                     .transpose()?,
                 head: CommitId::from_field("head", &request.head)?,
             }),
-            attachment: AttachmentId(request.evidence_attachment_id),
+            attachment: Some(AttachmentId(request.evidence_attachment_id)),
+        })
+    }
+}
+
+impl TryFrom<ChecksRequest> for NewMove {
+    type Error = Malformed;
+
+    fn try_from(request: ChecksRequest) -> Result<Self, Malformed> {
+        let result = ChecksResult::from_worker(request.result());
+        Ok(Self {
+            task: TaskId(request.task_id),
+            values: MoveValues::Checks(CheckedChange {
+                change: ChangeKey::from_field("change", request.change)?,
+                commit: CommitId::from_field("commit", &request.commit)?,
+                result: result.ok_or(Malformed::Unspecified { field: "result" })?,
+            }),
+            attachment: Some(AttachmentId(request.checks_attachment_id)),
+        })
+    }
+}
+
+impl TryFrom<SelfReviewRequest> for NewMove {
+    type Error = Malformed;
+
+    fn try_from(request: SelfReviewRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            task: TaskId(request.task_id),
+            values: MoveValues::SelfReview(ReviewedChange {
+                change: ChangeKey::from_field("change", request.change)?,
+                reviews: given_reviews(request.results)?,
+            }),
+            attachment: None,
         })
     }
 }
@@ -165,7 +262,7 @@ impl TryFrom<ReportRequest> for NewMove {
         Ok(Self {
             task: TaskId(request.task_id),
             values: MoveValues::Report,
-            attachment: AttachmentId(request.report_attachment_id),
+            attachment: Some(AttachmentId(request.report_attachment_id)),
         })
     }
 }
@@ -184,7 +281,7 @@ mod tests {
         let expected = NewMove {
             task: TaskId(1),
             values: MoveValues::Report,
-            attachment: AttachmentId(2),
+            attachment: Some(AttachmentId(2)),
         };
         assert_eq!(NewMove::try_from(request.clone()), Ok(expected));
         for commit in [String::new(), "a".repeat(40)] {
@@ -231,10 +328,65 @@ mod tests {
         assert!(!made(Some(&*head), &head).repeats(&accepted));
         assert!(!made(None, &base).repeats(&accepted));
         let other = NewMove {
-            attachment: AttachmentId(3),
+            attachment: Some(AttachmentId(3)),
             ..made(None, &head)
         };
         assert!(!other.repeats(&accepted));
+    }
+
+    #[test]
+    fn a_checks_move_names_a_commit_in_full_and_a_result() {
+        let request = ChecksRequest {
+            task_id: 1,
+            change: "api".into(),
+            commit: "a".repeat(40),
+            result: worker::ChecksResult::NoneFound.into(),
+            checks_attachment_id: 2,
+        };
+        let made = NewMove::try_from(request.clone()).unwrap();
+        assert_eq!(made.kind(), Move::Checks);
+        assert_eq!(made.task_kind(), TaskKind::PullRequest);
+        assert_eq!(made.attachments(), [AttachmentId(2)]);
+        let short = ChecksRequest {
+            commit: "aaaa".into(),
+            ..request.clone()
+        };
+        let field = "commit";
+        assert_eq!(NewMove::try_from(short), Err(Malformed::CommitId { field }));
+        for result in [0, 4] {
+            let unknown = ChecksRequest {
+                result,
+                ..request.clone()
+            };
+            let field = "result";
+            let refused = NewMove::try_from(unknown);
+            assert_eq!(refused, Err(Malformed::Unspecified { field }));
+        }
+    }
+
+    #[test]
+    fn a_self_review_repeats_one_with_the_same_results_in_another_order() {
+        let result = |reviewer: worker::Reviewer, attachment_id| worker::ReviewerResult {
+            reviewer: reviewer.into(),
+            result: worker::ReviewResult::Pass.into(),
+            attachment_id,
+        };
+        let made = |results| {
+            let request = SelfReviewRequest {
+                task_id: 1,
+                change: "api".into(),
+                results,
+            };
+            NewMove::try_from(request).unwrap()
+        };
+        let code = result(worker::Reviewer::Code, 6);
+        let security = result(worker::Reviewer::Security, 5);
+        let accepted = made(vec![code, security]);
+        assert_eq!(accepted.kind(), Move::SelfReview);
+        assert_eq!(accepted.attachments(), [AttachmentId(6), AttachmentId(5)]);
+        assert!(made(vec![security, code]).repeats(&accepted));
+        assert!(!made(vec![code]).repeats(&accepted));
+        assert_eq!(made(vec![]).attachments(), []);
     }
 
     #[test]

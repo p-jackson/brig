@@ -59,6 +59,16 @@ service WorkerService {
   // allow it 90 seconds. UNAVAILABLE when the fetch fails or takes too long.
   // Otherwise it is refused as Plan is, and can be made again as Plan can.
   rpc Implement(ImplementRequest) returns (ImplementResponse);
+  // Makes the Move that says what the repository's checks said of a Change. Each is
+  // a round, which the Coordinator numbers. It is refused as Plan is, and when the
+  // Change has no current implement Move or the commit is not its recorded head. It
+  // can be made again as Plan can.
+  rpc Checks(ChecksRequest) returns (ChecksResponse);
+  // Makes the Move that says what the reviewers of the caller said of a Change. It
+  // is refused as Plan is, and when the Change's checks have not passed on its
+  // recorded head or a reviewer it needs is missing. It can be made again as Plan
+  // can.
+  rpc SelfReview(SelfReviewRequest) returns (SelfReviewResponse);
   // Makes the Move that hands in the report. It completes the Task and ends the
   // caller's Claim. It is refused as Plan is, and can be made again as Plan can.
   rpc Report(ReportRequest) returns (ReportResponse);
@@ -123,6 +133,9 @@ message HeldTask {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 7;
+  // The number of that Change's last round: how many checks Moves it has had. Absent
+  // before the first.
+  optional uint32 stage_round = 8;
 }
 
 // A Change of a Task the caller holds.
@@ -139,6 +152,39 @@ message Change {
   // Whether it needs another implement Move, because the head of the Change below
   // it is no longer its base.
   bool is_due_again = 5;
+  // The Stage it is at by itself. Absent once it is through, which is when nothing
+  // but the Verdict is left for it.
+  optional Stage stage = 6;
+  // What its last checks Move said. Absent before the first.
+  optional LatestChecks checks = 7;
+  // What each reviewer said of it last.
+  repeated LatestReview reviews = 8;
+  // The reviewers a Self-review of it needs.
+  repeated Reviewer required_reviews = 9;
+}
+
+// What the last checks Move on a Change said.
+message LatestChecks {
+  // The result.
+  ChecksResult result = 1;
+  // The number of the round, which is that of checks Moves on the Change up to
+  // that one.
+  uint32 round = 2;
+  // Whether it is about the head the Change has now.
+  bool is_current = 3;
+}
+
+// What a reviewer said last of a Change.
+message LatestReview {
+  // The reviewer.
+  Reviewer reviewer = 1;
+  // The result.
+  ReviewResult result = 2;
+  // The number of the round it came in.
+  uint32 round = 3;
+  // Whether it still counts. It does not once the Change's own diff is another, or
+  // once a value was declared that makes the Self-review due again.
+  bool is_current = 4;
 }
 
 // A Task that another depends on, with what it produced.
@@ -440,6 +486,9 @@ message ImplementResponse {
   // How many files they match in all. A file is counted once for each Watched Path
   // that matches it.
   uint64 matches = 8;
+  // The number of that Change's last round: how many checks Moves it has had. Absent
+  // before the first.
+  optional uint32 stage_round = 9;
 }
 
 // A Watched Path that matches files of a Change's own diff.
@@ -454,6 +503,81 @@ message WatchedPathMatch {
   repeated string files = 3;
   // How many files it matches in all.
   uint64 matches = 4;
+}
+
+// The checks Move.
+message ChecksRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // The key of the Change.
+  string change = 2;
+  // The commit the checks ran on, which is the Change's recorded head: 40 lower-case
+  // hex digits.
+  string commit = 3;
+  // What they said.
+  ChecksResult result = 4;
+  // The id of an Attachment labelled checks, written under this Claim and named by
+  // no Move before.
+  int64 checks_attachment_id = 5;
+}
+
+// The checks Move was accepted.
+message ChecksResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // The Stage the Task is in now.
+  Stage stage = 2;
+  // The Moves the Coordinator would accept next.
+  repeated Move accepted_next = 3;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 4;
+  // The key of the Change the Stage is about. Absent when it is about the whole
+  // Task.
+  optional string stage_change = 5;
+  // The number of that Change's last round: how many checks Moves it has had. Absent
+  // before the first.
+  optional uint32 stage_round = 6;
+  // The number of the round this Move is, on the Change it names. The first is 1.
+  uint32 round = 7;
+}
+
+// The Self-review Move.
+message SelfReviewRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // The key of the Change.
+  string change = 2;
+  // The result of every reviewer the Change needs, none of them twice.
+  repeated ReviewerResult results = 3;
+}
+
+// The result of one reviewer.
+message ReviewerResult {
+  // The reviewer.
+  Reviewer reviewer = 1;
+  // What it said.
+  ReviewResult result = 2;
+  // The id of an Attachment labelled self-review with what it found, written under
+  // this Claim and named by no Move before nor by another result.
+  int64 attachment_id = 3;
+}
+
+// The Self-review Move was accepted.
+message SelfReviewResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // The Stage the Task is in now.
+  Stage stage = 2;
+  // The Moves the Coordinator would accept next.
+  repeated Move accepted_next = 3;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 4;
+  // The key of the Change the Stage is about. Absent when it is about the whole
+  // Task.
+  optional string stage_change = 5;
+  // The number of that Change's last round: how many checks Moves it has had. Absent
+  // before the first.
+  optional uint32 stage_round = 6;
 }
 
 // The report Move.
@@ -549,6 +673,10 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_GUIDANCE = 4;
   // What shows that a Change meets each criterion.
   ATTACHMENT_LABEL_EVIDENCE = 5;
+  // What a Worker ran to check a Change, and what came of it.
+  ATTACHMENT_LABEL_CHECKS = 6;
+  // What one reviewer of a Self-review found.
+  ATTACHMENT_LABEL_SELF_REVIEW = 7;
 }
 
 // How soon a Task is handed out, compared with others.
@@ -645,6 +773,45 @@ enum SensitiveArea {
   SENSITIVE_AREA_WEAKENED_VERIFICATION = 12;
 }
 
+// What the repository's own checks said of a Change.
+enum ChecksResult {
+  // No result. Refused.
+  CHECKS_RESULT_UNSPECIFIED = 0;
+  // They passed.
+  CHECKS_RESULT_PASS = 1;
+  // They did not pass.
+  CHECKS_RESULT_FAIL = 2;
+  // The repository has none, which counts as passed.
+  CHECKS_RESULT_NONE_FOUND = 3;
+}
+
+// One of the reviewers of a Self-review.
+enum Reviewer {
+  // No reviewer. Refused.
+  REVIEWER_UNSPECIFIED = 0;
+  // Reads the code for mistakes. Every Change needs it.
+  REVIEWER_CODE = 1;
+  // Looks for ways in which the Change makes the software less safe. Needed when
+  // the Risk Level is medium or high, when a Sensitive Area is declared, and when a
+  // Watched Path matched.
+  REVIEWER_SECURITY = 2;
+  // Looks at the interface. Needed when the Change touches it.
+  REVIEWER_INTERFACE = 3;
+}
+
+// What a reviewer said of a Change.
+enum ReviewResult {
+  // No result. Refused.
+  REVIEW_RESULT_UNSPECIFIED = 0;
+  // Nothing in it has to change.
+  REVIEW_RESULT_PASS = 1;
+  // Something in it has to change.
+  REVIEW_RESULT_CHANGES = 2;
+  // The application could not be run to look at it, which counts as passed. Only the
+  // interface review says so.
+  REVIEW_RESULT_COULD_NOT_RUN = 3;
+}
+
 // Where a Task stands.
 enum TaskState {
   // No state. Never sent.
@@ -673,6 +840,10 @@ enum Stage {
   STAGE_IMPLEMENT = 3;
   // Running the repository's checks on a Change.
   STAGE_CHECKS = 4;
+  // Reviewing a Change.
+  STAGE_SELF_REVIEW = 5;
+  // Recommending what to do with the Changes, which are all through.
+  STAGE_VERDICT = 6;
 }
 
 // A Worker's statement that a Stage has ended.
@@ -685,6 +856,10 @@ enum Move {
   MOVE_REPORT = 2;
   // A Change is built.
   MOVE_IMPLEMENT = 3;
+  // The repository's checks ran on a Change.
+  MOVE_CHECKS = 4;
+  // Every required reviewer looked at a Change.
+  MOVE_SELF_REVIEW = 5;
 }
 
 // Why a call was refused. It travels as the details of the gRPC error status,
@@ -696,7 +871,8 @@ message Refusal {
   // The field of the request that failed. Absent when no one field did.
   optional string field = 2;
   // The Moves the Coordinator would accept next, when a Move was refused for
-  // what came before it.
+  // what came before it. When it was about one Change of the Task, they are the ones
+  // accepted on that Change.
   repeated Move accepted_next = 3;
   // How long to wait before the same call can be accepted, in milliseconds.
   // Absent unless the caller made too many calls.
@@ -705,6 +881,8 @@ message Refusal {
   // accepted. Absent when no one Change is in the way, or when its key is what
   // failed.
   optional string change = 5;
+  // The reviewers the Change needs whose results a Self-review Move left out.
+  repeated Reviewer missing_reviews = 6;
 }
 
 // Every reason a Refusal can give.
@@ -789,4 +967,13 @@ enum RefusalReason {
   REFUSAL_REASON_CHANGE_TOO_LARGE = 36;
   // The head would take what the Coordinator fetched for the Claim over 1 GiB.
   REFUSAL_REASON_TOO_MANY_BYTES = 37;
+  // The Change has no implement Move yet, or is due another.
+  REFUSAL_REASON_CHANGE_NOT_IMPLEMENTED = 38;
+  // The commit is not the recorded head of the Change.
+  REFUSAL_REASON_COMMIT_NOT_THE_HEAD = 39;
+  // The checks of the Change have not passed on its recorded head, and were not
+  // found to be none either.
+  REFUSAL_REASON_CHECKS_NOT_PASSED = 40;
+  // The result of a reviewer the Change needs is missing.
+  REFUSAL_REASON_REVIEW_MISSING = 41;
 }

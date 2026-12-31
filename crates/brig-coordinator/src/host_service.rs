@@ -593,10 +593,12 @@ impl From<TaskSummary> for host::TaskSummary {
 
 impl From<Claim> for host::Claim {
     fn from(claim: Claim) -> Self {
+        let progress = claim.progress;
         Self {
             worker: claim.worker,
-            stage: host::Stage::from(claim.stage).into(),
-            stage_change: claim.stage_change,
+            stage: host::Stage::from(progress.stage).into(),
+            stage_change: progress.change.map(|key| key.to_string()),
+            stage_round: progress.round,
             is_worker_silent: claim.is_worker_silent,
             is_stuck: claim.is_stuck,
         }
@@ -648,6 +650,27 @@ impl From<TaskChange> for host::Change {
             head,
             is_due_again,
             watched_paths: watched_paths.into_iter().map(on_the_wire).collect(),
+            stage: change.stage.map(|stage| host::Stage::from(stage).into()),
+            checks: change.checks.map(|checks| host::LatestChecks {
+                result: host::ChecksResult::from(checks.result).into(),
+                round: checks.round,
+                is_current: checks.is_current,
+            }),
+            reviews: change
+                .reviews
+                .into_iter()
+                .map(|review| host::LatestReview {
+                    reviewer: host::Reviewer::from(review.reviewer).into(),
+                    result: host::ReviewResult::from(review.result).into(),
+                    round: review.round,
+                    is_current: review.is_current,
+                })
+                .collect(),
+            required_reviews: change
+                .required_reviews
+                .into_iter()
+                .map(|reviewer| host::Reviewer::from(reviewer).into())
+                .collect(),
         }
     }
 }

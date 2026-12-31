@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT change_key AS \"change!\", head AS \"commit!\", checks_result AS \"result!\",\n               round AS \"round!: u32\"\n           FROM moves WHERE id IN\n               (SELECT max(id) FROM moves WHERE claim_id = ?1 AND kind = ?2 GROUP BY change_key)",
+  "describe": {
+    "columns": [
+      {
+        "name": "change!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "commit!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "head"
+          }
+        }
+      },
+      {
+        "name": "result!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "checks_result"
+          }
+        }
+      },
+      {
+        "name": "round!: u32",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "round"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "8ec3467db76cf623519ff5fd455117522bf149b044677e7bdbb3929ee521371e"
+}

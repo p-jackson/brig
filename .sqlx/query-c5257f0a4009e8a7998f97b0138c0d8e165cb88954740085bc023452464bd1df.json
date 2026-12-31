@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT moves.change_key AS \"change!\", moves.round AS \"round!: u32\",\n               moves.reviewed_fingerprint AS \"fingerprint!\",\n               moves.reviewed_values AS \"values!: Json<ChangeValues>\",\n               reviews.reviewer, reviews.result\n           FROM moves JOIN reviews ON reviews.move_id = moves.id\n           WHERE moves.id IN\n               (SELECT max(moves.id) FROM moves JOIN reviews ON reviews.move_id = moves.id\n                WHERE moves.claim_id = ?1 GROUP BY moves.change_key, reviews.reviewer)\n           ORDER BY moves.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "change!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "round!: u32",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "fingerprint!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "reviewed_fingerprint"
+          }
+        }
+      },
+      {
+        "name": "values!: Json<ChangeValues>",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "reviewed_values"
+          }
+        }
+      },
+      {
+        "name": "reviewer",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reviews",
+            "name": "reviewer"
+          }
+        }
+      },
+      {
+        "name": "result",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reviews",
+            "name": "result"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "c5257f0a4009e8a7998f97b0138c0d8e165cb88954740085bc023452464bd1df"
+}

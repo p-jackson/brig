@@ -93,7 +93,12 @@ fn print(held: HeldTask, how: &str) -> Result<()> {
     writeln!(stdout, "accepted")?;
     writeln!(stdout, "{how}")?;
     print_fields(&mut stdout, &task.summary.unwrap_or_default())?;
-    print_stage(&mut stdout, stage, held.stage_change.as_deref())?;
+    print_stage(
+        &mut stdout,
+        stage,
+        held.stage_change.as_deref(),
+        held.stage_round,
+    )?;
     if held.is_stuck {
         writeln!(
             stdout,

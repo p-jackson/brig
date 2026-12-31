@@ -22,14 +22,14 @@ risk = "low"
 interface = false
 "#;
 
-struct Builder {
-    agent: AgentWithAClone,
+pub struct Builder {
+    pub agent: AgentWithAClone,
     stand_in: SbxStandIn,
-    start: String,
+    pub start: String,
 }
 
 impl Builder {
-    fn with_a_plan() -> Result<Self> {
+    pub fn with_a_plan() -> Result<Self> {
         let stand_in = SbxStandIn::new()?;
         let agent = AgentWithAClone::under(|home| home.start_coordinator_with(&stand_in))?;
         let builder = Self {
@@ -58,11 +58,11 @@ impl Builder {
         self.agent.home.path().join("checkouts/brig")
     }
 
-    fn runs(&self, arguments: &[&str]) -> OutputAssert {
+    pub fn runs(&self, arguments: &[&str]) -> OutputAssert {
         self.agent.runs(arguments).assert().stderr_eq("")
     }
 
-    fn attach(&self, label: &str) -> Result<()> {
+    pub fn attach(&self, label: &str) -> Result<()> {
         let calls = self.stand_in.calls()?.len();
         let file = self.agent.home.path().join("text.md");
         fs::write(&file, format!("- {label} {calls}\n"))?;
@@ -72,7 +72,7 @@ impl Builder {
         Ok(())
     }
 
-    fn uploads(&self) -> Result<()> {
+    pub fn uploads(&self) -> Result<()> {
         let uploads = Answer {
             uploads_from: Some(self.agent.clone.clone()),
             ..Answer::default()
@@ -80,13 +80,13 @@ impl Builder {
         self.stand_in.expect(SANDBOX_UPLOAD, &uploads)
     }
 
-    fn implements(&self, change: &str, evidence: &str, more: &[&str]) -> OutputAssert {
+    pub fn implements(&self, change: &str, evidence: &str, more: &[&str]) -> OutputAssert {
         let implement = ["implement", "--task", "1", "--change", change];
         let implement = [&implement[..], &["--evidence", evidence], more].concat();
         self.runs(&implement)
     }
 
-    fn brig(&self, arguments: &[&str]) -> OutputAssert {
+    pub fn brig(&self, arguments: &[&str]) -> OutputAssert {
         let home = &self.agent.home;
         home.brig(arguments).assert().code(0).stderr_eq("")
     }
@@ -127,7 +127,7 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
              .github/workflows/ci.yml\n  \
            .envrc  Scripts that run unasked\n    \
              .envrc\n\
-         Accepted next: implement\n"
+         Accepted next: implement, checks\n"
     ));
     let calls = builder.stand_in.calls().unwrap();
     assert_eq!(calls.len(), 2);
@@ -146,7 +146,7 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
          Stage: checks, Change schema\n\
          Change api: {schema} to {api}\n\
          Watched Paths: none matched\n\
-         Accepted next: implement\n"
+         Accepted next: implement, checks\n"
     ));
 
     git(clone, ["checkout", "--quiet", &schema]).unwrap();
@@ -158,19 +158,23 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
     builder.runs(&["next"]).code(0).stdout_eq(format!(
         "accepted\n...\n\
          Stage: checks, Change schema\n\
-         Accepted next: implement\n\
+         Accepted next: implement, checks\n\
          Changes:\n  \
            schema\n    \
+             Stage: checks\n    \
              Risk Level: low\n    \
              Touches the interface: no\n    \
              Base: {schema}\n    \
-             Head: {revised}\n  \
+             Head: {revised}\n    \
+             Reviews needed: code, security\n  \
            api\n    \
+             Stage: implement\n    \
              Risk Level: low\n    \
              Touches the interface: no\n    \
              Base: {schema}\n    \
              Head: {api}\n    \
-             Due again: the Change below has moved, so this one needs another implement Move\n\
+             Due again: the Change below has moved, so this one needs another implement Move\n    \
+             Reviews needed: code\n\
          ...\n"
     ));
 
@@ -182,10 +186,12 @@ Stage: checks, Change schema
 ...
 Changes:
   schema
+    Stage: checks
     Risk Level: low
     Touches the interface: no
     Base: [..]
     Head: [..]
+    Reviews needed: code, security
     Watched Path: .github/workflows/**  CI and release pipeline  1 file
 --- begin text by Worker brig-1, [..] ---
 .github/workflows/ci.yml
@@ -195,11 +201,13 @@ Changes:
 .envrc
 --- end text by Worker brig-1, [..] ---
   api
+    Stage: implement
     Risk Level: low
     Touches the interface: no
     Base: [..]
     Head: [..]
     Due again: the Change below it has moved
+    Reviews needed: code
 Attachments:
 ...
 "#]]);
@@ -224,7 +232,7 @@ Attachments:
         },
 ...
       "is_due_again": true,
-      "watched_paths": []
+      "watched_paths": [],
 ...
 "#]]);
 

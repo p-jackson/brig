@@ -6,6 +6,7 @@ mod follow_ups;
 mod implementing;
 mod in_line;
 mod moves;
+mod progress;
 mod projects;
 mod refusals;
 mod repositories;

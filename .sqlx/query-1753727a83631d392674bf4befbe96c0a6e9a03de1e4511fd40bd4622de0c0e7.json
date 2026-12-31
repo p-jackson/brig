@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS \"id!\", workers.name AS worker\n           FROM claims JOIN workers ON workers.id = claims.worker_id\n           WHERE claims.id = (SELECT max(id) FROM claims WHERE task_id = ?1)\n               AND claims.lost_as IS NOT 'released'",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1753727a83631d392674bf4befbe96c0a6e9a03de1e4511fd40bd4622de0c0e7"
+}

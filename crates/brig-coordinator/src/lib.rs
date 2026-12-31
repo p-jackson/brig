@@ -19,6 +19,7 @@ mod gate;
 mod git;
 mod host_service;
 mod implementing;
+mod moves;
 mod panes;
 mod paths;
 mod project;
@@ -63,8 +64,8 @@ pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
 pub use task::{
-    AddedTasks, Claim, DependenciesNotInLine, Dependency, ImplementedChange, Task, TaskChange,
-    TaskSummary,
+    AddedTasks, Claim, DependenciesNotInLine, Dependency, ImplementedChange, LatestChecks,
+    LatestReview, Task, TaskChange, TaskSummary,
 };
 pub use waiting::StuckReason;
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

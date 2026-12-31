@@ -717,6 +717,39 @@ message Change {
   // The Watched Paths that matched a file of its own diff in any implement Move on
   // it.
   repeated WatchedPathMatch watched_paths = 7;
+  // The Stage it is at by itself. Absent once it is through, which is when nothing
+  // but the Verdict is left for it.
+  optional Stage stage = 8;
+  // What its last checks Move said, which is the Worker's own account. Absent before the first.
+  optional LatestChecks checks = 9;
+  // What each reviewer said of it last, which is the Worker's own account too.
+  repeated LatestReview reviews = 10;
+  // The reviewers a Self-review of it needs.
+  repeated Reviewer required_reviews = 11;
+}
+
+// What the last checks Move on a Change said.
+message LatestChecks {
+  // The result.
+  ChecksResult result = 1;
+  // The number of the round, which is that of checks Moves on the Change up to
+  // that one.
+  uint32 round = 2;
+  // Whether it is about the head the Change has now.
+  bool is_current = 3;
+}
+
+// What a reviewer said last of a Change.
+message LatestReview {
+  // The reviewer.
+  Reviewer reviewer = 1;
+  // The result.
+  ReviewResult result = 2;
+  // The number of the round it came in.
+  uint32 round = 3;
+  // Whether it still counts. It does not once the Change's own diff is another, or
+  // once a value was declared that makes the Self-review due again.
+  bool is_current = 4;
 }
 
 // A Watched Path that matched files of a Change's own diff.
@@ -789,6 +822,10 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_GUIDANCE = 4;
   // What shows that a Change meets each criterion.
   ATTACHMENT_LABEL_EVIDENCE = 5;
+  // What a Worker ran to check a Change, and what came of it.
+  ATTACHMENT_LABEL_CHECKS = 6;
+  // What one reviewer of a Self-review found.
+  ATTACHMENT_LABEL_SELF_REVIEW = 7;
 }
 
 // Which Follow-ups to list.
@@ -877,6 +914,9 @@ message Claim {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 5;
+  // The number of that Change's last round: how many checks Moves it has had. Absent
+  // before the first.
+  optional uint32 stage_round = 6;
 }
 
 // What a Task is expected to produce.
@@ -899,6 +939,45 @@ enum Priority {
   PRIORITY_NORMAL = 2;
   // Before every other.
   PRIORITY_HIGH = 3;
+}
+
+// What the repository's own checks said of a Change.
+enum ChecksResult {
+  // No result. Never sent.
+  CHECKS_RESULT_UNSPECIFIED = 0;
+  // They passed.
+  CHECKS_RESULT_PASS = 1;
+  // They did not pass.
+  CHECKS_RESULT_FAIL = 2;
+  // The repository has none, which counts as passed.
+  CHECKS_RESULT_NONE_FOUND = 3;
+}
+
+// One of the reviewers of a Self-review.
+enum Reviewer {
+  // No reviewer. Never sent.
+  REVIEWER_UNSPECIFIED = 0;
+  // Reads the code for mistakes. Every Change needs it.
+  REVIEWER_CODE = 1;
+  // Looks for ways in which the Change makes the software less safe. Needed when
+  // the Risk Level is medium or high, when a Sensitive Area is declared, and when a
+  // Watched Path matched.
+  REVIEWER_SECURITY = 2;
+  // Looks at the interface. Needed when the Change touches it.
+  REVIEWER_INTERFACE = 3;
+}
+
+// What a reviewer said of a Change.
+enum ReviewResult {
+  // No result. Never sent.
+  REVIEW_RESULT_UNSPECIFIED = 0;
+  // Nothing in it has to change.
+  REVIEW_RESULT_PASS = 1;
+  // Something in it has to change.
+  REVIEW_RESULT_CHANGES = 2;
+  // The application could not be run to look at it, which counts as passed. Only the
+  // interface review says so.
+  REVIEW_RESULT_COULD_NOT_RUN = 3;
 }
 
 // How much could go wrong with a Change.
@@ -1009,6 +1088,10 @@ enum Stage {
   STAGE_IMPLEMENT = 3;
   // Running the repository's checks on a Change.
   STAGE_CHECKS = 4;
+  // Reviewing a Change.
+  STAGE_SELF_REVIEW = 5;
+  // Recommending what to do with the Changes, which are all through.
+  STAGE_VERDICT = 6;
 }
 
 // Which part of the record to read.

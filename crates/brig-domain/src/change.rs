@@ -182,6 +182,15 @@ impl ChangeValues {
         values.touches_interface |= added.touches_interface;
         Ok(values)
     }
+
+    /// What a Self-review rests on: these values without the Judgement Calls.
+    #[must_use]
+    pub fn without_judgement_calls(&self) -> Self {
+        Self {
+            judgement_calls: Vec::new(),
+            ..self.clone()
+        }
+    }
 }
 
 impl TryFrom<worker::ChangeValues> for ChangeValues {

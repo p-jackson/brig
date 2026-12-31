@@ -9,8 +9,9 @@ use super::Store;
 use super::claims::holding;
 use super::implementing::matches_on;
 use super::moves::accepted_next;
+use super::progress::changes_of_claim;
+use crate::TaskChange;
 use crate::claims::WorkerCallError;
-use crate::{ImplementedChange, TaskChange};
 
 impl Store {
     pub async fn declare(
@@ -28,9 +29,9 @@ impl Store {
         }
         let (claim, key) = (held.claim, &declaration.change);
         let Some(before) = values(&mut call.transaction, claim, key).await? else {
-            let accepted_next = accepted_next(&mut call.transaction, worker, held).await?;
+            let accepted_next = accepted_next(&mut call.transaction, held).await?;
             let refusal = Refusal::from(RefusalReason::NoSuchChange).naming("change");
-            let accepted_next = accepted_next.iter().copied().map(Move::from);
+            let accepted_next = accepted_next.into_iter().map(Move::from);
             return Err(refused(refusal.accepting(accepted_next)));
         };
         let after = before.with(&declaration.added);
@@ -125,43 +126,22 @@ pub async fn changes_of(
     connection: &mut SqliteConnection,
     task: TaskId,
 ) -> Result<Vec<TaskChange>, sqlx::Error> {
-    let rows = query!(
-        r#"SELECT changes.claim_id, workers.name AS worker, changes.key,
-               changes.declared AS "declared: Json<ChangeValues>", changes.base, changes.head
-           FROM changes JOIN claims ON claims.id = changes.claim_id
-               JOIN workers ON workers.id = claims.worker_id
+    let found = query!(
+        r#"SELECT claims.id AS "id!", workers.name AS worker
+           FROM claims JOIN workers ON workers.id = claims.worker_id
            WHERE claims.id = (SELECT max(id) FROM claims WHERE task_id = ?1)
-               AND claims.lost_as IS NOT 'released'
-           ORDER BY changes.position"#,
+               AND claims.lost_as IS NOT 'released'"#,
         task.0
     )
-    .fetch_all(&mut *connection)
+    .fetch_optional(&mut *connection)
     .await?;
-    let mut changes = Vec::with_capacity(rows.len());
-    let mut head_below = None;
-    for row in rows {
-        let implemented = match row.base.zip(row.head) {
-            None => {
-                head_below = None;
-                None
-            }
-            Some((base, head)) => {
-                let is_due_again = head_below.is_some_and(|below| below != base);
-                head_below = Some(head.clone());
-                Some(ImplementedChange {
-                    base,
-                    head,
-                    is_due_again,
-                    watched_paths: matches_on(connection, row.claim_id, &row.key).await?,
-                })
-            }
-        };
-        changes.push(TaskChange {
-            worker: row.worker,
-            key: row.key,
-            values: row.declared.0,
-            implemented,
-        });
+    let Some(claim) = found else {
+        return Ok(Vec::new());
+    };
+    let mut changes = Vec::new();
+    for change in changes_of_claim(connection, claim.id).await? {
+        let watched_paths = matches_on(connection, claim.id, change.key.as_str()).await?;
+        changes.push(TaskChange::new(claim.worker.clone(), change, watched_paths));
     }
     Ok(changes)
 }

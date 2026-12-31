@@ -1,6 +1,6 @@
 use brig_domain::{
-    Move, NewTask, NewTasks, NotAName, RiskLevel, Stage, TaskAndReason, TaskEdit, TaskEnd,
-    TaskFields, TaskFilter, TaskId, TaskState,
+    NewTask, NewTasks, NotAName, RiskLevel, TaskAndReason, TaskEdit, TaskEnd, TaskFields,
+    TaskFilter, TaskId, TaskState,
 };
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
@@ -13,6 +13,8 @@ use super::changes::record_change;
 use super::claims::end_claim;
 use super::follow_ups::{follow_up_to_add_from, mark};
 use super::in_line::PullRequestDependencies;
+use super::moves::undecodable;
+use super::progress::progress_of;
 use super::projects::project_id;
 use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
@@ -461,7 +463,7 @@ pub async fn summaries(
     task_and_its_dependencies: Option<TaskId>,
 ) -> Result<Vec<TaskSummary>, sqlx::Error> {
     let task = task_and_its_dependencies.map(|id| id.0);
-    query!(
+    let rows = query!(
         r#"SELECT tasks.id AS "id!", projects.name AS project, tasks.kind,
                repositories.name AS "repository?", tasks.title,
                tasks.ticket, tasks.is_part_of_ticket AS "is_part_of_ticket: bool",
@@ -479,10 +481,7 @@ pub async fn summaries(
                 WHERE task_id = tasks.id AND dependencies.cancelled_at_ms IS NOT NULL)
                    AS "cancelled_dependencies!: Json<Vec<i64>>",
                workers.name AS "holder?", workers.id AS "holder_id?",
-               (SELECT kind FROM moves WHERE claim_id = claims.id ORDER BY id DESC LIMIT 1)
-                   AS "last_move?",
-               (SELECT key FROM changes WHERE claim_id = claims.id ORDER BY position LIMIT 1)
-                   AS "lowest_change?",
+               claims.id AS "claim_id?",
                EXISTS (SELECT 1 FROM stuck_reasons
                        WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
                    AS "is_stuck!: bool"
@@ -497,17 +496,21 @@ pub async fn summaries(
         project,
         task
     )
-    .try_map(|row| {
-        let undecodable = |error| sqlx::Error::Decode(Box::new(error));
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut tasks = Vec::with_capacity(rows.len());
+    for row in rows {
         let kind = row.kind.parse().map_err(undecodable)?;
-        let last_move = row.last_move.map(|kind| kind.parse::<Move>());
-        let stage = Stage::after(kind, last_move.transpose().map_err(undecodable)?);
+        let progress = match row.claim_id {
+            None => None,
+            Some(claim) => progress_of(connection, claim, kind).await?,
+        };
         let end = if row.is_complete {
             Some(TaskEnd::Complete)
         } else {
             row.is_cancelled.then_some(TaskEnd::Cancelled)
         };
-        Ok(TaskSummary {
+        tasks.push(TaskSummary {
             id: TaskId(row.id),
             project: row.project,
             kind,
@@ -525,11 +528,10 @@ pub async fn summaries(
             claim: row
                 .holder
                 .zip(row.holder_id)
-                .zip(stage)
-                .map(|((worker, id), stage)| Claim {
+                .zip(progress)
+                .map(|((worker, id), progress)| Claim {
                     worker,
-                    stage,
-                    stage_change: row.lowest_change,
+                    progress,
                     is_worker_silent: silence.is_silent(id),
                     is_stuck: row.is_stuck,
                 }),
@@ -539,10 +541,9 @@ pub async fn summaries(
                 .into_iter()
                 .map(TaskId)
                 .collect(),
-        })
-    })
-    .fetch_all(connection)
-    .await
+        });
+    }
+    Ok(tasks)
 }
 
 #[cfg(test)]

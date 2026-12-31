@@ -12,7 +12,10 @@ fuzz_target!(|wire: &[u8]| {
         if let Ok(made) = made {
             assert_eq!(made.kind(), Move::Report);
             assert_eq!(made.task.0, request.task_id);
-            assert_eq!(made.attachment.0, request.report_attachment_id);
+            assert_eq!(
+                made.attachment.map(|id| id.0),
+                Some(request.report_attachment_id)
+            );
         }
     }
 });

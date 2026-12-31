@@ -1,4 +1,4 @@
-use brig_domain::{Move, NewMove, TaskId};
+use brig_domain::TaskId;
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::coordinator::Coordinator;
@@ -51,7 +51,7 @@ pub enum WorkerCallError {
     #[error("{refusal}")]
     Refused {
         /// What the Worker is told.
-        refusal: Refusal,
+        refusal: Box<Refusal>,
         /// The Task the call is about, once the Worker is known to be allowed to name it.
         task: Option<TaskId>,
     },
@@ -75,7 +75,7 @@ impl WorkerCallError {
 impl From<Refusal> for WorkerCallError {
     fn from(refusal: Refusal) -> Self {
         Self::Refused {
-            refusal,
+            refusal: refusal.into(),
             task: None,
         }
     }
@@ -162,21 +162,6 @@ impl Coordinator {
         )
         .await
     }
-
-    pub(crate) async fn make_move(
-        &self,
-        worker: i64,
-        made: NewMove,
-    ) -> Result<(), WorkerCallError> {
-        let at = self.clock.now();
-        self.answer(worker, self.store.make_move(worker, &made, at))
-            .await?;
-        self.waits.look_again();
-        if made.kind() == Move::Report {
-            self.tidy_up(Some(made.task)).await;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -185,8 +170,9 @@ pub mod tests {
     use std::time::Duration;
 
     use brig_domain::{
-        AttachmentId, AttachmentLabel, BuiltChange, HistoryFilter, Move, MoveValues, NewWorker,
-        Stage, TaskFilter, TaskState,
+        AttachmentId, AttachmentLabel, BuiltChange, CheckedChange, ChecksResult, GivenReview,
+        HistoryFilter, Move, MoveValues, NewMove, NewWorker, Progress, ReviewResult,
+        ReviewedChange, Reviewer, Stage, TaskFilter, TaskState,
     };
     use brig_proto::host::{
         self, AddTasksRequest, CancelTaskRequest, EditTaskRequest, Priority, ReleaseTaskRequest,
@@ -323,11 +309,30 @@ pub mod tests {
                 base: None,
                 head: "a".repeat(40).parse().unwrap(),
             }),
+            Move::Checks => MoveValues::Checks(CheckedChange {
+                change: "api".to_owned().try_into().unwrap(),
+                commit: "a".repeat(40).parse().unwrap(),
+                result: ChecksResult::Pass,
+            }),
+            Move::SelfReview => {
+                let review = GivenReview {
+                    result: ReviewResult::Pass,
+                    attachment: AttachmentId(attachment),
+                };
+                return NewMove {
+                    task: TaskId(task),
+                    values: MoveValues::SelfReview(ReviewedChange {
+                        change: "api".to_owned().try_into().unwrap(),
+                        reviews: [(Reviewer::Code, review)].into(),
+                    }),
+                    attachment: None,
+                };
+            }
         };
         NewMove {
             task: TaskId(task),
             values,
-            attachment: AttachmentId(attachment),
+            attachment: Some(AttachmentId(attachment)),
         }
     }
 
@@ -375,7 +380,7 @@ pub mod tests {
         worker: i64,
         task: i64,
         attachment: i64,
-    ) -> [Result<(), WorkerCallError>; 10] {
+    ) -> [Result<(), WorkerCallError>; 12] {
         let id = TaskId(task);
         let read = coordinator.task_in_held_project(worker, id).await;
         let plan = AttachmentLabel::Plan;
@@ -386,10 +391,20 @@ pub mod tests {
             added.map(|_| ()),
             coordinator
                 .make_move(worker, made(Move::Plan, task, attachment))
-                .await,
+                .await
+                .map(drop),
             coordinator
                 .make_move(worker, made(Move::Report, task, attachment))
-                .await,
+                .await
+                .map(drop),
+            coordinator
+                .make_move(worker, made(Move::Checks, task, attachment))
+                .await
+                .map(drop),
+            coordinator
+                .make_move(worker, made(Move::SelfReview, task, attachment))
+                .await
+                .map(drop),
             coordinator
                 .implement(worker, made(Move::Implement, task, attachment))
                 .await
@@ -416,10 +431,12 @@ pub mod tests {
 
     pub async fn standing(coordinator: &Coordinator, id: i64) -> (TaskState, Option<Stage>) {
         let task = coordinator.task(TaskId(id)).await.unwrap().summary;
-        (task.state, task.claim.map(|claim| claim.stage))
+        (task.state, task.claim.map(|claim| claim.progress.stage))
     }
 
-    pub fn out_of_order(result: Result<(), WorkerCallError>) -> (RefusalReason, Vec<worker::Move>) {
+    pub fn out_of_order<T>(
+        result: Result<T, WorkerCallError>,
+    ) -> (RefusalReason, Vec<worker::Move>) {
         match result.err().unwrap() {
             WorkerCallError::Refused { refusal, .. } => {
                 assert_eq!(refusal.reason().kind(), brig_proto::RefusalKind::OutOfOrder);
@@ -525,8 +542,12 @@ pub mod tests {
         assert_eq!(task.state, TaskState::Claimed);
         let claim = Claim {
             worker: "ada".into(),
-            stage: Stage::Plan,
-            stage_change: None,
+            progress: Progress {
+                stage: Stage::Plan,
+                change: None,
+                round: None,
+                accepted_next: vec![Move::Plan],
+            },
             is_worker_silent: false,
             is_stuck: false,
         };
