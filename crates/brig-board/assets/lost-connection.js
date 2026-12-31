@@ -1,6 +1,7 @@
 {
   const stopped = [];
   let isLost = false;
+  let hasTravelled = false;
 
   const lose = () => {
     if (isLost) return;
@@ -25,10 +26,19 @@
     document.getElementById("lost-connection").hidden = true;
     document.documentElement.classList.remove("lost");
     for (const button of stopped.splice(0)) button.disabled = false;
+    if (!hasTravelled) return;
+    hasTravelled = false;
+    dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
   };
 
   const stay = (event) => {
     if (isLost && event.target.closest("a[data-topcoat-link]")) event.preventDefault();
+  };
+
+  const wait = (event) => {
+    if (!isLost) return;
+    hasTravelled = true;
+    event.stopImmediatePropagation();
   };
 
   const receive = (event) => {
@@ -37,6 +47,7 @@
   };
 
   document.addEventListener("click", stay, { capture: true });
+  addEventListener("popstate", wait, { capture: true });
 
   window.WebSocket = class extends WebSocket {
     constructor(url, protocols) {

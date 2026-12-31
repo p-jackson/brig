@@ -134,6 +134,7 @@ code {
 
 .board main {
   grid-area: 3 / 1;
+  container-type: inline-size;
   position: relative;
   overflow: auto;
   padding: 0 20px 90px;
@@ -176,6 +177,7 @@ code {
 }
 
 .rows {
+  --step: 18px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--card);
@@ -218,27 +220,27 @@ code {
 }
 
 [data-depth="1"] .title {
-  padding-left: 18px;
+  padding-left: calc(1 * var(--step));
 }
 
 [data-depth="2"] .title {
-  padding-left: 36px;
+  padding-left: calc(2 * var(--step));
 }
 
 [data-depth="3"] .title {
-  padding-left: 54px;
+  padding-left: calc(3 * var(--step));
 }
 
 [data-depth="4"] .title {
-  padding-left: 72px;
+  padding-left: calc(4 * var(--step));
 }
 
 [data-depth="5"] .title {
-  padding-left: 90px;
+  padding-left: calc(5 * var(--step));
 }
 
 [data-depth="6"] .title {
-  padding-left: 108px;
+  padding-left: calc(6 * var(--step));
 }
 
 .tag {
@@ -392,6 +394,12 @@ aside dt {
   .board aside.empty,
   .board main:has(+ aside:not(.empty)) {
     display: none;
+  }
+}
+
+@container (max-width: 700px) {
+  .rows {
+    --step: 10px;
   }
 
   .row {

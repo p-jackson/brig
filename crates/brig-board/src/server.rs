@@ -277,13 +277,14 @@ pub mod tests {
         on_pages(async |pages| {
             let page = pages.board().await;
             let scripts: Vec<&str> = page.split("<script").skip(1).collect();
-            assert_eq!(scripts.len(), 2, "{page}");
+            assert_eq!(scripts.len(), 3, "{page}");
             assert!(
                 scripts[0].contains("lost-connection.js\"></script>"),
                 "{page}"
             );
-            assert!(scripts[1].contains("type=\"module\""), "{page}");
-            assert!(scripts[1].contains("src="), "{page}");
+            assert!(scripts[1].contains("panel.js\"></script>"), "{page}");
+            assert!(scripts[2].contains("type=\"module\""), "{page}");
+            assert!(scripts[2].contains("src="), "{page}");
         })
         .await;
     }
@@ -496,7 +497,7 @@ pub mod tests {
                 .build();
             let door = Door::new(router, &pages.origin());
             let pages = Pages { door, ..pages };
-            for file in ["0.txt", "1.txt", "2.txt", "3.txt"] {
+            for file in ["0.txt", "1.txt", "2.txt", "3.txt", "4.txt"] {
                 let path = format!("/_topcoat/assets/{file}");
                 let request = pages.request(Method::GET, &path);
                 let answer = pages.send(request, Body::empty()).await;

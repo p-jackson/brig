@@ -65,7 +65,10 @@ mod tests {
     use std::iter::from_fn;
 
     use brig_domain::{AttachmentId, AttachmentLabel, NewSendBack, ProjectRename, WorkerRemoval};
-    use brig_proto::host::{EditTaskRequest, Priority, RejectRequest, SendBackRequest};
+    use brig_proto::host::{
+        AddTasksRequest, EditTaskRequest, NewTask, Priority, RejectRequest, SendBackRequest,
+        TaskKind,
+    };
     use brig_proto::worker::{ChecksResult, DeclareRequest};
 
     use super::*;
@@ -157,6 +160,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(told(&mut updates), [Update::Project]);
+    }
+
+    #[tokio::test]
+    async fn a_task_added_from_a_follow_up_tells_of_the_one_it_came_from_too() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        start(coordinator, ada).await;
+        let label = AttachmentLabel::FollowUp;
+        let follow_up = attach(coordinator, ada, task, label, "- Later").await;
+        let added = NewTask {
+            project: "web".into(),
+            kind: TaskKind::Report.into(),
+            title: "Later".into(),
+            description: Some("- Later".into()),
+            follow_up: Some(follow_up.unwrap()),
+            ..Default::default()
+        };
+        let tasks = vec![added];
+        let tasks = AddTasksRequest { tasks }.try_into().unwrap();
+        let mut updates = coordinator.updates();
+        let added = coordinator.add_tasks(&tasks, Door::Socket).await.unwrap();
+        let mut told = told(&mut updates);
+        told.sort_by_key(|update| *update != Update::Task(TaskId(task)));
+        let expected = [Update::Task(TaskId(task)), Update::Task(added.ids[0])];
+        assert_eq!(told, expected);
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-use brig_coordinator::{Door, HostSideChange, ReadError, Task, TaskSummary, Unknown};
+use brig_coordinator::{Coordinator, Door, HostSideChange, ReadError, Task, TaskSummary, Unknown};
 use brig_domain::{HistoryFilter, TaskFilter, TaskId, TaskState};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -7,7 +7,7 @@ use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
 use topcoat::view::{View, component, emit, live, view};
 
-use crate::address::Address;
+use crate::address::{Address, filter_id, fold_id, row_id};
 use crate::all_tasks::changes_a_task;
 use crate::history::entry_of;
 use crate::session::{SignedInUpdates, coordinator};
@@ -19,6 +19,7 @@ struct Overview {
     dependencies: Vec<Related>,
     holds_up: Vec<Related>,
     history: Vec<HostSideChange>,
+    place_in_list: Option<String>,
 }
 
 struct Related {
@@ -27,14 +28,14 @@ struct Related {
     standing: String,
 }
 
-async fn read(cx: &Cx, picked: TaskId) -> Result<Option<Overview>, ReadError> {
-    match overview(cx, picked).await {
+async fn read(cx: &Cx, address: &Address, picked: TaskId) -> Result<Option<Overview>, ReadError> {
+    match overview(cx, address, picked).await {
         Err(ReadError::Unknown(Unknown::Task(_))) => Ok(None),
         overview => overview.map(Some),
     }
 }
 
-async fn overview(cx: &Cx, picked: TaskId) -> Result<Overview, ReadError> {
+async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview, ReadError> {
     let coordinator = coordinator(cx);
     let task = coordinator.task(picked).await?;
     let of_this_task = HistoryFilter {
@@ -65,8 +66,26 @@ async fn overview(cx: &Cx, picked: TaskId) -> Result<Overview, ReadError> {
         dependencies: dependencies.map(|on| related(&on.task)).collect(),
         holds_up,
         history,
+        place_in_list: place_in_list(coordinator, address, &all, &task.summary),
         task,
     })
+}
+
+fn place_in_list(
+    coordinator: &Coordinator,
+    address: &Address,
+    all: &[TaskSummary],
+    task: &TaskSummary,
+) -> Option<String> {
+    if !address.filter.admits(task) {
+        return None;
+    }
+    let oldest = all.iter().find(|other| other.project == task.project)?.id;
+    if coordinator.is_folded(task) && !address.unfolded.contains(&oldest) {
+        Some(fold_id(oldest))
+    } else {
+        Some(row_id(task.id))
+    }
 }
 
 #[component]
@@ -75,17 +94,17 @@ pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
         let mut updates = SignedInUpdates::follow(cx).await?;
         loop {
             let overview = match address.picked {
-                Some(picked) => updates.read(|| read(cx, picked)).await?,
+                Some(picked) => updates.read(|| read(cx, &address, picked)).await?,
                 None => None,
             };
             let token = emit! {
                 match (&overview, address.picked) {
-                    (Some(overview), Some(picked)) => {
-                        close(address: &address, picked: picked)
+                    (Some(overview), Some(_)) => {
+                        close(address: &address, place: overview.place_in_list.as_deref())
                         overview_of(overview: overview, address: &address)
                     },
                     (None, Some(picked)) => {
-                        close(address: &address, picked: picked)
+                        close(address: &address, place: None)
                         <p class="hint">"There is no Task " (picked.to_string()) "."</p>
                     },
                     _ => <p class="hint">"Pick a Task to see it here."</p>,
@@ -100,11 +119,13 @@ pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
 }
 
 #[component]
-async fn close(cx: &Cx, address: &Address, picked: TaskId) -> Result<impl View> {
+async fn close(cx: &Cx, address: &Address, place: Option<&str>) -> Result<impl View> {
+    let filter = filter_id(address.filter);
+    let link = address.closing(place.unwrap_or(&filter));
     Ok(view! {
         <a
             class="close"
-            (link_attrs(cx, address.closing(picked), PrefetchMode::Never))
+            (link_attrs(cx, link, PrefetchMode::Never))
         >
             "Close"
         </a>
@@ -119,6 +140,7 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
         dependencies,
         holds_up,
         history,
+        place_in_list: _,
     } = overview;
     let summary = &task.summary;
     Ok(view! {
