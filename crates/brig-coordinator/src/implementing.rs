@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use brig_domain::{CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId};
-use brig_proto::worker::RefusalReason;
+use brig_proto::worker::{self, Refusal, RefusalReason};
 
 use crate::Coordinator;
 use crate::claims::WorkerCallError;
@@ -15,6 +15,7 @@ pub enum Begun {
 pub struct ToFetch {
     pub room: u64,
     pub base: CommitId,
+    pub accepted_next: Vec<worker::Move>,
     pub worker_name: String,
     pub checkout: PathBuf,
 }
@@ -55,13 +56,14 @@ impl Coordinator {
         built.base = Some(found.base.clone());
         let (change, head) = (built.change.clone(), built.head.clone());
         let Some(_alone) = self.fetches.begin(worker) else {
-            return Err(WorkerCallError::from(RefusalReason::NotFetched).about(task));
+            let reason = RefusalReason::NotFetched;
+            return Err(refused(task, reason, &found.accepted_next));
         };
         let checkout = RegisteredCheckout::at(&self.clock, &found.checkout);
         let fetched = checkout.fetch(&found.worker_name, task, &found.base, &head, found.room);
         let fetched = fetched
             .await
-            .map_err(|error| refused(task, &error).about(task))?;
+            .map_err(|error| refused(task, reason_for(task, &error), &found.accepted_next))?;
         let keep = checkout.keep(task, &change, &head);
         let at = self.clock.now();
         self.store
@@ -70,20 +72,28 @@ impl Coordinator {
     }
 }
 
-fn refused(task: TaskId, error: &FetchError) -> WorkerCallError {
-    let reason = match error {
+pub fn refused(
+    task: TaskId,
+    reason: RefusalReason,
+    accepted_next: &[worker::Move],
+) -> WorkerCallError {
+    let refusal = Refusal::from(reason).accepting(accepted_next.iter().copied());
+    WorkerCallError::from(refusal).about(task)
+}
+
+fn reason_for(task: TaskId, error: &FetchError) -> RefusalReason {
+    match error {
         FetchError::HeadNotACommit => RefusalReason::HeadNotACommit,
         FetchError::BaseNotAnAncestor => RefusalReason::BaseNotAnAncestor,
         FetchError::TooLarge => RefusalReason::ChangeTooLarge,
         FetchError::TooManyBytes => RefusalReason::TooManyBytes,
-        FetchError::Git(error) => return not_fetched(task, error),
-    };
-    reason.into()
+        FetchError::Git(error) => not_fetched(task, error),
+    }
 }
 
-pub fn not_fetched(task: TaskId, error: &GitError) -> WorkerCallError {
+pub fn not_fetched(task: TaskId, error: &GitError) -> RefusalReason {
     tracing::warn!(%task, %error, "could not fetch a Change from its Worker");
-    RefusalReason::NotFetched.into()
+    RefusalReason::NotFetched
 }
 
 #[cfg(test)]
@@ -245,7 +255,7 @@ pub mod tests {
             added.await.unwrap()
         }
 
-        fn made(&self, change: &str, base: Option<&str>, head: &str, evidence: i64) -> NewMove {
+        pub fn made(&self, change: &str, base: Option<&str>, head: &str, evidence: i64) -> NewMove {
             let request = ImplementRequest {
                 task_id: self.task,
                 change: change.into(),
@@ -485,15 +495,18 @@ pub mod tests {
         let tree = git(&sandbox, &["rev-parse", "HEAD^{tree}"]);
         git(&sandbox, &["tag", "--annotate", "v1", "--message", "One"]);
         let tag = git(&sandbox, &["rev-parse", "v1"]);
+        let implement = vec![worker::Move::Implement];
         for not_one in [&tree, &tag] {
             let refused = building.implement_first(not_one).await;
-            assert_eq!(reason(refused), RefusalReason::HeadNotACommit);
+            let expected = (RefusalReason::HeadNotACommit, implement.clone());
+            assert_eq!(out_of_order(refused), expected);
         }
         git(&sandbox, &["checkout", "--quiet", "--orphan", "unrelated"]);
         let unrelated = building.commits_all();
         for base in [&tree, &tag, &unrelated, &NOWHERE.to_owned()] {
             let refused = building.implement("schema", Some(base), &head).await;
-            assert_eq!(reason(refused), RefusalReason::BaseNotAnAncestor, "{base}");
+            let expected = (RefusalReason::BaseNotAnAncestor, implement.clone());
+            assert_eq!(out_of_order(refused), expected, "{base}");
         }
         let refused = building.implement("schema", Some(&head), &start).await;
         assert_eq!(reason(refused), RefusalReason::BaseNotAnAncestor);
@@ -515,7 +528,12 @@ pub mod tests {
         let building = Building::of(&["schema"]).await;
         let head = building.commits(&[("a", "a\n")]);
         let refused = building.implement_first(NOWHERE).await;
-        assert_eq!(reason(refused), RefusalReason::NotFetched);
+        let Err(WorkerCallError::Refused { refusal, .. }) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(refusal.reason(), RefusalReason::NotFetched);
+        let accepted_next: Vec<_> = refusal.accepted_next().collect();
+        assert_eq!(accepted_next, [worker::Move::Implement]);
         let checkout = building.checkout();
         let setting = "remote.sandbox-brig-ada.url";
         git(&checkout, &["config", "--unset", setting]);

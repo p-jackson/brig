@@ -214,6 +214,24 @@ fn a_change_with_no_checks_that_is_all_reviewed_is_through() {
 }
 
 #[test]
+fn a_later_round_may_have_the_same_text() {
+    let builder = Builder::has_built_schema().unwrap();
+    for round in ["1", "2"] {
+        builder.attaches("checks", "- One failed\n").unwrap();
+        let id = if round == "1" { "3" } else { "4" };
+        let failed = builder.checks("schema", "fail", id, &[]).code(0);
+        let said = String::from_utf8_lossy(&failed.get_output().stdout).into_owned();
+        assert!(said.contains(&format!("Round: {round} of")), "{said}");
+    }
+    let used = builder.checks("schema", "pass", "4", &[]).code(1);
+    used.stdout_eq(str![[r#"
+refused: out of order: an earlier Move named the Attachment already: attach the text again
+Accepted next: implement, checks
+
+"#]]);
+}
+
+#[test]
 fn a_file_of_reviews_with_an_unknown_key_is_bad_usage_and_the_help_names_the_known_ones() {
     let builder = Builder::with_a_plan().unwrap();
     let file = builder.agent.home.path().join("reviews.toml");

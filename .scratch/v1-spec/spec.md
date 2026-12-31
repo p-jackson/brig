@@ -387,7 +387,7 @@ The skill chooses where a Task's work starts, always from `origin` and never fro
 ### Self-review
 
 - **Accepted only when checks passed or found none on the Change's head.**
-- **One Move carries every required reviewer's result**, each with its own Attachment. A Move with a required result missing is refused, which is "wait for all".
+- **One Move carries every required reviewer's result**, each with its own Attachment. Reviewers who wrote the same text share one. A Move with a required result missing is refused, which is "wait for all".
 
 | Reviewer | Required when | Results |
 |---|---|---|
@@ -930,7 +930,7 @@ Rules for every call:
 - **A call names its Task by id and nothing more.** There is no number for a Claim.
 - **With no Task held**, only `Hello`, `NextTask` and `CheckIn` are answered.
 - **Every answer to a call that names a Task says whether the caller still holds it.**
-- **Every call is safe to send twice.** A Move identical to the last accepted one is answered again in the same way, and so is an identical repeat of the last accepted `Stuck`, `Resume`, `Declare` or `ConfirmStart`.
+- **Every call is safe to send twice.** A Move identical to the last accepted one is answered again in the same way (a Self-review only while no `Declare` has made it due again), and so is an identical repeat of the last accepted `Stuck`, `Resume`, `Declare` or `ConfirmStart`.
 - **The Coordinator never rewrites what a Worker said.** It refuses and says why. Text over a cap is refused, never cut.
 - **The protocol version** travels as a request header with every call and is checked straight after the token.
 
@@ -954,7 +954,7 @@ The calls outside the Moves, which [the factory loop](#4-the-factory-loop) sets 
 - **`ListProjectTasks`**: every Task in the caller's Project with its title, Task Kind, Repository, state, holder, dependencies, priority and Ticket identifier. No descriptions. The Project's plan can be large, so it is not part of the `NextTask` answer.
 - **`GetTask`**: one Task's host-written fields in full, and its list of Attachments. Worker-written entries are listed only for the caller's own Task and its direct dependencies.
 - **`GetAttachment`**: one document's text, under the same rule.
-- **`AddAttachment`** carries the Task, a label, the Change's key or none for the whole Task, and the text. It returns an id. The same text again, with the same label and Change, returns the same id, so a retry does not use up the cap.
+- **`AddAttachment`** carries the Task, a label, the Change's key or none for the whole Task, and the text. It returns an id. The same text again, with the same label and Change, returns the same id until a Move names it, so a retry does not use up the cap. After that it is another Attachment, so a later Move can rest on the same text.
 - **A Move names the Attachment ids it rests on.** The Coordinator checks that each is on this Task, was written under this Claim, has the label the Move needs, and has not been used by an earlier Move. Follow-ups and a revised plan need no Move.
 
 ### 7.2 Host half

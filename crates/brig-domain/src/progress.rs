@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
 use crate::{
-    ChangeKey, ChangeValues, ChecksResult, CommitId, Move, ReviewResult, Reviewer, RiskLevel,
-    Stage, TaskKind,
+    ChangeKey, ChangeValues, ChecksResult, CommitId, Move, ReviewResult, ReviewedChange, Reviewer,
+    RiskLevel, Stage, TaskKind,
 };
 
 const MOVES_OF_A_CHANGE: [Move; 3] = [Move::Implement, Move::Checks, Move::SelfReview];
@@ -127,6 +127,16 @@ impl ChangeProgress {
         let commits = self.commits.as_ref();
         commits.is_some_and(|commits| commits.fingerprint == review.fingerprint)
             && review.values == self.values.without_judgement_calls()
+    }
+
+    /// Whether these results are the last ones of their reviewers and all still count, so that the
+    /// same Self-review made again has nothing to add.
+    #[must_use]
+    pub fn still_counts(&self, reviewed: &ReviewedChange) -> bool {
+        reviewed.reviews.keys().all(|reviewer| {
+            let review = self.reviews.get(reviewer);
+            review.is_some_and(|review| self.is_current(review))
+        })
     }
 
     /// Whether a checks Move on this commit may be accepted.

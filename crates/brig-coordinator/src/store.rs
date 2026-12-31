@@ -224,6 +224,11 @@ async fn copy_aside(connection: &mut SqliteConnection, copy: &Path) -> io::Resul
 pub mod tests {
     use std::borrow::Cow;
 
+    use brig_domain::{
+        CheckedChange, ChecksResult, CommitId, MoveValues, NewAttachment, NewMove, Stage, TaskId,
+        TaskKind,
+    };
+    use brig_proto::worker::{self, AddAttachmentRequest};
     use sqlx::migrate::{Migration, MigrationType};
     use sqlx::{Connection, SqlSafeStr, query_as, query_scalar};
     use tempfile::TempDir;
@@ -375,6 +380,79 @@ pub mod tests {
         let migrated = Store::open_and_migrate(&paths, &mended).await.unwrap();
         migrated.close().await;
         assert_eq!(runs(&paths).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_task_from_before_checks_and_reviews_goes_on_at_its_checks() {
+        const HEAD: &str = "1111111111111111111111111111111111111111";
+        const VALUES: &str = r#"{"risk_level":"low","sensitive_areas":[],"custom_sensitive_areas":[],
+            "judgement_calls":[],"touches_interface":false}"#;
+        let (_directory, paths) = home();
+        let earlier = MIGRATIONS.iter().filter(|known| known.version <= 26);
+        let earlier = Migrator::with_migrations(earlier.cloned().collect());
+        let old = Store::open_and_migrate(&paths, &earlier).await.unwrap();
+        for sql in [
+            "INSERT INTO projects VALUES (1, 'web')",
+            "INSERT INTO repositories (id, name, path, kits) VALUES (1, 'brig', '/brig', '[]')",
+            "INSERT INTO workers (id, name, token_hash, port, brig_worker_version, kit_hash,
+                                  confirmed_at_ms, repository_id, checkout)
+             VALUES (1, 'ada', zeroblob(32), 15270, '0.1.0', '', 1, 1, '/brig')",
+            "INSERT INTO tasks (id, project_id, kind, title, description, is_part_of_ticket,
+                                priority, repository_id)
+             VALUES (1, 1, 'pull-request', 'One', 'One?', 0, 'normal', 1)",
+            "INSERT INTO claims (id, task_id, worker_id, brig_worker_version, kit_hash,
+                                 claimed_at_ms, start_confirmed_at_ms)
+             VALUES (1, 1, 1, '0.1.0', '', 1, 1)",
+            "INSERT INTO attachments (id, task_id, claim_id, label, text_hash, added_at_ms, text)
+             VALUES (1, 1, 1, 'plan', zeroblob(32), 1, '- How'),
+                    (2, 1, 1, 'evidence', zeroblob(32), 1, '- It works')",
+            "INSERT INTO moves (id, claim_id, kind, accepted_at_ms, change_key, base, head)
+             VALUES (1, 1, 'plan', 1, NULL, NULL, NULL),
+                    (2, 1, 'implement', 2, 'api', ?2, ?2)",
+            "INSERT INTO move_attachments VALUES (1, 1), (2, 2)",
+            "INSERT INTO changes VALUES (1, 'api', 0, ?1, ?2, ?2, 'one')",
+        ] {
+            let inserted = sqlx::query(sql).bind(VALUES).bind(HEAD);
+            inserted.execute(&old.pool).await.unwrap();
+        }
+        old.close().await;
+
+        let store = Store::open(&paths).await.unwrap();
+        let mut connection = store.pool.acquire().await.unwrap();
+        let kind = TaskKind::PullRequest;
+        let progress = progress::progress_of(&mut connection, 1, kind).await;
+        let progress = progress.unwrap().unwrap();
+        assert_eq!((progress.stage, progress.round), (Stage::Checks, None));
+        drop(connection);
+        let head = HEAD.parse().unwrap();
+        let mut added = Vec::new();
+        for _ in 0..2 {
+            let request = AddAttachmentRequest {
+                task_id: 1,
+                label: worker::AttachmentLabel::Checks.into(),
+                text: "- All passed".into(),
+                change: None,
+            };
+            let attachment = NewAttachment::checked(request, 64).unwrap();
+            let id = store.add_attachment(1, &attachment, 9, at(3)).await;
+            let id = id.unwrap();
+            added.push(id);
+            let checks = NewMove {
+                task: TaskId(1),
+                values: MoveValues::Checks(CheckedChange {
+                    change: "api".to_owned().try_into().unwrap(),
+                    commit: CommitId::clone(&head),
+                    result: ChecksResult::Pass,
+                }),
+                attachment: Some(id),
+            };
+            let accepted = store.make_move(1, &checks, at(4)).await.unwrap();
+            assert_eq!(accepted.round, Some(u32::try_from(added.len()).unwrap()));
+            let stage = accepted.progress.map(|progress| progress.stage);
+            assert_eq!(stage, Some(Stage::SelfReview));
+        }
+        assert_ne!(added[0], added[1]);
+        store.close().await;
     }
 
     #[tokio::test]

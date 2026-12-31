@@ -65,7 +65,9 @@ impl Store {
         let added_before = query_scalar!(
             r#"SELECT id AS "id!" FROM attachments
                WHERE claim_id = ?1 AND label = ?2 AND text_hash = ?3
-                   AND change_key IS ?4"#,
+                   AND change_key IS ?4
+                   AND NOT EXISTS (SELECT 1 FROM move_attachments
+                                   WHERE attachment_id = attachments.id)"#,
             claim,
             label,
             text_hash,

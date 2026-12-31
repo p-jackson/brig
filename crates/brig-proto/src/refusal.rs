@@ -171,7 +171,9 @@ impl RefusalReason {
                 "the Attachment was not written under this Worker's Claim on the Task"
             }
             Self::AttachmentLabel => "the Attachment does not have the label this Move needs",
-            Self::AttachmentUsed => "an earlier Move named the Attachment already",
+            Self::AttachmentUsed => {
+                "an earlier Move named the Attachment already: attach the text again"
+            }
             Self::TooManyCalls => "this Worker makes calls faster than it may",
             Self::TooManyStuckReasons => {
                 "this Worker has given as many reasons for being stuck on the Task as it may"
