@@ -250,6 +250,8 @@ struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     stage_change: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    stage_round: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     is_holder_silent: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_stuck: Option<bool>,
@@ -266,7 +268,12 @@ impl Summary {
                 let (stuck, silent) = (self.stuck_mark(), self.silent_mark());
                 let change = self.stage_change.as_ref();
                 let change = change.map_or(String::new(), |key| format!(" {key}"));
-                format!("{} by {holder}, {stage}{change}{stuck}{silent}", self.state)
+                let round = self.stage_round;
+                let round = round.map_or(String::new(), |round| format!(" round {round}"));
+                format!(
+                    "{} by {holder}, {stage}{change}{round}{stuck}{silent}",
+                    self.state
+                )
             }
             _ => self.state_and_why(),
         }
@@ -546,10 +553,14 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         writeln!(stdout, "Worker: {holder}{}", summary.silent_mark())?;
     }
     if let Some(stage) = summary.stage {
-        match &summary.stage_change {
-            Some(change) => writeln!(stdout, "Stage: {stage}, Change {change}")?,
-            None => writeln!(stdout, "Stage: {stage}")?,
+        write!(stdout, "Stage: {stage}")?;
+        if let Some(change) = &summary.stage_change {
+            write!(stdout, ", Change {change}")?;
         }
+        if let Some(round) = summary.stage_round {
+            write!(stdout, ", round {round}")?;
+        }
+        writeln!(stdout)?;
     }
     writeln!(stdout, "Project: {}", summary.project)?;
     writeln!(stdout, "Kind: {}", summary.kind)?;
@@ -637,6 +648,7 @@ impl From<host::TaskSummary> for Summary {
                 .claim
                 .as_ref()
                 .and_then(|claim| claim.stage_change.clone()),
+            stage_round: task.claim.as_ref().and_then(|claim| claim.stage_round),
             is_holder_silent: task.claim.as_ref().map(|claim| claim.is_worker_silent),
             is_stuck: task.claim.as_ref().map(|claim| claim.is_stuck),
             holder: task.claim.map(|claim| claim.worker),

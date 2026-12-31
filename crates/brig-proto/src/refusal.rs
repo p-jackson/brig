@@ -4,7 +4,7 @@ use std::time::Duration;
 use prost::Message;
 use tonic::{Code, Status};
 
-use crate::worker::{Move, Refusal, RefusalReason};
+use crate::worker::{Move, Refusal, RefusalReason, Reviewer};
 
 const NANOSECONDS_IN_A_MILLISECOND: u128 = 1_000_000;
 
@@ -124,7 +124,11 @@ impl RefusalReason {
             | Self::NoBase
             | Self::BaseNotAnAncestor
             | Self::BaseNotTheHeadBelow
-            | Self::ChangeBelowNotImplemented => RefusalKind::OutOfOrder,
+            | Self::ChangeBelowNotImplemented
+            | Self::ChangeNotImplemented
+            | Self::CommitNotTheHead
+            | Self::ChecksNotPassed
+            | Self::ReviewMissing => RefusalKind::OutOfOrder,
             Self::Stopping | Self::NotFetched => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -134,6 +138,83 @@ impl RefusalReason {
     #[must_use]
     pub fn status(self) -> Status {
         Refusal::from(self).status()
+    }
+
+    fn in_words(self) -> &'static str {
+        match self {
+            Self::Unspecified => "no reason was given",
+            Self::Version => {
+                "the Coordinator does not speak the protocol version of this call: the Worker \
+                 must be recreated"
+            }
+            Self::NotGrpc => "the request is not a gRPC call",
+            Self::NotOneMessage => "the request is not exactly one whole message",
+            Self::NotProtobuf => "the request is not a valid protobuf message",
+            Self::NotCanonical => {
+                "the request has an unknown field or is not in its canonical encoding"
+            }
+            Self::Field => "a field does not hold what it should",
+            Self::Stopping => "the Coordinator is stopping",
+            Self::CoordinatorFailed => "the Coordinator failed, and its log says why",
+            Self::NotAllowed => "this Worker may not name that Task or Attachment",
+            Self::NoTaskHeld => "this Worker holds no Task: `brig-worker next` asks for one",
+            Self::WorkerPending => "the host side has not finished making this Worker",
+            Self::TextTooLong => "a text is longer than it may be",
+            Self::ControlCharacter => "a text has a control character other than newline and tab",
+            Self::CommitNotTaken => "the Coordinator takes no commit from this Worker",
+            Self::TooManyAttachments => {
+                "this Worker has added as many Attachments to the Task as it may"
+            }
+            Self::StartNotConfirmed => "the Task is not started: `brig-worker next` starts it",
+            Self::MoveOutOfOrder => "the Stage of the Task does not accept this Move",
+            Self::AttachmentOfAnotherClaim => {
+                "the Attachment was not written under this Worker's Claim on the Task"
+            }
+            Self::AttachmentLabel => "the Attachment does not have the label this Move needs",
+            Self::AttachmentUsed => "an earlier Move named the Attachment already",
+            Self::TooManyCalls => "this Worker makes calls faster than it may",
+            Self::TooManyStuckReasons => {
+                "this Worker has given as many reasons for being stuck on the Task as it may"
+            }
+            Self::NoSuchChange => "the Task has no Change with that key",
+            Self::NoChanges => {
+                "the plan of a pull-request Task has to list the Changes the work is split into"
+            }
+            Self::ChangesNotTaken => "the plan lists Changes, and a report Task has none",
+            Self::RiskBelowMinimum => "the Risk Level of a Change is below the Task's minimum",
+            Self::RiskLowered => {
+                "the Risk Level is lower than the one the Change has, and it can only be raised"
+            }
+            Self::TooManySensitiveAreas => {
+                "the Change has as many custom Sensitive Areas as it may"
+            }
+            Self::TooManyJudgementCalls => "the Change has as many Judgement Calls as it may",
+            Self::NotFetched => "the Coordinator could not fetch the head from this Sandbox",
+            Self::HeadNotACommit => "the head is not a commit",
+            Self::NoBase => {
+                "the first Change needs the commit its own diff starts from: `--base` names it"
+            }
+            Self::BaseNotAnAncestor => "the base is not a commit that the head is built on",
+            Self::BaseNotTheHeadBelow => "the base has to be the recorded head of the Change below",
+            Self::ChangeBelowNotImplemented => "the Change below has to be implemented first",
+            Self::ChangeTooLarge => {
+                "the Change is larger than the Coordinator can read in time: split it"
+            }
+            Self::TooManyBytes => {
+                "the commits of one Claim may take 1 GiB in all: take large files out of them, or \
+                 say you are stuck"
+            }
+            Self::ChangeNotImplemented => {
+                "the Change has to be implemented first, on the head of the one below it"
+            }
+            Self::CommitNotTheHead => {
+                "the commit is not the one the last implement Move on the Change named as its head"
+            }
+            Self::ChecksNotPassed => {
+                "the checks of the Change have to pass on its head first, or to be none"
+            }
+            Self::ReviewMissing => "the Change needs the result of another review too",
+        }
     }
 }
 
@@ -145,6 +226,7 @@ impl From<RefusalReason> for Refusal {
             accepted_next: Vec::new(),
             wait_ms: None,
             change: None,
+            missing_reviews: Vec::new(),
         }
     }
 }
@@ -170,6 +252,15 @@ impl Refusal {
     pub fn of_change(self, key: impl Into<String>) -> Self {
         Self {
             change: Some(key.into()),
+            ..self
+        }
+    }
+
+    /// The same Refusal, naming the reviewers whose results are missing.
+    #[must_use]
+    pub fn without_reviews(self, missing: impl IntoIterator<Item = Reviewer>) -> Self {
+        Self {
+            missing_reviews: missing.into_iter().map(Into::into).collect(),
             ..self
         }
     }
@@ -224,92 +315,13 @@ impl Refusal {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self.reason() {
-            RefusalReason::Unspecified => "no reason was given",
-            RefusalReason::Version => {
-                "the Coordinator does not speak the protocol version of this call: the Worker \
-                 must be recreated"
-            }
-            RefusalReason::NotGrpc => "the request is not a gRPC call",
-            RefusalReason::NotOneMessage => "the request is not exactly one whole message",
-            RefusalReason::NotProtobuf => "the request is not a valid protobuf message",
-            RefusalReason::NotCanonical => {
-                "the request has an unknown field or is not in its canonical encoding"
-            }
-            RefusalReason::Field => "a field does not hold what it should",
-            RefusalReason::Stopping => "the Coordinator is stopping",
-            RefusalReason::CoordinatorFailed => "the Coordinator failed, and its log says why",
-            RefusalReason::NotAllowed => "this Worker may not name that Task or Attachment",
-            RefusalReason::NoTaskHeld => {
-                "this Worker holds no Task: `brig-worker next` asks for one"
-            }
-            RefusalReason::WorkerPending => "the host side has not finished making this Worker",
-            RefusalReason::TextTooLong => "a text is longer than it may be",
-            RefusalReason::ControlCharacter => {
-                "a text has a control character other than newline and tab"
-            }
-            RefusalReason::CommitNotTaken => "the Coordinator takes no commit from this Worker",
-            RefusalReason::TooManyAttachments => {
-                "this Worker has added as many Attachments to the Task as it may"
-            }
-            RefusalReason::StartNotConfirmed => {
-                "the Task is not started: `brig-worker next` starts it"
-            }
-            RefusalReason::MoveOutOfOrder => "the Stage of the Task does not accept this Move",
-            RefusalReason::AttachmentOfAnotherClaim => {
-                "the Attachment was not written under this Worker's Claim on the Task"
-            }
-            RefusalReason::AttachmentLabel => {
-                "the Attachment does not have the label this Move needs"
-            }
-            RefusalReason::AttachmentUsed => "an earlier Move named the Attachment already",
-            RefusalReason::TooManyCalls => "this Worker makes calls faster than it may",
-            RefusalReason::TooManyStuckReasons => {
-                "this Worker has given as many reasons for being stuck on the Task as it may"
-            }
-            RefusalReason::NoSuchChange => "the Task has no Change with that key",
-            RefusalReason::NoChanges => {
-                "the plan of a pull-request Task has to list the Changes the work is split into"
-            }
-            RefusalReason::ChangesNotTaken => "the plan lists Changes, and a report Task has none",
-            RefusalReason::RiskBelowMinimum => {
-                "the Risk Level of a Change is below the Task's minimum"
-            }
-            RefusalReason::RiskLowered => {
-                "the Risk Level is lower than the one the Change has, and it can only be raised"
-            }
-            RefusalReason::TooManySensitiveAreas => {
-                "the Change has as many custom Sensitive Areas as it may"
-            }
-            RefusalReason::TooManyJudgementCalls => {
-                "the Change has as many Judgement Calls as it may"
-            }
-            RefusalReason::NotFetched => {
-                "the Coordinator could not fetch the head from this Sandbox"
-            }
-            RefusalReason::HeadNotACommit => "the head is not a commit",
-            RefusalReason::NoBase => {
-                "the first Change needs the commit its own diff starts from: `--base` names it"
-            }
-            RefusalReason::BaseNotAnAncestor => {
-                "the base is not a commit that the head is built on"
-            }
-            RefusalReason::BaseNotTheHeadBelow => {
-                "the base has to be the recorded head of the Change below"
-            }
-            RefusalReason::ChangeBelowNotImplemented => {
-                "the Change below has to be implemented first"
-            }
-            RefusalReason::ChangeTooLarge => {
-                "the Change is larger than the Coordinator can read in time: split it"
-            }
-            RefusalReason::TooManyBytes => {
-                "the commits of one Claim may take 1 GiB in all: take large files out of them, or \
-                 say you are stuck"
-            }
-        })?;
+        formatter.write_str(self.reason().in_words())?;
         if let Some(field) = &self.field {
             write!(formatter, ": `{field}`")?;
+        }
+        let missing: Vec<_> = self.missing_reviews().map(in_words).collect();
+        if !missing.is_empty() {
+            write!(formatter, ": {}", missing.join(", "))?;
         }
         if let Some(change) = &self.change {
             write!(formatter, ": Change `{change}`")?;
@@ -319,6 +331,11 @@ impl fmt::Display for Refusal {
         }
         Ok(())
     }
+}
+
+fn in_words(reviewer: Reviewer) -> String {
+    let name = reviewer.as_str_name().trim_start_matches("REVIEWER_");
+    format!("`{}`", name.to_ascii_lowercase())
 }
 
 #[cfg(test)]
@@ -334,7 +351,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::TooManyBytes));
+        assert_eq!(last, Some(RefusalReason::ReviewMissing));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));
@@ -377,6 +394,21 @@ mod tests {
         assert_eq!(
             read.to_string(),
             "a field does not hold what it should: `chosen`: Change `api`"
+        );
+    }
+
+    #[test]
+    fn the_reviews_that_are_missing_are_carried_and_named() {
+        let missing = [Reviewer::Security, Reviewer::Interface];
+        let refusal = Refusal::from(RefusalReason::ReviewMissing).of_change("api");
+        let refusal = refusal.without_reviews(missing);
+        let read = Refusal::from_status(&refusal.status()).unwrap();
+        assert_eq!(read, refusal);
+        assert_eq!(read.missing_reviews().collect::<Vec<_>>(), missing);
+        assert_eq!(
+            read.to_string(),
+            "the Change needs the result of another review too: `security`, `interface`: Change \
+             `api`"
         );
     }
 

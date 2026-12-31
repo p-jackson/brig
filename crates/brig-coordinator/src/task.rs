@@ -1,5 +1,6 @@
 use brig_domain::{
-    ChangeValues, MatchedPath, Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState,
+    ChangeProgress, ChangeValues, ChecksResult, MatchedPath, Priority, Progress, ReviewResult,
+    Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
 };
 
 use crate::{Attachment, StuckReason};
@@ -63,10 +64,8 @@ pub struct TaskSummary {
 pub struct Claim {
     /// The Worker's name.
     pub worker: String,
-    /// The Stage the Task is in.
-    pub stage: Stage,
-    /// The key of the Change the Stage is about. None when it is about the whole Task.
-    pub stage_change: Option<String>,
+    /// Where it stands: its Stage and what the Coordinator accepts next.
+    pub progress: Progress,
     /// Whether the Worker is silent: the Coordinator has not heard from it for the time the
     /// configuration sets.
     pub is_worker_silent: bool,
@@ -114,6 +113,74 @@ pub struct TaskChange {
     pub values: ChangeValues,
     /// What its last accepted implement Move said. None before the first.
     pub implemented: Option<ImplementedChange>,
+    /// The Stage it is at by itself. None once it is through.
+    pub stage: Option<Stage>,
+    /// What its last checks Move said. None before the first.
+    pub checks: Option<LatestChecks>,
+    /// What each reviewer said of it last.
+    pub reviews: Vec<LatestReview>,
+    /// The reviewers a Self-review of it needs.
+    pub required_reviews: Vec<Reviewer>,
+}
+
+impl TaskChange {
+    pub(crate) fn new(
+        worker: String,
+        progress: ChangeProgress,
+        watched_paths: Vec<MatchedPath>,
+    ) -> Self {
+        let checks = progress.checks.as_ref().map(|checks| LatestChecks {
+            result: checks.result,
+            round: checks.round,
+            is_current: progress.are_checks_current(),
+        });
+        let reviews = progress.reviews.iter();
+        let reviews = reviews.map(|(&reviewer, review)| LatestReview {
+            reviewer,
+            result: review.result,
+            round: review.round,
+            is_current: progress.is_current(review),
+        });
+        Self {
+            worker,
+            checks,
+            reviews: reviews.collect(),
+            required_reviews: progress.required_reviews(),
+            stage: progress.stage(),
+            key: progress.key.to_string(),
+            values: progress.values,
+            implemented: progress.commits.map(|commits| ImplementedChange {
+                base: commits.base.to_string(),
+                head: commits.head.to_string(),
+                is_due_again: commits.is_due_again,
+                watched_paths,
+            }),
+        }
+    }
+}
+
+/// What the last checks Move on a Change said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LatestChecks {
+    /// The result.
+    pub result: ChecksResult,
+    /// The number of the round.
+    pub round: u32,
+    /// Whether it is about the head the Change has now.
+    pub is_current: bool,
+}
+
+/// What a reviewer said last of a Change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LatestReview {
+    /// The reviewer.
+    pub reviewer: Reviewer,
+    /// The result.
+    pub result: ReviewResult,
+    /// The number of the round it came in.
+    pub round: u32,
+    /// Whether it still counts for the Change as it is now.
+    pub is_current: bool,
 }
 
 /// Where a Change stands since its last accepted implement Move.

@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use brig_domain::{
-    AttachmentId, BuiltChange, CommitId, Move, MoveValues, NewMove, PlannedChange, Stage, TaskId,
-    TaskKind,
+    AttachmentId, BuiltChange, ChangeKey, ChangeProgress, CheckedChange, CommitId, GivenReview,
+    Move, MoveValues, NewMove, PlannedChange, Progress, ReviewedChange, Reviewer, TaskId, TaskKind,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -14,9 +15,11 @@ use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
 use super::implementing::base_of;
+use super::progress::{changes_of_claim, progress_of};
 use super::stuck::end_being_stuck;
 use super::task_changes::insert_changes;
 use crate::claims::WorkerCallError;
+use crate::moves::Accepted;
 
 impl Store {
     pub async fn make_move(
@@ -24,24 +27,53 @@ impl Store {
         worker: i64,
         made: &NewMove,
         at: Timestamp,
-    ) -> Result<(), WorkerCallError> {
+    ) -> Result<Accepted, WorkerCallError> {
         let mut call = self.begin_call_about(made.task, worker, at).await?;
         let last = last_move(&mut call.transaction, worker, made.task).await?;
-        if last.as_ref().is_some_and(|last| made.repeats(last)) {
-            call.transaction.commit().await?;
-            return Ok(());
+        let is_repeated = last.as_ref().is_some_and(|last| made.repeats(last));
+        let held = match holding(call.held.as_ref(), made.task) {
+            Err(_) if is_repeated => {
+                call.transaction.commit().await?;
+                return Ok(Accepted::default());
+            }
+            held => held?,
+        };
+        if !is_repeated {
+            let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
+            let about = allowed.change.as_ref();
+            insert(&mut call.transaction, made, held.claim, about, at).await?;
+            insert_changes(&mut call.transaction, held.claim, made.changes()).await?;
+            end_being_stuck(&mut call.transaction, held.claim, at).await?;
         }
-        let held = holding(call.held.as_ref(), made.task)?;
-        check(&mut call.transaction, held, last.as_ref(), made).await?;
-        insert(&mut call.transaction, made, held.claim, at).await?;
-        insert_changes(&mut call.transaction, held.claim, made.changes()).await?;
-        end_being_stuck(&mut call.transaction, held.claim, at).await?;
-        if Stage::after(held.kind, Some(made.kind())).is_none() {
+        let accepted = accepted(&mut call.transaction, held, made).await?;
+        if accepted.progress.is_none() {
             complete(&mut call.transaction, made.task, at).await?;
         }
         call.transaction.commit().await?;
-        Ok(())
+        Ok(accepted)
     }
+}
+
+async fn accepted(
+    connection: &mut SqliteConnection,
+    held: &Held,
+    made: &NewMove,
+) -> Result<Accepted, sqlx::Error> {
+    let changes = changes_of_claim(connection, held.claim).await?;
+    Ok(Accepted {
+        progress: Progress::of(held.kind, Some(made.kind()), &changes),
+        round: about(&changes, made).and_then(ChangeProgress::round),
+    })
+}
+
+fn about<'a>(changes: &'a [ChangeProgress], made: &NewMove) -> Option<&'a ChangeProgress> {
+    let key = made.change()?;
+    changes.iter().find(|change| change.key == *key)
+}
+
+pub struct Allowed {
+    pub base: Option<CommitId>,
+    change: Option<ChangeProgress>,
 }
 
 pub async fn check(
@@ -49,69 +81,101 @@ pub async fn check(
     held: &Held,
     last: Option<&NewMove>,
     made: &NewMove,
-) -> Result<Option<CommitId>, WorkerCallError> {
+) -> Result<Allowed, WorkerCallError> {
     let refused_about_the_task = |error: WorkerCallError| error.about(held.task);
-    let attachment = readable_attachment(connection, held, made.attachment)
-        .await
-        .map_err(refused_about_the_task)?;
+    let mut attachments = Vec::new();
+    for id in made.attachments() {
+        let attachment = readable_attachment(connection, held, id).await;
+        attachments.push(attachment.map_err(refused_about_the_task)?);
+    }
     if !held.is_start_confirmed {
         let refused = RefusalReason::StartNotConfirmed.into();
         return Err(refused_about_the_task(refused));
     }
-    let accepted_next = accepted_after(held, last.map(NewMove::kind));
-    let refused = if !accepted_next.contains(&made.kind()) {
-        Some(RefusalReason::MoveOutOfOrder)
-    } else if !is_of_claim(connection, attachment.id, held.claim).await? {
-        Some(RefusalReason::AttachmentOfAnotherClaim)
-    } else if attachment.label != made.kind().rests_on() {
-        Some(RefusalReason::AttachmentLabel)
-    } else if is_used(connection, attachment.id).await? {
-        Some(RefusalReason::AttachmentUsed)
-    } else {
-        None
+    let changes = changes_of_claim(connection, held.claim).await?;
+    let progress = Progress::of(held.kind, last.map(NewMove::kind), &changes);
+    let change = about(&changes, made);
+    let accepted_next = match (change, progress) {
+        (Some(change), _) => change.accepted_next().to_vec(),
+        (None, Some(progress)) => progress.accepted_next,
+        (None, None) => Vec::new(),
     };
-    let allowed = match (refused, &made.values) {
-        (Some(reason), _) => Err(reason.into()),
-        (None, MoveValues::Implement(built)) => {
-            base_of(connection, held.claim, built).await?.map(Some)
-        }
-        (None, MoveValues::Plan(_) | MoveValues::Report) => {
-            for_its_changes(held, made).map_or(Ok(None), Err)
-        }
+    let is_in_order = match made.change() {
+        Some(_) => !changes.is_empty(),
+        None => accepted_next.contains(&made.kind()),
     };
-    allowed.map_err(|refusal: Refusal| {
-        let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
+    let mut refused = (!is_in_order).then_some(RefusalReason::MoveOutOfOrder);
+    for attachment in attachments {
+        if refused.is_some() {
+            break;
+        }
+        refused = if !is_of_claim(connection, attachment.id, held.claim).await? {
+            Some(RefusalReason::AttachmentOfAnotherClaim)
+        } else if attachment.label != made.kind().rests_on() {
+            Some(RefusalReason::AttachmentLabel)
+        } else if is_used(connection, attachment.id).await? {
+            Some(RefusalReason::AttachmentUsed)
+        } else {
+            None
+        };
+    }
+    let base = match refused {
+        Some(reason) => Err(reason.into()),
+        None => for_its_values(held, &changes, made),
+    };
+    let base = base.map_err(|refusal: Refusal| {
+        let accepted_next = accepted_next.into_iter().map(worker::Move::from);
         refused_about_the_task(refusal.accepting(accepted_next).into())
-    })
+    })?;
+    let change = change.cloned();
+    Ok(Allowed { base, change })
 }
 
-fn accepted_after(held: &Held, last: Option<Move>) -> &'static [Move] {
-    let stage = Stage::after(held.kind, last);
-    stage.map_or(&[], |stage| stage.accepted_next(held.kind))
+fn for_its_values(
+    held: &Held,
+    changes: &[ChangeProgress],
+    made: &NewMove,
+) -> Result<Option<CommitId>, Refusal> {
+    let change = || {
+        let no_such_change = || Refusal::from(RefusalReason::NoSuchChange).naming("change");
+        about(changes, made).ok_or_else(no_such_change)
+    };
+    match &made.values {
+        MoveValues::Plan(_) | MoveValues::Report => for_its_changes(held, made)?,
+        MoveValues::Implement(built) => return base_of(changes, built).map(Some),
+        MoveValues::Checks(checked) => change()?.takes_checks_of(&checked.commit)?,
+        MoveValues::SelfReview(reviewed) => {
+            let reviews = &reviewed.reviews;
+            change()?.takes_reviews_of(|reviewer| reviews.contains_key(&reviewer))?;
+        }
+    }
+    Ok(None)
 }
 
 pub async fn accepted_next(
     connection: &mut SqliteConnection,
-    worker: i64,
     held: &Held,
-) -> Result<&'static [Move], sqlx::Error> {
-    let last = last_move(connection, worker, held.task).await?;
-    Ok(accepted_after(held, last.map(|last| last.kind())))
+) -> Result<Vec<Move>, sqlx::Error> {
+    let progress = progress_of(connection, held.claim, held.kind).await?;
+    Ok(progress.map_or_else(Vec::new, |progress| progress.accepted_next))
 }
 
-fn for_its_changes(held: &Held, made: &NewMove) -> Option<Refusal> {
+fn for_its_changes(held: &Held, made: &NewMove) -> Result<(), Refusal> {
     if made.task_kind() != held.kind {
         let reason = match held.kind {
             TaskKind::PullRequest => RefusalReason::NoChanges,
             TaskKind::Report => RefusalReason::ChangesNotTaken,
         };
-        return Some(Refusal::from(reason).naming("changes"));
+        return Err(Refusal::from(reason).naming("changes"));
     }
-    let minimum = held.minimum_risk?;
     let mut changes = made.changes().iter();
-    let below = changes.find(|change| change.values.risk_level < minimum)?;
-    let refusal = Refusal::from(RefusalReason::RiskBelowMinimum);
-    Some(refusal.of_change(below.key.as_str()))
+    let below = held
+        .minimum_risk
+        .and_then(|minimum| changes.find(|change| change.values.risk_level < minimum));
+    below.map_or(Ok(()), |below| {
+        let refusal = Refusal::from(RefusalReason::RiskBelowMinimum);
+        Err(refusal.of_change(below.key.as_str()))
+    })
 }
 
 pub async fn last_move(
@@ -119,44 +183,89 @@ pub async fn last_move(
     worker: i64,
     task: TaskId,
 ) -> Result<Option<NewMove>, sqlx::Error> {
-    query!(
-        r#"SELECT moves.kind, move_attachments.attachment_id, moves.change_key, moves.base,
-             moves.head,
-             moves.planned_changes AS "planned_changes: Json<Vec<PlannedChange>>"
-         FROM moves JOIN move_attachments ON move_attachments.move_id = moves.id
-             JOIN claims ON claims.id = moves.claim_id
-         WHERE claims.id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)
-             AND claims.lost_as IS NULL
-         ORDER BY moves.id DESC LIMIT 1"#,
+    let row = query!(
+        r#"SELECT id, kind, change_key, base, head, checks_result,
+               planned_changes AS "planned_changes: Json<Vec<PlannedChange>>",
+               (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)
+                   AS "attachment: i64"
+           FROM moves
+           WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)
+               AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL
+           ORDER BY id DESC LIMIT 1"#,
         worker,
         task.0
     )
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let kind = row.kind.parse().map_err(undecodable)?;
+    let change = || {
+        let key = row.change_key.unwrap_or_default();
+        key.try_into().map_err(undecodable)
+    };
+    let head = || {
+        let head = row.head.unwrap_or_default();
+        head.parse().map_err(undecodable)
+    };
+    let mut attachment = row.attachment.map(AttachmentId);
+    let values = match kind {
+        Move::Plan => {
+            let changes = row.planned_changes.map(|Json(changes)| changes);
+            MoveValues::Plan(changes.unwrap_or_default())
+        }
+        Move::Report => MoveValues::Report,
+        Move::Implement => MoveValues::Implement(BuiltChange {
+            change: change()?,
+            base: row
+                .base
+                .map(|base| base.parse().map_err(undecodable))
+                .transpose()?,
+            head: head()?,
+        }),
+        Move::Checks => MoveValues::Checks(CheckedChange {
+            change: change()?,
+            commit: head()?,
+            result: row
+                .checks_result
+                .unwrap_or_default()
+                .parse()
+                .map_err(undecodable)?,
+        }),
+        Move::SelfReview => {
+            attachment = None;
+            MoveValues::SelfReview(ReviewedChange {
+                change: change()?,
+                reviews: reviews_of(connection, row.id).await?,
+            })
+        }
+    };
+    Ok(Some(NewMove {
+        task,
+        values,
+        attachment,
+    }))
+}
+
+async fn reviews_of(
+    connection: &mut SqliteConnection,
+    id: i64,
+) -> Result<BTreeMap<Reviewer, GivenReview>, sqlx::Error> {
+    query!(
+        "SELECT reviewer, result, attachment_id FROM reviews WHERE move_id = ?1",
+        id
+    )
     .try_map(|row| {
-        let kind = row.kind.parse().map_err(undecodable)?;
-        let changes = row.planned_changes.map(|Json(changes)| changes);
-        Ok(NewMove {
-            task,
-            values: match kind {
-                Move::Plan => MoveValues::Plan(changes.unwrap_or_default()),
-                Move::Report => MoveValues::Report,
-                Move::Implement => MoveValues::Implement(BuiltChange {
-                    change: row
-                        .change_key
-                        .unwrap_or_default()
-                        .try_into()
-                        .map_err(undecodable)?,
-                    base: row
-                        .base
-                        .map(|base| base.parse().map_err(undecodable))
-                        .transpose()?,
-                    head: row.head.unwrap_or_default().parse().map_err(undecodable)?,
-                }),
-            },
+        let review = GivenReview {
+            result: row.result.parse().map_err(undecodable)?,
             attachment: AttachmentId(row.attachment_id),
-        })
+        };
+        Ok((row.reviewer.parse().map_err(undecodable)?, review))
     })
-    .fetch_optional(connection)
+    .fetch_all(connection)
     .await
+    .map(|reviews| reviews.into_iter().collect())
 }
 
 pub fn undecodable(error: impl Error + Send + Sync + 'static) -> sqlx::Error {
@@ -195,41 +304,80 @@ pub async fn insert(
     connection: &mut SqliteConnection,
     made: &NewMove,
     claim: i64,
+    about: Option<&ChangeProgress>,
     at: Timestamp,
 ) -> Result<i64, sqlx::Error> {
-    let built = match &made.values {
-        MoveValues::Implement(built) => Some(built),
-        MoveValues::Plan(_) | MoveValues::Report => None,
-    };
-    let change = built.map(|built| built.change.as_str());
-    let base = built.and_then(|built| built.base.as_ref().map(CommitId::as_str));
-    let head = built.map(|built| built.head.as_str());
+    let (mut base, mut head, mut result) = (None, None, None);
+    let (mut fingerprint, mut values) = (None, None);
+    let mut round = None;
+    let last_round = about.and_then(ChangeProgress::round);
+    match &made.values {
+        MoveValues::Plan(_) | MoveValues::Report => {}
+        MoveValues::Implement(built) => {
+            base = built.base.as_ref().map(CommitId::as_str);
+            head = Some(built.head.as_str());
+        }
+        MoveValues::Checks(checked) => {
+            head = Some(checked.commit.as_str());
+            result = Some(checked.result.as_str());
+            round = Some(last_round.unwrap_or(0) + 1);
+        }
+        MoveValues::SelfReview(_) => {
+            let commits = about.and_then(|change| change.commits.as_ref());
+            fingerprint = commits.map(|commits| commits.fingerprint.as_str());
+            values = about.map(|change| Json(change.values.without_judgement_calls()));
+            round = last_round;
+        }
+    }
+    let change = made.change().map(ChangeKey::as_str);
     let kind = made.kind().as_str();
     let changes = made.changes();
     let changes = (!changes.is_empty()).then_some(Json(changes));
     let at = at.as_millisecond();
     let id = query!(
         "INSERT INTO moves
-             (claim_id, kind, accepted_at_ms, planned_changes, change_key, base, head)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (claim_id, kind, accepted_at_ms, planned_changes, change_key, base, head,
+              checks_result, round, reviewed_fingerprint, reviewed_values)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         claim,
         kind,
         at,
         changes,
         change,
         base,
-        head
+        head,
+        result,
+        round,
+        fingerprint,
+        values
     )
     .execute(&mut *connection)
     .await?
     .last_insert_rowid();
-    query!(
-        "INSERT INTO move_attachments (attachment_id, move_id) VALUES (?1, ?2)",
-        made.attachment.0,
-        id
-    )
-    .execute(connection)
-    .await?;
+    for attachment in made.attachments() {
+        query!(
+            "INSERT INTO move_attachments (attachment_id, move_id) VALUES (?1, ?2)",
+            attachment.0,
+            id
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+    if let MoveValues::SelfReview(reviewed) = &made.values {
+        for (reviewer, review) in &reviewed.reviews {
+            let (reviewer, result) = (reviewer.as_str(), review.result.as_str());
+            query!(
+                "INSERT INTO reviews (move_id, reviewer, result, attachment_id)
+                 VALUES (?1, ?2, ?3, ?4)",
+                id,
+                reviewer,
+                result,
+                review.attachment.0
+            )
+            .execute(&mut *connection)
+            .await?;
+        }
+    }
     Ok(id)
 }
 

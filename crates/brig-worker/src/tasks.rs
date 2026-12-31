@@ -145,12 +145,24 @@ pub fn lost_in_words(lost: &LostTask) -> String {
     format!("Task {} was {end}: {}", lost.id, lost.title)
 }
 
-pub fn print_stage(out: &mut impl Write, stage: Stage, change: Option<&str>) -> io::Result<()> {
-    let stage = words(stage.as_str_name(), "STAGE_");
-    match change {
-        Some(change) => writeln!(out, "Stage: {stage}, Change {change}"),
-        None => writeln!(out, "Stage: {stage}"),
+pub fn print_stage(
+    out: &mut impl Write,
+    stage: Stage,
+    change: Option<&str>,
+    round: Option<u32>,
+) -> io::Result<()> {
+    write!(out, "Stage: {}", stage_in_words(stage))?;
+    if let Some(change) = change {
+        write!(out, ", Change {change}")?;
     }
+    if let Some(round) = round {
+        write!(out, ", round {round}")?;
+    }
+    writeln!(out)
+}
+
+pub fn stage_in_words(stage: Stage) -> String {
+    words(stage.as_str_name(), "STAGE_")
 }
 
 pub fn label_in_words(label: AttachmentLabel) -> String {

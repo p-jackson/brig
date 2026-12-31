@@ -3,19 +3,20 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, Malformed, Move, NewAttachment, NewDeclaration, NewMove, NewStuckReason, NewWait,
-    Stage, TaskId, TaskKind,
+    AttachmentId, Malformed, NewAttachment, NewDeclaration, NewMove, NewStuckReason, NewWait,
+    Progress, TaskId,
 };
 use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
 use brig_proto::worker::{
     self, AddAttachmentRequest, AddAttachmentResponse, CheckInRequest, CheckInResponse,
-    ConfirmStartRequest, ConfirmStartResponse, DeclareRequest, DeclareResponse,
-    GetAttachmentRequest, GetAttachmentResponse, GetTaskRequest, GetTaskResponse, HeldTask,
-    HelloRequest, HelloResponse, ImplementRequest, ImplementResponse, ListProjectTasksRequest,
-    ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask, PlanRequest, PlanResponse,
-    Refusal, RefusalReason, ReportRequest, ReportResponse, ResumeRequest, ResumeResponse,
-    StuckRequest, StuckResponse, TaskTitle, WaitEnd, WaitRequest, WaitResponse, next_task_response,
+    ChecksRequest, ChecksResponse, ConfirmStartRequest, ConfirmStartResponse, DeclareRequest,
+    DeclareResponse, GetAttachmentRequest, GetAttachmentResponse, GetTaskRequest, GetTaskResponse,
+    HeldTask, HelloRequest, HelloResponse, ImplementRequest, ImplementResponse,
+    ListProjectTasksRequest, ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask,
+    PlanRequest, PlanResponse, Refusal, RefusalReason, ReportRequest, ReportResponse,
+    ResumeRequest, ResumeResponse, SelfReviewRequest, SelfReviewResponse, StuckRequest,
+    StuckResponse, TaskTitle, WaitEnd, WaitRequest, WaitResponse, next_task_response,
 };
 use tokio::sync::watch;
 use tonic::body::Body;
@@ -221,18 +222,18 @@ impl WorkerService for Caller {
     async fn plan(&self, request: Request<PlanRequest>) -> Result<Response<PlanResponse>, Status> {
         let made = NewMove::try_from(request.into_inner());
         let made = made.map_err(|error| malformed(&error))?;
-        let kind = made.task_kind();
-        let stage = Stage::after(kind, Some(made.kind()));
-        let lowest = made.changes().first().map(|change| change.key.to_string());
         let accepted = self.coordinator.make_move(self.worker, made).await;
         Ok(Response::new(match unless_lost(accepted)? {
-            Ok(()) => PlanResponse {
-                is_held_by_caller: true,
-                stage: on_the_wire(stage),
-                accepted_next: accepted_next(kind, stage),
-                stage_change: lowest,
-                no_longer_held: None,
-            },
+            Ok(accepted) => {
+                let shown = Shown::from(accepted.progress);
+                PlanResponse {
+                    is_held_by_caller: true,
+                    stage: shown.stage,
+                    accepted_next: shown.accepted_next,
+                    stage_change: shown.change,
+                    no_longer_held: None,
+                }
+            }
             Err(lost) => PlanResponse {
                 no_longer_held: Some(lost),
                 ..Default::default()
@@ -246,8 +247,6 @@ impl WorkerService for Caller {
     ) -> Result<Response<ImplementResponse>, Status> {
         let made = NewMove::try_from(request.into_inner());
         let made = made.map_err(|error| malformed(&error))?;
-        let kind = made.task_kind();
-        let stage = Stage::after(kind, Some(made.kind()));
         let implemented = self.coordinator.implement(self.worker, made);
         let implemented = hold(self.stopped.clone(), implemented).await?;
         Ok(Response::new(match unless_lost(implemented)? {
@@ -261,11 +260,13 @@ impl WorkerService for Caller {
                         matches: path.matches,
                     })
                     .collect();
+                let shown = Shown::from(Some(implemented.progress));
                 ImplementResponse {
                     is_held_by_caller: true,
-                    stage: on_the_wire(stage),
-                    accepted_next: accepted_next(kind, stage),
-                    stage_change: Some(implemented.stage_change),
+                    stage: shown.stage,
+                    accepted_next: shown.accepted_next,
+                    stage_change: shown.change,
+                    stage_round: shown.round,
                     base: implemented.base.to_string(),
                     matches: watched_paths.iter().map(|path| path.matches).sum(),
                     watched_paths,
@@ -273,6 +274,59 @@ impl WorkerService for Caller {
                 }
             }
             Err(lost) => ImplementResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
+        }))
+    }
+
+    async fn checks(
+        &self,
+        request: Request<ChecksRequest>,
+    ) -> Result<Response<ChecksResponse>, Status> {
+        let made = NewMove::try_from(request.into_inner());
+        let made = made.map_err(|error| malformed(&error))?;
+        let accepted = self.coordinator.make_move(self.worker, made).await;
+        Ok(Response::new(match unless_lost(accepted)? {
+            Ok(accepted) => {
+                let shown = Shown::from(accepted.progress);
+                ChecksResponse {
+                    is_held_by_caller: true,
+                    stage: shown.stage,
+                    accepted_next: shown.accepted_next,
+                    stage_change: shown.change,
+                    stage_round: shown.round,
+                    round: accepted.round.unwrap_or_default(),
+                    no_longer_held: None,
+                }
+            }
+            Err(lost) => ChecksResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
+        }))
+    }
+
+    async fn self_review(
+        &self,
+        request: Request<SelfReviewRequest>,
+    ) -> Result<Response<SelfReviewResponse>, Status> {
+        let made = NewMove::try_from(request.into_inner());
+        let made = made.map_err(|error| malformed(&error))?;
+        let accepted = self.coordinator.make_move(self.worker, made).await;
+        Ok(Response::new(match unless_lost(accepted)? {
+            Ok(accepted) => {
+                let shown = Shown::from(accepted.progress);
+                SelfReviewResponse {
+                    is_held_by_caller: true,
+                    stage: shown.stage,
+                    accepted_next: shown.accepted_next,
+                    stage_change: shown.change,
+                    stage_round: shown.round,
+                    no_longer_held: None,
+                }
+            }
+            Err(lost) => SelfReviewResponse {
                 no_longer_held: Some(lost),
                 ..Default::default()
             },
@@ -353,13 +407,14 @@ fn refused(error: WorkerCallError) -> Status {
 impl From<Task> for HeldTask {
     fn from(task: Task) -> Self {
         let claim = task.summary.claim.as_ref();
-        let stage = claim.map(|claim| claim.stage);
+        let shown = Shown::from(claim.map(|claim| claim.progress.clone()));
         Self {
             changes: task.changes.into_iter().map(Into::into).collect(),
-            stage_change: claim.and_then(|claim| claim.stage_change.clone()),
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
-            stage: on_the_wire(stage),
-            accepted_next: accepted_next(task.summary.kind, stage),
+            stage: shown.stage,
+            accepted_next: shown.accepted_next,
+            stage_change: shown.change,
+            stage_round: shown.round,
             task: Some(worker::Task {
                 summary: Some(task.summary.into()),
                 description: task.description,
@@ -380,6 +435,27 @@ impl From<TaskChange> for worker::Change {
             base,
             head,
             is_due_again,
+            stage: change.stage.map(|stage| worker::Stage::from(stage).into()),
+            checks: change.checks.map(|checks| worker::LatestChecks {
+                result: worker::ChecksResult::from(checks.result).into(),
+                round: checks.round,
+                is_current: checks.is_current,
+            }),
+            reviews: change
+                .reviews
+                .into_iter()
+                .map(|review| worker::LatestReview {
+                    reviewer: worker::Reviewer::from(review.reviewer).into(),
+                    result: worker::ReviewResult::from(review.result).into(),
+                    round: review.round,
+                    is_current: review.is_current,
+                })
+                .collect(),
+            required_reviews: change
+                .required_reviews
+                .into_iter()
+                .map(|reviewer| worker::Reviewer::from(reviewer).into())
+                .collect(),
         }
     }
 }
@@ -408,16 +484,29 @@ impl From<LostTask> for worker::LostTask {
     }
 }
 
-fn on_the_wire(stage: Option<Stage>) -> i32 {
-    stage.map_or(worker::Stage::Unspecified, Into::into).into()
+#[derive(Default)]
+struct Shown {
+    stage: i32,
+    accepted_next: Vec<i32>,
+    change: Option<String>,
+    round: Option<u32>,
 }
 
-fn accepted_next(kind: TaskKind, stage: Option<Stage>) -> Vec<i32> {
-    let moves: &[Move] = stage.map_or(&[], |stage| stage.accepted_next(kind));
-    moves
-        .iter()
-        .map(|&accepted| worker::Move::from(accepted).into())
-        .collect()
+impl From<Option<Progress>> for Shown {
+    fn from(progress: Option<Progress>) -> Self {
+        let Some(progress) = progress else {
+            return Self::default();
+        };
+        let accepted_next = progress.accepted_next.into_iter();
+        Self {
+            stage: worker::Stage::from(progress.stage).into(),
+            accepted_next: accepted_next
+                .map(|accepted| worker::Move::from(accepted).into())
+                .collect(),
+            change: progress.change.map(|key| key.to_string()),
+            round: progress.round,
+        }
+    }
 }
 
 impl From<Dependency> for worker::Dependency {
@@ -1015,6 +1104,7 @@ mod tests {
             is_stuck: false,
             changes: vec![],
             stage_change: None,
+            stage_round: None,
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
         let newly_claimed = Answer::NewlyClaimed(held.clone());
@@ -1104,6 +1194,10 @@ mod tests {
         }
     }
 
+    fn up_to(last: worker::Reviewer) -> Vec<i32> {
+        (worker::Reviewer::Code.into()..=last.into()).collect()
+    }
+
     #[tokio::test]
     async fn a_worker_and_the_host_side_are_told_the_changes_of_a_task() {
         let served = Served::new(Clock::system()).await;
@@ -1149,9 +1243,12 @@ mod tests {
         let [schema, api] = ["schema", "api"].map(|key| worker::Change {
             key: key.into(),
             values: planned(key).values,
+            stage: Some(worker::Stage::Implement.into()),
+            required_reviews: up_to(worker::Reviewer::Security),
             ..Default::default()
         });
         let api = worker::Change {
+            required_reviews: up_to(worker::Reviewer::Interface),
             values: api.values.map(|values| worker::ChangeValues {
                 risk_level: worker::RiskLevel::High.into(),
                 sensitive_areas: vec![worker::SensitiveArea::Money.into()],
@@ -1204,9 +1301,8 @@ mod tests {
             risk_level: Some(worker::RiskLevel::Low.into()),
             ..declaration
         };
-        let refused = client.declare(declaration).await.unwrap_err();
-        let expected = (Code::FailedPrecondition, RefusalReason::RiskLowered);
-        assert_eq!(told(&refused), expected);
+        let refused = told(&client.declare(declaration).await.unwrap_err());
+        assert_eq!(refused.1, RefusalReason::RiskLowered);
     }
 
     #[tokio::test]

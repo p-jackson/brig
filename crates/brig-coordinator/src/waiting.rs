@@ -220,7 +220,7 @@ pub mod tests {
         say_stuck(coordinator, ada, task, "What for?")
             .await
             .unwrap();
-        let report = made(Move::Report, task, plan.attachment.0);
+        let report = made(Move::Report, task, plan.attachment.unwrap().0);
         reason(coordinator.make_move(ada, report.clone()).await);
         assert!(is_stuck(coordinator, task).await);
         coordinator.make_move(ada, plan.clone()).await.unwrap();

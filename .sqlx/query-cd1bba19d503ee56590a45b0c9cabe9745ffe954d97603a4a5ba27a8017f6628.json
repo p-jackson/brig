@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT reviewer, result, attachment_id FROM reviews WHERE move_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "reviewer",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reviews",
+            "name": "reviewer"
+          }
+        }
+      },
+      {
+        "name": "result",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reviews",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "name": "attachment_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reviews",
+            "name": "attachment_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "cd1bba19d503ee56590a45b0c9cabe9745ffe954d97603a4a5ba27a8017f6628"
+}

@@ -1,16 +1,16 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT key FROM changes WHERE claim_id = ?1 ORDER BY position LIMIT 1",
+  "query": "SELECT kind FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
-        "name": "key",
+        "name": "kind",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "changes",
-            "name": "key"
+            "table": "moves",
+            "name": "kind"
           }
         }
       }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "e61fe73b94202799675076108b46d009231d1bb1dc29a72153efe65947225f49"
+  "hash": "ccd92aff84f985a6ab43075933ee1e4872db8c99ebc3fcdb4ca40eaad2b7b8f7"
 }

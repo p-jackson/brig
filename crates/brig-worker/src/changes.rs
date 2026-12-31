@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use brig_proto::worker::{
     Change, ChangeValues, DeclareRequest, JudgementCall, JudgementCallKind, PlannedChange,
-    RiskLevel, SensitiveArea,
+    Reviewer, RiskLevel, SensitiveArea,
 };
 use clap::{Args, ValueEnum};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::client::{Coordinator, UsageError, still_held};
-use crate::tasks::words;
+use crate::tasks::{stage_in_words, words};
 
 pub const PLAN_HELP: &str = "\
 The file is TOML and holds a table for each Change, the lowest first: 1 to 12 for a pull-request \
@@ -174,7 +174,7 @@ pub fn read_plan(file: &Path) -> Result<Vec<PlannedChange>, UsageError> {
     Ok(plan.change.into_iter().map(Into::into).collect())
 }
 
-fn read_toml<T: DeserializeOwned>(file: &Path) -> Result<T, UsageError> {
+pub fn read_toml<T: DeserializeOwned>(file: &Path) -> Result<T, UsageError> {
     let path = file.to_owned();
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
@@ -236,6 +236,10 @@ pub fn print_changes(out: &mut impl Write, changes: &[Change]) -> io::Result<()>
         let Some(values) = &change.values else {
             continue;
         };
+        match change.stage {
+            Some(_) => writeln!(out, "    Stage: {}", stage_in_words(change.stage()))?,
+            None => writeln!(out, "    Stage: none left, the Change is through")?,
+        }
         let level = words(values.risk_level().as_str_name(), "RISK_LEVEL_");
         writeln!(out, "    Risk Level: {level}")?;
         let interface = if values.touches_interface {
@@ -245,6 +249,7 @@ pub fn print_changes(out: &mut impl Write, changes: &[Change]) -> io::Result<()>
         };
         writeln!(out, "    Touches the interface: {interface}")?;
         print_commits(out, change)?;
+        print_results(out, change)?;
         print_areas(out, values)?;
         for call in &values.judgement_calls {
             let kind = words(call.kind().as_str_name(), "JUDGEMENT_CALL_KIND_");
@@ -268,6 +273,31 @@ fn print_commits(out: &mut impl Write, change: &Change) -> io::Result<()> {
         )?;
     }
     Ok(())
+}
+
+fn print_results(out: &mut impl Write, change: &Change) -> io::Result<()> {
+    let standing = |round, is_current| {
+        let mark = if is_current { "" } else { ", out of date" };
+        format!("round {round}{mark}")
+    };
+    if let Some(checks) = &change.checks {
+        let result = words(checks.result().as_str_name(), "CHECKS_RESULT_");
+        let standing = standing(checks.round, checks.is_current);
+        writeln!(out, "    Checks: {result}, {standing}")?;
+    }
+    let needed: Vec<_> = change.required_reviews().map(reviewer_in_words).collect();
+    writeln!(out, "    Reviews needed: {}", needed.join(", "))?;
+    for review in &change.reviews {
+        let reviewer = reviewer_in_words(review.reviewer());
+        let result = words(review.result().as_str_name(), "REVIEW_RESULT_");
+        let standing = standing(review.round, review.is_current);
+        writeln!(out, "    Review of {reviewer}: {result}, {standing}")?;
+    }
+    Ok(())
+}
+
+fn reviewer_in_words(reviewer: Reviewer) -> String {
+    words(reviewer.as_str_name(), "REVIEWER_")
 }
 
 pub fn print_planned_areas(out: &mut impl Write, changes: &[PlannedChange]) -> io::Result<()> {

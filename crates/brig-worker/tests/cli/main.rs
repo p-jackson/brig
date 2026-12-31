@@ -1,5 +1,6 @@
 mod changes;
 mod check_in;
+mod checks;
 mod command_line;
 mod follow_ups;
 mod hello;

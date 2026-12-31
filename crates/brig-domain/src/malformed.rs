@@ -197,6 +197,9 @@ pub enum Malformed {
         /// The field, as the message calls it.
         field: &'static str,
     },
+    /// A review other than that of the interface says that it could not run.
+    #[error("`result` is that it could not run, which only the interface review may answer")]
+    CouldNotRun,
     /// A report Move carries a commit from a Worker the Coordinator takes none from.
     #[error("`commit` is set and no commit is taken from this Worker")]
     CommitNotTaken,
@@ -284,6 +287,7 @@ impl Malformed {
             Self::LabelNotTaken | Self::WatchedPathLabel => "label",
             Self::Pattern(_) | Self::IsADefault => "pattern",
             Self::Hold => "hold_ms",
+            Self::CouldNotRun => "result",
             Self::CommitNotTaken => "commit",
             Self::BrigWorkerVersion => "brig_worker_version",
             Self::KitHash => "kit_hash",
@@ -345,6 +349,7 @@ mod tests {
             Malformed::NothingDeclared,
             Malformed::Hold,
             Malformed::CommitId { field: "head" },
+            Malformed::CouldNotRun,
             Malformed::CommitNotTaken,
             Malformed::BrigWorkerVersion,
             Malformed::KitHash,

@@ -25,7 +25,7 @@ use crate::attachment::Label;
 use crate::changes::{AREAS_HELP, DECLARE_HELP, PLAN_HELP, Values};
 use crate::check_in::StopWork;
 use crate::client::{CallError, NoLongerHeld, UsageError};
-use crate::moves::IMPLEMENT_HELP;
+use crate::moves::{CHECKS_HELP, Checked, IMPLEMENT_HELP, SELF_REVIEW_HELP};
 use crate::tasks::print_accepted_next;
 
 const DEFAULT_HOLD: u64 = 100;
@@ -150,6 +150,32 @@ enum Command {
         #[arg(help = "The id of an Attachment labelled evidence")]
         evidence: i64,
     },
+    #[command(about = "Say what the repository's checks said of a Change")]
+    #[command(after_long_help = CHECKS_HELP)]
+    Checks {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "KEY", help = "The Change, by its key in the plan")]
+        change: String,
+        #[arg(long, value_name = "COMMIT")]
+        #[arg(help = "The commit they ran on, in full [default: the clone's HEAD]")]
+        commit: Option<String>,
+        #[arg(long, value_enum, help = "What they said, or that there are none")]
+        result: Checked,
+        #[arg(long, value_name = "ATTACHMENT")]
+        #[arg(help = "The id of an Attachment labelled checks")]
+        checks: i64,
+    },
+    #[command(about = "Hand in what this Worker's own reviewers said of a Change")]
+    #[command(after_long_help = SELF_REVIEW_HELP)]
+    SelfReview {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "KEY", help = "The Change, by its key in the plan")]
+        change: String,
+        #[arg(help = "A TOML file with the result of each reviewer")]
+        file: PathBuf,
+    },
     #[command(about = "Hand in the report, which completes the Task")]
     Report {
         #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
@@ -217,6 +243,16 @@ fn run(command: &Command) -> Result<()> {
             } => {
                 let (base, head) = (base.as_deref(), head.as_deref());
                 moves::implement(*task, change, base, head, *evidence).await
+            }
+            Command::Checks {
+                task,
+                change,
+                commit,
+                result,
+                checks,
+            } => moves::checks(*task, change, commit.as_deref(), *result, *checks).await,
+            Command::SelfReview { task, change, file } => {
+                moves::self_review(*task, change, file).await
             }
             Command::Report {
                 task,

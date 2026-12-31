@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO moves\n             (claim_id, kind, accepted_at_ms, planned_changes, change_key, base, head,\n              checks_result, round, reviewed_fingerprint, reviewed_values)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 11
+    },
+    "nullable": []
+  },
+  "hash": "f3d6b9de8aae84a1d8fbba4c575ad34753ef0dd0caa7d336ff1bc9fe37e12290"
+}

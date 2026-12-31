@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use brig_domain::{CommitId, MatchedPath, MoveValues, NewMove, TaskId};
+use brig_domain::{CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId};
 use brig_proto::worker::RefusalReason;
 
 use crate::Coordinator;
@@ -22,7 +22,7 @@ pub struct ToFetch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Implemented {
     pub base: CommitId,
-    pub stage_change: String,
+    pub progress: Progress,
     pub watched_paths: Vec<MatchedPath>,
 }
 
@@ -87,7 +87,7 @@ pub fn not_fetched(task: TaskId, error: &GitError) -> WorkerCallError {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::collections::BTreeSet;
     use std::fmt::Write;
     use std::fs::{self, File, Permissions};
@@ -117,15 +117,15 @@ mod tests {
 
     const NOWHERE: &str = "0000000000000000000000000000000000000000";
 
-    struct Building {
-        served: Served,
+    pub struct Building {
+        pub served: Served,
         directory: TempDir,
-        worker: i64,
-        task: i64,
+        pub worker: i64,
+        pub task: i64,
         start: String,
     }
 
-    fn git(directory: &Path, arguments: &[&str]) -> String {
+    pub fn git(directory: &Path, arguments: &[&str]) -> String {
         let output = Command::new("git")
             .current_dir(directory)
             .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
@@ -178,12 +178,16 @@ mod tests {
             building
         }
 
-        async fn of(changes: &[&str]) -> Self {
+        pub async fn of(changes: &[&str]) -> Self {
             Self::planning(Clock::system(), changes).await
         }
 
         async fn begin(&self, changes: &[&str]) {
             assert_eq!(start(self.coordinator(), self.worker).await, self.task);
+            self.plans(changes).await;
+        }
+
+        pub async fn plans(&self, changes: &[&str]) {
             let attached = self.attach(AttachmentLabel::Plan).await;
             let changes = changes
                 .iter()
@@ -193,7 +197,7 @@ mod tests {
             accepted.await.unwrap();
         }
 
-        fn coordinator(&self) -> &Coordinator {
+        pub fn coordinator(&self) -> &Coordinator {
             &self.served.coordinator
         }
 
@@ -201,7 +205,7 @@ mod tests {
             self.directory.path().join("checkout")
         }
 
-        fn sandbox(&self) -> PathBuf {
+        pub fn sandbox(&self) -> PathBuf {
             self.directory.path().join("sandbox")
         }
 
@@ -216,7 +220,7 @@ mod tests {
             git(&self.checkout(), &["config", setting, &upload]);
         }
 
-        fn commits(&self, files: &[(&str, &str)]) -> String {
+        pub fn commits(&self, files: &[(&str, &str)]) -> String {
             for (name, text) in files {
                 let file = self.sandbox().join(name);
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -232,7 +236,7 @@ mod tests {
             git(&self.sandbox(), &["rev-parse", "HEAD"])
         }
 
-        async fn attach(&self, label: AttachmentLabel) -> i64 {
+        pub async fn attach(&self, label: AttachmentLabel) -> i64 {
             let sql = "SELECT count(*) FROM attachments";
             let count = sqlx::query_scalar::<_, i64>(sql);
             let count = count.fetch_one(self.coordinator().store.pool()).await;
@@ -252,7 +256,7 @@ mod tests {
             request.try_into().unwrap()
         }
 
-        async fn implement(
+        pub async fn implement(
             &self,
             change: &str,
             base: Option<&str>,
@@ -263,7 +267,7 @@ mod tests {
             self.coordinator().implement(self.worker, made).await
         }
 
-        async fn implement_first(&self, head: &str) -> Result<Implemented, WorkerCallError> {
+        pub async fn implement_first(&self, head: &str) -> Result<Implemented, WorkerCallError> {
             self.implement("schema", Some(&self.start), head).await
         }
 
@@ -365,7 +369,7 @@ mod tests {
 
         let implemented = building.implement_first(&head).await.unwrap();
         assert_eq!(implemented.base.as_str(), building.start);
-        assert_eq!(implemented.stage_change, "schema");
+        assert_eq!(implemented.progress.change.unwrap().as_str(), "schema");
         let expected = vec![MatchedPath {
             pattern: ".envrc".into(),
             label: "Scripts that run unasked".into(),
@@ -387,8 +391,8 @@ mod tests {
 
         let shown = building.coordinator().task(TaskId(building.task)).await;
         let claim = shown.unwrap().summary.claim.unwrap();
-        assert_eq!(claim.stage, Stage::Checks);
-        assert_eq!(claim.stage_change.as_deref(), Some("schema"));
+        assert_eq!(claim.progress.stage, Stage::Checks);
+        assert_eq!(claim.progress.change.unwrap().as_str(), "schema");
         let schema = ImplementedChange {
             base: building.start.clone(),
             head,

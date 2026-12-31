@@ -31,6 +31,10 @@ pub enum AttachmentLabel {
     Guidance,
     /// What shows that a Change meets each criterion.
     Evidence,
+    /// What a Worker ran to check a Change, and what came of it.
+    Checks,
+    /// What one reviewer of a Self-review found.
+    SelfReview,
 }
 
 words!(AttachmentLabel {
@@ -39,6 +43,8 @@ words!(AttachmentLabel {
     FollowUp = "follow-up",
     Guidance = "guidance",
     Evidence = "evidence",
+    Checks = "checks",
+    SelfReview = "self-review",
 });
 
 /// An Attachment a Worker adds. Only the checked conversion makes one.
@@ -66,6 +72,8 @@ impl NewAttachment {
             worker::AttachmentLabel::Report => AttachmentLabel::Report,
             worker::AttachmentLabel::FollowUp => AttachmentLabel::FollowUp,
             worker::AttachmentLabel::Evidence => AttachmentLabel::Evidence,
+            worker::AttachmentLabel::Checks => AttachmentLabel::Checks,
+            worker::AttachmentLabel::SelfReview => AttachmentLabel::SelfReview,
             worker::AttachmentLabel::Guidance => return Err(Malformed::LabelNotTaken),
         };
         let change = request

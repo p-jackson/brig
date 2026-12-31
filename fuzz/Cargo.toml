@@ -32,6 +32,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "checks_request"
+path = "fuzz_targets/checks_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "commit_id"
 path = "fuzz_targets/commit_id.rs"
 test = false
@@ -83,6 +90,13 @@ bench = false
 [[bin]]
 name = "plan_request"
 path = "fuzz_targets/plan_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "self_review_request"
+path = "fuzz_targets/self_review_request.rs"
 test = false
 doc = false
 bench = false
