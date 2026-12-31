@@ -75,7 +75,7 @@ pub fn open(paths: &Paths, name: &str, is_looping: bool) -> Result<()> {
                 Err(signalled.into())
             }
         };
-        if let Some(herdr) = &mut opened.herdr {
+        if let Some(herdr) = &opened.herdr {
             herdr.clear_name().await;
         }
         ended
@@ -158,7 +158,7 @@ impl Opened {
             self.sandbox.session()
         };
         if let Some(herdr) = &mut self.herdr {
-            herdr.name_once(&self.worker).await;
+            herdr.name(&self.worker).await;
             HerdrPane::have_claude_read_in(&mut command);
         }
         let started = Instant::now();

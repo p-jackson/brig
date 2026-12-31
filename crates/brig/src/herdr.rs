@@ -1,7 +1,10 @@
 use std::env;
 use std::ffi::OsString;
+use std::io::{self, ErrorKind};
 use std::process::Command;
 use std::time::Duration;
+
+use anyhow::{Error, Result};
 
 use crate::answer::answer_apart;
 use crate::output::warn;
@@ -15,6 +18,7 @@ const TIME_TO_ANSWER: Duration = Duration::from_secs(2);
 pub struct HerdrPane {
     id: OsString,
     may_be_named: bool,
+    is_settled: bool,
 }
 
 impl HerdrPane {
@@ -23,6 +27,7 @@ impl HerdrPane {
         Some(Self {
             id,
             may_be_named: false,
+            is_settled: false,
         })
     }
 
@@ -31,37 +36,47 @@ impl HerdrPane {
         command.env(name, value);
     }
 
-    pub async fn name_once(&mut self, worker: &str) {
-        if self.may_be_named {
+    pub async fn name(&mut self, worker: &str) {
+        if self.is_settled {
             return;
         }
+        let was_maybe_named = self.may_be_named;
         self.may_be_named = true;
-        self.report(
-            &["--display-agent", worker],
-            "herdr was not told the Worker's name",
-        )
-        .await;
-    }
-
-    pub async fn clear_name(&mut self) {
-        if self.may_be_named {
-            self.report(
-                &["--clear-display-agent"],
-                "herdr was not told to forget the Worker's name",
-            )
-            .await;
+        let named = self.report(&["--display-agent", worker]).await;
+        let is_missing = named.as_ref().is_err_and(is_not_found);
+        self.is_settled = named.is_ok() || is_missing;
+        if is_missing {
+            self.may_be_named = was_maybe_named;
+        }
+        if let Err(error) = named {
+            warn(&format!("herdr was not told the Worker's name: {error:#}"));
         }
     }
 
-    async fn report(&self, words: &[&str], failed: &str) {
+    pub async fn clear_name(&self) {
+        if !self.may_be_named {
+            return;
+        }
+        if let Err(error) = self.report(&["--clear-display-agent"]).await {
+            warn(&format!(
+                "herdr was not told to forget the Worker's name: {error:#}"
+            ));
+        }
+    }
+
+    async fn report(&self, words: &[&str]) -> Result<()> {
         let mut command = Command::new(PROGRAM);
         command
             .args(["pane", "report-metadata"])
             .arg(&self.id)
             .args(["--source", SOURCE])
             .args(words);
-        if let Err(error) = answer_apart(command, TIME_TO_ANSWER).await {
-            warn(&format!("{failed}: {error:#}"));
-        }
+        answer_apart(command, TIME_TO_ANSWER).await?;
+        Ok(())
     }
+}
+
+fn is_not_found(error: &Error) -> bool {
+    let cause = error.root_cause().downcast_ref::<io::Error>();
+    cause.is_some_and(|cause| cause.kind() == ErrorKind::NotFound)
 }
