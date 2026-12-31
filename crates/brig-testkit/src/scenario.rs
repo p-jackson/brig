@@ -16,6 +16,7 @@ use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
 use crate::in_progress::in_progress;
 use crate::ports::worker_ports;
+use crate::verdicts::verdicts;
 
 const OPENED: &str = "opened";
 
@@ -47,6 +48,7 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
         "all-tasks" => all_tasks(paths),
         "attachments" => attachments(paths),
         "in-progress" => in_progress(paths),
+        "verdicts" => verdicts(paths),
         "held-task" => held_task(paths),
         "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),
         _ => bail!("there is no scenario named {name}"),

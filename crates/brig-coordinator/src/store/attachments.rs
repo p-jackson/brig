@@ -1,7 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brig_domain::{
-    AttachmentId, AttachmentLabel, ChangeKey, NewAttachment, NewGuidance, TaskId, TaskState,
+    AttachmentId, AttachmentLabel, ChangeKey, ChecksResult, Examination, NewAttachment,
+    NewGuidance, ReviewResult, TaskId, TaskState,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -11,8 +12,10 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::changes::record_change;
 use super::claims::{Held, holding};
+use super::moves::undecodable;
 use super::task_changes::has_change;
 use super::tasks::{is_in_project, summary};
+use crate::attachments::{HandedIn, HandedInResult};
 use crate::claims::WorkerCallError;
 use crate::silence::Silence;
 use crate::{Attachment, Change, ChangeError, Door, ReadError, Unknown};
@@ -46,6 +49,68 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         Ok(openings.into_iter().collect())
+    }
+
+    pub async fn moves_of_attachments(
+        &self,
+        task: TaskId,
+    ) -> Result<BTreeMap<AttachmentId, HandedIn>, ReadError> {
+        let rows = query!(
+            r#"SELECT move_attachments.attachment_id AS "attachment!", moves.change_key,
+                   moves.round AS "round: u32", moves.checks_result,
+                   moves.claim_id IS
+                       (SELECT id FROM claims
+                        WHERE id = (SELECT max(id) FROM claims WHERE task_id = ?1)
+                            AND lost_as IS NOT 'released') AS "is_under_latest_claim!: bool",
+                   reviews.reviewer AS "reviewer?", reviews.result AS "review?"
+               FROM claims JOIN moves ON moves.claim_id = claims.id
+                   JOIN move_attachments ON move_attachments.move_id = moves.id
+                   LEFT JOIN reviews ON reviews.move_id = moves.id
+                       AND reviews.attachment_id = move_attachments.attachment_id
+               WHERE claims.task_id = ?1 ORDER BY moves.id"#,
+            task.0
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut moves: BTreeMap<AttachmentId, HandedIn> = BTreeMap::new();
+        let mut latest = BTreeMap::new();
+        for row in rows {
+            let attachment = AttachmentId(row.attachment);
+            let mut outcome = None;
+            if let Some(result) = row.checks_result {
+                let result: ChecksResult = result.parse().map_err(undecodable)?;
+                outcome = Some((Examination::Checks, result.into()));
+            }
+            if let Some((reviewer, result)) = row.reviewer.zip(row.review) {
+                let result: ReviewResult = result.parse().map_err(undecodable)?;
+                let reviewer = reviewer.parse().map_err(undecodable)?;
+                outcome = Some((Examination::Review(reviewer), result.into()));
+            }
+            let is_under_latest_claim = row.is_under_latest_claim;
+            let handed_in = moves.entry(attachment).or_insert_with(|| HandedIn {
+                change: row.change_key.clone(),
+                is_under_latest_claim,
+                result: None,
+            });
+            if let Some(((examination, outcome), round)) = outcome.zip(row.round) {
+                let result = handed_in.result.get_or_insert_with(|| HandedInResult {
+                    round,
+                    outcomes: BTreeMap::new(),
+                    latest: BTreeSet::new(),
+                });
+                result.outcomes.insert(examination, outcome);
+                if is_under_latest_claim {
+                    latest.insert((row.change_key, examination), attachment);
+                }
+            }
+        }
+        for ((_, examination), attachment) in latest {
+            let handed_in = moves.get_mut(&attachment);
+            if let Some(result) = handed_in.and_then(|handed_in| handed_in.result.as_mut()) {
+                result.latest.insert(examination);
+            }
+        }
+        Ok(moves)
     }
 
     pub async fn attachment_for_worker(

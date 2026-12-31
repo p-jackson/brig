@@ -84,7 +84,7 @@ test.describe("with Tasks in every state", () => {
     await expect(fold(page)).toHaveText("1 Task ended more than 14 days ago");
   });
 
-  test("the panel is always there and says a Worker's words only as an Attachment's", async ({ home, page }) => {
+  test("the panel is always there and says a Worker's words only as that Worker's", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
     await openTasks(home, page);
     const box = await panel(page).boundingBox();
@@ -98,6 +98,24 @@ test.describe("with Tasks in every state", () => {
         await expect(attachments).toContainText("by Worker");
         await attachments.evaluate((list) => {
           list.remove();
+        });
+      }
+      const table = page.locator("table.changes");
+      if (await table.isVisible()) {
+        await expect(panel(page)).toContainText("the own account of Worker shop-");
+        await table.evaluate((table) => {
+          table.remove();
+        });
+      }
+      const causes = page.locator(".causes");
+      if (await causes.isVisible()) {
+        await expect(causes).toContainText("said by Worker shop-1");
+        await expect(causes.locator("[data-untrusted]")).toHaveText([
+          "Written by a Worker",
+          "Written by a Worker",
+        ]);
+        await causes.evaluate((causes) => {
+          causes.remove();
         });
       }
       expect(await page.content()).not.toMatch(written);

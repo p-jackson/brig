@@ -10,9 +10,13 @@ use topcoat::view::{View, component, emit, live, view};
 use crate::address::{Address, View as BoardView, counts_id, filter_id, fold_id, row_id};
 use crate::all_tasks::changes_a_task;
 use crate::attachments::{Document, Listed, Texts, document, list_of_attachments, no_attachment};
+use crate::changes::table_of_changes;
+use crate::decisions::{decided, decision};
 use crate::history::entry_of;
+use crate::results::Moves;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{Standing, is_held_up_by};
+use crate::verdict::why_it_came;
 
 #[derive(PartialEq)]
 enum Shown {
@@ -27,6 +31,7 @@ enum Shown {
 struct Overview {
     task: Task,
     attachments: Vec<Listed>,
+    moves: Moves,
     standing: Standing,
     dependencies: Vec<Related>,
     holds_up: Vec<Related>,
@@ -55,14 +60,14 @@ async fn read(
             return Ok(Shown::NoTask(picked));
         };
         texts.read_openings(cx, updates, picked).await?;
-        overview.attachments = texts.listed(&overview.task.attachments);
+        overview.attachments = texts.listed(&overview.task, &overview.moves);
         return Ok(Shown::Overview(Box::new(overview)));
     };
     let read = updates.read(|| read_task(cx, address, picked)).await?;
-    let Some((task, place_in_list)) = read else {
+    let Some((task, moves, place_in_list)) = read else {
         return Ok(Shown::NoTask(picked));
     };
-    let Some(document) = Document::of(task, opened, place_in_list.clone()) else {
+    let Some(document) = Document::of(task, &moves, opened, place_in_list.clone()) else {
         return Ok(Shown::NoAttachment(picked, opened, place_in_list));
     };
     texts.read_document(cx, updates, opened).await?;
@@ -80,14 +85,15 @@ async fn read_task(
     cx: &Cx,
     address: &Address,
     picked: TaskId,
-) -> Result<Option<(Task, Option<String>)>, ReadError> {
+) -> Result<Option<(Task, Moves, Option<String>)>, ReadError> {
     let coordinator = coordinator(cx);
     let Some(task) = unless_unknown(coordinator.task(picked).await)? else {
         return Ok(None);
     };
+    let moves = coordinator.moves_of_attachments(picked).await?;
     let all = coordinator.tasks(&TaskFilter::default()).await?;
     let place = place_in_list(coordinator, address, &all, &task.summary);
-    Ok(Some((task, place)))
+    Ok(Some((task, moves, place)))
 }
 
 async fn read_overview(
@@ -101,6 +107,7 @@ async fn read_overview(
 async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview, ReadError> {
     let coordinator = coordinator(cx);
     let task = coordinator.task(picked).await?;
+    let moves = coordinator.moves_of_attachments(picked).await?;
     let of_this_task = HistoryFilter {
         task: Some(picked),
         ..HistoryFilter::default()
@@ -129,6 +136,7 @@ async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview
         holds_up,
         history,
         attachments: Vec::new(),
+        moves,
         place_in_list: place_in_list(coordinator, address, &all, &task.summary),
         task,
     })
@@ -236,9 +244,11 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
         holds_up,
         history,
         attachments,
+        moves,
         place_in_list: _,
     } = overview;
     let summary = &task.summary;
+    let state = standing.in_full();
     Ok(view! {
         <p class="dim">
             "Task "
@@ -247,43 +257,11 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
             (&summary.project)
         </p>
         <h2 id="picked">(&summary.title)</h2>
-        <dl class="fields">
-            <dt>"State"</dt>
-            <dd data-tone=(standing.tone)>(standing.in_full())</dd>
-            if let Some(claim) = &summary.claim {
-                <dt>"Held by"</dt>
-                <dd>(&claim.worker)</dd>
-            }
-            if let Some(ended_at) = summary.ended_at {
-                <dt>"Ended"</dt>
-                <dd>time(at: ended_at)</dd>
-            }
-            if let Some(reason) = &task.cancel_reason {
-                <dt>"Reason"</dt>
-                <dd class="written">(reason.trim_end())</dd>
-            }
-            <dt>"Kind"</dt>
-            <dd>(summary.kind.as_str())</dd>
-            if let Some(repository) = &summary.repository {
-                <dt>"Repository"</dt>
-                <dd>(repository)</dd>
-            }
-            <dt>"Priority"</dt>
-            <dd>(summary.priority.as_str())</dd>
-            if let Some(level) = summary.minimum_risk {
-                <dt>"Minimum Risk Level"</dt>
-                <dd>(level.as_str())</dd>
-            }
-            if let Some(ticket) = &summary.ticket {
-                <dt>"Ticket"</dt>
-                <dd>
-                    if summary.is_part_of_ticket {
-                        "part of "
-                    }
-                    (ticket)
-                </dd>
-            }
-        </dl>
+        decided(task: task, history: history, address: address)
+        decision(task: task, history: history, standing: &state, address: address)
+        why_it_came(task: task, address: address)
+        table_of_changes(task: task, moves: moves, address: address)
+        fields(task: task, standing: standing)
         if let Some(description) = &task.description {
             <h3>"Description"</h3>
             <p class="written">(description.trim_end())</p>
@@ -321,6 +299,50 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
                 }
             }
         </ol>
+    })
+}
+
+#[component]
+async fn fields(cx: &Cx, task: &Task, standing: &Standing) -> Result<impl View> {
+    let summary = &task.summary;
+    Ok(view! {
+        <dl class="fields">
+            <dt>"State"</dt>
+            <dd data-tone=(standing.tone)>(standing.in_full())</dd>
+            if let Some(claim) = &summary.claim {
+                <dt>"Held by"</dt>
+                <dd>(&claim.worker)</dd>
+            }
+            if let Some(ended_at) = summary.ended_at {
+                <dt>"Ended"</dt>
+                <dd>time(at: ended_at)</dd>
+            }
+            if let Some(reason) = &task.cancel_reason {
+                <dt>"Reason"</dt>
+                <dd class="written">(reason.trim_end())</dd>
+            }
+            <dt>"Kind"</dt>
+            <dd>(summary.kind.as_str())</dd>
+            if let Some(repository) = &summary.repository {
+                <dt>"Repository"</dt>
+                <dd>(repository)</dd>
+            }
+            <dt>"Priority"</dt>
+            <dd>(summary.priority.as_str())</dd>
+            if let Some(level) = summary.minimum_risk {
+                <dt>"Minimum Risk Level"</dt>
+                <dd>(level.as_str())</dd>
+            }
+            if let Some(ticket) = &summary.ticket {
+                <dt>"Ticket"</dt>
+                <dd>
+                    if summary.is_part_of_ticket {
+                        "part of "
+                    }
+                    (ticket)
+                </dd>
+            }
+        </dl>
     })
 }
 
@@ -363,7 +385,7 @@ async fn time(cx: &Cx, at: Timestamp) -> Result<impl View> {
     })
 }
 
-const fn through(door: Door) -> &'static str {
+pub const fn through(door: Door) -> &'static str {
     match door {
         Door::Board => "on the board",
         Door::Socket => "through the socket",

@@ -4,12 +4,15 @@ use std::sync::Arc;
 
 use brig_coordinator::{BoardListener, Coordinator, Stop};
 use topcoat::asset::{Asset, AssetBundle, RouterBuilderAssetExt};
-use topcoat::router::{Router, RouterBuilder, RouterBuilderDiscoverExt};
+use topcoat::router::{BodyLimit, Router, RouterBuilder, RouterBuilderDiscoverExt};
 use topcoat::runtime::RuntimeLayer;
 
 use crate::connections::{self, Door};
 use crate::session::SessionLayer;
 use crate::status::ASSETS;
+
+const MOST_BYTES_OF_AN_ENCODED_BYTE: usize = 6;
+const BYTES_OF_THE_OTHER_FIELDS: usize = 16 * 1024;
 
 /// The board with its assets, ready to be served.
 pub struct Board {
@@ -53,9 +56,16 @@ impl Board {
 fn router(coordinator: Arc<Coordinator>) -> RouterBuilder {
     Router::builder()
         .discover()
+        .with(BodyLimit::max(most_bytes_of_a_form(&coordinator)))
         .with(coordinator)
         .layer(SessionLayer)
         .layer(RuntimeLayer::new())
+}
+
+fn most_bytes_of_a_form(coordinator: &Coordinator) -> usize {
+    let text = usize::try_from(coordinator.attachment_bytes()).unwrap_or(usize::MAX);
+    text.saturating_mul(MOST_BYTES_OF_AN_ENCODED_BYTE)
+        .saturating_add(BYTES_OF_THE_OTHER_FIELDS)
 }
 
 #[cfg(test)]
@@ -97,21 +107,21 @@ pub mod tests {
         session: String,
     }
 
-    struct Answer {
-        status: StatusCode,
+    pub struct Answer {
+        pub status: StatusCode,
         headers: HeaderMap,
-        body: String,
+        pub body: String,
     }
 
     impl Answer {
-        fn header(&self, name: HeaderName) -> Option<&str> {
+        pub fn header(&self, name: HeaderName) -> Option<&str> {
             let mut values = self.headers.get_all(name).iter();
             let value = values.next().map(|value| value.to_str().unwrap());
             assert_eq!(values.next(), None);
             value
         }
 
-        fn assert_signed_out(&self) {
+        pub fn assert_signed_out(&self) {
             assert_eq!(self.status, StatusCode::FORBIDDEN);
             assert_eq!(self.header(header::SET_COOKIE), None);
             assert!(self.body.contains("<code>brig board</code>"));
@@ -126,7 +136,7 @@ pub mod tests {
             self.coordinator.board_origin()
         }
 
-        fn request(&self, method: Method, path: &str) -> Builder {
+        pub fn request(&self, method: Method, path: &str) -> Builder {
             let origin = self.origin();
             Request::builder()
                 .method(method)
@@ -135,12 +145,12 @@ pub mod tests {
                 .header(header::ORIGIN, origin)
         }
 
-        fn signed_in(&self, method: Method, path: &str) -> Builder {
+        pub fn signed_in(&self, method: Method, path: &str) -> Builder {
             let cookies = format!("theme=dark; brig-session-24700={}", self.session);
             self.request(method, path).header(header::COOKIE, cookies)
         }
 
-        async fn send(&self, request: Builder, body: impl Into<Body>) -> Answer {
+        pub async fn send(&self, request: Builder, body: impl Into<Body>) -> Answer {
             let request = request.body(body.into()).unwrap();
             let response = self.door.answer(request).await;
             let (status, headers) = (response.status(), response.headers().clone());
@@ -156,7 +166,7 @@ pub mod tests {
             answer
         }
 
-        async fn ask(&self, method: Method, path: &str) -> Answer {
+        pub async fn ask(&self, method: Method, path: &str) -> Answer {
             self.send(self.signed_in(method, path), Body::empty()).await
         }
 
@@ -285,15 +295,16 @@ pub mod tests {
         on_pages(async |pages| {
             let page = pages.board().await;
             let scripts: Vec<&str> = page.split("<script").skip(1).collect();
-            assert_eq!(scripts.len(), 4, "{page}");
+            assert_eq!(scripts.len(), 5, "{page}");
             assert!(
                 scripts[0].contains("lost-connection.js\"></script>"),
                 "{page}"
             );
             assert!(scripts[1].contains("focus.js\"></script>"), "{page}");
             assert!(scripts[2].contains("panel.js\"></script>"), "{page}");
-            assert!(scripts[3].contains("type=\"module\""), "{page}");
-            assert!(scripts[3].contains("src="), "{page}");
+            assert!(scripts[3].contains("verdict.js\"></script>"), "{page}");
+            assert!(scripts[4].contains("type=\"module\""), "{page}");
+            assert!(scripts[4].contains("src="), "{page}");
         })
         .await;
     }
@@ -508,7 +519,9 @@ pub mod tests {
                 .build();
             let door = Door::new(router, &pages.origin());
             let pages = Pages { door, ..pages };
-            for file in ["0.txt", "1.txt", "2.txt", "3.txt", "4.txt"] {
+            for file in [
+                "0.txt", "1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt",
+            ] {
                 let path = format!("/_topcoat/assets/{file}");
                 let request = pages.request(Method::GET, &path);
                 let answer = pages.send(request, Body::empty()).await;

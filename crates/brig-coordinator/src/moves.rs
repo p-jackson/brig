@@ -33,18 +33,22 @@ impl Coordinator {
 
 #[cfg(test)]
 pub mod tests {
-    use brig_domain::{AttachmentLabel, ChangeKey, Reviewer, Stage, TaskId};
+    use std::collections::BTreeMap;
+
+    use brig_domain::{
+        AttachmentId, AttachmentLabel, ChangeKey, Examination, Outcome, Reviewer, Stage, TaskId,
+    };
     use brig_proto::worker::{
         self, ChecksRequest, ChecksResult, RefusalReason, ReviewResult, ReviewerResult,
         SelfReviewRequest,
     };
 
     use super::*;
-    use crate::TaskChange;
     use crate::attachments::tests::attach;
     use crate::claims::tests::{out_of_order, reason, release, start};
     use crate::declarations::tests::declare;
     use crate::implementing::tests::{Building, git};
+    use crate::{HandedIn, TaskChange};
 
     pub const PASS: (worker::Reviewer, ReviewResult) = (worker::Reviewer::Code, ReviewResult::Pass);
     pub const SAFE: (worker::Reviewer, ReviewResult) =
@@ -137,6 +141,73 @@ pub mod tests {
             let changes = self.shows().await.into_iter();
             changes.map(|change| change.stage).collect()
         }
+    }
+
+    #[tokio::test]
+    async fn an_attachment_keeps_the_result_it_was_handed_in_with() {
+        let building = Building::of(&["schema", "api"]).await;
+        let (coordinator, task) = (building.coordinator(), TaskId(building.task));
+        let moves = async || coordinator.moves_of_attachments(task).await.unwrap();
+        let schema = building.commits(&[("a", "a\n")]);
+        building.implement_first(&schema).await.unwrap();
+        for result in [ChecksResult::Fail, ChecksResult::NoneFound] {
+            building.check("schema", &schema, result).await.unwrap();
+        }
+        let shared = building.attach(AttachmentLabel::SelfReview).await;
+        let both = [worker::Reviewer::Code, worker::Reviewer::Interface];
+        let results = both.map(|reviewer| ReviewerResult {
+            reviewer: reviewer.into(),
+            result: ReviewResult::Pass.into(),
+            attachment_id: shared,
+        });
+        let made = building.reviewed("schema", results.into());
+        coordinator.make_move(building.worker, made).await.unwrap();
+        let unused = building.attach(AttachmentLabel::Evidence).await;
+
+        let handed_in = moves().await;
+        assert!(!handed_in.contains_key(&AttachmentId(unused)));
+        let shown = |handed_in: &BTreeMap<AttachmentId, HandedIn>| {
+            let shown = handed_in.values().map(|handed_in| {
+                let result = handed_in.result.clone();
+                let result = result.map(|it| (it.round, it.outcomes, it.latest));
+                (handed_in.change.clone(), result)
+            });
+            shown.collect::<Vec<_>>()
+        };
+        let code = Examination::Review(Reviewer::Code);
+        let interface = Examination::Review(Reviewer::Interface);
+        let about = Some("schema".to_owned());
+        let of_checks = |round, outcome, latest: &[Examination]| {
+            let outcomes = [(Examination::Checks, outcome)].into();
+            let latest = latest.iter().copied().collect();
+            (about.clone(), Some((round, outcomes, latest)))
+        };
+        let of_reviews = |latest: &[Examination]| {
+            let outcomes = [(code, Outcome::Passed), (interface, Outcome::Passed)];
+            let latest = latest.iter().copied().collect();
+            (about.clone(), Some((2, outcomes.into(), latest)))
+        };
+        let expected = [
+            (None, None),
+            (about.clone(), None),
+            of_checks(1, Outcome::NotPassed, &[]),
+            of_checks(2, Outcome::NoneFound, &[Examination::Checks]),
+            of_reviews(&[code, interface]),
+        ];
+        assert_eq!(shown(&handed_in), expected);
+        assert!(handed_in.values().all(|it| it.is_under_latest_claim));
+
+        release(coordinator, building.task).await.unwrap();
+        let expected = [
+            (None, None),
+            (about.clone(), None),
+            of_checks(1, Outcome::NotPassed, &[]),
+            of_checks(2, Outcome::NoneFound, &[]),
+            of_reviews(&[]),
+        ];
+        let handed_in = moves().await;
+        assert_eq!(shown(&handed_in), expected);
+        assert!(!handed_in.values().any(|it| it.is_under_latest_claim));
     }
 
     #[tokio::test]

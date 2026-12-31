@@ -462,6 +462,10 @@ aside h3 {
   margin: 20px 0 4px;
 }
 
+.wide + .fields {
+  margin-top: 20px;
+}
+
 .fields {
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
@@ -503,6 +507,217 @@ aside dt {
 #attachments .writer {
   color: var(--dim);
   font-size: 13px;
+}
+
+aside h4 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+aside h4 .dim {
+  font-weight: 400;
+}
+
+button,
+.button {
+  display: inline-block;
+  padding: 5px 12px;
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button:hover,
+.button:hover {
+  border-color: var(--ink);
+}
+
+.decision {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--background);
+}
+
+.decision p + p,
+.decision .choice {
+  margin-top: 8px;
+}
+
+.decision .choice:first-child {
+  margin-top: 0;
+}
+
+.decision .choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.decision form button:not([aria-disabled]) {
+  border-color: var(--going);
+  font-weight: 600;
+}
+
+.decision form + .command {
+  margin-top: 12px;
+}
+
+.decision label {
+  display: block;
+  margin: 8px 0 4px;
+  font-weight: 600;
+}
+
+.decision textarea {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.changed p,
+.notice {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--going);
+  background: var(--background);
+}
+
+.changed p {
+  border-left-color: var(--you);
+  background: var(--card);
+}
+
+.command code {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--card);
+}
+
+.command button {
+  padding: 2px 9px;
+}
+
+#said {
+  position: sticky;
+  bottom: 0;
+  margin-top: 10px;
+}
+
+#said:not(:empty) {
+  padding: 9px 12px;
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.causes {
+  margin-top: 6px;
+}
+
+.causes > li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.causes > li > p + :is(p, dl, ul),
+.causes dl + dl {
+  margin-top: 6px;
+}
+
+.call {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 2px 10px;
+}
+
+.call dd[data-untrusted],
+.files {
+  padding-left: 10px;
+  border-left: 3px solid var(--you);
+}
+
+.files {
+  max-height: 160px;
+  margin-top: 4px;
+  overflow: auto;
+  font: 13px/1.45 ui-monospace, monospace;
+}
+
+.wide {
+  overflow-x: auto;
+}
+
+.changes {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.changes :is(th, td) {
+  padding: 6px 8px 6px 0;
+  overflow-wrap: break-word;
+  text-align: left;
+  vertical-align: top;
+}
+
+.changes thead th {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.changes tbody {
+  border-top: 1px solid var(--line);
+}
+
+.changes tbody th {
+  overflow-wrap: anywhere;
+}
+
+.changes td[colspan] {
+  padding-top: 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.changes [data-risk="high"] {
+  color: var(--you);
+  font-weight: 600;
+}
+
+.changes .marks > span {
+  display: block;
+  margin-right: 0;
+}
+
+.changes .files {
+  color: var(--ink);
+}
+
+#attachments .marks {
+  grid-column: 2 / -1;
+  font-size: 13px;
+}
+
+#attachments .past :is(.label, .marks) {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.about {
+  margin-bottom: 8px;
 }
 
 .reader {
@@ -804,7 +1019,8 @@ aside dt {
   }
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled] {
   opacity: 0.45;
   cursor: not-allowed;
 }

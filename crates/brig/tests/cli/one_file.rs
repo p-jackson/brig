@@ -40,7 +40,7 @@ fn the_one_brig_copied_alone_has_everything_it_needs() {
     let board = coordinator.board_address().unwrap();
     let page = get(board, "/tasks", &sign_in(&home, board).unwrap()).unwrap();
     let assets = assets_of(&page);
-    assert_eq!(assets.len(), 5, "{page}");
+    assert_eq!(assets.len(), 6, "{page}");
     for asset in assets {
         let answer = get(board, asset, "").unwrap();
         assert!(answer.starts_with("HTTP/1.1 200 "), "{asset}: {answer}");

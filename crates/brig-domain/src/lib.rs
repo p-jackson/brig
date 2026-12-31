@@ -48,7 +48,7 @@ pub use duration::in_words;
 pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
-pub use markdown::{RenderedMarkdown, summary_line};
+pub use markdown::{RenderedMarkdown, summary_line, unformatted};
 pub use marks::{Examination, Outcome};
 pub use matched_files::{MOST_FILES_NAMED, MatchedPath, cut_files};
 pub use moves::{

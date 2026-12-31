@@ -212,6 +212,12 @@ impl Coordinator {
             .is_some_and(|(ended_at, folded_before)| ended_at < folded_before)
     }
 
+    /// The most bytes the text of an Attachment may hold, feedback included.
+    #[must_use]
+    pub fn attachment_bytes(&self) -> u32 {
+        self.config.attachment_bytes
+    }
+
     /// How many days after its end a Task is folded away.
     #[must_use]
     pub fn fold_ended_after_days(&self) -> u32 {

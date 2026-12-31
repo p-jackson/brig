@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 brig-coordinator.workspace = true
 brig-domain.workspace = true
+brig-proto.workspace = true
 hyper.workspace = true
 hyper-util = { workspace = true, features = ["server-auto", "server-graceful", "tokio"] }
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
@@ -19,7 +20,6 @@ topcoat.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-brig-proto.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 

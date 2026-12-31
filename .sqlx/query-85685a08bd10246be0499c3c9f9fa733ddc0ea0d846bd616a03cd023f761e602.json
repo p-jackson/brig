@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT files_changed AS \"files: u64\", lines_added AS \"added: u64\",\n               lines_removed AS \"removed: u64\"\n           FROM changes WHERE claim_id = ?1 AND key = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "files: u64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "files_changed"
+          }
+        }
+      },
+      {
+        "name": "added: u64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "lines_added"
+          }
+        }
+      },
+      {
+        "name": "removed: u64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "lines_removed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "85685a08bd10246be0499c3c9f9fa733ddc0ea0d846bd616a03cd023f761e602"
+}

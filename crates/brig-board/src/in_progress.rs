@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brig_coordinator::{Claim, TaskSummary, Update};
-use brig_domain::{Cause, Examination, Outcome, Reviewer, Stage, TaskFilter, TaskId};
+use brig_domain::{Cause, Examination, Outcome, Stage, TaskFilter, TaskId};
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::router::error::{SeeOther, see_other};
@@ -15,6 +15,7 @@ use crate::address::{
 };
 use crate::all_tasks::no_tasks_yet;
 use crate::page::frame;
+use crate::results::{examined, outcome_in_words};
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{is_held_up_by, numbered, stage_in_words};
 
@@ -174,25 +175,6 @@ fn a_few(tasks: &[TaskId]) -> String {
             format!("{} and {} more", numbered(named), more.len())
         }
         _ => numbered(tasks),
-    }
-}
-
-const fn examined(examination: Examination) -> &'static str {
-    match examination {
-        Examination::Checks => "checks",
-        Examination::Review(Reviewer::Code) => "code",
-        Examination::Review(Reviewer::Security) => "security",
-        Examination::Review(Reviewer::Interface) => "interface",
-    }
-}
-
-const fn outcome_in_words(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Passed => "passed",
-        Outcome::NoneFound => "none found",
-        Outcome::CouldNotRun => "could not run",
-        Outcome::Missing => "not done",
-        Outcome::NotPassed => "not passed",
     }
 }
 

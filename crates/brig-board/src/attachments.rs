@@ -10,6 +10,7 @@ use topcoat::view::{Unescaped, View, component, view};
 
 use crate::address::{Address, PANEL, attachment_id};
 use crate::panel::close;
+use crate::results::{Counting, Moves, Results, change_of, grouped, marks};
 use crate::session::{SignedInUpdates, coordinator};
 
 const PREVIOUS: &str = "previous-attachment";
@@ -50,12 +51,22 @@ impl Texts {
         Ok(())
     }
 
-    pub fn listed(&self, attachments: &[Attachment]) -> Vec<Listed> {
-        let listed = attachments.iter().map(|attachment| Listed {
-            id: attachment.id,
-            label: in_words(attachment.label),
-            summary_line: self.summary_lines.get(&attachment.id).cloned(),
-            writer: writer_of(attachment),
+    pub fn listed(&self, task: &Task, moves: &Moves) -> Vec<Listed> {
+        let groups = grouped(task, moves).into_iter();
+        let listed = groups.map(|group| Listed {
+            change: group.change.map(Into::into),
+            is_in_the_plan: group.is_in_the_plan,
+            entries: group
+                .attachments
+                .into_iter()
+                .map(|attachment| Entry {
+                    id: attachment.id,
+                    label: in_words(attachment.label),
+                    summary_line: self.summary_lines.get(&attachment.id).cloned(),
+                    writer: writer_of(attachment),
+                    results: Results::of(task, attachment.id, moves),
+                })
+                .collect(),
         });
         listed.collect()
     }
@@ -74,10 +85,18 @@ impl Texts {
 
 #[derive(PartialEq)]
 pub struct Listed {
+    change: Option<String>,
+    is_in_the_plan: bool,
+    entries: Vec<Entry>,
+}
+
+#[derive(PartialEq)]
+struct Entry {
     id: AttachmentId,
     label: &'static str,
     summary_line: Option<String>,
     writer: String,
+    results: Option<Results>,
 }
 
 #[derive(PartialEq)]
@@ -85,6 +104,8 @@ pub struct Document {
     task: TaskId,
     title: String,
     attachment: Attachment,
+    change: Option<String>,
+    results: Option<Results>,
     number: usize,
     count: usize,
     previous: Option<AttachmentId>,
@@ -93,19 +114,28 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn of(task: Task, opened: AttachmentId, place_in_list: Option<String>) -> Option<Self> {
-        let attachments = task.attachments;
+    pub fn of(
+        task: Task,
+        moves: &Moves,
+        opened: AttachmentId,
+        place_in_list: Option<String>,
+    ) -> Option<Self> {
+        let groups = grouped(&task, moves).into_iter();
+        let attachments: Vec<_> = groups.flat_map(|group| group.attachments).collect();
         let at = attachments.iter().position(|each| each.id == opened)?;
         let id_at = |at: usize| attachments.get(at).map(|each| each.id);
+        let attachment = Attachment::clone(attachments.get(at)?);
         Some(Self {
+            change: change_of(&attachment, moves).map(Into::into),
+            results: Results::of(&task, opened, moves),
             task: task.summary.id,
-            title: task.summary.title,
             number: at + 1,
             count: attachments.len(),
             previous: at.checked_sub(1).and_then(id_at),
             next: id_at(at + 1),
-            attachment: attachments.into_iter().nth(at)?,
+            attachment,
             place_in_list,
+            title: task.summary.title,
         })
     }
 }
@@ -137,32 +167,67 @@ pub async fn list_of_attachments(
     attachments: &[Listed],
     address: &Address,
 ) -> Result<impl View> {
+    let is_grouped = attachments.iter().any(|group| group.change.is_some());
     Ok(view! {
         if !attachments.is_empty() {
             <h3>"Attachments"</h3>
-            <ul id="attachments">
-                for attachment in attachments {
-                    <li>
-                        <a
-                            id=(attachment_id(attachment.id))
-                            (link_attrs(
-                                cx,
-                                address.opening(attachment.id, PANEL),
-                                PrefetchMode::Never,
-                            ))
-                        >
-                            <span class="label">(attachment.label)</span>
-                            " "
-                            <span class="summary">
-                                (attachment.summary_line.as_deref().unwrap_or_default())
-                            </span>
-                            " "
-                            <span class="writer">"by " (&attachment.writer)</span>
-                        </a>
-                    </li>
+            <div id="attachments">
+                for group in attachments {
+                    if is_grouped {
+                        <h4 id=(group_id(group))>
+                            if let Some(change) = &group.change {
+                                "Change "
+                                <code>(change)</code>
+                                if !group.is_in_the_plan {
+                                    <span class="dim">" not in the plan any more"</span>
+                                }
+                            } else {
+                                "The whole Task"
+                            }
+                        </h4>
+                    }
+                    <ul id=(format!("{}-list", group_id(group)))>
+                        for entry in &group.entries {
+                            entry_of_the_list(entry: entry, address: address)
+                        }
+                    </ul>
                 }
-            </ul>
+            </div>
         }
+    })
+}
+
+fn group_id(group: &Listed) -> String {
+    match &group.change {
+        Some(change) => format!("attachments-of-change-{change}"),
+        None => "attachments-of-the-task".into(),
+    }
+}
+
+#[component]
+async fn entry_of_the_list(cx: &Cx, entry: &Entry, address: &Address) -> Result<impl View> {
+    let results = entry.results.as_ref();
+    let is_past = results.is_some_and(|results| results.counting != Counting::Counts);
+    Ok(view! {
+        <li id=(format!("listed-{}", entry.id))>
+            <a
+                id=(attachment_id(entry.id))
+                if is_past {
+                    class="past"
+                }
+                (link_attrs(cx, address.opening(entry.id, PANEL), PrefetchMode::Never))
+            >
+                <span class="label">(entry.label)</span>
+                " "
+                <span class="summary">(entry.summary_line.as_deref().unwrap_or_default())</span>
+                " "
+                <span class="writer">"by " (&entry.writer)</span>
+                if let Some(results) = results {
+                    " "
+                    marks(results: results)
+                }
+            </a>
+        </li>
     })
 }
 
@@ -178,6 +243,8 @@ pub async fn document(
         task,
         title,
         attachment,
+        change,
+        results,
         number,
         count,
         previous,
@@ -205,6 +272,12 @@ pub async fn document(
             (title)
         </p>
         <h2>(in_words(attachment.label))</h2>
+        if let Some(change) = change {
+            <p class="about">"About Change " <code>(change)</code></p>
+        }
+        if let Some(results) = results {
+            <p class="about">(&writer) " says: " marks(results: results)</p>
+        }
         if is_as_written {
             <p class="hint">
                 "This document is too long or too deeply nested to lay out, so this is its text as \
@@ -311,8 +384,8 @@ mod tests {
             let second = pages.guide(task, &"long ".repeat(100)).await;
             pages.guide(other, "- Elsewhere").await;
             let page = pages.read(&format!("/tasks?task={task}")).await;
-            let listed = part(&page, "<ul id=\"attachments\">", "</ul>");
-            assert_eq!(listed.matches("<li>").count(), 2, "{listed}");
+            let listed = part(&page, "<ul id=\"attachments-of-the-task-list\">", "</ul>");
+            assert_eq!(listed.matches("<li ").count(), 2, "{listed}");
             for expected in [
                 &format!("href=\"/tasks?task={task}&amp;attachment={first}#panel\""),
                 &format!("id=\"attachment-{second}\""),

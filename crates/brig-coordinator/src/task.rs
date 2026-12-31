@@ -168,6 +168,7 @@ impl TaskChange {
         worker: String,
         progress: ChangeProgress,
         watched_paths: Vec<MatchedPath>,
+        size: Option<ChangeSize>,
     ) -> Self {
         let checks = progress.checks.as_ref().map(|checks| LatestChecks {
             result: checks.result,
@@ -192,6 +193,7 @@ impl TaskChange {
             implemented: progress.commits.map(|commits| ImplementedChange {
                 base: commits.base.to_string(),
                 head: commits.head.to_string(),
+                size,
                 is_due_again: commits.is_due_again,
                 watched_paths,
             }),
@@ -245,11 +247,24 @@ pub struct ImplementedChange {
     pub base: String,
     /// The commit it ends at.
     pub head: String,
+    /// How large its own diff is. None when it was built before sizes were kept.
+    pub size: Option<ChangeSize>,
     /// Whether it needs another implement Move, because its base is not the head that the Change
     /// below it has now, or because it is the lowest now and another was built as the lowest last.
     pub is_due_again: bool,
     /// The Watched Paths that matched a file of its own diff in any implement Move on it.
     pub watched_paths: Vec<MatchedPath>,
+}
+
+/// How large the diff of a Change is, as git counts it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChangeSize {
+    /// How many files it changes.
+    pub files: u64,
+    /// How many lines it adds. A file that is not text has none.
+    pub lines_added: u64,
+    /// How many lines it removes.
+    pub lines_removed: u64,
 }
 
 /// A Task that another depends on, with what it produced.

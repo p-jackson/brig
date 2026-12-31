@@ -22,6 +22,7 @@ pub const WRITTEN_BY_A_WORKER: &str = "Written by a Worker";
 const CHANGE: &str = "named-by-a-worker";
 
 pub struct CallingWorker {
+    pub said: String,
     moves: WorkerServiceClient<InterceptedService<Channel, Headers>>,
     attachments: AttachmentServiceClient<InterceptedService<Channel, Headers>>,
 }
@@ -43,6 +44,7 @@ impl CallingWorker {
         let channel = endpoint.connect().await?;
         let headers = Headers(format!("Bearer {}", worker.token).parse()?);
         Ok(Self {
+            said: WRITTEN_BY_A_WORKER.into(),
             moves: WorkerServiceClient::with_interceptor(channel.clone(), headers.clone()),
             attachments: AttachmentServiceClient::with_interceptor(channel, headers),
         })
@@ -192,6 +194,22 @@ impl CallingWorker {
         Ok(())
     }
 
+    pub async fn says_of_each(
+        &mut self,
+        task_id: i64,
+        changes: Vec<ChangeInVerdict>,
+    ) -> Result<()> {
+        let label = AttachmentLabel::VerdictReasons;
+        let request = VerdictRequest {
+            task_id,
+            recommendation: Recommendation::ReviewFirst.into(),
+            changes,
+            reasons_attachment_id: self.attaches(task_id, label).await?,
+        };
+        self.moves.verdict(request).await?;
+        Ok(())
+    }
+
     pub async fn is_stuck(&mut self, task_id: i64) -> Result<()> {
         let reason = WRITTEN_BY_A_WORKER.into();
         self.moves.stuck(StuckRequest { task_id, reason }).await?;
@@ -199,7 +217,7 @@ impl CallingWorker {
     }
 
     async fn attaches(&mut self, task_id: i64, label: AttachmentLabel) -> Result<i64> {
-        let text = format!("- {WRITTEN_BY_A_WORKER}");
+        let text = format!("- {}", self.said);
         self.writes(task_id, label, &text).await
     }
 

@@ -114,8 +114,8 @@ impl<'a> SignedInUpdates<'a> {
     }
 }
 
-pub fn coordinator(cx: &Cx) -> &Coordinator {
-    context::<Arc<Coordinator>>(cx)
+pub fn coordinator(cx: &Cx) -> &Arc<Coordinator> {
+    context(cx)
 }
 
 pub fn give(cx: &Cx, secret: &str) -> Result<()> {

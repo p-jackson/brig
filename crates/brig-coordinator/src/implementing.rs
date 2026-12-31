@@ -147,6 +147,7 @@ pub mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::Arc;
     use std::time::Duration;
 
     use brig_domain::{AttachmentLabel, Move, RepositoryEdit, Stage, TaskState, WorkerRemoval};
@@ -167,7 +168,7 @@ pub mod tests {
     use crate::git::{LONGEST_FETCH, MOST_FETCHED_FOR_A_CLAIM};
     use crate::moves::tests::PASS;
     use crate::server::tests::{Served, register_repository};
-    use crate::{Clock, Door, ImplementedChange};
+    use crate::{ChangeSize, Clock, Door, ImplementedChange};
 
     const NOWHERE: &str = "0000000000000000000000000000000000000000";
 
@@ -259,7 +260,7 @@ pub mod tests {
             accepted.await.unwrap();
         }
 
-        pub fn coordinator(&self) -> &Coordinator {
+        pub fn coordinator(&self) -> &Arc<Coordinator> {
             &self.served.coordinator
         }
 
@@ -458,10 +459,53 @@ pub mod tests {
         let schema = ImplementedChange {
             base: building.start.clone(),
             head,
+            size: Some(ChangeSize {
+                files: 2,
+                lines_added: 2,
+                lines_removed: 0,
+            }),
             is_due_again: false,
             watched_paths: expected,
         };
         assert_eq!(building.changes().await, [Some(schema), None]);
+    }
+
+    #[tokio::test]
+    async fn the_size_of_a_change_is_that_of_its_own_diff() {
+        let building = Building::of(&["schema", "api"]).await;
+        let size_of = async |position: usize| {
+            let changes = building.changes().await;
+            let size = changes[position].as_ref().and_then(|built| built.size);
+            size.map(|size| (size.files, size.lines_added, size.lines_removed))
+        };
+        assert_eq!(size_of(0).await, None);
+        let schema = building.commits(&[
+            ("README.md", "Another\nstart\n"),
+            ("one, two 3 deletions(-)", "1\n2\n3\n"),
+            ("image.png", "\0\u{1}\0"),
+        ]);
+        building.implement_first(&schema).await.unwrap();
+        assert_eq!(size_of(0).await, Some((3, 5, 1)));
+
+        fs::remove_file(building.sandbox().join("one, two 3 deletions(-)")).unwrap();
+        let api = building.commits_all();
+        building.implement("api", None, &api).await.unwrap();
+        assert_eq!(size_of(1).await, Some((1, 0, 3)));
+        assert_eq!(size_of(0).await, Some((3, 5, 1)));
+
+        let empty = building.commits_all();
+        building.implement("api", None, &empty).await.unwrap();
+        git(&building.sandbox(), &["revert", "--no-edit", &api]);
+        let nothing = git(&building.sandbox(), &["rev-parse", "HEAD"]);
+        building.implement("api", None, &nothing).await.unwrap();
+        assert_eq!(size_of(1).await, Some((0, 0, 0)));
+
+        building.plans(&["schema"]).await;
+        let cleared = "SELECT files_changed IS NULL AND lines_added IS NULL
+                           AND lines_removed IS NULL FROM changes WHERE key = 'api'";
+        let cleared = sqlx::query_scalar::<_, bool>(cleared);
+        let pool = building.coordinator().store.pool();
+        assert!(cleared.fetch_one(pool).await.unwrap());
     }
 
     #[tokio::test]

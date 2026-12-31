@@ -13,6 +13,7 @@ pub const STYLE: Asset = asset!("assets/board.css");
 pub const LOST_CONNECTION: Asset = asset!("assets/lost-connection.js");
 pub const FOCUS_SCRIPT: Asset = asset!("assets/focus.js");
 pub const PANEL_SCRIPT: Asset = asset!("assets/panel.js");
+pub const VERDICT_SCRIPT: Asset = asset!("assets/verdict.js");
 
 #[component]
 pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
@@ -40,6 +41,7 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                 <script src=(LOST_CONNECTION)></script>
                 <script src=(FOCUS_SCRIPT)></script>
                 <script src=(PANEL_SCRIPT)></script>
+                <script src=(VERDICT_SCRIPT)></script>
                 script()
             </head>
             <body class="board">
@@ -77,6 +79,7 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                     }
                 >
                     panel(address: address)
+                    <p id="said" role="status"></p>
                 </aside>
             </body>
         </html>
