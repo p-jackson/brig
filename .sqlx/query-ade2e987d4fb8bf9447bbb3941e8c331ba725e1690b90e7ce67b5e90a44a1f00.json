@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.id AS \"id!\", claims.task_id, workers.checkout AS \"checkout!\"\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.tidied_at_ms IS NULL\n                   AND workers.checkout IS NOT NULL AND (?1 IS NULL OR claims.task_id = ?1)\n                   AND EXISTS (SELECT 1 FROM changes WHERE claim_id = claims.id\n                               AND (claims.ended_at_ms IS NOT NULL OR dropped_by IS NOT NULL))\n               ORDER BY claims.id",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, workers.checkout AS \"checkout!\"\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.tidied_at_ms IS NULL\n                   AND workers.checkout IS NOT NULL AND (?1 IS NULL OR claims.task_id = ?1)\n                   AND (claims.has_fetched AND claims.ended_at_ms IS NOT NULL\n                        OR EXISTS (SELECT 1 FROM changes WHERE claim_id = claims.id\n                                   AND (claims.ended_at_ms IS NOT NULL\n                                        OR dropped_by IS NOT NULL)))\n               ORDER BY claims.id",
   "describe": {
     "columns": [
       {
@@ -46,5 +46,5 @@
       true
     ]
   },
-  "hash": "8cdca34f9242cb55ad6fbea7bb7d8897f9bc8e968ce66979b0e6b2114ded953a"
+  "hash": "ade2e987d4fb8bf9447bbb3941e8c331ba725e1690b90e7ce67b5e90a44a1f00"
 }

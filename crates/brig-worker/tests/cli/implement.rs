@@ -24,12 +24,29 @@ interface = false
 
 pub struct Builder {
     pub agent: AgentWithAClone,
-    stand_in: SbxStandIn,
+    pub stand_in: SbxStandIn,
     pub start: String,
 }
 
 impl Builder {
     pub fn with_a_plan() -> Result<Self> {
+        let builder = Self::holding_a_task("pull-request")?;
+        let changes = builder.agent.home.path().join("changes.toml");
+        fs::write(&changes, PLAN)?;
+        let changes = changes.display().to_string();
+        let plan = ["plan", "--task", "1", "--plan", "1", &changes];
+        builder.runs(&plan).code(0);
+        Ok(builder)
+    }
+
+    pub fn with_a_plan_of_a_report() -> Result<Self> {
+        let builder = Self::holding_a_task("report")?;
+        let plan = ["plan", "--task", "1", "--plan", "1"];
+        builder.runs(&plan).code(0);
+        Ok(builder)
+    }
+
+    fn holding_a_task(kind: &str) -> Result<Self> {
         let stand_in = SbxStandIn::new()?;
         let agent = AgentWithAClone::under(|home| home.start_coordinator_with(&stand_in))?;
         let builder = Self {
@@ -39,18 +56,13 @@ impl Builder {
         };
         add_remote_of_sandbox(&builder.checkout(), "brig-brig-1")?;
         let home = &builder.agent.home;
-        home.brig(["task", "add", "--project", "web", "--kind", "pull-request"])
+        home.brig(["task", "add", "--project", "web", "--kind", kind])
             .args(["--repo", "brig", "--title", "Cache the answers"])
             .args(["--description", "- For a minute"])
             .assert()
             .code(0);
         builder.agent.next().assert().code(0);
         builder.attach("plan")?;
-        let changes = home.path().join("changes.toml");
-        fs::write(&changes, PLAN)?;
-        let changes = changes.display().to_string();
-        let plan = ["plan", "--task", "1", "--plan", "1", &changes];
-        builder.runs(&plan).code(0);
         Ok(builder)
     }
 

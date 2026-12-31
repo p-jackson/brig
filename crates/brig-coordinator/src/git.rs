@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use brig_domain::{ChangeKey, CommitId, TaskId, sandbox_name};
+use brig_domain::{CommitId, TaskId, sandbox_name};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -30,6 +30,7 @@ const BLOCK: u64 = 512;
 const WITH_FILES_OF_AT_MOST: &str = r#"ulimit -c 0; ulimit -f "$0"; exec "$@""#;
 const BETWEEN_LOOKS: Duration = Duration::from_millis(2);
 const LOOKS_BEFORE_IT_IS_KILLED: usize = 500;
+pub const OF_A_REPORT: &str = "report";
 const QUARANTINE: &str = "tmp_objdir-brig-";
 const LOCK: &str = "brig.lock";
 const SETTINGS: [&str; 11] = [
@@ -79,7 +80,7 @@ pub enum GitError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
-    #[error("the head is not a commit")]
+    #[error("the id is not that of a commit")]
     HeadNotACommit,
     #[error("the base is not an ancestor of the head")]
     BaseNotAnAncestor,
@@ -96,11 +97,15 @@ pub enum FetchError {
 pub struct Fetched<'a> {
     pub fingerprint: String,
     pub files: Vec<u8>,
+    pub head: FetchedCommit<'a>,
+}
+
+pub struct FetchedCommit<'a> {
     pub bytes: u64,
     quarantine: Quarantine<'a>,
 }
 
-impl Fetched<'_> {
+impl FetchedCommit<'_> {
     pub fn let_out(&self) -> Result<(), GitError> {
         Ok(self.quarantine.let_out()?)
     }
@@ -149,6 +154,41 @@ impl<'a> RegisteredCheckout<'a> {
         room: u64,
         builds_of_others: &[EarlierBuild],
     ) -> Result<Fetched<'a>, FetchError> {
+        let fetched = self.bring_in(worker, task, head, room).await?;
+        let read = fetched.quarantine.read(base, head, builds_of_others);
+        let (fingerprint, files) = tokio::select! {
+            read = read => read?,
+            () = self.clock.sleep(LONGEST_READ) => return Err(FetchError::TooLarge),
+        };
+        Ok(Fetched {
+            fingerprint,
+            files,
+            head: fetched,
+        })
+    }
+
+    pub async fn fetch_alone(
+        &self,
+        worker: &str,
+        task: TaskId,
+        commit: &CommitId,
+        room: u64,
+    ) -> Result<FetchedCommit<'a>, FetchError> {
+        let fetched = self.bring_in(worker, task, commit, room).await?;
+        let look = fetched.quarantine.is_a_commit(commit);
+        if !self.within(LONGEST_SMALL_STEP, look).await? {
+            return Err(FetchError::HeadNotACommit);
+        }
+        Ok(fetched)
+    }
+
+    async fn bring_in(
+        &self,
+        worker: &str,
+        task: TaskId,
+        head: &CommitId,
+        room: u64,
+    ) -> Result<FetchedCommit<'a>, FetchError> {
         let quarantine = self.within(LONGEST_SMALL_STEP, self.quarantine()).await?;
         let fetch = quarantine.fetch(worker, task, head, room);
         let fetched = self.within(LONGEST_FETCH, fetch).await;
@@ -157,17 +197,7 @@ impl<'a> RegisteredCheckout<'a> {
             return Err(FetchError::TooManyBytes);
         }
         fetched?;
-        let read = quarantine.read(base, head, builds_of_others);
-        let (fingerprint, files) = tokio::select! {
-            read = read => read?,
-            () = self.clock.sleep(LONGEST_READ) => return Err(FetchError::TooLarge),
-        };
-        Ok(Fetched {
-            fingerprint,
-            files,
-            bytes,
-            quarantine,
-        })
+        Ok(FetchedCommit { bytes, quarantine })
     }
 
     pub async fn delete_abandoned_fetches(&self) -> Result<(), GitError> {
@@ -181,13 +211,8 @@ impl<'a> RegisteredCheckout<'a> {
         Ok(())
     }
 
-    pub async fn keep(
-        &self,
-        task: TaskId,
-        change: &ChangeKey,
-        head: &CommitId,
-    ) -> Result<(), GitError> {
-        let name = format!("{}{change}", refs_of(task));
+    pub async fn keep(&self, task: TaskId, name: &str, head: &CommitId) -> Result<(), GitError> {
+        let name = format!("{}{name}", refs_of(task));
         let mut git = self.git();
         git.args(["update-ref", "--no-deref", &name, head.as_str()]);
         let change = answer(git, &b""[..], LONGEST_ANSWER);

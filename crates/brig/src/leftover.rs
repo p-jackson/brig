@@ -19,6 +19,8 @@ struct Leftover {
     id: i64,
     task_id: i64,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
     kept_at_ms: i64,
 }
 
@@ -28,6 +30,7 @@ impl From<host::Leftover> for Leftover {
             id: leftover.id,
             task_id: leftover.task_id,
             path: leftover.path,
+            commit: leftover.commit,
             kept_at_ms: leftover.kept_at_ms,
         }
     }
@@ -48,11 +51,16 @@ pub fn list(paths: &Paths, json: bool) -> Result<()> {
     for leftover in leftovers {
         let kept_at = local_time(leftover.kept_at_ms)?;
         let Leftover {
-            id, task_id, path, ..
+            id,
+            task_id,
+            path,
+            commit,
+            ..
         } = leftover;
+        let commit = commit.map_or(String::new(), |id| format!("commit {id} in "));
         writeln!(
             stdout,
-            "{id:>id_width$}  of Task {task_id:<task_width$}  kept {kept_at}  {path}"
+            "{id:>id_width$}  of Task {task_id:<task_width$}  kept {kept_at}  {commit}{path}"
         )?;
     }
     Ok(())

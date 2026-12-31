@@ -248,14 +248,20 @@ fn print_watched_paths(
     Ok(())
 }
 
-pub async fn report(task_id: i64, report_attachment_id: i64, commit: Option<&str>) -> Result<()> {
+pub async fn report(
+    task_id: i64,
+    report_attachment_id: i64,
+    commit: Option<&str>,
+    branch: Option<&str>,
+) -> Result<()> {
     let request = ReportRequest {
         task_id,
         report_attachment_id,
         commit: commit.map(Into::into),
+        branch: branch.map(Into::into),
     };
     let answer = Coordinator::from_environment()?
-        .call(async |client| client.report(request.clone()).await)
+        .call_that_fetches(async |client| client.report(request.clone()).await)
         .await?;
     still_held(answer.no_longer_held)?;
     let mut stdout = io::stdout().lock();

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, kind, change_key, base, head, checks_result, recommendation,\n               verdict_changes AS \"verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>\",\n               planned_changes AS \"planned_changes: Json<Vec<PlannedChange>>\",\n               (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)\n                   AS \"attachment: i64\",\n               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')\n                   AS \"is_sent_back!: bool\"\n           FROM moves\n           WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n               AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL\n           ORDER BY id DESC LIMIT 1",
+  "query": "SELECT id, kind, change_key, base, head, branch, checks_result, recommendation,\n               verdict_changes AS \"verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>\",\n               planned_changes AS \"planned_changes: Json<Vec<PlannedChange>>\",\n               (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)\n                   AS \"attachment: i64\",\n               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')\n                   AS \"is_sent_back!: bool\"\n           FROM moves\n           WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n               AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL\n           ORDER BY id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,19 @@
         }
       },
       {
-        "name": "checks_result",
+        "name": "branch",
         "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "name": "checks_result",
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "recommendation",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "planned_changes: Json<Vec<PlannedChange>>",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "attachment: i64",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "is_sent_back!: bool",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": "Expression"
       }
@@ -134,8 +145,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "5f1fbe138c3c94d4a7fad65eea76daee0bfe1a80bbf2fb0ab0021a8d0abb54d2"
+  "hash": "a8f686821345c47a01ec6f240278fbe697997a41ede6a71cb74166dd03ed288c"
 }

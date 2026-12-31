@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS \"claim!\", moves.head AS \"head!\", workers.checkout AS \"checkout!\"\n           FROM kept_commits JOIN moves ON moves.id = kept_commits.move_id\n               JOIN claims ON claims.id = moves.claim_id\n               JOIN workers ON workers.id = claims.worker_id\n           WHERE claims.task_id = ?1 AND kept_commits.deleted_at_ms IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "claim!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "head!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "head"
+          }
+        }
+      },
+      {
+        "name": "checkout!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "checkout"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c262b0b5c9ecb99a23ffed8f26e619622a074dc7b3adad273ff4bae71996e22b"
+}

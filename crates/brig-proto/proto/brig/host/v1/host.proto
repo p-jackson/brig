@@ -110,7 +110,8 @@ service HostService {
   rpc Reject(RejectRequest) returns (RejectResponse);
   // Lays the newest commits of a claimed Task out in a worktree for the Operator to
   // read, at the head of its topmost implemented Change. There is one worktree for
-  // each Task: calling again moves it, unless the Operator edited it. NOT_FOUND when
+  // each Task: calling again moves it, unless the Operator edited it. A report Task is
+  // laid out at the commit that is kept of it, for as long as it is. NOT_FOUND when
   // there is no such Task, and FAILED_PRECONDITION when it has ended or has no
   // implemented Change, when something else is where the worktree goes, when the
   // worktree was moved away with work in it, when git may be running in it, and when
@@ -771,6 +772,23 @@ message GetTaskResponse {
   // The pull requests it was completed with, one for each Change, the lowest first.
   // Empty while it is not complete, and for a report Task.
   repeated PullRequest pull_requests = 11;
+  // The report it was completed with. Absent while it is not complete, and for a
+  // pull-request Task.
+  optional Report report = 12;
+}
+
+// The report that a complete Task was completed with.
+message Report {
+  // The name of the Worker that handed it in.
+  string worker = 1;
+  // The id of its Attachment.
+  int64 attachment_id = 2;
+  // The commit handed in with it, which is a Leftover until it is deleted. Absent when
+  // there was none.
+  optional string commit = 3;
+  // The name of the prototype branch pushed with it. It is the Worker's own word and
+  // not to be trusted. Absent when there was none.
+  optional string branch = 4;
 }
 
 // A pull request that a complete Task was completed with. The Coordinator checked its
@@ -1754,7 +1772,7 @@ message OpenReviewResponse {
   // What the Operator changed in the worktree, in words. Such a worktree is left as
   // it is. Absent when it is as the Coordinator left it.
   optional string edit = 3;
-  // Every implemented Change, lowest first.
+  // Every implemented Change, lowest first. Empty for a report Task.
   repeated ReviewedChange changes = 4;
   // The absolute path of the registered checkout that the worktree belongs to.
   string checkout = 5;
@@ -1783,16 +1801,19 @@ message ListLeftoversResponse {
 }
 
 // Something of an ended Task that is kept until the Operator deletes it: a review
-// worktree that the Operator edited.
+// worktree that the Operator edited, or a commit handed in with a report.
 message Leftover {
   // Its id.
   int64 id = 1;
   // The id of the Task it is of.
   int64 task_id = 2;
-  // The absolute path of the worktree.
+  // The absolute path of the worktree, or of the registered checkout that holds the
+  // commit.
   string path = 3;
   // When it was kept, in milliseconds since 1970.
   int64 kept_at_ms = 4;
+  // The commit. Absent for a worktree.
+  optional string commit = 5;
 }
 
 // Names the Leftover to delete.

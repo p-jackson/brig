@@ -140,6 +140,7 @@ impl Store {
         if !may_read_workers_text(&mut call.transaction, held.task, id).await? {
             let attachments = &mut task.attachments;
             attachments.retain(|attachment| attachment.worker.is_none());
+            task.report = None;
         }
         call.transaction.commit().await?;
         Ok((task, is_held))

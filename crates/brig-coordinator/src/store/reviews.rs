@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use brig_domain::{CommitId, TaskId, TaskState};
 use jiff::Timestamp;
 use sqlx::query;
+use sqlx::sqlite::SqliteConnection;
 
 use super::Store;
 use super::changes::record_change;
@@ -32,6 +33,12 @@ pub struct StoredLeftover {
     pub id: i64,
     pub task: TaskId,
     pub kept_at: Timestamp,
+    pub commit: Option<KeptCommit>,
+}
+
+pub struct KeptCommit {
+    pub id: CommitId,
+    pub checkout: PathBuf,
 }
 
 impl Store {
@@ -51,6 +58,9 @@ impl Store {
         .await
         .map_err(StoreError::Read)?;
         let found = found.ok_or(Unknown::Task(task))?;
+        if let Some(kept) = kept_commit_of(&mut transaction, task).await? {
+            return Ok(kept);
+        }
         for (has_ended, state) in [
             (found.is_complete, TaskState::Complete),
             (found.is_cancelled, TaskState::Cancelled),
@@ -93,7 +103,12 @@ impl Store {
         query!(
             r#"SELECT review_worktrees.id, workers.checkout AS "checkout!", head, next_head,
                    leftover_id AS leftover,
-                   claims.ended_at_ms IS NOT NULL AS "is_over!: bool"
+                   claims.ended_at_ms IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM kept_commits
+                                       JOIN moves ON moves.id = kept_commits.move_id
+                                       WHERE moves.claim_id = claims.id
+                                           AND kept_commits.deleted_at_ms IS NULL)
+                       AS "is_over!: bool"
                FROM review_worktrees
                    JOIN claims ON claims.id = review_worktrees.claim_id
                    JOIN workers ON workers.id = claims.worker_id
@@ -240,7 +255,12 @@ impl Store {
         query!(
             "SELECT review_worktrees.task_id FROM review_worktrees
                  JOIN claims ON claims.id = review_worktrees.claim_id
-             WHERE deleted_at_ms IS NULL AND claims.ended_at_ms IS NOT NULL
+             WHERE review_worktrees.deleted_at_ms IS NULL
+                 AND claims.ended_at_ms IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM kept_commits
+                                 JOIN moves ON moves.id = kept_commits.move_id
+                                 WHERE moves.claim_id = claims.id
+                                     AND kept_commits.deleted_at_ms IS NULL)
                  AND (?1 IS NULL OR review_worktrees.task_id = ?1)
              ORDER BY review_worktrees.id",
             task
@@ -253,12 +273,29 @@ impl Store {
 
     pub async fn leftovers(&self) -> Result<Vec<StoredLeftover>, StoreError> {
         query!(
-            r#"SELECT leftovers.id AS "id!", task_id, kept_at_ms
+            r#"SELECT leftovers.id AS "id!", review_worktrees.task_id AS "task_id!",
+                   kept_at_ms AS "kept_at_ms!", NULL AS "commit?: String",
+                   NULL AS "checkout?: String"
                FROM leftovers JOIN review_worktrees ON leftover_id = leftovers.id
-               WHERE deleted_at_ms IS NULL ORDER BY leftovers.id"#
+               WHERE deleted_at_ms IS NULL
+               UNION ALL
+               SELECT leftovers.id, claims.task_id, kept_at_ms, moves.head, workers.checkout
+               FROM leftovers JOIN kept_commits ON leftover_id = leftovers.id
+                   JOIN moves ON moves.id = kept_commits.move_id
+                   JOIN claims ON claims.id = moves.claim_id
+                   JOIN workers ON workers.id = claims.worker_id
+               WHERE deleted_at_ms IS NULL
+               ORDER BY 1"#
         )
         .try_map(|row| {
+            let commit = row.commit.zip(row.checkout).map(|(id, checkout)| {
+                Ok::<_, sqlx::Error>(KeptCommit {
+                    id: id.parse().map_err(undecodable)?,
+                    checkout: checkout.into(),
+                })
+            });
             Ok(StoredLeftover {
+                commit: commit.transpose()?,
                 id: row.id,
                 task: TaskId(row.task_id),
                 kept_at: Timestamp::from_millisecond(row.kept_at_ms).map_err(undecodable)?,
@@ -268,4 +305,29 @@ impl Store {
         .await
         .map_err(StoreError::Read)
     }
+}
+
+async fn kept_commit_of(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+) -> Result<Option<ToReview>, StoreError> {
+    query!(
+        r#"SELECT claims.id AS "claim!", moves.head AS "head!", workers.checkout AS "checkout!"
+           FROM kept_commits JOIN moves ON moves.id = kept_commits.move_id
+               JOIN claims ON claims.id = moves.claim_id
+               JOIN workers ON workers.id = claims.worker_id
+           WHERE claims.task_id = ?1 AND kept_commits.deleted_at_ms IS NULL"#,
+        task.0
+    )
+    .try_map(|row| {
+        Ok(ToReview {
+            claim: row.claim,
+            checkout: row.checkout.into(),
+            changes: Vec::new(),
+            head: row.head.parse().map_err(undecodable)?,
+        })
+    })
+    .fetch_optional(connection)
+    .await
+    .map_err(StoreError::Read)
 }

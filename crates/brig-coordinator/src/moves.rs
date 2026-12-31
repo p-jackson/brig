@@ -15,9 +15,13 @@ impl Coordinator {
         worker: i64,
         made: NewMove,
     ) -> Result<Accepted, WorkerCallError> {
-        let at = self.clock.now();
-        let accepted = self.answer(worker, self.store.make_move(worker, &made, at));
-        let accepted = accepted.await?;
+        let accepted = if made.commit_to_keep().is_some() {
+            let report = Box::pin(self.fetch_and_hand_in(worker, &made));
+            self.answer(worker, report).await?
+        } else {
+            let accepted = self.store.make_move(worker, &made, self.clock.now());
+            self.answer(worker, accepted).await?
+        };
         self.waits.look_again();
         if matches!(made.kind(), Move::Plan | Move::Report | Move::Opened) {
             self.tidy_up(Some(made.task)).await;

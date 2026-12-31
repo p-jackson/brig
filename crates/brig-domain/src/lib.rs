@@ -47,7 +47,9 @@ pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
 pub use matched_files::{MOST_FILES_NAMED, MatchedPath, cut_files};
-pub use moves::{BuiltChange, CheckedChange, Move, MoveValues, NewMove, ReviewedChange};
+pub use moves::{
+    BuiltChange, CheckedChange, Move, MoveValues, NewMove, ReportedWork, ReviewedChange,
+};
 pub use name::NotAName;
 pub use progress::{ChangeProgress, ChecksRound, LastVerdict, Progress, RecordedCommits, Review};
 pub use project::{ProjectName, ProjectRename};

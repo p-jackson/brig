@@ -176,7 +176,9 @@ impl RefusalReason {
             Self::WorkerPending => "the host side has not finished making this Worker",
             Self::TextTooLong => "a text is longer than it may be",
             Self::ControlCharacter => "a text has a control character other than newline and tab",
-            Self::CommitNotTaken => "the Coordinator takes no commit from this Worker",
+            Self::CommitNotTaken => {
+                "the Coordinator takes no commit from a Worker with no Repository"
+            }
             Self::TooManyAttachments => {
                 "this Worker has added as many Attachments to the Task as it may"
             }
@@ -206,8 +208,8 @@ impl RefusalReason {
                 "the Change has as many custom Sensitive Areas as it may"
             }
             Self::TooManyJudgementCalls => "the Change has as many Judgement Calls as it may",
-            Self::NotFetched => "the Coordinator could not fetch the head from this Sandbox",
-            Self::HeadNotACommit => "the head is not a commit",
+            Self::NotFetched => "the Coordinator could not fetch the commit from this Sandbox",
+            Self::HeadNotACommit => "the id is not that of a commit",
             Self::NoBase => {
                 "the first Change needs the commit its own diff starts from: `--base` names it"
             }

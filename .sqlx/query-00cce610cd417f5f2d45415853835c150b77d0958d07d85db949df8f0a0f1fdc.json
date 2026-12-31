@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE kept_commits SET deleted_at_ms = ?1 WHERE leftover_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "00cce610cd417f5f2d45415853835c150b77d0958d07d85db949df8f0a0f1fdc"
+}

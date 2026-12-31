@@ -7,7 +7,7 @@ use brig_proto::worker::{
 };
 
 use crate::client::{Coordinator, still_held};
-use crate::opened::print_pull_requests;
+use crate::opened::{new_mark, print_pull_requests};
 
 const HEADINGS: [&str; 9] = [
     "ID",
@@ -119,7 +119,13 @@ pub fn print_dependencies(out: &mut impl Write, dependencies: &[Dependency]) -> 
     if !dependencies.is_empty() {
         writeln!(out, "Depends on:")?;
     }
-    for Dependency { task, report } in dependencies {
+    for Dependency {
+        task,
+        report,
+        report_commit,
+        ..
+    } in dependencies
+    {
         if let Some(task) = task {
             let state = state_in_words(task);
             writeln!(out, "  {}  {state}  {}", task.id, task.title)?;
@@ -128,10 +134,24 @@ pub fn print_dependencies(out: &mut impl Write, dependencies: &[Dependency]) -> 
             let (id, worker) = (report.id, report.worker());
             writeln!(out, "     Report: Attachment {id}, by {worker}")?;
         }
+        if let Some(commit) = report_commit {
+            writeln!(out, "     Commit: {commit}")?;
+        }
     }
     for task in dependencies.iter().filter_map(|each| each.task.as_ref()) {
         let of = format!(" of Task {}", task.id);
         print_pull_requests(out, &of, &task.pull_requests)?;
+    }
+    for dependency in dependencies {
+        let Some((report, branch)) = dependency
+            .report
+            .as_ref()
+            .zip(dependency.report_branch.as_ref())
+        else {
+            continue;
+        };
+        writeln!(out, "Prototype branch of Task {}:", report.task_id)?;
+        write!(out, "{}", new_mark()?.around(report.worker(), branch))?;
     }
     Ok(())
 }

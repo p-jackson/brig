@@ -45,8 +45,8 @@ use crate::{
     DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, Edited, EditedRepository,
     EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover, OpenBoardError, OpenReviewError,
     OpenedPullRequest, PaneStanding, Project, ReadError, RefusalRow, RegisterWorkerError,
-    RemovedWorker, Repository, StuckReason, Task, TaskChange, TaskSummary, Unknown, Verdict,
-    Worker, WorkerStanding,
+    RemovedWorker, Report, Repository, StuckReason, Task, TaskChange, TaskSummary, Unknown,
+    Verdict, Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -571,7 +571,9 @@ fn not_laid_out(error: OpenReviewError) -> Status {
 fn not_deleted(error: DeleteLeftoverError) -> Status {
     match error {
         DeleteLeftoverError::Unknown(unknown) => not_found(&unknown),
-        DeleteLeftoverError::Failed { .. } => failed_on_disk(&error),
+        DeleteLeftoverError::Failed { .. } | DeleteLeftoverError::CommitNotDeleted { .. } => {
+            failed_on_disk(&error)
+        }
         DeleteLeftoverError::Store(error) => failed(error),
         error => Status::failed_precondition(error.to_string()),
     }
@@ -636,6 +638,7 @@ impl From<Leftover> for host::Leftover {
             task_id: leftover.task.0,
             path: leftover.path.display().to_string(),
             kept_at_ms: leftover.kept_at.as_millisecond(),
+            commit: leftover.commit.map(|commit| commit.to_string()),
         }
     }
 }
@@ -731,6 +734,7 @@ impl From<Task> for GetTaskResponse {
             dropped_changes: task.dropped_changes.into_iter().map(Into::into).collect(),
             verdict: task.verdict.map(Into::into),
             pull_requests: pull_requests.into_iter().map(Into::into).collect(),
+            report: task.report.map(Into::into),
             summary: Some(task.summary.into()),
             description: task.description,
             dependencies: task
@@ -837,6 +841,17 @@ impl From<OpenedPullRequest> for host::PullRequest {
             url: opened.url,
             branch: opened.branch,
             head: opened.head,
+        }
+    }
+}
+
+impl From<Report> for host::Report {
+    fn from(report: Report) -> Self {
+        Self {
+            worker: report.attachment.worker.unwrap_or_default(),
+            attachment_id: report.attachment.id.0,
+            commit: report.commit,
+            branch: report.branch,
         }
     }
 }
