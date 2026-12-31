@@ -25,6 +25,8 @@ mod paths;
 mod project;
 mod refusals;
 mod repositories;
+#[cfg(test)]
+mod revising;
 mod run;
 mod server;
 mod silence;
@@ -65,8 +67,8 @@ pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
 pub use task::{
-    AddedTasks, Claim, DependenciesNotInLine, Dependency, ImplementedChange, LatestChecks,
-    LatestReview, Task, TaskChange, TaskSummary,
+    AddedTasks, Claim, DependenciesNotInLine, Dependency, DroppedTaskChange, ImplementedChange,
+    LatestChecks, LatestReview, Task, TaskChange, TaskSummary,
 };
 pub use verdicts::Verdict;
 pub use waiting::StuckReason;

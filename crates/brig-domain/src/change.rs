@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use brig_proto::host;
-use brig_proto::worker::{self, DeclareRequest, RefusalReason};
+use brig_proto::worker::{self, DeclareRequest, Refusal, RefusalReason};
 use serde::{Deserialize, Serialize};
 
 use crate::name::has_the_shape_of_a_name;
@@ -181,6 +181,38 @@ impl ChangeValues {
         }
         values.touches_interface |= added.touches_interface;
         Ok(values)
+    }
+
+    /// These values and those a later plan gives the same Change. Judgement Calls that the plan
+    /// leaves out stay. Refused when it leaves out anything else or has a lower Risk Level.
+    pub fn revised_by(&self, planned: &Self) -> Result<Self, Box<Refusal>> {
+        let refused =
+            |reason: RefusalReason, field| Err(Refusal::from(reason).naming(field).into());
+        let left_out = |field| refused(RefusalReason::ValueLeftOut, field);
+        if planned.risk_level < self.risk_level {
+            return refused(RefusalReason::RiskLowered, "risk_level");
+        }
+        if !self.sensitive_areas.is_subset(&planned.sensitive_areas) {
+            return left_out("sensitive_areas");
+        }
+        let custom = &self.custom_sensitive_areas;
+        if !custom.is_subset(&planned.custom_sensitive_areas) {
+            return left_out("custom_sensitive_areas");
+        }
+        if self.touches_interface && !planned.touches_interface {
+            return left_out("touches_interface");
+        }
+        let mut judgement_calls = self.judgement_calls.clone();
+        let calls = planned.judgement_calls.iter();
+        let new = calls.filter(|call| !self.judgement_calls.contains(call));
+        judgement_calls.extend(new.cloned());
+        if judgement_calls.len() > MOST_JUDGEMENT_CALLS {
+            return refused(RefusalReason::TooManyJudgementCalls, "judgement_calls");
+        }
+        Ok(Self {
+            judgement_calls,
+            ..planned.clone()
+        })
     }
 
     /// What a Self-review rests on: these values without the Judgement Calls.

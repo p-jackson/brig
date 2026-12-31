@@ -169,7 +169,8 @@ pub mod tests {
         let one = vec![planned("schema", worker::RiskLevel::Low)];
         for changes in [one, vec![]] {
             let refused = coordinator.make_move(ada, plan(task, held.plan, changes));
-            let expected = (RefusalReason::MoveOutOfOrder, vec![worker::Move::Implement]);
+            let accepted_next = vec![worker::Move::Implement, worker::Move::Plan];
+            let expected = (RefusalReason::AttachmentUsed, accepted_next);
             assert_eq!(out_of_order(refused.await), expected);
         }
         assert_eq!(keys(&held.shown().await), ["schema", "api"]);

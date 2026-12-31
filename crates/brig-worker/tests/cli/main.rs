@@ -9,6 +9,7 @@ mod losing_the_hold;
 mod next;
 mod refusals;
 mod report;
+mod revise;
 mod stopping;
 mod tasks;
 mod verdict;

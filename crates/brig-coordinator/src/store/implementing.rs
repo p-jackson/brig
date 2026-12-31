@@ -54,6 +54,7 @@ impl Store {
         &self,
         worker: i64,
         made: &NewMove,
+        base: &CommitId,
         fetched: &Fetched,
         at: Timestamp,
         keep: impl Future<Output = Result<(), GitError>>,
@@ -67,6 +68,8 @@ impl Store {
             call.transaction.commit().await?;
             return Ok(implemented);
         }
+        check(&mut call.transaction, held, last.as_ref(), made).await?;
+        let made = &made.on(base);
         let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
         let MoveValues::Implement(built) = &made.values else {
             return Err(sqlx::Error::RowNotFound.into());
@@ -150,7 +153,11 @@ async fn record(
     let base = built.base.as_ref().map(CommitId::as_str);
     let (head, key) = (built.head.as_str(), built.change.as_str());
     query!(
-        "UPDATE changes SET base = ?1, head = ?2, fingerprint = ?3
+        "UPDATE changes SET base = ?1, head = ?2, fingerprint = ?3,
+             built_as_lowest = NOT EXISTS
+                 (SELECT 1 FROM changes AS below
+                  WHERE below.claim_id = changes.claim_id AND below.dropped_by IS NULL
+                      AND below.position < changes.position)
          WHERE claim_id = ?4 AND key = ?5",
         base,
         head,

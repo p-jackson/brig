@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use crate::attachment::{Attachment, WorkersText, new_mark};
 use crate::batch;
-use crate::changes::{Change, print_change, risk_in_words};
+use crate::changes::{Change, DroppedChange, print_change, print_dropped_changes, risk_in_words};
 use crate::client::{call, new_value};
 use crate::output::{local_time, print_json, warn};
 use crate::verdict::{Verdict, print_verdict, with_its_reasons};
@@ -324,6 +324,7 @@ struct Task {
     #[serde(skip_serializing_if = "Option::is_none")]
     risk_level: Option<&'static str>,
     changes: Vec<Change>,
+    dropped_changes: Vec<DroppedChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verdict: Option<Verdict>,
     attachments: Vec<Attachment>,
@@ -538,6 +539,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
             .risk_level
             .map(|_| risk_in_words(answer.risk_level())),
         changes: answer.changes.into_iter().map(Into::into).collect(),
+        dropped_changes: answer.dropped_changes.into_iter().map(Into::into).collect(),
         summary: answer.summary.unwrap_or_default().into(),
         cancel_reason: answer.cancel_reason,
         description: answer.description,
@@ -604,6 +606,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     for change in &task.changes {
         print_change(&mut stdout, &mark, change)?;
     }
+    print_dropped_changes(&mut stdout, &mark, &task.dropped_changes)?;
     if let Some(verdict) = &task.verdict {
         print_verdict(&mut stdout, &mark, verdict)?;
     }

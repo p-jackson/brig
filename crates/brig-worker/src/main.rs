@@ -124,7 +124,9 @@ enum Command {
         #[command(flatten)]
         values: Values,
     },
-    #[command(about = "Hand in the plan, which ends the plan Stage")]
+    #[command(
+        about = "Hand in the plan, which ends the plan Stage, or another one that revises the split"
+    )]
     #[command(after_long_help = format!("{PLAN_HELP}{AREAS_HELP}"))]
     Plan {
         #[arg(long, value_name = "ID", help = "The Task this Worker holds")]

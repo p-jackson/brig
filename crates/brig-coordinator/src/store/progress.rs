@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use brig_domain::{
-    ChangeProgress, ChangeValues, ChecksRound, CommitId, Move, Progress, RecordedCommits, Review,
-    Reviewer, TaskKind,
+    ChangeProgress, ChangeValues, ChecksRound, CommitId, DroppedChange, Move, Progress,
+    RecordedCommits, Review, Reviewer, TaskKind,
 };
 use sqlx::query;
 use sqlx::sqlite::SqliteConnection;
@@ -40,10 +40,11 @@ pub async fn changes_of_claim(
 ) -> Result<Vec<ChangeProgress>, sqlx::Error> {
     let rows = query!(
         r#"SELECT key, declared AS "declared: Json<ChangeValues>", base, head, fingerprint,
+               built_as_lowest AS "built_as_lowest: bool",
                EXISTS (SELECT 1 FROM watched_path_matches
                        WHERE claim_id = changes.claim_id AND change_key = changes.key)
                    AS "is_watched!: bool"
-           FROM changes WHERE claim_id = ?1 ORDER BY position"#,
+           FROM changes WHERE claim_id = ?1 AND dropped_by IS NULL ORDER BY position"#,
         claim
     )
     .fetch_all(&mut *connection)
@@ -51,21 +52,25 @@ pub async fn changes_of_claim(
     let mut checks = last_checks(connection, claim).await?;
     let mut reviews = last_reviews(connection, claim).await?;
     let mut changes = Vec::with_capacity(rows.len());
-    let mut head_below: Option<CommitId> = None;
+    let mut head_below: Option<Option<CommitId>> = None;
     for row in rows {
         let commits = match row.base.zip(row.head) {
             None => None,
             Some((base, head)) => {
                 let base = base.parse().map_err(undecodable)?;
+                let is_on_what_is_below = match &head_below {
+                    None => row.built_as_lowest,
+                    Some(head) => head.as_ref() == Some(&base),
+                };
                 Some(RecordedCommits {
-                    is_due_again: head_below.is_some_and(|below| below != base),
+                    is_due_again: !is_on_what_is_below,
                     base,
                     head: head.parse().map_err(undecodable)?,
                     fingerprint: row.fingerprint.unwrap_or_default(),
                 })
             }
         };
-        head_below = commits.as_ref().map(|commits| commits.head.clone());
+        head_below = Some(commits.as_ref().map(|commits| commits.head.clone()));
         changes.push(ChangeProgress {
             checks: checks.remove(&row.key),
             reviews: reviews.remove(&row.key).unwrap_or_default(),
@@ -76,6 +81,30 @@ pub async fn changes_of_claim(
         });
     }
     Ok(changes)
+}
+
+pub async fn dropped_of_claim(
+    connection: &mut SqliteConnection,
+    claim: i64,
+) -> Result<Vec<DroppedChange>, sqlx::Error> {
+    query!(
+        r#"SELECT key, declared AS "declared: Json<ChangeValues>",
+               EXISTS (SELECT 1 FROM watched_path_matches
+                       WHERE claim_id = changes.claim_id AND change_key = changes.key)
+                   AS "is_watched!: bool"
+           FROM changes WHERE claim_id = ?1 AND dropped_by IS NOT NULL
+           ORDER BY dropped_by, position"#,
+        claim
+    )
+    .try_map(|row| {
+        Ok(DroppedChange {
+            key: row.key.try_into().map_err(undecodable)?,
+            values: row.declared.0,
+            is_watched: row.is_watched,
+        })
+    })
+    .fetch_all(connection)
+    .await
 }
 
 async fn last_checks(

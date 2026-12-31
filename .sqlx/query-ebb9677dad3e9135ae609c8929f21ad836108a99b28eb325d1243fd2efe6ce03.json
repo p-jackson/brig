@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO changes (claim_id, key, position, declared) VALUES (?1, ?2, ?3, ?4)\n             ON CONFLICT (claim_id, key)\n             DO UPDATE SET position = excluded.position, declared = excluded.declared",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ebb9677dad3e9135ae609c8929f21ad836108a99b28eb325d1243fd2efe6ce03"
+}

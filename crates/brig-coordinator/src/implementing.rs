@@ -42,7 +42,7 @@ impl Coordinator {
     async fn fetch_and_accept(
         &self,
         worker: i64,
-        mut made: NewMove,
+        made: NewMove,
     ) -> Result<Implemented, WorkerCallError> {
         let task = made.task;
         let begun = self.store.begin_implement(worker, &made, self.clock.now());
@@ -50,10 +50,9 @@ impl Coordinator {
             Begun::Accepted(implemented) => return Ok(implemented),
             Begun::ToFetch(found) => found,
         };
-        let MoveValues::Implement(built) = &mut made.values else {
+        let MoveValues::Implement(built) = &made.values else {
             return Err(RefusalReason::MoveOutOfOrder.into());
         };
-        built.base = Some(found.base.clone());
         let (change, head) = (built.change.clone(), built.head.clone());
         let Some(_alone) = self.fetches.begin(worker) else {
             let reason = RefusalReason::NotFetched;
@@ -67,7 +66,7 @@ impl Coordinator {
         let keep = checkout.keep(task, &change, &head);
         let at = self.clock.now();
         self.store
-            .finish_implement(worker, &made, &fetched, at, keep)
+            .finish_implement(worker, &made, &found.base, &fetched, at, keep)
             .await
     }
 }
@@ -130,7 +129,7 @@ pub mod tests {
 
     pub struct Building {
         pub served: Served,
-        directory: TempDir,
+        pub directory: TempDir,
         pub worker: i64,
         pub task: i64,
         pub start: String,
@@ -212,7 +211,7 @@ pub mod tests {
             &self.served.coordinator
         }
 
-        fn checkout(&self) -> PathBuf {
+        pub fn checkout(&self) -> PathBuf {
             self.directory.path().join("checkout")
         }
 
@@ -220,7 +219,7 @@ pub mod tests {
             self.directory.path().join("sandbox")
         }
 
-        fn sandbox_runs(&self, script: &str) {
+        pub fn sandbox_runs(&self, script: &str) {
             let (program, sandbox) = (self.directory.path().join("sbx"), self.sandbox());
             let (here, sandbox) = (self.directory.path().display(), sandbox.display());
             let script = format!("#!/bin/sh\nHERE='{here}'\nSANDBOX='{sandbox}'\n{script}\n");
@@ -300,7 +299,7 @@ pub mod tests {
             sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
         }
 
-        fn refs(&self) -> Vec<String> {
+        pub fn refs(&self) -> Vec<String> {
             let format = "--format=%(refname) %(objectname)";
             let refs = git(&self.checkout(), &["for-each-ref", format]);
             refs.lines()
@@ -352,7 +351,7 @@ pub mod tests {
         clippy::disallowed_methods,
         reason = "it waits for processes, which take no time from the Clock"
     )]
-    async fn until(is_so: impl Fn() -> bool) {
+    pub async fn until(is_so: impl Fn() -> bool) {
         let waited = timeout(Duration::from_secs(20), async {
             while !is_so() {
                 yield_now().await;

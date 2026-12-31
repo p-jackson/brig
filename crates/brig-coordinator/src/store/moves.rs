@@ -3,8 +3,8 @@ use std::error::Error;
 
 use brig_domain::{
     AttachmentId, BuiltChange, CausesOfChange, ChangeInVerdict, ChangeKey, ChangeProgress,
-    CheckedChange, CommitId, GivenReview, GivenVerdict, Move, MoveValues, NewMove, PlannedChange,
-    Progress, ReviewedChange, Reviewer, TaskId, TaskKind,
+    CheckedChange, CommitId, DroppedChange, GivenReview, GivenVerdict, Move, MoveValues, NewMove,
+    PlannedChange, Progress, ReviewedChange, Reviewer, TaskId, TaskKind, revised_by,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -16,9 +16,9 @@ use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
 use super::implementing::{base_of, below_is_not_implemented};
-use super::progress::{changes_of_claim, progress_of};
+use super::progress::{changes_of_claim, dropped_of_claim, progress_of};
 use super::stuck::end_being_stuck;
-use super::task_changes::insert_changes;
+use super::task_changes::revise_changes;
 use crate::claims::WorkerCallError;
 use crate::moves::Accepted;
 
@@ -48,8 +48,10 @@ impl Store {
             let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
             let about = allowed.change.as_ref();
             let causes = &allowed.causes;
-            insert(&mut call.transaction, made, held.claim, about, causes, at).await?;
-            insert_changes(&mut call.transaction, held.claim, made.changes()).await?;
+            let id = insert(&mut call.transaction, made, held.claim, about, causes, at).await?;
+            if made.kind() == Move::Plan {
+                revise_changes(&mut call.transaction, held.claim, id, &allowed.planned).await?;
+            }
             end_being_stuck(&mut call.transaction, held.claim, at).await?;
         }
         let accepted = accepted(&mut call.transaction, held, made).await?;
@@ -88,12 +90,14 @@ pub struct Allowed {
     pub accepted_next: Vec<worker::Move>,
     change: Option<ChangeProgress>,
     causes: Vec<CausesOfChange>,
+    planned: Vec<PlannedChange>,
 }
 
 #[derive(Default)]
 struct Grounds {
     base: Option<CommitId>,
     causes: Vec<CausesOfChange>,
+    planned: Vec<PlannedChange>,
 }
 
 pub async fn check(
@@ -113,6 +117,7 @@ pub async fn check(
         return Err(refused_about_the_task(refused));
     }
     let changes = changes_of_claim(connection, held.claim).await?;
+    let dropped = dropped_of_claim(connection, held.claim).await?;
     let recommendation = last.and_then(NewMove::recommendation);
     let last = last.map(NewMove::kind);
     let progress = Progress::of(held.kind, last, recommendation, &changes);
@@ -159,9 +164,13 @@ pub async fn check(
     }
     let grounds = match refused {
         Some(reason) => Err(Refusal::from(reason).into()),
-        None => for_its_values(held, &changes, made),
+        None => for_its_values(held, &changes, &dropped, made),
     };
-    let Grounds { base, causes } = grounds.map_err(|refusal| refusing(*refusal))?;
+    let Grounds {
+        base,
+        causes,
+        planned,
+    } = grounds.map_err(|refusal| refusing(*refusal))?;
     let change = change.cloned();
     let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
     Ok(Allowed {
@@ -169,6 +178,7 @@ pub async fn check(
         accepted_next: accepted_next.collect(),
         change,
         causes,
+        planned,
     })
 }
 
@@ -183,6 +193,7 @@ fn not_implemented_below<'a>(
 fn for_its_values(
     held: &Held,
     changes: &[ChangeProgress],
+    dropped: &[DroppedChange],
     made: &NewMove,
 ) -> Result<Grounds, Box<Refusal>> {
     let mut grounds = Grounds::default();
@@ -192,14 +203,18 @@ fn for_its_values(
         change.ok_or_else(|| Box::new(no_such_change.naming("change")))
     };
     match &made.values {
-        MoveValues::Plan(_) | MoveValues::Report => for_its_changes(held, made)?,
+        MoveValues::Plan(planned) => {
+            for_its_changes(held, made)?;
+            grounds.planned = revised_by(planned, changes, dropped)?;
+        }
+        MoveValues::Report => for_its_changes(held, made)?,
         MoveValues::Implement(built) => grounds.base = Some(base_of(changes, built)?),
         MoveValues::Checks(checked) => change()?.takes_commit(&checked.commit)?,
         MoveValues::SelfReview(reviewed) => {
             let reviews = &reviewed.reviews;
             change()?.takes_reviews_of(|reviewer| reviews.contains_key(&reviewer))?;
         }
-        MoveValues::Verdict(verdict) => grounds.causes = verdict.judged_on(changes)?,
+        MoveValues::Verdict(verdict) => grounds.causes = verdict.judged_on(changes, dropped)?,
     }
     Ok(grounds)
 }

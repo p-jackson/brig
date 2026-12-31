@@ -54,6 +54,13 @@ service WorkerService {
   // Makes the Move that ends the plan Stage. FAILED_PRECONDITION when the Stage
   // of the Task does not accept it or it cannot rest on the Attachment it names.
   // Making the last accepted Move again is answered in the same way.
+  //
+  // On a pull-request Task it is accepted again whenever Implement is, with another
+  // Attachment, and revises the split. A Change whose key stays keeps its values and
+  // its results, and is refused when the plan takes a value away. One whose key is
+  // left out is dropped. Its results are gone, and every cause it gave for the
+  // Operator's review stays. RESOURCE_EXHAUSTED when the plans of the Claim have had
+  // more than 48 Changes in all.
   rpc Plan(PlanRequest) returns (PlanResponse);
   // Makes the Move that says a Change is built. The Coordinator fetches its head
   // from the caller's Sandbox during the call, so it takes longer than the others:
@@ -144,6 +151,20 @@ message HeldTask {
   // The number of that Change's last round: how many checks Moves it has had. Absent
   // before the first.
   optional uint32 stage_round = 8;
+  // The Changes that a later plan dropped and that still give a cause for the
+  // Operator's review, the first dropped first.
+  repeated DroppedChange dropped_changes = 9;
+}
+
+// A Change that a later plan left out. Every cause it gave for the Operator's review
+// stands against a Verdict to open.
+message DroppedChange {
+  // The key it had. No later Change of the Task has it.
+  string key = 1;
+  // What was declared about it.
+  ChangeValues values = 2;
+  // Whether a Watched Path matched a file of it in any implement Move.
+  bool is_watched = 3;
 }
 
 // A Change of a Task the caller holds.
@@ -157,8 +178,9 @@ message Change {
   optional string base = 3;
   // The commit that Move named as its head. Absent before the first.
   optional string head = 4;
-  // Whether it needs another implement Move, because the head of the Change below
-  // it is no longer its base.
+  // Whether it needs another implement Move, because its base is not the head that
+  // the Change below it has now, or because it is the lowest now and was not when it
+  // was built.
   bool is_due_again = 5;
   // The Stage it is at by itself. Absent once it is through, which is when nothing
   // but the Verdict is left for it.
@@ -437,7 +459,9 @@ message PlannedChange {
   // What every later call names it by: 1 to 32 bytes of lower-case letters, digits
   // and `-`, starting with a letter. No other Change of the plan has it.
   string key = 1;
-  // What is declared about it. Its Risk Level is not below the Task's minimum.
+  // What is declared about it. Its Risk Level is not below the Task's minimum. For a
+  // Change the Task has already it is all that was declared before, and any more. A
+  // Judgement Call that is left out stays all the same.
   ChangeValues values = 2;
 }
 
@@ -454,6 +478,9 @@ message PlanResponse {
   // The key of the Change the Stage is about. Absent when it is about the whole
   // Task.
   optional string stage_change = 5;
+  // The number of that Change's last round: how many checks Moves it has had. Absent
+  // before the first.
+  optional uint32 stage_round = 6;
 }
 
 // The implement Move.
@@ -988,8 +1015,8 @@ message Refusal {
   optional string change = 5;
   // The reviewers the Change needs whose results a Self-review Move left out.
   repeated Reviewer missing_reviews = 6;
-  // Every cause for the Operator's review, the lowest Change first, when a Verdict to
-  // open was refused for them.
+  // Every cause for the Operator's review, when a Verdict to open was refused for them:
+  // the lowest Change first, and after them those that a later plan dropped.
   repeated CausesOfChange causes = 7;
 }
 
@@ -1094,4 +1121,10 @@ enum RefusalReason {
   REFUSAL_REASON_CAUSE_FOR_REVIEW = 45;
   // The Verdict asks for the Operator's review, and there is no cause for one.
   REFUSAL_REASON_NO_CAUSE_FOR_REVIEW = 46;
+  // The plan leaves out something that was declared about a Change it keeps.
+  REFUSAL_REASON_VALUE_LEFT_OUT = 47;
+  // The plan gives a Change the key of one that an earlier plan dropped.
+  REFUSAL_REASON_CHANGE_DROPPED = 48;
+  // The plans of the Claim have had as many Changes in all as they may.
+  REFUSAL_REASON_TOO_MANY_CHANGES = 49;
 }

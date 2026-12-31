@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE claims SET tidied_at_ms = ?1 WHERE id = ?2 AND ended_at_ms IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "dec1265f67e8784034fa51be5dd41d31be31795ec5ad60f498a6bb43559d10f7"
+}

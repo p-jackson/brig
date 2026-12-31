@@ -99,7 +99,7 @@ Changes:
     Sensitive Areas: database-schema, money
     Custom Sensitive Areas: tax-rules
   api
-Accepted next: implement
+Accepted next: implement, plan
 
 "#]]);
     }
@@ -156,7 +156,7 @@ Kind: pull-request
 Repository: brig
 Priority: normal
 Stage: implement, Change schema
-Accepted next: implement
+Accepted next: implement, plan
 Changes:
   schema
     Stage: implement

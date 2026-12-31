@@ -18,7 +18,7 @@ use super::progress::progress_of;
 use super::projects::project_id;
 use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
-use super::task_changes::changes_of;
+use super::task_changes::{changes_of, dropped_changes_of};
 use super::verdicts::{verdict_on, worker_waiting_for_review};
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
@@ -249,6 +249,7 @@ pub async fn task(
     .await?;
     let stuck_reasons = stuck_reasons(connection, id).await?;
     let changes = changes_of(connection, id).await?;
+    let dropped_changes = dropped_changes_of(connection, id).await?;
     let verdict = verdict_on(connection, id, &changes).await?;
     let attachments = of_task_and_reports_of_its_dependencies(connection, id).await?;
     let (attachments, mut reports): (Vec<_>, Vec<_>) = attachments
@@ -270,6 +271,7 @@ pub async fn task(
         cancel_reason: texts.cancel_reason,
         stuck_reasons,
         changes,
+        dropped_changes,
         verdict,
     }))
 }

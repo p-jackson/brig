@@ -33,9 +33,10 @@ impl Store {
         query!(
             r#"SELECT claims.id AS "id!", claims.task_id, workers.checkout AS "checkout!"
                FROM claims JOIN workers ON workers.id = claims.worker_id
-               WHERE claims.ended_at_ms IS NOT NULL AND claims.tidied_at_ms IS NULL
+               WHERE claims.tidied_at_ms IS NULL
                    AND workers.checkout IS NOT NULL AND (?1 IS NULL OR claims.task_id = ?1)
-                   AND EXISTS (SELECT 1 FROM changes WHERE claim_id = claims.id)
+                   AND EXISTS (SELECT 1 FROM changes WHERE claim_id = claims.id
+                               AND (claims.ended_at_ms IS NOT NULL OR dropped_by IS NOT NULL))
                ORDER BY claims.id"#,
             task
         )
@@ -72,7 +73,7 @@ impl Store {
         forget_refs_but(still_needed.into_iter().collect()).await?;
         let at = at.as_millisecond();
         query!(
-            "UPDATE claims SET tidied_at_ms = ?1 WHERE id = ?2",
+            "UPDATE claims SET tidied_at_ms = ?1 WHERE id = ?2 AND ended_at_ms IS NOT NULL",
             at,
             left.claim
         )

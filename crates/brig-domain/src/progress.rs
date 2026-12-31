@@ -18,8 +18,8 @@ pub struct RecordedCommits {
     pub head: CommitId,
     /// What tells that diff from another one.
     pub fingerprint: String,
-    /// Whether the Change needs another implement Move, because the head of the one below is no
-    /// longer its base.
+    /// Whether the Change needs another implement Move, because its base is not the head that the
+    /// one below has now, or because it is the lowest now and was not when it was built.
     pub is_due_again: bool,
 }
 
@@ -179,7 +179,7 @@ impl ChangeProgress {
             .ok_or_else(|| self.refused(RefusalReason::ChangeNotImplemented).into())
     }
 
-    /// Whether it has an implement Move on the head that the Change below has now.
+    /// Whether it has an implement Move on what is below it now.
     #[must_use]
     pub fn is_implemented(&self) -> bool {
         self.implemented().is_ok()
@@ -256,6 +256,9 @@ impl Progress {
                 let lowest = stages.next();
                 if lowest.is_none_or(|(change, _)| change.is_implemented()) {
                     accepted_next.push(Move::Verdict);
+                }
+                if accepted_next.contains(&Move::Implement) {
+                    accepted_next.push(Move::Plan);
                 }
                 Some(match lowest {
                     None => of_the_task(Stage::Verdict, &accepted_next),
@@ -459,6 +462,30 @@ pub mod tests {
     }
 
     #[test]
+    fn a_revised_plan_is_accepted_whenever_an_implement_move_is() {
+        let accepted = |kind, last, recommendation, changes: &[ChangeProgress]| {
+            let progress = Progress::of(kind, last, recommendation, changes).unwrap();
+            [Move::Implement, Move::Plan].map(|each| progress.accepted_next.contains(&each))
+        };
+        let mut built = planned("api");
+        implemented(&mut built, 'b', "two");
+        for change in [planned("api"), built, through("api")] {
+            let changes = [change];
+            for last in [Move::Plan, Move::Implement, Move::Checks, Move::SelfReview] {
+                let after = accepted(TaskKind::PullRequest, Some(last), None, &changes);
+                assert_eq!(after, [true, true]);
+            }
+            for given in [Recommendation::Open, Recommendation::ReviewFirst] {
+                let last = Some(Move::Verdict);
+                let after = accepted(TaskKind::PullRequest, last, Some(given), &changes);
+                assert_eq!(after, [false, false]);
+            }
+        }
+        let report = accepted(TaskKind::Report, Some(Move::Plan), None, &[]);
+        assert_eq!(report, [false, false]);
+    }
+
+    #[test]
     fn a_task_shows_its_lowest_change_that_is_not_through() {
         let last = Some(Move::Checks);
         let shown = |changes: &[ChangeProgress]| {
@@ -484,7 +511,7 @@ pub mod tests {
         let progress = Progress::of(TaskKind::PullRequest, last, None, &changes).unwrap();
         assert_eq!(
             progress.accepted_next,
-            [Move::Implement, Move::Checks, Move::Verdict],
+            [Move::Implement, Move::Checks, Move::Verdict, Move::Plan],
             "a Move that any Change takes is accepted"
         );
         let progress = Progress::of(TaskKind::PullRequest, None, None, &[]).unwrap();

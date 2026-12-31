@@ -91,6 +91,9 @@ pub struct Task {
     /// The Changes of the plan accepted under its latest Claim, the lowest first. Empty when that
     /// Claim was released.
     pub changes: Vec<TaskChange>,
+    /// The Changes that a later plan under that Claim dropped and that still give a cause for the
+    /// Operator's review, the first dropped first.
+    pub dropped_changes: Vec<DroppedTaskChange>,
     /// The last Verdict accepted under that Claim, when there is one.
     pub verdict: Option<Verdict>,
 }
@@ -161,6 +164,19 @@ impl TaskChange {
     }
 }
 
+/// A Change that a later plan left out and that still gives a cause for the Operator's review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedTaskChange {
+    /// The name of the Worker that declared it.
+    pub worker: String,
+    /// The key it had.
+    pub key: String,
+    /// What was declared about it.
+    pub values: ChangeValues,
+    /// The Watched Paths that matched a file of it in any implement Move.
+    pub watched_paths: Vec<MatchedPath>,
+}
+
 /// What the last checks Move on a Change said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatestChecks {
@@ -192,8 +208,8 @@ pub struct ImplementedChange {
     pub base: String,
     /// The commit it ends at.
     pub head: String,
-    /// Whether it needs another implement Move, because the head of the Change below it is no
-    /// longer its base.
+    /// Whether it needs another implement Move, because its base is not the head that the Change
+    /// below it has now, or because it is the lowest now and was not when it was built.
     pub is_due_again: bool,
     /// The Watched Paths that matched a file of its own diff in any implement Move on it.
     pub watched_paths: Vec<MatchedPath>,

@@ -4,7 +4,7 @@ use anyhow::{Context, Error, Result};
 use brig_proto::worker::next_task_response::Answer;
 use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRequest};
 
-use crate::changes::print_changes;
+use crate::changes::{print_changes, print_dropped_changes};
 use crate::client::{Coordinator, NoLongerHeld, still_held};
 use crate::sandbox::Sandbox;
 use crate::tasks::{
@@ -112,6 +112,7 @@ fn print(held: HeldTask, how: &str) -> Result<()> {
     }
     print_accepted_next(&mut stdout, &accepted_next)?;
     print_changes(&mut stdout, &held.changes)?;
+    print_dropped_changes(&mut stdout, &held.dropped_changes)?;
     print_dependencies(&mut stdout, &held.dependencies)?;
     print_description(&mut stdout, task.description.as_deref())
 }

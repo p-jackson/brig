@@ -348,9 +348,10 @@ A report Task's plan Move names only the plan Attachment.
   - Raising the Risk Level, adding an area or marking the interface makes that Change's Self-review Move due again.
   - A Judgement Call changes nothing about Self-review.
 - **Revising the split** is a second plan Move with a new plan Attachment. It is accepted whenever an implement Move is.
-  - A key that stays keeps its values and results. The new plan may add to its values and never take away.
-  - A new key starts fresh.
-  - A dropped key loses its results. Every Sensitive Area and Judgement Call declared on it stays on the Task and still forces "review first", so a cause cannot be shed by re-splitting.
+  - A key that stays keeps its values and results. The new plan may add to its values and never take away: one that lowers the Risk Level, leaves out a Sensitive Area or no longer marks the interface is refused. Judgement Calls it leaves out stay, because a plan need not have room for all of them.
+  - A new key starts fresh. A dropped key is not used again under the same Claim.
+  - A Change whose place in the order changed falls due again by [the base rule](#implement). One that is now the first and was not when it was built needs an implement Move that says its base.
+  - A dropped key loses its results. Every Sensitive Area and Judgement Call declared on it, a Risk Level of high and the Watched Paths that matched stay on the Task and still force "review first", so a cause cannot be shed by re-splitting.
 
 ### Starting point
 
@@ -1074,7 +1075,7 @@ A Refusal is the Coordinator's "no" to something a Worker asked of it. It change
 | What | Cap |
 |---|---|
 | Change key | 1 to 32 bytes: lower-case letters, digits and `-`, starting with a letter |
-| Changes in a plan Move | 12 |
+| Changes in a plan Move | 12; 48 for all the plan Moves of a Claim, the dropped ones counted |
 | Custom Sensitive Area name | 1 to 48 bytes, same characters as a key; 8 for each Change beside the fixed twelve |
 | Judgement Calls | 8 for each Change; each sentence one line of at most 500 bytes |
 | Stuck reason | 2,000 bytes; 100 kept for each Claim |

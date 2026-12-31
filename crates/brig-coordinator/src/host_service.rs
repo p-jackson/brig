@@ -38,8 +38,8 @@ use crate::gate::{Check, Gate, check_grpc};
 use crate::server::hold;
 use crate::{
     AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
-    DependenciesNotInLine, Door, Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError,
-    HostSideChange, OpenBoardError, PaneStanding, Project, ReadError, RefusalRow,
+    DependenciesNotInLine, Door, DroppedTaskChange, Edited, EditedRepository, EditedTask, FollowUp,
+    HoldPaneError, HostSideChange, OpenBoardError, PaneStanding, Project, ReadError, RefusalRow,
     RegisterWorkerError, RemovedWorker, Repository, StuckReason, Task, TaskChange, TaskSummary,
     Unknown, Verdict, Worker, WorkerStanding,
 };
@@ -611,6 +611,7 @@ impl From<Task> for GetTaskResponse {
         Self {
             risk_level: risk_level.map(|level| host::RiskLevel::from(level).into()),
             changes: task.changes.into_iter().map(Into::into).collect(),
+            dropped_changes: task.dropped_changes.into_iter().map(Into::into).collect(),
             verdict: task.verdict.map(Into::into),
             summary: Some(task.summary.into()),
             description: task.description,
@@ -632,6 +633,17 @@ fn on_the_wire(path: MatchedPath) -> host::WatchedPathMatch {
         label: path.label,
         files: path.files,
         matches: path.matches,
+    }
+}
+
+impl From<DroppedTaskChange> for host::DroppedChange {
+    fn from(change: DroppedTaskChange) -> Self {
+        Self {
+            worker: change.worker,
+            key: change.key,
+            values: Some(change.values.into()),
+            watched_paths: change.watched_paths.into_iter().map(on_the_wire).collect(),
+        }
     }
 }
 
