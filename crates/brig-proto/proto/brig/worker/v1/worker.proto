@@ -1198,4 +1198,6 @@ enum RefusalReason {
   REFUSAL_REASON_HEAD_NOT_JUDGED = 52;
   // The pull request is not in the Repository of the Task.
   REFUSAL_REASON_PULL_REQUEST_ELSEWHERE = 53;
+  // The name of a branch starts with refs/heads/, and is given without it.
+  REFUSAL_REASON_BRANCH_IS_A_WHOLE_REF = 54;
 }

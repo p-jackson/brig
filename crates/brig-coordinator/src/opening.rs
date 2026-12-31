@@ -10,7 +10,7 @@ use crate::moves::Accepted;
 use crate::verdicts::tests::{OPEN, REVIEW_FIRST, says};
 use crate::{Clock, Coordinator, Door, OpenedPullRequest};
 
-fn opens(change: &str, number: u32, head: &str) -> OpenedChange {
+pub fn opens(change: &str, number: u32, head: &str) -> OpenedChange {
     OpenedChange {
         change: change.into(),
         url: format!("https://github.com/ada/brig/pull/{number}"),
@@ -36,7 +36,7 @@ fn shown(change: &str, number: u32, head: &str) -> OpenedPullRequest {
     }
 }
 
-async fn add_on_top_of(coordinator: &Coordinator, dependency: i64) -> i64 {
+pub async fn add_on_top_of(coordinator: &Coordinator, dependency: i64) -> i64 {
     let task = host::NewTask {
         project: "web".into(),
         kind: host::TaskKind::PullRequest.into(),
@@ -57,12 +57,12 @@ async fn pull_requests(coordinator: &Coordinator, task: i64) -> Vec<OpenedPullRe
 }
 
 impl Building {
-    async fn opens(&self, changes: &[OpenedChange]) -> Result<Accepted, WorkerCallError> {
+    pub async fn opens(&self, changes: &[OpenedChange]) -> Result<Accepted, WorkerCallError> {
         let made = opened(self.task, changes);
         self.coordinator().make_move(self.worker, made).await
     }
 
-    async fn is_to_open(changes: &[&str]) -> (Self, Vec<String>) {
+    pub async fn is_to_open(changes: &[&str]) -> (Self, Vec<String>) {
         let building = Self::of(changes).await;
         let heads = building.gets_all_through(changes, OPEN).await;
         (building, heads)

@@ -102,7 +102,8 @@ impl RefusalReason {
             | Self::ControlCharacter
             | Self::CommitNotTaken
             | Self::NoChanges
-            | Self::ChangesNotTaken => RefusalKind::Malformed,
+            | Self::ChangesNotTaken
+            | Self::BranchIsAWholeRef => RefusalKind::Malformed,
             Self::NotAllowed => RefusalKind::NotAllowed,
             Self::TooManyAttachments
             | Self::TooManyStuckReasons
@@ -256,6 +257,7 @@ impl RefusalReason {
             Self::HeadNotJudged => {
                 "the pull request has to end at the commit the Verdict named for the Change"
             }
+            Self::BranchIsAWholeRef => "a branch is named without `refs/heads/`: leave it out",
             Self::PullRequestElsewhere => {
                 "the pull request is not in the Repository of the Task on github.com"
             }
@@ -419,7 +421,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::PullRequestElsewhere));
+        assert_eq!(last, Some(RefusalReason::BranchIsAWholeRef));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));

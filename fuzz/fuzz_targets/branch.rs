@@ -10,6 +10,7 @@ pub fn is_branch(name: &str) -> bool {
     name.len() <= LONGEST_BRANCH_NAME
         && !["@", "HEAD"].contains(&name)
         && !name.starts_with('-')
+        && !name.starts_with("refs/heads/")
         && !name.ends_with('.')
         && !["..", "@{"].iter().any(|pair| name.contains(pair))
         && !name

@@ -153,6 +153,8 @@ mod tests {
 
     use super::*;
     use crate::claims::tests::{add, cancel, live, next, release, served};
+    use crate::implementing::tests::Building;
+    use crate::opening::{add_on_top_of, opens};
     use crate::server::tests::Served;
     use crate::{Clock, Door};
 
@@ -179,11 +181,15 @@ mod tests {
     }
 
     async fn hold(served: &Served, client: &Client, known: WorkStanding) -> Held {
+        hold_with(served, client, request(Some(known))).await
+    }
+
+    async fn hold_with(served: &Served, client: &Client, request: HoldPaneRequest) -> Held {
         let panes = &served.coordinator.panes;
         let newest = || panes.lock().get(&1).map(|pane| Arc::clone(&pane.call));
         let before = newest();
         let mut client = client.clone();
-        let held = tokio::spawn(async move { client.hold_pane(request(Some(known))).await });
+        let held = tokio::spawn(async move { client.hold_pane(request).await });
         while newest().as_ref().map(Arc::as_ptr) == before.as_ref().map(Arc::as_ptr) {
             assert!(!held.is_finished());
             yield_now().await;
@@ -310,6 +316,34 @@ mod tests {
 
         ask(&mut client).await.unwrap();
         assert_eq!(coordinator.panes.standing(ada), PaneStanding::PaneOpen);
+    }
+
+    #[tokio::test]
+    async fn a_looping_holder_goes_on_once_the_pull_requests_of_its_task_are_open() {
+        for has_another in [false, true] {
+            let (building, heads) = Building::is_to_open(&["schema"]).await;
+            let served = &building.served;
+            let expected = if has_another {
+                add_on_top_of(&served.coordinator, building.task).await;
+                WorkStanding::TaskClaimable
+            } else {
+                WorkStanding::NothingToDo
+            };
+            let client = connected(served).await;
+            let looping = HoldPaneRequest {
+                known_task_id: Some(building.task),
+                is_looping: true,
+                ..request(Some(WorkStanding::HoldingTask))
+            };
+            let held = hold_with(served, &client, looping).await;
+            for _ in 0..100 {
+                yield_now().await;
+            }
+            assert!(!held.is_finished());
+            let opened = building.opens(&[opens("schema", 7, &heads[0])]).await;
+            opened.unwrap();
+            assert_eq!(answer(held).await, expected);
+        }
     }
 
     #[tokio::test]

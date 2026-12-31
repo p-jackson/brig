@@ -3,13 +3,13 @@ use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::change::{LONGEST_AREA_NAME, LONGEST_CHANGE_KEY};
 use crate::commit::COMMIT_ID_DIGITS;
-use crate::pull_request::{LONGEST_BRANCH_NAME, LONGEST_PULL_REQUEST_URL};
+use crate::pull_request::LONGEST_PULL_REQUEST_URL;
 use crate::reason::LONGEST_REASON;
 use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
 use crate::watched_path::LONGEST_LABEL;
 use crate::worker::{KIT_HASH_DIGITS, LONGEST_VERSION};
-use crate::{AttachmentId, ChangeKey, NotAName, NotAPattern, TaskId, TaskKey};
+use crate::{AttachmentId, ChangeKey, NotABranchName, NotAName, NotAPattern, TaskId, TaskKey};
 
 /// Why a message from the wire could not be converted into domain types.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -206,11 +206,8 @@ pub enum Malformed {
     )]
     PullRequestUrl,
     /// The name of a branch is not one.
-    #[error(
-        "`branch` is not the name of a branch: a name is 1 to {LONGEST_BRANCH_NAME} bytes that git \
-         takes as one, without `refs/heads/`"
-    )]
-    BranchName,
+    #[error("`branch` is not the name of a branch: {0}")]
+    BranchName(NotABranchName),
     /// A review other than that of the interface says that it could not run.
     #[error("`result` is that it could not run, which only the interface review may answer")]
     CouldNotRun,
@@ -308,7 +305,7 @@ impl Malformed {
             Self::Pattern(_) | Self::IsADefault => "pattern",
             Self::Hold => "hold_ms",
             Self::PullRequestUrl => "url",
-            Self::BranchName => "branch",
+            Self::BranchName(_) => "branch",
             Self::CouldNotRun => "result",
             Self::NothingToRead => "files",
             Self::CauseNotStated => "causes",
@@ -328,6 +325,7 @@ impl From<&Malformed> for Refusal {
             Malformed::TextTooLong { .. } => RefusalReason::TextTooLong,
             Malformed::ControlCharacter { .. } => RefusalReason::ControlCharacter,
             Malformed::CommitNotTaken => RefusalReason::CommitNotTaken,
+            Malformed::BranchName(NotABranchName::WholeRef) => RefusalReason::BranchIsAWholeRef,
             _ => RefusalReason::Field,
         };
         Self::from(reason).naming(malformed.field())
@@ -374,7 +372,8 @@ mod tests {
             Malformed::Hold,
             Malformed::CommitId { field: "head" },
             Malformed::PullRequestUrl,
-            Malformed::BranchName,
+            Malformed::BranchName(NotABranchName::Shape),
+            Malformed::BranchName(NotABranchName::WholeRef),
             Malformed::CouldNotRun,
             Malformed::NothingToRead,
             Malformed::CauseNotStated,
