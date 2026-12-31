@@ -4,34 +4,15 @@ use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, link_attrs, script};
 use topcoat::view::{Child, View as Markup, component, view};
 
-use crate::address::{ALL_TASKS, Address, PANEL};
+use crate::address::{Address, PANEL, View};
+use crate::counts::counts;
 use crate::panel::panel;
 use crate::status::status;
 
 pub const STYLE: Asset = asset!("assets/board.css");
 pub const LOST_CONNECTION: Asset = asset!("assets/lost-connection.js");
+pub const FOCUS_SCRIPT: Asset = asset!("assets/focus.js");
 pub const PANEL_SCRIPT: Asset = asset!("assets/panel.js");
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum View {
-    AllTasks,
-}
-
-impl View {
-    const EVERY: [Self; 1] = [Self::AllTasks];
-
-    const fn path(self) -> &'static str {
-        match self {
-            Self::AllTasks => ALL_TASKS,
-        }
-    }
-
-    const fn name(self) -> &'static str {
-        match self {
-            Self::AllTasks => "All Tasks",
-        }
-    }
-}
 
 #[component]
 pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
@@ -44,8 +25,9 @@ pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
 }
 
 #[component]
-pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> Result<impl Markup> {
-    let shown = view;
+pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl Markup> {
+    let shown = address.view;
+    let counted = address.clone();
     let in_the_panel = address.picked.map(|task| match address.opened {
         Some(attachment) => format!("{task}/{attachment}"),
         None => task.to_string(),
@@ -56,6 +38,7 @@ pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> R
             <head>
                 head_of_every_page()
                 <script src=(LOST_CONNECTION)></script>
+                <script src=(FOCUS_SCRIPT)></script>
                 <script src=(PANEL_SCRIPT)></script>
                 script()
             </head>
@@ -69,6 +52,7 @@ pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> R
                     <nav aria-label="Views">
                         for view in View::EVERY {
                             <a
+                                id=(view.id())
                                 (link_attrs(cx, view.path(), PrefetchMode::Never))
                                 if view == shown {
                                     aria-current="page"
@@ -78,6 +62,7 @@ pub async fn frame(cx: &Cx, view: View, address: Address, child: Child<'_>) -> R
                             </a>
                         }
                     </nav>
+                    counts(address: counted)
                     status()
                 </header>
                 <main>(child)</main>

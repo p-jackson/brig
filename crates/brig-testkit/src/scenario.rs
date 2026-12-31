@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use brig_coordinator::{Clock, Coordinator, Door, Paths, run, with_coordinator};
 use brig_domain::{NewWorker, RepositoryName};
 use brig_proto::host::{AddRepositoryRequest, AddTasksRequest, NewTask, TaskKind};
+use serde_json::json;
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 
@@ -13,9 +14,10 @@ use crate::all_tasks::all_tasks;
 use crate::attachments::attachments;
 use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
+use crate::in_progress::in_progress;
 
 const BELOW_WHAT_THE_SYSTEM_GIVES_OUT: u32 = 10_000;
-const PORTS_OF_ONE_PROCESS: u32 = 5;
+const PORTS_OF_ONE_PROCESS: u32 = 10;
 const SHARES: u32 = 2_000;
 const OPENED: &str = "opened";
 
@@ -26,11 +28,27 @@ pub struct LiveWorker {
     pub port: u16,
 }
 
+impl LiveWorker {
+    pub fn leaves_its_access(&self, paths: &Paths) -> Result<()> {
+        let access = json!({
+            "BRIG_COORDINATOR_URL": format!("http://127.0.0.1:{}", self.port),
+            "BRIG_WORKER_TOKEN": self.token,
+            "SANDBOX_NAME": self.name,
+        });
+        let directory = paths.config_file().with_file_name("access");
+        fs::create_dir_all(&directory)?;
+        let file = directory.join(format!("{}.json", self.name));
+        fs::write(file, access.to_string())?;
+        Ok(())
+    }
+}
+
 pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
     match name {
         "empty" => empty(paths),
         "all-tasks" => all_tasks(paths),
         "attachments" => attachments(paths),
+        "in-progress" => in_progress(paths),
         "held-task" => held_task(paths),
         "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),
         _ => bail!("there is no scenario named {name}"),
@@ -208,7 +226,7 @@ pub async fn live_worker(
     Ok(worker)
 }
 
-async fn pending_worker(
+pub async fn pending_worker(
     coordinator: &Arc<Coordinator>,
     name: &str,
     repository: Option<RepositoryName>,

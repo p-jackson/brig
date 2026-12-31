@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT moves.causes AS \"causes!: Json<Vec<CausesOfChange>>\"\n           FROM claims_waiting_for_review JOIN moves ON moves.id = verdict_id\n           WHERE claims_waiting_for_review.claim_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "causes!: Json<Vec<CausesOfChange>>",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "causes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "c8366f2e52caa0ae734a62700a930f3aeaeadf967318b32126f5d1043e565805"
+}

@@ -77,6 +77,7 @@ pub mod tests {
     use topcoat::view::{View, view};
 
     use super::*;
+    use crate::all_tasks::tests::part;
 
     const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
@@ -261,12 +262,19 @@ pub mod tests {
         on_pages(async |pages| {
             let answer = pages.ask(Method::GET, "/").await;
             assert_eq!(answer.status, StatusCode::SEE_OTHER);
-            assert_eq!(answer.header(header::LOCATION), Some("/tasks"));
-            let page = pages.board().await;
-            let (_, views) = page.split_once("<nav").unwrap();
-            let (views, _) = views.split_once("</nav>").unwrap();
-            for part in ["href=\"/tasks\"", "aria-current=\"page\"", ">All Tasks</a>"] {
-                assert!(views.contains(part), "{views}");
+            assert_eq!(answer.header(header::LOCATION), Some("/in-progress"));
+            for (path, current) in [("/in-progress", 0), ("/tasks", 1)] {
+                let page = pages.read(path).await;
+                let views: Vec<_> = part(&page, "<nav", "</nav>").split("</a>").collect();
+                let [first, second, _] = views[..] else {
+                    panic!("{views:?}");
+                };
+                assert!(first.contains("href=\"/in-progress\""), "{first}");
+                assert!(first.ends_with(">In progress"), "{first}");
+                assert!(second.contains("href=\"/tasks\""), "{second}");
+                assert!(second.ends_with(">All Tasks"), "{second}");
+                let is_current = |view: &&str| view.contains("aria-current=\"page\"");
+                assert_eq!(views.iter().position(is_current), Some(current));
             }
         })
         .await;
@@ -277,14 +285,15 @@ pub mod tests {
         on_pages(async |pages| {
             let page = pages.board().await;
             let scripts: Vec<&str> = page.split("<script").skip(1).collect();
-            assert_eq!(scripts.len(), 3, "{page}");
+            assert_eq!(scripts.len(), 4, "{page}");
             assert!(
                 scripts[0].contains("lost-connection.js\"></script>"),
                 "{page}"
             );
-            assert!(scripts[1].contains("panel.js\"></script>"), "{page}");
-            assert!(scripts[2].contains("type=\"module\""), "{page}");
-            assert!(scripts[2].contains("src="), "{page}");
+            assert!(scripts[1].contains("focus.js\"></script>"), "{page}");
+            assert!(scripts[2].contains("panel.js\"></script>"), "{page}");
+            assert!(scripts[3].contains("type=\"module\""), "{page}");
+            assert!(scripts[3].contains("src="), "{page}");
         })
         .await;
     }
@@ -304,6 +313,7 @@ pub mod tests {
         on_pages(async |pages| {
             for (method, path, expected) in [
                 (Method::GET, "/", StatusCode::SEE_OTHER),
+                (Method::GET, "/in-progress", StatusCode::OK),
                 (Method::GET, "/tasks", StatusCode::OK),
                 (Method::GET, "/sign-in", StatusCode::OK),
                 (Method::GET, "/no-such-page", StatusCode::NOT_FOUND),
@@ -360,6 +370,7 @@ pub mod tests {
         on_pages(async |pages| {
             for (method, path) in [
                 (Method::GET, "/"),
+                (Method::GET, "/in-progress"),
                 (Method::GET, "/tasks?task=1"),
                 (Method::GET, "/no-such-page"),
                 (Method::GET, "/_topcoat/assets/no-such-asset"),

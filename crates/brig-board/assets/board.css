@@ -2,6 +2,7 @@
   color-scheme: light dark;
   --background: light-dark(#f1f3f4, #14181b);
   --card: light-dark(#fff, #1e2529);
+  --column: light-dark(#e6eaec, #191f22);
   --ink: light-dark(#182126, #e3e9ec);
   --dim: light-dark(#58666e, #97a6ae);
   --line: light-dark(#d5dce0, #313b41);
@@ -170,10 +171,143 @@ code {
 
 .project {
   margin-bottom: 22px;
+  scroll-margin-top: 60px;
 }
 
 .project h2 {
   margin-bottom: 6px;
+}
+
+.project h2 .dim {
+  margin-left: 6px;
+  font-weight: 400;
+}
+
+#counts {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+#counts a {
+  color: var(--you);
+  font-weight: 600;
+}
+
+#counts .dim {
+  margin-left: 12px;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.heads {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 12px 0 8px;
+  background: var(--background);
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.heads p {
+  padding: 0 6px;
+}
+
+.heads ~ .project {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.column {
+  min-height: 60px;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--column);
+}
+
+.column h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.column li + li {
+  margin-top: 6px;
+}
+
+.card {
+  display: grid;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+  scroll-margin-top: 60px;
+  text-decoration: none;
+}
+
+.card:hover {
+  border-color: var(--dim);
+}
+
+[data-column="waiting"] .card {
+  border-color: var(--you);
+}
+
+.card[aria-current] {
+  box-shadow: inset 3px 0 var(--going);
+}
+
+.card .title {
+  font-weight: 600;
+}
+
+.card .place,
+.card .waits,
+.card .marks {
+  font-size: 13px;
+}
+
+.card .waits {
+  color: var(--you);
+}
+
+.marks > span {
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.marks [data-outcome="passed"] {
+  color: var(--ok);
+}
+
+.marks [data-outcome="passed"]::before {
+  content: "\2713\A0" / "";
+}
+
+.marks [data-outcome="not passed"] {
+  color: var(--bad);
+}
+
+.marks [data-outcome="not passed"]::before {
+  content: "\2717\A0" / "";
+}
+
+.marks [data-outcome="not done"] {
+  color: var(--dim);
+}
+
+.marks [data-outcome="not done"]::before {
+  content: "\2013\A0" / "";
 }
 
 .rows {
@@ -612,6 +746,34 @@ aside dt {
 }
 
 @container (max-width: 700px) {
+  .heads,
+  .column[data-empty] {
+    display: none;
+  }
+
+  .heads ~ .project {
+    border-top: 0;
+  }
+
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .column {
+    min-height: 0;
+  }
+
+  .column h3 {
+    position: static;
+    width: auto;
+    height: auto;
+    margin-bottom: 6px;
+    clip-path: none;
+    color: var(--dim);
+    font-size: 13px;
+    white-space: normal;
+  }
+
   .rows {
     --step: 10px;
   }

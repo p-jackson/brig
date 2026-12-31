@@ -1,11 +1,8 @@
-use std::fs;
-
 use anyhow::Result;
 use brig_coordinator::{Clock, Coordinator, Door, Paths};
 use brig_domain::NewGuidance;
 use brig_proto::host::{AddGuidanceRequest, NewTask, TaskKind};
 use brig_proto::worker::AttachmentLabel;
-use serde_json::json;
 
 use crate::scenario::{add_task, build_while_it_runs, live_worker};
 use crate::worker::CallingWorker;
@@ -47,14 +44,7 @@ pub fn attachments(paths: &Paths) -> Result<()> {
         ada.writes(task, AttachmentLabel::Plan, PLAN).await?;
         guide(coordinator, task, GUIDANCE).await?;
         guide(coordinator, other, ELSEWHERE).await?;
-        let access = json!({
-            "BRIG_COORDINATOR_URL": format!("http://127.0.0.1:{}", worker.port),
-            "BRIG_WORKER_TOKEN": worker.token,
-            "SANDBOX_NAME": worker.name,
-        });
-        let file = paths.config_file().with_file_name("worker.json");
-        fs::write(file, access.to_string())?;
-        Ok(())
+        worker.leaves_its_access(paths)
     })
 }
 

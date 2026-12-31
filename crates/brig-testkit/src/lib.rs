@@ -3,6 +3,7 @@ mod attachments;
 mod browser;
 mod checkout;
 mod home;
+mod in_progress;
 mod program;
 mod sbx;
 mod scenario;

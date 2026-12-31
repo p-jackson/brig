@@ -15,6 +15,8 @@ pub enum Update {
     BoardSessions,
     /// Which Workers are silent.
     Silence,
+    /// Which Workers there are, or which of them can work.
+    Workers,
     /// A Task: its fields, where it stands or its history. What is shown of other Tasks may have
     /// changed with it, as of one that depends on it.
     Task(TaskId),
@@ -107,7 +109,7 @@ mod tests {
         assert_eq!(told(&mut updates), changed);
 
         let ada = live(coordinator, "ada").await;
-        assert_eq!(told(&mut updates), []);
+        assert_eq!(told(&mut updates), [Update::Workers; 2]);
         start(coordinator, ada).await;
         assert_eq!(told(&mut updates), changed);
         assert_eq!(next(coordinator, ada).await, Some((task, false)));
@@ -149,7 +151,9 @@ mod tests {
             .remove_worker(removal, Door::Socket)
             .await
             .unwrap();
-        assert_eq!(told(&mut updates), changed);
+        assert_eq!(told(&mut updates), [changed[0], Update::Workers]);
+        coordinator.free_worker_name(ada).await.unwrap();
+        assert_eq!(told(&mut updates), [Update::Workers]);
         cancel(coordinator, other).await.unwrap();
         assert_eq!(told(&mut updates), changed);
         cancel(coordinator, other).await.unwrap_err();

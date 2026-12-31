@@ -15,14 +15,14 @@ use super::decisions::sent_back;
 use super::follow_ups::{follow_up_to_add_from, mark};
 use super::in_line::PullRequestDependencies;
 use super::moves::undecodable;
-use super::progress::progress_of;
+use super::progress::marked_progress_of;
 use super::projects::project_id;
 use super::pull_requests::pull_requests_of;
 use super::reports::reports_of_task_and_its_dependencies;
 use super::repositories::repository_to_work_in;
 use super::stuck::stuck_reasons;
 use super::task_changes::{changes_of, dropped_changes_of};
-use super::verdicts::{verdict_on, worker_waiting_for_review};
+use super::verdicts::{causes_waited_for, verdict_on, worker_waiting_for_review};
 use crate::claims::ClaimEnd;
 use crate::silence::Silence;
 use crate::{
@@ -543,14 +543,25 @@ pub async fn summaries(
     let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         let kind = row.kind.parse().map_err(undecodable)?;
-        let progress = match row.claim_id {
+        let holder = row.claim_id.zip(row.holder.zip(row.holder_id));
+        let claim = match holder {
             None => None,
-            Some(claim) => progress_of(connection, claim, kind).await?,
+            Some((claim, (worker, id))) => {
+                let progress = marked_progress_of(connection, claim, kind).await?;
+                let causes = causes_waited_for(connection, claim).await?;
+                let sent_back = sent_back(connection, claim).await?;
+                progress.map(|(progress, marks)| Claim {
+                    worker,
+                    is_worker_silent: !progress.waits_for_review() && silence.is_silent(id),
+                    progress,
+                    marks,
+                    causes,
+                    is_stuck: row.is_stuck,
+                    sent_back,
+                })
+            }
         };
-        let sent_back = match row.claim_id {
-            None => None,
-            Some(claim) => sent_back(connection, claim).await?,
-        };
+        let progress = claim.as_ref().map(|claim| &claim.progress);
         let end = if row.is_complete {
             Some(TaskEnd::Complete)
         } else {
@@ -573,18 +584,8 @@ pub async fn summaries(
             depends_on: row.depends_on.0.into_iter().map(TaskId).collect(),
             is_rejected: row.is_rejected,
             ended_at: time_of(row.ended_at_ms)?,
-            state: TaskState::of(end, progress.as_ref(), row.has_incomplete_dependency),
-            claim: row
-                .holder
-                .zip(row.holder_id)
-                .zip(progress)
-                .map(|((worker, id), progress)| Claim {
-                    worker,
-                    is_worker_silent: !progress.waits_for_review() && silence.is_silent(id),
-                    progress,
-                    is_stuck: row.is_stuck,
-                    sent_back,
-                }),
+            state: TaskState::of(end, progress, row.has_incomplete_dependency),
+            claim,
             cancelled_dependencies: row
                 .cancelled_dependencies
                 .0

@@ -1,6 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use brig_domain::{AttachmentId, CausesOfChange, ChangeInVerdict, ChangeKey, TaskId, VerdictId};
+use brig_domain::{
+    AttachmentId, Cause, CausesOfChange, ChangeInVerdict, ChangeKey, TaskId, VerdictId,
+};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
 use sqlx::{query, query_scalar};
@@ -46,6 +48,22 @@ pub async fn verdict_on(
         causes: row.causes.0,
         reasons: AttachmentId(row.reasons),
     }))
+}
+
+pub async fn causes_waited_for(
+    connection: &mut SqliteConnection,
+    claim: i64,
+) -> Result<BTreeSet<Cause>, sqlx::Error> {
+    let causes = query_scalar!(
+        r#"SELECT moves.causes AS "causes!: Json<Vec<CausesOfChange>>"
+           FROM claims_waiting_for_review JOIN moves ON moves.id = verdict_id
+           WHERE claims_waiting_for_review.claim_id = ?1"#,
+        claim
+    )
+    .fetch_optional(connection)
+    .await?;
+    let causes = causes.into_iter().flat_map(|Json(causes)| causes);
+    Ok(causes.flat_map(|of_change| of_change.causes).collect())
 }
 
 pub async fn worker_waiting_for_review(

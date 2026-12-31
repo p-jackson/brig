@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use brig_domain::{
-    ChangeProgress, ChangeValues, ChecksRound, CommitId, DroppedChange, LastVerdict, Move,
-    Progress, RecordedCommits, Review, Reviewer, TaskKind,
+    ChangeProgress, ChangeValues, ChecksRound, CommitId, DroppedChange, Examination, LastVerdict,
+    Move, Outcome, Progress, RecordedCommits, Review, Reviewer, TaskKind,
 };
 use sqlx::query;
 use sqlx::sqlite::SqliteConnection;
@@ -15,6 +15,15 @@ pub async fn progress_of(
     claim: i64,
     kind: TaskKind,
 ) -> Result<Option<Progress>, sqlx::Error> {
+    let marked = marked_progress_of(connection, claim, kind).await?;
+    Ok(marked.map(|(progress, _)| progress))
+}
+
+pub async fn marked_progress_of(
+    connection: &mut SqliteConnection,
+    claim: i64,
+    kind: TaskKind,
+) -> Result<Option<(Progress, BTreeMap<Examination, Outcome>)>, sqlx::Error> {
     let last = query!(
         r#"SELECT kind, recommendation,
                id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')
@@ -35,7 +44,11 @@ pub async fn progress_of(
         }
     }
     let changes = changes_of_claim(connection, claim).await?;
-    Ok(Progress::of(kind, made, verdict, &changes))
+    let progress = Progress::of(kind, made, verdict, &changes);
+    Ok(progress.map(|progress| {
+        let marks = progress.marks(&changes);
+        (progress, marks)
+    }))
 }
 
 pub async fn changes_of_claim(

@@ -169,6 +169,7 @@ impl Coordinator {
 
 #[cfg(test)]
 pub mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -575,6 +576,8 @@ pub mod tests {
                 accepted_next: vec![Move::Plan],
                 is_sent_back: false,
             },
+            marks: BTreeMap::new(),
+            causes: BTreeSet::new(),
             is_worker_silent: false,
             is_stuck: false,
             sent_back: None,

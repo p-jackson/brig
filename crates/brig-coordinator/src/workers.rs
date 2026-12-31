@@ -60,6 +60,15 @@ pub struct Worker {
     pub idle_for: Option<Duration>,
 }
 
+impl Worker {
+    /// Whether it could take a Task now: it can work and holds none. It says nothing of its pane,
+    /// so the Operator may have to open the Worker first.
+    #[must_use]
+    pub fn is_free(&self) -> bool {
+        self.standing == WorkerStanding::Live && self.task.is_none()
+    }
+}
+
 /// Whether a Worker can work, and if not, why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerStanding {
@@ -157,6 +166,7 @@ impl Coordinator {
             token_hash,
             listener,
         });
+        self.feed.tell(Update::Workers);
         Ok(Registration {
             worker: id,
             name,
@@ -168,7 +178,9 @@ impl Coordinator {
     /// Makes a pending Worker live and records it. Confirming it again changes nothing.
     pub async fn confirm_worker(&self, name: &WorkerName, door: Door) -> Result<(), ChangeError> {
         let at = self.clock.now();
-        self.store.confirm_worker(name, at, door).await
+        self.store.confirm_worker(name, at, door).await?;
+        self.feed.tell(Update::Workers);
+        Ok(())
     }
 
     /// Removes a Worker, releases the Task it holds and records it. A Worker that holds one is
@@ -195,6 +207,7 @@ impl Coordinator {
         if let Some(task) = released {
             self.feed.tell(Update::Task(task));
         }
+        self.feed.tell(Update::Workers);
         self.close(removed.id).await;
         self.waits.look_again();
         self.tidy_up(None).await;
@@ -204,7 +217,9 @@ impl Coordinator {
 
     /// Frees the name of a removed Worker, once nothing is left of its Sandbox.
     pub async fn free_worker_name(&self, id: i64) -> Result<(), ChangeError> {
-        self.store.free_worker_name(id, self.clock.now()).await
+        self.store.free_worker_name(id, self.clock.now()).await?;
+        self.feed.tell(Update::Workers);
+        Ok(())
     }
 
     /// Every Worker whose name is taken, by name.
@@ -277,6 +292,7 @@ mod tests {
     use crate::attachments::tests::attach;
     use crate::claims::tests::{add, execute, live, next, release, served, start};
     use crate::server::tests::{Served, new_worker, register_repository};
+    use crate::waiting::tests::say_stuck;
     use crate::{Change, Clock};
 
     fn name(text: &str) -> WorkerName {
@@ -493,6 +509,49 @@ mod tests {
         let served = served.restart(async || {}).await;
         let live = ("ada".to_owned(), WorkerStanding::Live);
         assert_eq!(standings(&served.coordinator).await[0], live);
+    }
+
+    async fn free(coordinator: &Coordinator) -> Vec<String> {
+        let workers = coordinator.workers().await.unwrap().into_iter();
+        let free = workers.filter(Worker::is_free);
+        free.map(|worker| worker.name).collect()
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_free_while_it_can_work_and_holds_no_task() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let grace = coordinator
+            .register_worker(new_worker("grace"), Door::Socket)
+            .await
+            .unwrap();
+        assert_eq!(free(coordinator).await, [""; 0], "it is not confirmed");
+        let ada = live(coordinator, "ada").await;
+        assert_eq!(free(coordinator).await, ["ada"], "it has no pane");
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        start(coordinator, ada).await;
+        say_stuck(coordinator, ada, task, "Why?").await.unwrap();
+        assert_eq!(free(coordinator).await, [""; 0]);
+        release(coordinator, task).await.unwrap();
+        assert_eq!(free(coordinator).await, ["ada"]);
+
+        coordinator
+            .confirm_worker(&name("grace"), Door::Socket)
+            .await
+            .unwrap();
+        let mut held = None;
+        let served = served
+            .restart(async || {
+                let port = (Ipv4Addr::LOCALHOST, grace.port);
+                held = Some(TcpListener::bind(port).unwrap());
+            })
+            .await;
+        assert_eq!(free(&served.coordinator).await, ["ada"], "no port");
+        let removed = served
+            .coordinator
+            .remove_worker(removal("ada", false), Door::Socket);
+        removed.await.unwrap();
+        assert_eq!(free(&served.coordinator).await, [""; 0]);
     }
 
     #[tokio::test]

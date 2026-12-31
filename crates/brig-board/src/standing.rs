@@ -79,7 +79,7 @@ const fn silent_mark(claim: &Claim) -> &'static str {
     }
 }
 
-const fn stage_in_words(stage: Stage) -> &'static str {
+pub const fn stage_in_words(stage: Stage) -> &'static str {
     match stage {
         Stage::Plan => "Plan",
         Stage::Investigate => "Investigate",
@@ -106,18 +106,24 @@ fn blocked_by(task: &TaskSummary, is_complete: impl Fn(TaskId) -> bool) -> Strin
     parts.join(", ")
 }
 
+pub fn is_held_up_by(task: &TaskSummary, other: TaskId) -> bool {
+    task.state == TaskState::Blocked && task.depends_on.contains(&other)
+}
+
 pub fn numbered(tasks: &[TaskId]) -> String {
     let tasks: Vec<_> = tasks.iter().map(|task| format!("#{task}")).collect();
     tasks.join(", ")
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use brig_domain::{Priority, Progress, TaskKind};
 
     use super::*;
 
-    fn claim(stage: Option<Stage>, round: Option<u32>) -> Claim {
+    pub fn claim(stage: Option<Stage>, round: Option<u32>) -> Claim {
         Claim {
             worker: "ada".into(),
             progress: Progress {
@@ -127,13 +133,15 @@ mod tests {
                 accepted_next: Vec::new(),
                 is_sent_back: false,
             },
+            marks: BTreeMap::new(),
+            causes: BTreeSet::new(),
             is_worker_silent: false,
             is_stuck: false,
             sent_back: None,
         }
     }
 
-    fn task(state: TaskState, claim: Option<Claim>) -> TaskSummary {
+    pub fn task(state: TaskState, claim: Option<Claim>) -> TaskSummary {
         TaskSummary {
             id: TaskId(9),
             project: "web".into(),

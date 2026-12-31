@@ -70,7 +70,10 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use brig_domain::{AttachmentLabel, Cause, HistoryFilter, Move, Stage, TaskState, VerdictId};
+    use brig_domain::{
+        AttachmentLabel, Cause, Examination, HistoryFilter, Move, Outcome, Reviewer, Stage,
+        TaskState, VerdictId,
+    };
     use brig_proto::host::{Priority, RejectRequest, SendBackRequest};
     use brig_proto::worker::{self, ChecksResult, RefusalReason};
 
@@ -247,6 +250,54 @@ mod tests {
         }
         building.is_sent_back().await;
         assert_eq!(building.standing().await, SENT_BACK);
+    }
+
+    #[tokio::test]
+    async fn a_claim_is_marked_by_the_changes_it_has_now_and_says_why_it_waits() {
+        let marks = async |building: &Building| {
+            let marks = building.claim().await.marks.into_iter();
+            marks.collect::<Vec<_>>()
+        };
+        let code = Examination::Review(Reviewer::Code);
+        let passed = [
+            (Examination::Checks, Outcome::Passed),
+            (code, Outcome::Passed),
+        ];
+        let building = Building::of(&["schema", "api"]).await;
+        assert_eq!(marks(&building).await, []);
+        let schema = building.gets_through("schema", &[("a", "a\n")]).await;
+        let api = building.commits(&[("b", "b\n")]);
+        building.implement("api", None, &api).await.unwrap();
+        assert_eq!(marks(&building).await, []);
+        let failed = building.check("api", &api, ChecksResult::Fail).await;
+        failed.unwrap();
+        let not_passed = [(Examination::Checks, Outcome::NotPassed)];
+        assert_eq!(marks(&building).await, not_passed);
+
+        building.plans(&["schema"]).await;
+        let claim = building.claim().await;
+        assert_eq!(claim.progress.stage, Some(Stage::Verdict));
+        assert_eq!(marks(&building).await, passed, "`api` was dropped");
+        assert_eq!(claim.causes, [].into());
+
+        let mut said = says("schema", Some(&schema));
+        said.causes = vec![worker::Cause::RoundsExhausted.into()];
+        building.recommends(REVIEW_FIRST, vec![said]).await.unwrap();
+        assert_eq!(marks(&building).await, passed);
+        let causes = building.claim().await.causes;
+        assert_eq!(causes, [Cause::RoundsExhausted].into());
+        building.is_sent_back().await;
+        assert_eq!(marks(&building).await, []);
+        assert_eq!(building.claim().await.causes, [].into());
+
+        let building = Building::waits(Clock::system()).await;
+        let missing = [
+            (Examination::Checks, Outcome::Missing),
+            (code, Outcome::Missing),
+        ];
+        assert_eq!(marks(&building).await, missing);
+        let causes = building.claim().await.causes;
+        assert_eq!(causes, [Cause::NotThrough].into());
     }
 
     #[tokio::test]

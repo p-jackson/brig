@@ -7,12 +7,12 @@ use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
 use topcoat::view::{View, component, emit, live, view};
 
-use crate::address::{Address, filter_id, fold_id, row_id};
+use crate::address::{Address, View as BoardView, counts_id, filter_id, fold_id, row_id};
 use crate::all_tasks::changes_a_task;
 use crate::attachments::{Document, Listed, Texts, document, list_of_attachments, no_attachment};
 use crate::history::entry_of;
 use crate::session::{SignedInUpdates, coordinator};
-use crate::standing::Standing;
+use crate::standing::{Standing, is_held_up_by};
 
 #[derive(PartialEq)]
 enum Shown {
@@ -116,8 +116,7 @@ async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview
         title: task.title.clone(),
         standing: Standing::of(task, is_complete).in_full(),
     };
-    let is_held_up =
-        |task: &&TaskSummary| task.state == TaskState::Blocked && task.depends_on.contains(&picked);
+    let is_held_up = |task: &&TaskSummary| is_held_up_by(task, picked);
     let holds_up = if task.summary.state == TaskState::Complete {
         Vec::new()
     } else {
@@ -145,6 +144,14 @@ fn place_in_list(
         return None;
     }
     let oldest = all.iter().find(|other| other.project == task.project)?.id;
+    if address.view == BoardView::InProgress {
+        let is_shown = task.claim.is_some();
+        return Some(if is_shown {
+            row_id(task.id)
+        } else {
+            counts_id(oldest)
+        });
+    }
     if coordinator.is_folded(task) && !address.unfolded.contains(&oldest) {
         Some(fold_id(oldest))
     } else {
@@ -205,8 +212,11 @@ pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
 
 #[component]
 pub async fn close(cx: &Cx, address: &Address, place: Option<&str>) -> Result<impl View> {
-    let filter = filter_id(address.filter);
-    let link = address.closing(place.unwrap_or(&filter));
+    let elsewhere = match address.view {
+        BoardView::InProgress => address.view.id().to_owned(),
+        BoardView::AllTasks => filter_id(address.filter),
+    };
+    let link = address.closing(place.unwrap_or(&elsewhere));
     Ok(view! {
         <a
             class="close"

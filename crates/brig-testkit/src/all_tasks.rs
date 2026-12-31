@@ -170,7 +170,7 @@ fn pull_request(title: &str, depends_on: &[i64]) -> NewTask {
     }
 }
 
-fn a_sandbox_commits(checkout: &Path, sandboxes: &Path, worker: &str) -> Result<String> {
+pub fn a_sandbox_commits(checkout: &Path, sandboxes: &Path, worker: &str) -> Result<String> {
     let sandbox = sandboxes.join(worker);
     fs::create_dir_all(sandboxes)?;
     let (from, to) = (checkout.as_os_str(), sandbox.as_os_str());

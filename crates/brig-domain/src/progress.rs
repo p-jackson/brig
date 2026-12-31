@@ -338,7 +338,7 @@ pub mod tests {
         });
     }
 
-    fn checked(change: &mut ChangeProgress, head: char, result: ChecksResult) {
+    pub fn checked(change: &mut ChangeProgress, head: char, result: ChecksResult) {
         change.checks = Some(ChecksRound {
             commit: commit(head),
             result,
@@ -347,7 +347,7 @@ pub mod tests {
         });
     }
 
-    fn reviewed(change: &mut ChangeProgress, reviewer: Reviewer, result: ReviewResult) {
+    pub fn reviewed(change: &mut ChangeProgress, reviewer: Reviewer, result: ReviewResult) {
         let review = Review {
             result,
             round: change.round().unwrap(),

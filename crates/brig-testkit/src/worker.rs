@@ -7,7 +7,8 @@ use brig_proto::worker::{
     AddAttachmentRequest, AttachmentLabel, ChangeInVerdict, ChangeValues, ChecksRequest,
     ChecksResult, ConfirmStartRequest, HeldTask, ImplementRequest, JudgementCall,
     JudgementCallKind, NextTaskRequest, PlanRequest, PlannedChange, Recommendation, ReportRequest,
-    RiskLevel, StuckRequest, VerdictRequest,
+    ReviewResult, Reviewer, ReviewerResult, RiskLevel, SelfReviewRequest, StuckRequest,
+    VerdictRequest,
 };
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::service::Interceptor;
@@ -72,10 +73,14 @@ impl CallingWorker {
                 ..Default::default()
             }),
         });
+        self.plans_changes(task_id, changes.collect()).await
+    }
+
+    pub async fn plans_changes(&mut self, task_id: i64, changes: Vec<PlannedChange>) -> Result<()> {
         let request = PlanRequest {
             task_id,
             plan_attachment_id: self.attaches(task_id, AttachmentLabel::Plan).await?,
-            changes: changes.collect(),
+            changes,
         };
         self.moves.plan(request).await?;
         Ok(())
@@ -94,10 +99,20 @@ impl CallingWorker {
 
     pub async fn builds(&mut self, task_id: i64, base: &str, head: &str) -> Result<()> {
         self.plans(task_id, &[CHANGE]).await?;
+        self.implements(task_id, CHANGE, Some(base), head).await
+    }
+
+    pub async fn implements(
+        &mut self,
+        task_id: i64,
+        change: &str,
+        base: Option<&str>,
+        head: &str,
+    ) -> Result<()> {
         let request = ImplementRequest {
             task_id,
-            change: CHANGE.into(),
-            base: Some(base.into()),
+            change: change.into(),
+            base: base.map(Into::into),
             head: head.into(),
             evidence_attachment_id: self.attaches(task_id, AttachmentLabel::Evidence).await?,
         };
@@ -106,28 +121,71 @@ impl CallingWorker {
     }
 
     pub async fn fails_its_checks(&mut self, task_id: i64, commit: &str) -> Result<()> {
+        self.checks(task_id, CHANGE, commit, ChecksResult::Fail)
+            .await
+    }
+
+    pub async fn checks(
+        &mut self,
+        task_id: i64,
+        change: &str,
+        commit: &str,
+        result: ChecksResult,
+    ) -> Result<()> {
         let request = ChecksRequest {
             task_id,
-            change: CHANGE.into(),
+            change: change.into(),
             commit: commit.into(),
-            result: ChecksResult::Fail.into(),
+            result: result.into(),
             checks_attachment_id: self.attaches(task_id, AttachmentLabel::Checks).await?,
         };
         self.moves.checks(request).await?;
         Ok(())
     }
 
+    pub async fn reviews(
+        &mut self,
+        task_id: i64,
+        change: &str,
+        results: &[(Reviewer, ReviewResult)],
+    ) -> Result<()> {
+        let attachment_id = self.attaches(task_id, AttachmentLabel::SelfReview).await?;
+        let results = results.iter().map(|&(reviewer, result)| ReviewerResult {
+            reviewer: reviewer.into(),
+            result: result.into(),
+            attachment_id,
+        });
+        let request = SelfReviewRequest {
+            task_id,
+            change: change.into(),
+            results: results.collect(),
+        };
+        self.moves.self_review(request).await?;
+        Ok(())
+    }
+
     pub async fn asks_for_a_review(&mut self, task_id: i64, commit: &str) -> Result<()> {
+        self.recommends(task_id, Recommendation::ReviewFirst, &[(CHANGE, commit)])
+            .await
+    }
+
+    pub async fn recommends(
+        &mut self,
+        task_id: i64,
+        recommendation: Recommendation,
+        changes: &[(&str, &str)],
+    ) -> Result<()> {
         let label = AttachmentLabel::VerdictReasons;
+        let changes = changes.iter().map(|&(change, commit)| ChangeInVerdict {
+            change: change.into(),
+            commit: Some(commit.into()),
+            should_be_read: true,
+            ..Default::default()
+        });
         let request = VerdictRequest {
             task_id,
-            recommendation: Recommendation::ReviewFirst.into(),
-            changes: vec![ChangeInVerdict {
-                change: CHANGE.into(),
-                commit: Some(commit.into()),
-                should_be_read: true,
-                ..Default::default()
-            }],
+            recommendation: recommendation.into(),
+            changes: changes.collect(),
             reasons_attachment_id: self.attaches(task_id, label).await?,
         };
         self.moves.verdict(request).await?;

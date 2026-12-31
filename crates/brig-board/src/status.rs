@@ -8,13 +8,14 @@ use topcoat::context::Cx;
 use topcoat::runtime::{SCRIPT, connected, shard};
 use topcoat::view::{View, emit, live};
 
-use crate::page::{LOST_CONNECTION, PANEL_SCRIPT, STYLE};
+use crate::page::{FOCUS_SCRIPT, LOST_CONNECTION, PANEL_SCRIPT, STYLE};
 use crate::session::{SignedInUpdates, coordinator};
 use crate::sign_in;
 
-pub const ASSETS: [Asset; 5] = [
+pub const ASSETS: [Asset; 6] = [
     SCRIPT,
     LOST_CONNECTION,
+    FOCUS_SCRIPT,
     PANEL_SCRIPT,
     STYLE,
     sign_in::SCRIPT,
