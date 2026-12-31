@@ -20,6 +20,25 @@ impl From<sqlx::Error> for TidyUpError {
 }
 
 impl Coordinator {
+    pub(crate) async fn tidy_up_after_the_last_run(&self) {
+        match self.store.checkouts().await {
+            Ok(checkouts) => {
+                for path in checkouts {
+                    let checkout = RegisteredCheckout::at(&self.clock, &path);
+                    if let Err(error) = checkout.delete_abandoned_fetches().await {
+                        let checkout = path.display();
+                        tracing::warn!(%checkout, %error, "could not delete abandoned fetches");
+                    }
+                }
+            }
+            Err(error) => {
+                let error: &dyn Error = &error;
+                tracing::warn!(error, "could not find the registered checkouts");
+            }
+        }
+        self.tidy_up(None).await;
+    }
+
     pub(crate) async fn tidy_up(&self, task: Option<TaskId>) {
         let untidied = match self.store.untidied(task).await {
             Ok(untidied) => untidied,
@@ -33,10 +52,6 @@ impl Coordinator {
             let checkout = RegisteredCheckout::at(&self.clock, &left.checkout);
             let forget_but = async |kept| checkout.forget(left.task, &kept).await;
             let tidied = self.store.tidy(&left, self.clock.now(), forget_but).await;
-            let tidied = match tidied {
-                Ok(()) => checkout.collect_garbage().await.map_err(Into::into),
-                Err(error) => Err(error),
-            };
             if let Err(error) = tidied {
                 let (task, checkout) = (left.task, left.checkout.display());
                 let error: &dyn Error = &error;

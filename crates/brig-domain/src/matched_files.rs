@@ -21,6 +21,24 @@ pub struct MatchedPath {
     pub matches: u64,
 }
 
+impl MatchedPath {
+    /// Adds what earlier implement Moves on the same Change matched. The earlier files come first,
+    /// up to [`MOST_FILES_NAMED`]. The number of matches counts each file once, and is a least
+    /// number when either list was cut.
+    pub fn add_earlier(&mut self, mut files: Vec<String>, matches: u64) {
+        let later = std::mem::take(&mut self.files);
+        let new: Vec<_> = later
+            .into_iter()
+            .filter(|file| !files.contains(file))
+            .collect();
+        let more = u64::try_from(new.len()).unwrap_or(u64::MAX);
+        files.extend(new);
+        files.truncate(MOST_FILES_NAMED);
+        self.files = files;
+        self.matches = self.matches.max(matches.saturating_add(more));
+    }
+}
+
 impl WatchedPaths {
     /// The patterns that match any file of a listing, in which a zero byte ends each path. They name
     /// at most [`MOST_FILES_NAMED`] files among them.
@@ -136,6 +154,22 @@ mod tests {
         assert_eq!(counts, [("src/*", 199, 300), ("src/29*", 1, 10)]);
         assert_eq!(found[0].files[..2], ["src/000", "src/001"]);
         assert_eq!(found[1].files, ["src/290"]);
+    }
+
+    #[test]
+    fn what_an_earlier_move_found_is_kept_and_counted_once() {
+        let found = |files: &[&str]| MatchedPath {
+            pattern: "a".into(),
+            label: "Mine".into(),
+            files: files.iter().map(|&file| file.into()).collect(),
+            matches: u64::try_from(files.len()).unwrap(),
+        };
+        let mut later = found(&["b", "c"]);
+        later.add_earlier(vec!["a".into(), "b".into()], 2);
+        assert_eq!(later, found(&["a", "b", "c"]));
+        let many: Vec<_> = (0..200).map(|number| number.to_string()).collect();
+        later.add_earlier(many.clone(), 300);
+        assert_eq!((later.files, later.matches), (many, 303));
     }
 
     #[test]

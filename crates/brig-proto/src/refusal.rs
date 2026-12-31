@@ -108,7 +108,8 @@ impl RefusalReason {
             | Self::TooManyStuckReasons
             | Self::TooManySensitiveAreas
             | Self::TooManyJudgementCalls
-            | Self::TooManyFiles => RefusalKind::Count,
+            | Self::ChangeTooLarge
+            | Self::TooManyBytes => RefusalKind::Count,
             Self::NoTaskHeld
             | Self::WorkerPending
             | Self::StartNotConfirmed
@@ -299,9 +300,12 @@ impl fmt::Display for Refusal {
             RefusalReason::ChangeBelowNotImplemented => {
                 "the Change below has to be implemented first"
             }
-            RefusalReason::TooManyFiles => {
-                "the Change touches more files than the Coordinator reads: split it, or name a \
-                 later base"
+            RefusalReason::ChangeTooLarge => {
+                "the Change is larger than the Coordinator can read in time: split it"
+            }
+            RefusalReason::TooManyBytes => {
+                "the commits of one Claim may take 1 GiB in all: take large files out of them, or \
+                 say you are stuck"
             }
         })?;
         if let Some(field) = &self.field {
@@ -330,7 +334,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::TooManyFiles));
+        assert_eq!(last, Some(RefusalReason::TooManyBytes));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));

@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitStatus, Stdio};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use brig_domain::{ChangeKey, CommitId, TaskId, sandbox_name};
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
 
@@ -20,11 +22,17 @@ const LONGEST_READ: Duration = Duration::from_secs(20);
 const LONGEST_SMALL_STEP: Duration = Duration::from_secs(3);
 const LONGEST_LISTING: usize = 8 * 1024 * 1024;
 const LONGEST_ANSWER: usize = 64 * 1024;
-const MOST_TRIES_TO_DELETE: usize = 10;
 const MOST_CHARACTERS_LOGGED: usize = 1_000;
 const MOST_LISTED_REFS: usize = 1024 * 1024;
-const WITH_FILES_OF_AT_MOST_1_GIB: &str = r#"ulimit -f 2097152; exec "$@""#;
-const SETTINGS: [&str; 10] = [
+pub const MOST_FETCHED_FOR_A_CLAIM: u64 = 1024 * 1024 * 1024;
+const BLOCK: u64 = 512;
+const WITH_FILES_OF_AT_MOST: &str = r#"ulimit -c 0; ulimit -f "$0"; exec "$@""#;
+const BETWEEN_LOOKS: Duration = Duration::from_millis(2);
+const LOOKS_BEFORE_IT_IS_KILLED: usize = 500;
+const QUARANTINE: &str = "tmp_objdir-brig-";
+const LOCK: &str = "brig.lock";
+const SETTINGS: [&str; 11] = [
+    "core.alternateRefsPrefixes=refs/heads refs/remotes refs/tags",
     "core.hooksPath=/dev/null",
     "core.logAllRefUpdates=false",
     "core.bigFileThreshold=16m",
@@ -45,6 +53,17 @@ const DIFF: [&str; 6] = [
     "--ignore-submodules=none",
 ];
 
+const FETCH: [&str; 8] = [
+    "fetch",
+    "--quiet",
+    "--refmap=",
+    "--no-tags",
+    "--no-prune",
+    "--no-write-fetch-head",
+    "--no-recurse-submodules",
+    "--no-auto-maintenance",
+];
+
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
     #[error("it took longer than {} seconds", .0.as_secs())]
@@ -63,8 +82,10 @@ pub enum FetchError {
     HeadNotACommit,
     #[error("the base is not an ancestor of the head")]
     BaseNotAnAncestor,
-    #[error("the diff touches too many files")]
-    TooManyFiles,
+    #[error("the diff is too large to read")]
+    TooLarge,
+    #[error("the Claim has no room for what it holds")]
+    TooManyBytes,
     #[error(transparent)]
     Git(#[from] GitError),
 }
@@ -72,6 +93,7 @@ pub enum FetchError {
 pub struct Fetched {
     pub fingerprint: String,
     pub files: Vec<u8>,
+    pub bytes: u64,
 }
 
 #[derive(Default)]
@@ -111,21 +133,37 @@ impl<'a> RegisteredCheckout<'a> {
     pub async fn fetch(
         &self,
         worker: &str,
+        task: TaskId,
         base: &CommitId,
         head: &CommitId,
+        room: u64,
     ) -> Result<Fetched, FetchError> {
         let quarantine = self.within(LONGEST_SMALL_STEP, self.quarantine()).await?;
-        let fetch = quarantine.fetch(worker, head);
-        self.within(LONGEST_FETCH, fetch).await?;
-        let read = async {
-            let fetched = quarantine.read(base, head).await?;
-            quarantine.let_out().map_err(GitError::from)?;
-            Ok(fetched)
-        };
-        tokio::select! {
-            fetched = read => fetched,
-            () = self.clock.sleep(LONGEST_READ) => Err(GitError::TimedOut(LONGEST_READ).into()),
+        let fetch = quarantine.fetch(worker, task, head, room);
+        let fetched = self.within(LONGEST_FETCH, fetch).await;
+        let bytes = quarantine.bytes().map_err(GitError::from)?;
+        if bytes > room || (fetched.is_err() && bytes >= room / BLOCK * BLOCK) {
+            return Err(FetchError::TooManyBytes);
         }
+        fetched?;
+        let read = quarantine.read(base, head, bytes);
+        let fetched = tokio::select! {
+            fetched = read => fetched?,
+            () = self.clock.sleep(LONGEST_READ) => return Err(FetchError::TooLarge),
+        };
+        quarantine.let_out().map_err(GitError::from)?;
+        Ok(fetched)
+    }
+
+    pub async fn delete_abandoned_fetches(&self) -> Result<(), GitError> {
+        let objects = self.within(LONGEST_SMALL_STEP, self.objects()).await?;
+        for entry in fs::read_dir(objects)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() && is_quarantine(&entry.file_name().to_string_lossy()) {
+                delete_if_abandoned(&entry.path())?;
+            }
+        }
+        Ok(())
     }
 
     pub async fn keep(
@@ -137,7 +175,7 @@ impl<'a> RegisteredCheckout<'a> {
         let name = format!("{}{change}", refs_of(task));
         let mut git = self.git();
         git.args(["update-ref", "--no-deref", &name, head.as_str()]);
-        let change = answer(git, b"", LONGEST_ANSWER);
+        let change = answer(git, &b""[..], LONGEST_ANSWER);
         self.within(LONGEST_SMALL_STEP, change).await?;
         Ok(())
     }
@@ -147,7 +185,7 @@ impl<'a> RegisteredCheckout<'a> {
         let change = async {
             let mut git = self.git();
             git.args(["for-each-ref", "--format=%(refname)", &prefix]);
-            let listed = answer(git, b"", MOST_LISTED_REFS).await?;
+            let listed = answer(git, &b""[..], MOST_LISTED_REFS).await?;
             let deleted: String = String::from_utf8_lossy(&listed)
                 .lines()
                 .filter(|name| {
@@ -167,14 +205,6 @@ impl<'a> RegisteredCheckout<'a> {
         self.within(LONGEST_SMALL_STEP, change).await
     }
 
-    pub async fn collect_garbage(&self) -> Result<(), GitError> {
-        let mut git = git_in(self.path);
-        git.args(["-c", "core.hooksPath=/dev/null", "gc", "--auto", "--quiet"]);
-        let collected = answer(git, b"", LONGEST_ANSWER);
-        self.within(LONGEST_READ, collected).await?;
-        Ok(())
-    }
-
     async fn within<T>(
         &self,
         limit: Duration,
@@ -191,6 +221,11 @@ impl<'a> RegisteredCheckout<'a> {
     }
 
     async fn quarantine(&self) -> Result<Quarantine<'a>, GitError> {
+        let objects = self.objects().await?;
+        Ok(Quarantine::inside(self.path, &objects)?)
+    }
+
+    async fn objects(&self) -> Result<PathBuf, GitError> {
         let mut git = self.git();
         git.args([
             "rev-parse",
@@ -198,9 +233,9 @@ impl<'a> RegisteredCheckout<'a> {
             "--git-path",
             "objects",
         ]);
-        let objects = answer(git, b"", LONGEST_ANSWER).await?;
+        let objects = answer(git, &b""[..], LONGEST_ANSWER).await?;
         let objects = objects.strip_suffix(b"\n").unwrap_or(&objects);
-        Ok(Quarantine::inside(self.path, path_of(objects))?)
+        Ok(path_of(objects).into())
     }
 }
 
@@ -208,19 +243,23 @@ struct Quarantine<'a> {
     checkout: &'a Path,
     objects: PathBuf,
     path: PathBuf,
+    _lock: File,
 }
 
 impl<'a> Quarantine<'a> {
     fn inside(checkout: &'a Path, objects: &Path) -> io::Result<Self> {
         let mut bits = [0; 8];
         getrandom::fill(&mut bits)?;
-        let name = format!("tmp_objdir-brig-{:016x}", u64::from_ne_bytes(bits));
+        let path = objects.join(format!("{QUARANTINE}{:016x}", u64::from_ne_bytes(bits)));
+        fs::create_dir(&path)?;
+        let lock = File::create(path.join(LOCK))?;
+        lock.try_lock()?;
         let quarantine = Self {
             checkout,
             objects: objects.into(),
-            path: objects.join(name),
+            path,
+            _lock: lock,
         };
-        fs::create_dir(&quarantine.path)?;
         fs::create_dir(quarantine.path.join("info"))?;
         fs::write(quarantine.path.join("info/alternates"), "..\n")?;
         Ok(quarantine)
@@ -232,35 +271,95 @@ impl<'a> Quarantine<'a> {
         git
     }
 
-    async fn fetch(&self, worker: &str, head: &CommitId) -> Result<(), GitError> {
+    async fn fetch(
+        &self,
+        worker: &str,
+        task: TaskId,
+        head: &CommitId,
+        room: u64,
+    ) -> Result<(), GitError> {
         let remote = format!("sandbox-{}", sandbox_name(worker));
-        let mut git = self.git();
-        git.args(["config", "--get", &format!("remote.{remote}.url")]);
-        if !finish(git, b"", LONGEST_ANSWER).await?.status.success() {
+        let Some(url) = self.setting(&format!("remote.{remote}.url")).await? else {
             return Err(GitError::Failed(format!("there is no remote {remote}")));
+        };
+        if self.has(head).await? && !self.was_fetched_for(task, head).await? {
+            self.prove_the_sandbox_has(&remote, &url, head).await?;
         }
         let mut git = self.git();
         git.arg("-c")
             .arg(format!("remote.{remote}.followRemoteHEAD=never"))
-            .args([
-                "fetch",
-                "--quiet",
-                "--refmap=",
-                "--no-tags",
-                "--no-prune",
-                "--no-write-fetch-head",
-                "--no-recurse-submodules",
-                "--no-auto-maintenance",
-                &remote,
-                head.as_str(),
-            ]);
-        let mut git = with_small_files(&git);
-        git.env_remove("SSH_AUTH_SOCK");
-        answer(git, b"", LONGEST_ANSWER).await?;
+            .args(FETCH);
+        for known in ["heads", "remotes", "tags", &format!("brig/{task}")] {
+            git.arg(format!("--negotiation-tip=refs/{known}/*"));
+        }
+        git.args([&remote, head.as_str()]);
+        answer(from_the_sandbox(&git, room), &b""[..], LONGEST_ANSWER).await?;
         Ok(())
     }
 
-    async fn read(&self, base: &CommitId, head: &CommitId) -> Result<Fetched, FetchError> {
+    async fn setting(&self, name: &str) -> Result<Option<String>, GitError> {
+        let mut git = self.git();
+        git.args(["config", "--get", name]);
+        let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
+        let value = String::from_utf8_lossy(&done.stdout);
+        let value = value.strip_suffix('\n').unwrap_or(&value);
+        Ok(done.status.success().then(|| value.into()))
+    }
+
+    async fn has(&self, id: &CommitId) -> Result<bool, GitError> {
+        let mut git = self.git();
+        git.args(["cat-file", "-e", id.as_str()]);
+        let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
+        Ok(done.status.success())
+    }
+
+    async fn was_fetched_for(&self, task: TaskId, head: &CommitId) -> Result<bool, GitError> {
+        let mut git = self.git();
+        git.args(["for-each-ref", "--contains", head.as_str(), &refs_of(task)]);
+        let done = finish(git, &b""[..], MOST_LISTED_REFS).await?;
+        Ok(done.status.success() && !done.stdout.is_empty())
+    }
+
+    async fn prove_the_sandbox_has(
+        &self,
+        remote: &str,
+        url: &str,
+        head: &CommitId,
+    ) -> Result<(), GitError> {
+        let empty = self.path.join("proof");
+        let mut git = safe_git(self.checkout);
+        git.args(["init", "--quiet", "--bare", "--template="])
+            .arg("--object-format=sha1")
+            .arg(&empty);
+        answer(git, &b""[..], LONGEST_ANSWER).await?;
+        let upload = format!("remote.{remote}.uploadpack");
+        let upload_pack = self.setting(&upload).await?;
+        let mut git = safe_git(&empty);
+        git.arg("--git-dir").arg(&empty);
+        git.arg("-c").arg(format!("remote.{remote}.url={url}"));
+        if let Some(program) = upload_pack {
+            git.arg("-c").arg(format!("{upload}={program}"));
+        }
+        git.args(FETCH).args(["--depth=1", remote, head.as_str()]);
+        let git = from_the_sandbox(&git, MOST_FETCHED_FOR_A_CLAIM);
+        answer(git, &b""[..], LONGEST_ANSWER).await?;
+        Ok(fs::remove_dir_all(empty)?)
+    }
+
+    fn bytes(&self) -> io::Result<u64> {
+        let packs = match fs::read_dir(self.path.join("pack")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            packs => packs?,
+        };
+        packs.map(|entry| Ok(entry?.metadata()?.len())).sum()
+    }
+
+    async fn read(
+        &self,
+        base: &CommitId,
+        head: &CommitId,
+        bytes: u64,
+    ) -> Result<Fetched, FetchError> {
         if !self.is_a_commit(head).await? {
             return Err(FetchError::HeadNotACommit);
         }
@@ -270,26 +369,30 @@ impl<'a> Quarantine<'a> {
         let mut git = self.git();
         git.args(DIFF)
             .args(["--name-only", "-z", base.as_str(), head.as_str()]);
-        let files = match answer(git, b"", LONGEST_LISTING).await {
-            Err(GitError::TooLong) => return Err(FetchError::TooManyFiles),
+        let files = match answer(git, &b""[..], LONGEST_LISTING).await {
+            Err(GitError::TooLong) => return Err(FetchError::TooLarge),
             files => files?,
         };
         let fingerprint = self.fingerprint(base, head).await?;
-        Ok(Fetched { fingerprint, files })
+        Ok(Fetched {
+            fingerprint,
+            files,
+            bytes,
+        })
     }
 
     async fn is_a_commit(&self, id: &CommitId) -> Result<bool, GitError> {
         let mut git = self.git();
         let itself = format!("{id}^{{commit}}");
         git.args(["rev-parse", "--quiet", "--verify", &itself]);
-        let done = finish(git, b"", LONGEST_ANSWER).await?;
+        let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
         Ok(done.status.success() && done.stdout.trim_ascii() == id.as_str().as_bytes())
     }
 
     async fn is_ancestor(&self, base: &CommitId, head: &CommitId) -> Result<bool, GitError> {
         let mut git = self.git();
         git.args(["merge-base", "--is-ancestor", base.as_str(), head.as_str()]);
-        let done = finish(git, b"", LONGEST_ANSWER).await?;
+        let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
         match done.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
@@ -307,19 +410,33 @@ impl<'a> Quarantine<'a> {
             .stderr(Stdio::null());
         let mut diff = Running::start(diff)?;
         let patch = diff.child.stdout.take().ok_or(io::ErrorKind::BrokenPipe);
-        let patch: Stdio = patch.map_err(io::Error::from)?.try_into()?;
+        let patch = patch.map_err(io::Error::from)?;
         let mut git = self.git();
         git.args(["patch-id", "--verbatim"]);
-        let (ids, diffed) = tokio::try_join!(finish_reading(git, patch, LONGEST_ANSWER), async {
+        let (ids, diffed) = tokio::try_join!(finish(git, patch, LONGEST_ANSWER), async {
             Ok(diff.child.wait().await?)
         })?;
         diff.has_ended();
         if !diffed.success() {
             return Err(GitError::Failed(format!("`git diff-tree`: {diffed}")));
         }
+        let was_cut_short = ids.input_held_a_nul;
         let ids = String::from_utf8_lossy(&ids.answer()?).into_owned();
-        let id = ids.split_whitespace().next();
-        Ok(id.unwrap_or_default().into())
+        let id = ids.split_whitespace().next().unwrap_or_default();
+        if !was_cut_short {
+            return Ok(id.into());
+        }
+        let mut git = self.git();
+        git.args(DIFF)
+            .args(["--raw", "--no-abbrev", "-z", base.as_str(), head.as_str()]);
+        let blobs = answer(git, &b""[..], 2 * LONGEST_LISTING).await?;
+        let digest = Sha256::digest(&blobs);
+        let digest: String = digest
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 0xf])
+            .filter_map(|digit| char::from_digit(digit.into(), 16))
+            .collect();
+        Ok(format!("{id}-{digest}"))
     }
 
     fn let_out(&self) -> io::Result<()> {
@@ -349,14 +466,7 @@ impl<'a> Quarantine<'a> {
 
 impl Drop for Quarantine<'_> {
     fn drop(&mut self) {
-        let mut tries = (0..MOST_TRIES_TO_DELETE).map(|_| fs::remove_dir_all(&self.path));
-        let is_used_no_more = |tried: &io::Result<()>| {
-            let kind = tried.as_ref().err().map(io::Error::kind);
-            kind != Some(io::ErrorKind::DirectoryNotEmpty)
-        };
-        let deleted = tries.find(is_used_no_more);
-        let deleted = deleted.unwrap_or_else(|| Err(io::ErrorKind::DirectoryNotEmpty.into()));
-        if let Err(error) = deleted {
+        if let Err(error) = fs::remove_dir_all(&self.path) {
             let path = self.path.display();
             tracing::warn!(%path, %error, "could not delete what was fetched and not kept");
         }
@@ -380,10 +490,28 @@ fn safe_git(directory: &Path) -> process::Command {
     git
 }
 
-fn with_small_files(git: &process::Command) -> process::Command {
+fn is_quarantine(name: &str) -> bool {
+    let bits = name.strip_prefix(QUARANTINE);
+    bits.is_some_and(|bits| bits.len() == 16 && bits.chars().all(|bit| bit.is_ascii_hexdigit()))
+}
+
+fn delete_if_abandoned(quarantine: &Path) -> io::Result<()> {
+    let lock = match File::open(quarantine.join(LOCK)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        lock => lock?,
+    };
+    match lock.try_lock() {
+        Ok(()) => fs::remove_dir_all(quarantine),
+        Err(TryLockError::WouldBlock) => Ok(()),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn from_the_sandbox(git: &process::Command, largest_file: u64) -> process::Command {
     let mut limited = process::Command::new("sh");
     limited
-        .args(["-c", WITH_FILES_OF_AT_MOST_1_GIB, "sh"])
+        .args(["-c", WITH_FILES_OF_AT_MOST])
+        .arg((largest_file / BLOCK).to_string())
         .arg(git.get_program())
         .args(git.get_args());
     for (name, value) in git.get_envs() {
@@ -392,13 +520,15 @@ fn with_small_files(git: &process::Command) -> process::Command {
             None => limited.env_remove(name),
         };
     }
+    limited.env_remove("SSH_AUTH_SOCK");
     limited
 }
 
-struct Done {
+pub struct Done {
     status: ExitStatus,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    input_held_a_nul: bool,
 }
 
 impl Done {
@@ -444,43 +574,44 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if let Some(group) = self.group {
-            let _ = kill_process_group(group, Signal::KILL);
+        let Some(group) = self.group else {
+            return;
+        };
+        let _ = kill_process_group(group, Signal::TERM);
+        let has_ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+        for _ in 0..LOOKS_BEFORE_IT_IS_KILLED {
+            if !matches!(waitid(WaitId::Pid(group), has_ended), Ok(None)) {
+                break;
+            }
+            thread::sleep(BETWEEN_LOOKS);
         }
+        let _ = kill_process_group(group, Signal::KILL);
     }
 }
 
-async fn answer(git: process::Command, input: &[u8], most: usize) -> Result<Vec<u8>, GitError> {
+async fn answer(
+    git: process::Command,
+    input: impl AsyncRead + Unpin,
+    most: usize,
+) -> Result<Vec<u8>, GitError> {
     finish(git, input, most).await?.answer()
 }
 
-async fn finish(mut git: process::Command, input: &[u8], most: usize) -> Result<Done, GitError> {
-    git.stdin(Stdio::piped());
-    finish_with(git, input, most).await
-}
-
-async fn finish_reading(
+pub async fn finish(
     mut git: process::Command,
-    input: Stdio,
+    input: impl AsyncRead + Unpin,
     most: usize,
 ) -> Result<Done, GitError> {
-    git.stdin(input);
-    finish_with(git, b"", most).await
-}
-
-async fn finish_with(
-    mut git: process::Command,
-    input: &[u8],
-    most: usize,
-) -> Result<Done, GitError> {
-    git.stdout(Stdio::piped()).stderr(Stdio::piped());
+    git.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut running = Running::start(git)?;
     let (stdin, stdout, stderr) = (
         running.child.stdin.take(),
         running.child.stdout.take(),
         running.child.stderr.take(),
     );
-    let (status, (), stdout, stderr) = tokio::try_join!(
+    let (status, input_held_a_nul, stdout, stderr) = tokio::try_join!(
         async { Ok(running.child.wait().await?) },
         send(stdin, input),
         read_at_most(most, stdout),
@@ -491,17 +622,28 @@ async fn finish_with(
         status,
         stdout,
         stderr,
+        input_held_a_nul,
     })
 }
 
-async fn send(stdin: Option<ChildStdin>, input: &[u8]) -> Result<(), GitError> {
-    if let Some(mut stdin) = stdin {
-        match stdin.write_all(input).await {
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+async fn send(
+    stdin: Option<ChildStdin>,
+    mut input: impl AsyncRead + Unpin,
+) -> Result<bool, GitError> {
+    let mut held_a_nul = false;
+    let Some(mut stdin) = stdin else {
+        return Ok(held_a_nul);
+    };
+    let mut bytes = Vec::with_capacity(LONGEST_ANSWER);
+    while input.read_buf(&mut bytes).await? > 0 {
+        held_a_nul |= bytes.contains(&0);
+        match stdin.write_all(&bytes).await {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
             sent => sent?,
         }
+        bytes.clear();
     }
-    Ok(())
+    Ok(held_a_nul)
 }
 
 async fn read_at_most(
