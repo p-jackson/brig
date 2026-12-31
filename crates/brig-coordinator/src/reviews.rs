@@ -9,9 +9,7 @@ use jiff::Timestamp;
 use tokio::sync::{self, OwnedMutexGuard};
 
 use crate::git::GitError;
-use crate::review_worktree::{
-    Edit, Left, Look, ReviewWorktree, WorktreeError, finish_what_was_cut_short, unfinished,
-};
+use crate::review_worktree::{Edit, Left, Look, ReviewWorktree, WorktreeError, unfinished};
 use crate::store::{StoredWorktree, ToReview};
 use crate::workers::to_its_end;
 use crate::{Change, Coordinator, Door, StoreError, Unknown};
@@ -27,9 +25,9 @@ pub struct Review {
     pub edit: Option<Edit>,
     /// The registered checkout it is a worktree of.
     pub checkout: PathBuf,
-    /// The git settings that name a program by a relative path, so that git run in the worktree
-    /// can run a file of the Worker's.
-    pub settings_that_run_its_files: Vec<String>,
+    /// The git settings that may name a program by a relative path, so that git run in the
+    /// worktree could run a file of the Worker's.
+    pub settings_that_may_run_its_files: Vec<String>,
     /// Every implemented Change of the Task, lowest first, with its newest commits.
     pub changes: Vec<ReviewedChange>,
 }
@@ -145,6 +143,13 @@ pub enum DeleteLeftoverError {
     /// Something that Brig did not make is where the worktree goes.
     #[error("{} is in the way, and Brig did not make it: move it first", .0.display())]
     InTheWay(PathBuf),
+    /// Git does not know what is there as the worktree, so it may be something else.
+    #[error(
+        "git does not know {} as the review worktree, so it may be something else: delete it \
+         yourself or move it, then run this again",
+        .0.display()
+    )]
+    NotKnown(PathBuf),
     /// Git or the file system failed, and what is left of it is still a Leftover.
     #[error("could not delete all of {}, which is still a Leftover", path.display())]
     Failed {
@@ -246,20 +251,24 @@ impl Coordinator {
         fs::create_dir_all(&self.review_worktrees).map_err(|error| failed(error.into()))?;
         let path = self.path_of_review(task);
         let worktree = self.worktree_at(&wanted.checkout, &path);
-        let finished = finish_what_was_cut_short(&path).await;
+        let before = self.store.review_worktree_of(task).await?;
+        let checkout = before.as_ref().map(|before| before.checkout.clone());
+        let checkout = checkout.unwrap_or_else(|| wanted.checkout.clone());
+        let finished = self.worktree_at(&checkout, &path);
+        let finished = finished.finish_what_was_cut_short().await;
         if !finished.map_err(|error| failed(error.into()))? {
             return Err(OpenReviewError::InTheWay(path));
         }
         let mut stands_at = None;
-        if let Some(before) = self.store.review_worktree_of(task).await? {
+        if let Some(before) = before {
             match self.find(task, &before, &wanted, &path).await? {
                 Found::Edited(edit, commit) => {
                     let worktree = self.worktree_at(&before.checkout, &path);
-                    let settings = worktree.settings_that_run_its_files().await;
+                    let settings = worktree.settings_that_may_run_its_files().await;
                     return Ok(Review {
                         commit,
                         edit: Some(edit),
-                        settings_that_run_its_files: settings
+                        settings_that_may_run_its_files: settings
                             .map_err(|error| failed(error.into()))?,
                         checkout: before.checkout,
                         changes: wanted.changes,
@@ -309,11 +318,11 @@ impl Coordinator {
         let at = self.clock.now();
         let finished = self.store.finish_review_worktree(id, wanted.claim, at);
         finished.await?;
-        let settings = worktree.settings_that_run_its_files().await;
+        let settings = worktree.settings_that_may_run_its_files().await;
         Ok(Review {
             commit: wanted.head,
             edit: None,
-            settings_that_run_its_files: settings.map_err(|error| failed(error.into()))?,
+            settings_that_may_run_its_files: settings.map_err(|error| failed(error.into()))?,
             checkout: wanted.checkout,
             changes: wanted.changes,
             path,
@@ -371,14 +380,14 @@ impl Coordinator {
         let was_cut_short = left.next.is_some();
         let is_free = worktree.refuse_when_busy(was_cut_short).await;
         is_free.map_err(failed)?;
-        match (look, left.next) {
-            (Look::HalfMoved, Some(next)) => {
-                worktree.finish_moving_to(&next).await.map_err(failed)?;
-                Ok(Found::AsLeft(next))
-            }
-            (Look::AsLeft(commit), _) => Ok(Found::AsLeft(commit)),
-            _ => Ok(Found::AsLeft(left.head)),
+        if let Look::AsLeft(commit) = look {
+            return Ok(Found::AsLeft(commit));
         }
+        let edit = worktree.delete_unless_edited(&left).await;
+        Ok(match edit.map_err(|error| failed(error.into()))? {
+            None => Found::Nothing,
+            Some(edit) => Found::Edited(edit, left.head),
+        })
     }
 
     async fn delete(&self, id: i64, door: Door) -> Result<(), DeleteLeftoverError> {
@@ -399,13 +408,15 @@ impl Coordinator {
             path: path.clone(),
             source: source.into(),
         };
-        let finished = finish_what_was_cut_short(&path).await;
-        if !finished.map_err(|error| failed(error.into()))? {
+        if !worktree.finish_what_was_cut_short().await.map_err(failed)? {
             return Err(DeleteLeftoverError::InTheWay(path));
         }
         if worktree.is_there() {
             if worktree.is_locked().await.map_err(failed)? {
                 return Err(DeleteLeftoverError::Locked(path));
+            }
+            if !worktree.is_known().await.map_err(failed)? {
+                return Err(DeleteLeftoverError::NotKnown(path));
             }
             worktree.delete().await.map_err(failed)?;
         } else if let Some(left) = left_at(&stored) {
@@ -439,7 +450,19 @@ impl Coordinator {
         for task in tasks {
             let _alone = self.reviewing.alone(task).await;
             let path = self.path_of_review(task);
-            let finished = finish_what_was_cut_short(&path).await;
+            let stored = match self.store.review_worktree_of(task).await {
+                Ok(stored) => stored,
+                Err(error) => {
+                    let error: &dyn Error = &error;
+                    tracing::warn!(%task, error, "could not read a review worktree's record");
+                    continue;
+                }
+            };
+            let Some(stored) = stored else {
+                continue;
+            };
+            let worktree = self.worktree_at(&stored.checkout, &path);
+            let finished = worktree.finish_what_was_cut_short().await;
             let path = path.display();
             match finished {
                 Ok(true) => {}
@@ -486,7 +509,7 @@ impl Coordinator {
         let path = self.path_of_review(task);
         let worktree = self.worktree_at(&over.checkout, &path);
         let tidied = async {
-            if !finish_what_was_cut_short(&path).await? {
+            if !worktree.finish_what_was_cut_short().await? {
                 return Ok(false);
             }
             match left_at(&over) {
@@ -1053,6 +1076,7 @@ mod tests {
 
         let lock = building.checkout().join(".git/worktrees");
         let lock = lock.join(building.task.to_string());
+        let locks = lock.clone();
         let lock = lock.join("index.lock");
         let made = File::create(&lock).unwrap();
         let busy = building.review_worktree().await;
@@ -1064,11 +1088,14 @@ mod tests {
         assert_eq!(git(&path, &["status", "--porcelain"]), "");
         assert!(!path.join("gone").exists());
 
-        fs::write(&lock, "").unwrap();
-        let busy = building.review_worktree().await;
-        assert!(matches!(busy, Err(OpenReviewError::Busy(_))));
-        assert!(lock.exists());
-        fs::remove_file(&lock).unwrap();
+        fs::create_dir_all(locks.join("logs")).unwrap();
+        for lock in ["index.lock", "HEAD.lock", "logs/HEAD.lock"].map(|lock| locks.join(lock)) {
+            fs::write(&lock, "").unwrap();
+            let busy = building.review_worktree().await;
+            assert!(matches!(busy, Err(OpenReviewError::Busy(_))));
+            assert!(lock.exists());
+            fs::remove_file(&lock).unwrap();
+        }
 
         let newer = building.builds_first(&[("e", "4\n")]).await;
         building.is_cut_short(&newer).await;
@@ -1080,6 +1107,76 @@ mod tests {
         building.is_cancelled().await;
         assert_eq!(building.leftovers().await, []);
         assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn a_file_saved_while_a_cut_short_move_is_checked_is_kept() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n"), ("b", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        let moved = building.builds_first(&[("a", "2\n"), ("b", "2\n")]).await;
+        building.is_cut_short(&moved).await;
+        fs::write(path.join("a"), "2\n").unwrap();
+        let (coordinator, checkout) = (building.coordinator(), building.checkout());
+        let worktree = coordinator.worktree_at(&checkout, &path);
+        let stored = coordinator.store.review_worktree_of(TaskId(building.task));
+        let left = left_at(&stored.await.unwrap().unwrap()).unwrap();
+        assert_eq!(worktree.look(&left).await.unwrap(), Look::HalfMoved);
+        fs::write(path.join("b"), "mine\n").unwrap();
+        let kept = worktree.delete_unless_edited(&left).await.unwrap();
+        assert_eq!(kept, Some(Edit::File("b".into())));
+        assert_eq!(read(&path, "b"), "mine\n");
+        let review = building.review_worktree().await.unwrap();
+        assert_eq!(review.edit, Some(Edit::File("b".into())));
+        assert_eq!(read(&path, "b"), "mine\n");
+    }
+
+    #[tokio::test]
+    async fn git_does_not_trust_the_times_of_the_files_it_checked_out() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        let times = || {
+            let listed = git(&path, &["ls-files", "--debug", "a"]);
+            assert!(listed.contains("mtime: 0:0"), "{listed}");
+        };
+        times();
+        building.builds_first(&[("a", "2\n")]).await;
+        building.is_laid_out().await;
+        times();
+    }
+
+    #[tokio::test]
+    async fn a_directory_that_took_the_place_of_a_moved_leftover_is_not_deleted() {
+        let building = Building::of(&["schema"]).await;
+        building.builds_first(&[("a", "1\n")]).await;
+        let path = building.is_laid_out().await;
+        commits(&path);
+        let mine = head_of(&path);
+        building.is_released().await;
+        let kept = building.leftovers().await[0].id;
+        let away = building.directory.path().join("away");
+        fs::rename(&path, &away).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("notes"), "Mine\n").unwrap();
+        let elsewhere = building.directory.path().join("elsewhere");
+        for checkout_is_gone in [false, true] {
+            if checkout_is_gone {
+                fs::rename(building.checkout(), &elsewhere).unwrap();
+            }
+            let refused = building.deletes(kept).await;
+            assert!(matches!(refused, Err(DeleteLeftoverError::NotKnown(_))));
+            assert_eq!(read(&path, "notes"), "Mine\n");
+        }
+        fs::rename(&elsewhere, building.checkout()).unwrap();
+        assert_eq!(head_of(&away), mine);
+        fs::remove_dir_all(&path).unwrap();
+        let refused = building.deletes(kept).await;
+        assert!(matches!(refused, Err(DeleteLeftoverError::Moved(_))));
+        fs::rename(&away, &path).unwrap();
+        fs::remove_file(path.join(".git")).unwrap();
+        let refused = building.deletes(kept).await;
+        assert!(matches!(refused, Err(DeleteLeftoverError::NotKnown(_))));
     }
 
     #[tokio::test]
@@ -1186,7 +1283,7 @@ mod tests {
         let building = Building::of(&["schema"]).await;
         building.builds_first(&[("a", "1\n")]).await;
         let path = building.is_laid_out().await;
-        fs::write(path.join("a"), "mine\n").unwrap();
+        commits(&path);
         building.is_cancelled().await;
         fs::rename(
             &path,
@@ -1255,18 +1352,18 @@ mod tests {
         let building = Building::of(&["schema"]).await;
         building.builds_first(&[("a", "1\n")]).await;
         let review = building.review_worktree().await.unwrap();
-        assert_eq!(review.settings_that_run_its_files, [""; 0]);
+        assert_eq!(review.settings_that_may_run_its_files, [""; 0]);
         let checkout = building.checkout();
         git(&checkout, &["config", "core.hooksPath", ".githooks"]);
         git(&checkout, &["config", "filter.x.clean", "tools/clean"]);
         let review = building.review_worktree().await.unwrap();
         let named = ["core.hookspath", "filter.x.clean"];
-        assert_eq!(review.settings_that_run_its_files, named);
+        assert_eq!(review.settings_that_may_run_its_files, named);
         assert_eq!(review.checkout, checkout);
         fs::write(review.path.join("a"), "mine\n").unwrap();
         let review = building.review_worktree().await.unwrap();
         assert!(review.edit.is_some());
-        assert_eq!(review.settings_that_run_its_files, named);
+        assert_eq!(review.settings_that_may_run_its_files, named);
     }
 
     #[tokio::test]

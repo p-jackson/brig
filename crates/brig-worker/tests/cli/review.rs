@@ -103,7 +103,7 @@ warning: you changed the worktree (the file `api.rs` differs), so it was left as
   "commit": "{api}",
   "edit": "the file `api.rs` differs",
   "checkout": "[..]",
-  "settings_that_run_its_files": [],
+  "settings_that_may_run_its_files": [],
   "changes": [
     {{
       "key": "schema",
@@ -170,7 +170,7 @@ fn a_setting_that_would_run_a_workers_file_is_warned_about_before_the_path() {
     for arguments in [&["review", "1"][..], &["review", "1", "--json"]] {
         let opened = home.brig(arguments).assert().code(0);
         opened.stderr_eq(str![[r#"
-warning: do not run git in the worktree yet: `core.hookspath` names a program by a relative path, so even `git status`, or a shell prompt that calls git, can run the Worker's file. Read a diff with `git -C [..] diff <base>..<head>`, or give the setting an absolute path
+warning: do not run git in the worktree yet: `core.hookspath` may name a program by a relative path, and then even `git status`, or a shell prompt that calls git, runs the Worker's file. Read a diff with `git -C [..] diff <base>..<head>`, or give the setting the absolute path of a program
 
 "#]]);
     }

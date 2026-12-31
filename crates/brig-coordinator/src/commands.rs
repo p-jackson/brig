@@ -1,117 +1,153 @@
 use std::collections::BTreeMap;
+use std::env;
 
-const VALUES_THAT_ARE_COMMANDS: [&str; 17] = [
+const VALUES_THAT_ARE_COMMANDS: [&str; 22] = [
     "askpass",
     "clean",
+    "cmd",
     "command",
+    "defaultkeycommand",
     "diff.external",
     "difffilter",
     "driver",
     "editor",
     "fsmonitor",
+    "gitproxy",
     "helper",
+    "packobjectshook",
     "pager",
     "process",
     "program",
+    "receivepack",
     "smudge",
     "sshcommand",
     "textconv",
-    "cmd",
+    "update",
     "uploadpack",
 ];
-const RUN_ANOTHER: [&str; 6] = ["command", "env", "exec", "nice", "nohup", "time"];
-const RUN_A_FILE: [&str; 12] = [
-    ".", "bash", "bun", "dash", "deno", "node", "perl", "php", "ruby", "sh", "source", "zsh",
+const SET_BY_SBX: &str = "remote.sandbox-";
+const SWITCHES: [&str; 9] = ["", "true", "false", "yes", "no", "on", "off", "1", "0"];
+const FILES_GIT_NAMES: [&str; 4] = ["$LOCAL", "$REMOTE", "$BASE", "$MERGED"];
+const RUN_A_FILE: [&str; 13] = [
+    "bash", "bun", "dash", "deno", "fish", "java", "lua", "node", "perl", "php", "ruby", "sh",
+    "zsh",
 ];
-const RUN_WHAT_THE_DIRECTORY_SAYS: [&str; 6] = ["just", "make", "npm", "npx", "pnpm", "yarn"];
+const RUN_ANYTHING: [&str; 20] = [
+    "awk", "busybox", "cargo", "doas", "env", "go", "just", "make", "nice", "nix", "nohup", "npm",
+    "npx", "parallel", "pnpm", "sudo", "timeout", "uv", "xargs", "yarn",
+];
 
-pub fn that_run_files_of_the_worktree(listed: &[u8]) -> Vec<String> {
-    let mut settings = BTreeMap::new();
-    let listed = String::from_utf8_lossy(listed);
-    let mut parts = listed.split('\0');
-    while let (Some(scope), Some(setting)) = (parts.next(), parts.next()) {
-        if scope != "command"
-            && let Some((name, value)) = setting.split_once('\n')
-        {
-            settings.insert(name, value);
+pub struct Settings<'a> {
+    pub is_here: &'a dyn Fn(&str) -> bool,
+    pub is_on_the_path: &'a dyn Fn(&str) -> bool,
+}
+
+impl Settings<'_> {
+    pub fn that_may_run_files_of_the_worktree(&self, listed: &[u8]) -> Vec<String> {
+        let mut settings = BTreeMap::new();
+        let listed = String::from_utf8_lossy(listed);
+        let mut parts = listed.split('\0');
+        while let (Some(scope), Some(setting)) = (parts.next(), parts.next()) {
+            if scope != "command"
+                && let Some((name, value)) = setting.split_once('\n')
+            {
+                let values: &mut Vec<_> = settings.entry(name).or_default();
+                values.push(value);
+            }
         }
+        settings
+            .into_iter()
+            .filter(|(name, values)| values.iter().any(|value| self.may_run_a_file(name, value)))
+            .map(|(name, _)| name.into())
+            .collect()
     }
-    let run_a_file = settings.into_iter().filter(|&(name, value)| {
+
+    fn may_run_a_file(&self, name: &str, value: &str) -> bool {
         if name == "core.hookspath" {
-            return !value.is_empty() && is_relative(value);
-        }
-        if name.starts_with("alias.") {
-            return value.strip_prefix('!').is_some_and(runs_a_relative_file);
+            return !value.is_empty() && !is_absolute(value) && !value.starts_with("%(prefix)/");
         }
         let is_a_command = name.starts_with("pager.")
             || VALUES_THAT_ARE_COMMANDS.iter().any(|command| {
                 let before = name.strip_suffix(command);
                 before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
             });
-        is_a_command && runs_a_relative_file(value)
-    });
-    run_a_file.map(|(name, _)| name.into()).collect()
-}
-
-fn is_relative(path: &str) -> bool {
-    !path.starts_with(['/', '~', '$', '`', '%'])
-}
-
-fn runs_a_relative_file(command: &str) -> bool {
-    let commands = commands_in(command);
-    commands.iter().any(|words| is_run_from_here(words))
-}
-
-fn is_run_from_here(words: &[String]) -> bool {
-    let is_set_before = |word: &str| {
-        let name = word.split_once('=').map(|(name, _)| name);
-        name.is_some_and(|name| !name.contains('/'))
-    };
-    let mut words = words
-        .iter()
-        .map(String::as_str)
-        .skip_while(|word| is_set_before(word) || RUN_ANOTHER.contains(word));
-    let Some(program) = words.next() else {
-        return false;
-    };
-    if program.contains('/') && is_relative(program) {
-        return true;
-    }
-    let name = program.rsplit('/').next().unwrap_or(program);
-    if RUN_WHAT_THE_DIRECTORY_SAYS.contains(&name) {
-        return true;
-    }
-    let is_python = name.starts_with("python");
-    if !is_python && !RUN_A_FILE.contains(&name) {
-        return false;
-    }
-    while let Some(word) = words.next() {
-        match word {
-            "-m" if is_python => return true,
-            "-c" if !is_python => return words.next().is_some_and(runs_a_relative_file),
-            "-c" | "-e" => return false,
-            _ if word.starts_with('-') => {}
-            _ => return is_relative(word),
+        let after_a_mark = value.strip_prefix('!');
+        if name.starts_with("alias.") || name.ends_with(".update") {
+            return after_a_mark.is_some_and(|command| !self.is_plain(command));
         }
+        if !is_a_command || name.starts_with(SET_BY_SBX) || SWITCHES.contains(&value) {
+            return false;
+        }
+        let first = value.split(' ').next().unwrap_or_default();
+        if name.ends_with(".helper") && after_a_mark.is_none() && !first.contains('/') {
+            return false;
+        }
+        !self.is_plain(after_a_mark.unwrap_or(value))
     }
-    false
+
+    fn is_plain(&self, line: &str) -> bool {
+        let mut line = line.replace("$HOME/", "~/");
+        for file in FILES_GIT_NAMES {
+            line = line.replace(file, "/file");
+        }
+        if line.contains([
+            '$', '`', '\\', '<', '>', '(', ')', '{', '}', '*', '?', '[', '\n',
+        ]) {
+            return false;
+        }
+        let commands = commands_in(&line).into_iter();
+        let mut commands = commands.filter(|words| !words.is_empty());
+        commands.all(|words| self.runs_only_what_it_names(&words))
+    }
+
+    fn runs_only_what_it_names(&self, words: &[String]) -> bool {
+        let Some((program, arguments)) = words.split_first() else {
+            return true;
+        };
+        if !is_absolute(program) && (program.contains('/') || !(self.is_on_the_path)(program)) {
+            return false;
+        }
+        let name = program.rsplit('/').next().unwrap_or(program);
+        if RUN_ANYTHING.contains(&name) {
+            return false;
+        }
+        if name.starts_with("python") || RUN_A_FILE.contains(&name) {
+            return arguments.first().is_some_and(|file| is_absolute(file));
+        }
+        arguments.iter().all(|argument| {
+            let value = match argument.split_once('=') {
+                Some((_, value)) if argument.starts_with('-') => value,
+                _ => argument,
+            };
+            is_absolute(value)
+                || argument == value && value.starts_with('-')
+                || !value.contains('/') && !(self.is_here)(value)
+        })
+    }
+}
+
+pub fn is_on_the_path(program: &str) -> bool {
+    let path = env::var_os("PATH").unwrap_or_default();
+    env::split_paths(&path).any(|inside| inside.is_absolute() && inside.join(program).is_file())
+}
+
+fn is_absolute(path: &str) -> bool {
+    path.starts_with(['/', '~'])
 }
 
 fn commands_in(line: &str) -> Vec<Vec<String>> {
     let mut commands = vec![Vec::new()];
     let mut word: Option<String> = None;
     let mut quote = None;
-    let mut letters = line.chars();
-    while let Some(letter) = letters.next() {
+    for letter in line.chars() {
         match letter {
             _ if quote == Some(letter) => quote = None,
-            '\\' if quote != Some('\'') => word.get_or_insert_default().extend(letters.next()),
             _ if quote.is_some() => word.get_or_insert_default().push(letter),
             '\'' | '"' => {
                 quote = Some(letter);
                 word.get_or_insert_default();
             }
-            ' ' | '\t' | '\n' | ';' | '|' | '&' | '(' | ')' => {
+            ' ' | '\t' | ';' | '|' | '&' => {
                 if let (Some(word), Some(command)) = (word.take(), commands.last_mut()) {
                     command.push(word);
                 }
@@ -132,32 +168,61 @@ fn commands_in(line: &str) -> Vec<Vec<String>> {
 mod tests {
     use super::*;
 
+    const ON_THE_PATH: [&str; 14] = [
+        "cat", "delta", "env", "gh", "git-lfs", "less", "meld", "node", "perl", "python3", "sed",
+        "sh", "sops", "vim",
+    ];
+
     fn found(settings: &[(&str, &str)]) -> Vec<String> {
         let listed: Vec<_> = settings
             .iter()
             .map(|(name, value)| format!("global\0{name}\n{value}\0"))
             .collect();
-        that_run_files_of_the_worktree(listed.concat().as_bytes())
+        found_in(listed.concat().as_bytes())
+    }
+
+    fn found_in(listed: &[u8]) -> Vec<String> {
+        let settings = Settings {
+            is_here: &|name| name == "rules",
+            is_on_the_path: &|name| ON_THE_PATH.contains(&name),
+        };
+        settings.that_may_run_files_of_the_worktree(listed)
     }
 
     #[test]
-    fn a_setting_that_names_a_relative_program_is_found() {
+    fn a_setting_is_found_unless_its_program_is_plainly_not_in_the_worktree() {
         for (name, value) in [
             ("core.hookspath", ".githooks"),
             ("core.hookspath", "hooks"),
+            ("core.hookspath", "$HOME/hooks"),
             ("core.fsmonitor", "./watch"),
             ("diff.external", "tools/diff --fast"),
             ("diff.sql.textconv", "node_modules/.bin/show"),
+            ("diff.sql.textconv", "$PWD/tools/show"),
             ("filter.a.b.clean", "A=1 exec 'tools/a b' %f"),
+            (
+                "filter.x.clean",
+                "\"$(git rev-parse --show-toplevel)\"/tools/clean",
+            ),
+            (
+                "filter.x.clean",
+                "`git rev-parse --show-toplevel`/tools/clean",
+            ),
+            ("filter.x.clean", "clean-it"),
             ("filter.x.smudge", "cat | tools/smudge"),
-            ("filter.x.process", "node filter.js"),
+            ("filter.x.process", "node filter"),
             ("filter.x.clean", "/usr/bin/python3 -B clean.py"),
             ("filter.x.clean", "\"/usr/bin/python\" -m nbstripout"),
+            ("filter.x.clean", "sops --config=./rules"),
+            ("filter.x.clean", "sed -f rules"),
             ("merge.x.driver", "sh -c 'cd . && ./merge %A'"),
-            ("hook.x.command", "npx lint"),
+            ("hook.x.command", "env tools/lint"),
+            ("credential.helper", "!sh tools/cred"),
+            ("credential.helper", "tools/cred"),
             ("core.pager", "tools/pager"),
             ("pager.diff", "tools/pager"),
             ("alias.st", "!./status"),
+            ("submodule.x.update", "!./update"),
         ] {
             assert_eq!(found(&[(name, value)]), [name], "{value}");
         }
@@ -169,24 +234,35 @@ mod tests {
             ("core.hookspath", "~/hooks"),
             ("core.fsmonitor", "true"),
             ("core.editor", "vim"),
-            ("diff.external", "/opt/tools/diff a/b"),
+            ("core.pager", "delta --dark | less -R"),
+            ("credential.helper", "store"),
+            (
+                "credential.https://x.helper",
+                "!/usr/bin/gh auth git-credential",
+            ),
+            ("diff.external", "/opt/tools/diff --all"),
             ("diff.x.textconv", "$HOME/bin/show"),
             ("filter.lfs.clean", "git-lfs clean -- %f"),
-            ("filter.x.clean", "sed -e s/a/b/"),
+            ("filter.x.clean", "sed -e s,a,b,"),
             ("filter.y.clean", "node /opt/filter.js"),
-            ("filter.y.smudge", "perl -e 'print a/b'"),
             ("filter.y.required", "true"),
+            (
+                "mergetool.meld.cmd",
+                "meld \"$LOCAL\" \"$BASE\" \"$REMOTE\"",
+            ),
             ("remote.origin.url", "../other"),
+            ("remote.sandbox-ada.uploadpack", "$X/sbx"),
+            ("submodule.x.update", "none"),
             ("alias.st", "status ./a"),
         ];
         assert_eq!(found(&settings), [""; 0]);
     }
 
     #[test]
-    fn the_last_value_counts_and_what_brig_sets_does_not() {
-        let last = [("core.hookspath", "hooks"), ("core.hookspath", "/hooks")];
-        assert_eq!(found(&last), [""; 0]);
-        let of_brig = b"local\0core.hookspath\nhooks\0command\0core.hookspath\n/dev/null\0";
-        assert_eq!(that_run_files_of_the_worktree(of_brig), ["core.hookspath"]);
+    fn every_value_counts_but_not_what_brig_sets() {
+        let both = [("core.hookspath", "hooks"), ("core.hookspath", "/hooks")];
+        assert_eq!(found(&both), ["core.hookspath"]);
+        let of_brig = b"local\0core.hookspath\n/hooks\0command\0core.hookspath\nhooks\0";
+        assert_eq!(found_in(of_brig), [""; 0]);
     }
 }

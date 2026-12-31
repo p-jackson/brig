@@ -122,7 +122,8 @@ service HostService {
   // Deletes a Leftover, with what the Operator changed in it, and records it.
   // NOT_FOUND when there is no such Leftover, and FAILED_PRECONDITION when git was
   // told to keep its worktree, when its directory was moved away with work in it,
-  // when something else is where it goes, and when not all of it could be deleted.
+  // when something else is or may be where it goes, and when not all of it could be
+  // deleted.
   rpc DeleteLeftover(DeleteLeftoverRequest) returns (DeleteLeftoverResponse);
   // Lists Tasks, oldest first. NOT_FOUND when there is no such Project.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
@@ -1757,9 +1758,9 @@ message OpenReviewResponse {
   repeated ReviewedChange changes = 4;
   // The absolute path of the registered checkout that the worktree belongs to.
   string checkout = 5;
-  // The git settings that name a program by a relative path. Git run in the worktree,
-  // even `git status`, can run a file of the Worker's because of them.
-  repeated string settings_that_run_its_files = 6;
+  // The git settings that may name a program by a relative path. Git run in the
+  // worktree, even `git status`, could run a file of the Worker's because of them.
+  repeated string settings_that_may_run_its_files = 6;
 }
 
 // The newest commits of a Change. The diff between them is that Change alone.

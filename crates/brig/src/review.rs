@@ -15,7 +15,7 @@ struct Review {
     commit: String,
     edit: Option<String>,
     checkout: String,
-    settings_that_run_its_files: Vec<String>,
+    settings_that_may_run_its_files: Vec<String>,
     changes: Vec<Change>,
 }
 
@@ -34,7 +34,7 @@ impl From<OpenReviewResponse> for Review {
             commit: answer.commit,
             edit: answer.edit,
             checkout: answer.checkout,
-            settings_that_run_its_files: answer.settings_that_run_its_files,
+            settings_that_may_run_its_files: answer.settings_that_may_run_its_files,
             changes: changes
                 .map(|change| Change {
                     key: change.key,
@@ -53,13 +53,13 @@ pub fn open(paths: &Paths, task_id: i64, json: bool) -> Result<()> {
     })?;
     let review = Review::from(answer);
     let checkout = quoted(&review.checkout);
-    if !review.settings_that_run_its_files.is_empty() {
-        let settings = review.settings_that_run_its_files.join("`, `");
+    if !review.settings_that_may_run_its_files.is_empty() {
+        let settings = review.settings_that_may_run_its_files.join("`, `");
         warn(&format!(
-            "do not run git in the worktree yet: `{settings}` names a program by a relative path, \
-             so even `git status`, or a shell prompt that calls git, can run the Worker's file. \
-             Read a diff with `git -C {checkout} diff <base>..<head>`, or give the setting an \
-             absolute path"
+            "do not run git in the worktree yet: `{settings}` may name a program by a relative \
+             path, and then even `git status`, or a shell prompt that calls git, runs the \
+             Worker's file. Read a diff with `git -C {checkout} diff <base>..<head>`, or give the setting \
+             the absolute path of a program"
         ));
     }
     if json {
