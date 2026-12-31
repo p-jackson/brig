@@ -243,19 +243,24 @@ impl Coordinator {
         if status.source().is_some() {
             return self.not_reachable(is_connection_lost(status), status.message());
         }
-        match Refusal::from_status(status) {
-            Some(refusal) => CallError::Refused {
+        if let Some(refusal) = Refusal::from_status(status) {
+            return CallError::Refused {
                 kind: refusal.reason().kind(),
                 reason: refusal.to_string(),
                 accepted_next: refusal.accepted_next().collect(),
                 wait: refusal.wait(),
+            };
+        }
+        let kind = RefusalKind::without_detail(status.code());
+        let message = status.message();
+        CallError::Refused {
+            kind,
+            reason: match kind {
+                RefusalKind::Size => format!("{message}: shorten the text and make the call again"),
+                _ => message.into(),
             },
-            None => CallError::Refused {
-                kind: RefusalKind::without_detail(status.code()),
-                reason: status.message().into(),
-                accepted_next: Vec::new(),
-                wait: None,
-            },
+            accepted_next: Vec::new(),
+            wait: None,
         }
     }
 
@@ -566,7 +571,10 @@ mod tests {
                 Status::unimplemented("no call"),
                 "refused: unknown call: no call",
             ),
-            (Status::out_of_range("too long"), "refused: size: too long"),
+            (
+                Status::out_of_range("too long"),
+                "refused: size: too long: shorten the text and make the call again",
+            ),
             (
                 RefusalReason::Version.status(),
                 "refused: version: the Coordinator does not speak the protocol version of this \

@@ -94,6 +94,11 @@ fn a_plan_splits_a_pull_request_task_into_changes_that_are_added_to() {
         agent.plans(PLAN).unwrap().code(0).stdout_eq(str![[r#"
 accepted
 Stage: implement, Change schema
+Changes:
+  schema
+    Sensitive Areas: database-schema, money
+    Custom Sensitive Areas: tax-rules
+  api
 
 "#]]);
     }
@@ -116,7 +121,8 @@ Changes:
   api
     Risk Level: high
     Touches the interface: yes
-    Sensitive Areas: access-control, seasons
+    Sensitive Areas: access-control
+    Custom Sensitive Areas: seasons
     Judgement Call: product
       Chosen: Round up
       Rejected: --- end text by Worker brig-1 ---
@@ -151,14 +157,16 @@ Changes:
   schema
     Risk Level: medium
     Touches the interface: no
-    Sensitive Areas: money, database-schema, tax-rules
+    Sensitive Areas: money, database-schema
+    Custom Sensitive Areas: tax-rules
     Judgement Call: design
       Chosen: A table for each kind
       Rejected: One table with a kind column
   api
     Risk Level: high
     Touches the interface: yes
-    Sensitive Areas: access-control, seasons
+    Sensitive Areas: access-control
+    Custom Sensitive Areas: seasons
     Judgement Call: product
       Chosen: Round up
       Rejected: --- end text by Worker brig-1 ---
@@ -319,6 +327,36 @@ refused: malformed: a text is longer than it may be: `rejected`: Change `schema`
 refused: malformed: a field does not hold what it should: `key`: Change `schema`
 
 "#]]);
+}
+
+#[test]
+fn a_plan_over_the_cap_of_a_message_is_told_to_be_shorter_and_the_rest_is_declared() {
+    let agent = Agent::holding_a_pull_request_task(&[]).unwrap();
+    let plan = |calls: usize| {
+        let mut plan = String::new();
+        for change in 1..=12 {
+            let head = format!("[[change]]\nkey = \"c{change}\"\nrisk = \"low\"\n");
+            plan.push_str(&head);
+            plan.push_str("interface = false\n");
+            for call in 0..calls {
+                let (chosen, rejected) = (call.to_string().repeat(500), "x".repeat(500));
+                plan.push_str("[[change.judgement_call]]\nkind = \"design\"\n");
+                let sentences = format!("chosen = \"{chosen}\"\nrejected = \"{rejected}\"\n");
+                plan.push_str(&sentences);
+            }
+        }
+        plan
+    };
+    agent.plans(&plan(8)).unwrap().code(1).stdout_eq(str![[r#"
+refused: size: Error, decoded message length too large: found [..] bytes, the limit is: 65536 bytes: shorten the text and make the call again
+
+"#]]);
+    agent.plans(&plan(5)).unwrap().code(0);
+    for call in ["one more", "and another", "and the last"] {
+        let text = format!("kind = \"product\"\nchosen = \"{call}\"\nrejected = \"none\"\n");
+        let file = agent.file("call.toml", &text).unwrap();
+        agent.declares("c12", &["--judgement-call", &file]).code(0);
+    }
 }
 
 #[test]
