@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n                   token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\", brig_worker_version,\n                   workers.kit_hash, confirmed_at_ms, last_check_in_at_ms,\n                   workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\",\n                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                       confirmed_at_ms) AS \"free_since_ms: i64\"\n               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               WHERE name_freed_at_ms IS NULL\n               ORDER BY workers.name",
+  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n                   token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\", brig_worker_version,\n                   workers.kit_hash,\n                   workers.kits AS \"kits: Json<Vec<String>>\", confirmed_at_ms, last_check_in_at_ms,\n                   workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\",\n                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                       confirmed_at_ms) AS \"free_since_ms: i64\"\n               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               WHERE name_freed_at_ms IS NULL\n               ORDER BY workers.name",
   "describe": {
     "columns": [
       {
@@ -81,8 +81,19 @@
         }
       },
       {
-        "name": "confirmed_at_ms",
+        "name": "kits: Json<Vec<String>>",
         "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "kits"
+          }
+        }
+      },
+      {
+        "name": "confirmed_at_ms",
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "last_check_in_at_ms",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,13 +115,13 @@
       },
       {
         "name": "is_removed!: bool",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": "Expression"
       },
       {
         "name": "held_task: i64",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -121,7 +132,7 @@
       },
       {
         "name": "free_since_ms: i64",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": "Expression"
       }
@@ -137,6 +148,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       false,
@@ -144,5 +156,5 @@
       true
     ]
   },
-  "hash": "4e11a577d163559d160f9af52e39b62f7e220518c52aa6a292df28c86a4f6ae8"
+  "hash": "503020c4eadc0292e43b71a2c36b2aca3a3ec7239cbb8ce0f07457f551696656"
 }

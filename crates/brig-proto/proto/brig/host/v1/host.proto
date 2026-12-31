@@ -182,6 +182,10 @@ message RegisterWorkerRequest {
   // The name of the Repository it is made for, which never changes. Absent, it has
   // none.
   optional string repository = 4;
+  // The kits its Sandbox is made with besides those every Worker gets and those of
+  // its Repository, each a reference `sbx` takes: one line of 1 to 4,096 bytes. They
+  // are not read.
+  repeated string kits = 5;
 }
 
 // The Worker was registered, and is pending.
@@ -272,6 +276,8 @@ message Worker {
   uint32 port = 11;
   // Whether a pane is open on it.
   PaneStanding pane = 12;
+  // The kits of its own that it was registered with.
+  repeated string kits = 13;
 }
 
 // Whether a Worker can work, and if not, why.

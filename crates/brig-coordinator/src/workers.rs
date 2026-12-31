@@ -38,6 +38,8 @@ pub struct Worker {
     pub brig_worker_version: String,
     /// The hash of the `brig-worker` kit the Worker was registered with.
     pub kit_hash: String,
+    /// The kits of its own that the Worker was registered with.
+    pub kits: Vec<String>,
     /// Whether the Worker can work, and if not, why.
     pub standing: WorkerStanding,
     /// When the Coordinator last accepted a call from it. None when it never has.
@@ -96,6 +98,7 @@ pub enum RegisterWorkerError {
 
 impl Coordinator {
     /// Registers a Worker as pending and records it. Its token is new, and its port opens at once.
+    /// The port is not the one the last Worker of its name had, unless no other is free.
     ///
     /// Once begun this runs to its end, also when the caller stops waiting for it.
     pub async fn register_worker(
@@ -121,7 +124,22 @@ impl Coordinator {
             .filter(|worker| !worker.is_removed)
             .map(|worker| worker.port)
             .collect();
-        let (port, listener) = listen_on_free_port(&self.config.worker_ports, &of_others).await?;
+        let ports = &self.config.worker_ports;
+        let last = match &worker.name {
+            None => None,
+            Some(name) => self
+                .store
+                .last_port_of(name)
+                .await
+                .map_err(ChangeError::from)?,
+        };
+        let not_wanted = of_others.iter().copied().chain(last).collect();
+        let (port, listener) = match listen_on_free_port(ports, &not_wanted).await {
+            Err(RegisterWorkerError::NoFreePort(_)) => {
+                listen_on_free_port(ports, &of_others).await?
+            }
+            found => found?,
+        };
         let token_hash = token.hash();
         let at = self.clock.now();
         let (id, name) = self
@@ -202,6 +220,7 @@ impl Coordinator {
                 repository_name: worker.repository_name,
                 brig_worker_version: worker.brig_worker_version,
                 kit_hash: worker.kit_hash,
+                kits: worker.kits,
                 last_check_in_at: worker.last_check_in_at,
             })
             .collect())
@@ -291,6 +310,7 @@ mod tests {
         let coordinator = &served.coordinator;
         let ada = NewWorker {
             repository: Some(register_repository(coordinator, "brig").await),
+            kits: vec!["org/one:1".into()],
             ..new_worker("ada")
         };
         let first = coordinator
@@ -315,6 +335,7 @@ mod tests {
             repository_name: Some("brig".into()),
             brig_worker_version: "0.1.0".into(),
             kit_hash: "c0ffee".into(),
+            kits: vec!["org/one:1".into()],
             standing: WorkerStanding::Live,
             last_check_in_at: None,
             is_listening: false,
@@ -665,6 +686,23 @@ mod tests {
             .register_worker(new_worker("ada"), Door::Socket)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_worker_gets_another_port_than_the_last_of_its_name() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let register = async |name| {
+            let registered = coordinator.register_worker(new_worker(name), Door::Socket);
+            registered.await.unwrap()
+        };
+        let first = register("ada").await;
+        remove(coordinator, "ada").await.unwrap();
+        let second = register("ada").await;
+        assert_ne!(second.port, first.port);
+        assert_ne!(second.token.as_str(), first.token.as_str());
+        remove(coordinator, "ada").await.unwrap();
+        assert_ne!(register("ada").await.port, second.port);
     }
 
     #[tokio::test]

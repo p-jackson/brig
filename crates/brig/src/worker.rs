@@ -6,8 +6,8 @@ use std::process::Command;
 use anyhow::{Context, Result, anyhow, bail};
 use brig_coordinator::{Paths, VERSION};
 use brig_proto::host::{
-    ConfirmWorkerRequest, FreeWorkerNameRequest, RegisterWorkerRequest, RegisterWorkerResponse,
-    RemoveWorkerRequest, Repository,
+    self, ConfirmWorkerRequest, FreeWorkerNameRequest, ListWorkersRequest, RegisterWorkerRequest,
+    RegisterWorkerResponse, RemoveWorkerRequest, Repository,
 };
 use clap::Args;
 use serde_json::Value;
@@ -15,6 +15,7 @@ use serde_json::Value;
 use crate::claude_settings::{self, Additions};
 use crate::client::{CallError, call};
 use crate::embedded::{self, Kits};
+use crate::github_token;
 use crate::origin::{self, Update};
 use crate::output::warn;
 use crate::repo;
@@ -39,13 +40,19 @@ pub struct Add {
     #[arg(help = "Its name, instead of its Repository's, or research, and a number")]
     name: Option<String>,
     #[arg(long = "kit", value_name = "REF")]
-    #[arg(help = "One more kit for its Sandbox, handed to sbx as it is; may be repeated")]
-    kits: Vec<OsString>,
+    #[arg(help = "One more kit for its Sandbox, as `sbx` takes it; may be repeated")]
+    kits: Vec<String>,
 }
 
 struct ForRepository {
     registered: Repository,
     addresses: Vec<String>,
+}
+
+struct Ready {
+    embedded: Kits,
+    from_the_host: FromTheHost,
+    repository: Option<ForRepository>,
 }
 
 struct FromTheHost {
@@ -54,49 +61,85 @@ struct FromTheHost {
     attribution: Option<Value>,
 }
 
-pub fn add(paths: &Paths, add: Add) -> Result<()> {
-    let embedded = embedded::kits(paths.data_directory())
-        .context("could not unpack the kits")?
-        .context(
-            "this brig carries no brig-worker to put in a Sandbox: build one that does with \
-             `cargo xtask build`",
+impl Ready {
+    fn new(paths: &Paths, repository: Option<&str>) -> Result<Self> {
+        let embedded = embedded::kits(paths.data_directory())
+            .context("could not unpack the kits")?
+            .context(
+                "this brig carries no brig-worker to put in a Sandbox: build one that does with \
+                 `cargo xtask build`",
+            )?;
+        warn_of_another_version()?;
+        Ok(Self {
+            embedded,
+            from_the_host: FromTheHost::read()?,
+            repository: repository
+                .map(|name| ForRepository::ready(paths, name))
+                .transpose()?,
+        })
+    }
+
+    fn make(self, paths: &Paths, name: Option<String>, kits: Vec<String>) -> Result<()> {
+        let repository = self.repository.as_ref();
+        let request = RegisterWorkerRequest {
+            name,
+            brig_worker_version: VERSION.into(),
+            kit_hash: self.embedded.brig_worker_hash.clone(),
+            repository: repository.map(|made| made.registered.name.clone()),
+            kits: kits.clone(),
+        };
+        let worker = call(paths, async |client| client.register_worker(request).await)?;
+        let sandbox = Sandbox::of_worker(&worker.name);
+        let making = Making {
+            paths,
+            worker: &worker,
+            sandbox: &sandbox,
+            repository,
+            from_the_host: &self.from_the_host,
+        };
+        making
+            .provision(&kits_for(repository, self.embedded, kits))
+            .with_context(|| format!("could not make the Worker {}", worker.name))?;
+        let mut stdout = io::stdout().lock();
+        writeln!(
+            stdout,
+            "Made the Worker {} in the Sandbox {}",
+            worker.name,
+            sandbox.name()
         )?;
-    warn_of_another_version()?;
-    let from_the_host = FromTheHost::read()?;
-    let repository = add
-        .repository
-        .map(|name| ForRepository::ready(paths, &name))
-        .transpose()?;
-    let request = RegisterWorkerRequest {
-        name: add.name,
-        brig_worker_version: VERSION.into(),
-        kit_hash: embedded.brig_worker_hash.clone(),
-        repository: repository.as_ref().map(|made| made.registered.name.clone()),
-    };
-    let worker = call(paths, async |client| client.register_worker(request).await)?;
-    let sandbox = Sandbox::of_worker(&worker.name);
-    let making = Making {
-        paths,
-        worker: &worker,
-        sandbox: &sandbox,
-        repository: repository.as_ref(),
-        from_the_host: &from_the_host,
-    };
-    making
-        .provision(&kits_for(repository.as_ref(), embedded, add.kits))
-        .with_context(|| format!("could not make the Worker {}", worker.name))?;
-    let mut stdout = io::stdout().lock();
-    writeln!(
-        stdout,
-        "Made the Worker {} in the Sandbox {}",
-        worker.name,
-        sandbox.name()
-    )?;
-    writeln!(stdout, "Next: brig worker open {}", worker.name)?;
-    Ok(())
+        writeln!(stdout, "Next: brig worker open {}", worker.name)?;
+        Ok(())
+    }
+}
+
+pub fn add(paths: &Paths, add: Add) -> Result<()> {
+    let kits = repo::kits_from_anywhere(add.kits)?;
+    Ready::new(paths, add.repository.as_deref())?.make(paths, add.name, kits)
 }
 
 pub fn remove(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
+    take_away(paths, name, is_forced, "remove")?;
+    writeln!(io::stdout(), "Removed the Worker {name}")?;
+    Ok(())
+}
+
+pub fn recreate(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
+    let known = call(paths, async |client| {
+        client.list_workers(ListWorkersRequest {}).await
+    })?;
+    let mut known = known.workers.into_iter();
+    let worker = known
+        .find(|worker| worker.name == name)
+        .with_context(|| format!("there is no Worker named `{name}`"))?;
+    let ready = Ready::new(paths, worker.repository.as_deref())?;
+    take_away(paths, name, is_forced, "recreate")?;
+    let add = command_that_adds(&worker);
+    ready
+        .make(paths, Some(worker.name), worker.kits)
+        .with_context(|| format!("the Worker {name} is gone, and only `{add}` makes it again"))
+}
+
+fn take_away(paths: &Paths, name: &str, is_forced: bool, command: &str) -> Result<()> {
     let sandbox = Sandbox::of_worker(name);
     let request = RemoveWorkerRequest {
         name: name.into(),
@@ -107,13 +150,33 @@ pub fn remove(paths: &Paths, name: &str, is_forced: bool) -> Result<()> {
     if !clean_up(&sandbox, removed.checkout.as_deref()) {
         bail!(
             "the Worker {name} is removed, but not all that it left behind is: run \
-             `brig worker remove {name}` again to finish, which frees its name"
+             `brig worker {command} {name}` again to finish, which frees its name"
         );
     }
     free_name(paths, removed.id)
-        .with_context(|| format!("the Worker {name} is removed, but its name is not free yet"))?;
-    writeln!(io::stdout(), "Removed the Worker {name}")?;
-    Ok(())
+        .with_context(|| format!("the Worker {name} is removed, but its name is not free yet"))
+}
+
+fn command_that_adds(worker: &host::Worker) -> String {
+    let words = ["brig", "worker", "add"].into_iter();
+    let repository = worker.repository.iter().flat_map(|name| ["--repo", name]);
+    let kits = worker.kits.iter().flat_map(|kit| ["--kit", kit]);
+    words
+        .chain(repository)
+        .chain(["--name", &worker.name])
+        .chain(kits)
+        .map(in_shell_quotes)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn in_shell_quotes(word: &str) -> String {
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "-_./:@+=,%".contains(letter);
+    if word.chars().all(is_plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 enum Undone {
@@ -191,7 +254,7 @@ impl Making<'_> {
             .allow_network(&format!("localhost:{}", self.worker.port))
             .context("adding the network rule failed")?;
         let registered = self.repository.map(|made| &made.registered);
-        if let Some(command) = registered.and_then(github_token_command) {
+        if let Some(command) = registered.and_then(github_token::command_of) {
             sandbox
                 .set_github_token(command)
                 .context("setting the Repository's GitHub token on the Sandbox failed")?;
@@ -267,7 +330,7 @@ impl Making<'_> {
         let Some(ForRepository { registered, .. }) = self.repository else {
             return Ok(());
         };
-        if github_token_command(registered).is_some() {
+        if github_token::command_of(registered).is_some() {
             sandbox
                 .run(&["git", "-C", &registered.path, "ls-remote", "origin", "HEAD"])
                 .map_err(|error| anyhow!("{error:#}\n{PERMISSIONS}"))
@@ -277,22 +340,17 @@ impl Making<'_> {
     }
 }
 
-fn github_token_command(registered: &Repository) -> Option<&str> {
-    registered.github.as_ref()?;
-    registered.github_token_command.as_deref()
-}
-
 fn kits_for(
     repository: Option<&ForRepository>,
     embedded: Kits,
-    more: Vec<OsString>,
+    more: Vec<String>,
 ) -> Vec<OsString> {
     let mut kits = vec![embedded.brig_worker.into_os_string()];
     if let Some(made) = repository {
         kits.push(embedded.gh_stack.into_os_string());
         kits.extend(made.registered.kits.iter().map(OsString::from));
     }
-    kits.extend(more);
+    kits.extend(more.into_iter().map(OsString::from));
     kits
 }
 
@@ -456,4 +514,26 @@ fn git_setting(key: &str) -> Result<String> {
         );
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_that_adds_a_worker_again_is_safe_to_paste() {
+        let worker = |repository: Option<&str>, kits: &[&str]| host::Worker {
+            name: "ada".into(),
+            repository: repository.map(Into::into),
+            kits: kits.iter().copied().map(Into::into).collect(),
+            ..Default::default()
+        };
+        let least = command_that_adds(&worker(None, &[]));
+        assert_eq!(least, "brig worker add --name ada");
+        let full = worker(Some("web"), &["org/one:1", "/srv/ada's kit", "$(id)"]);
+        assert_eq!(
+            command_that_adds(&full),
+            r"brig worker add --repo web --name ada --kit org/one:1 --kit '/srv/ada'\''s kit' --kit '$(id)'"
+        );
+    }
 }

@@ -8,8 +8,8 @@ use brig_testkit::{Answer, BrigHome, RunningCoordinator, SbxStandIn, fixture_che
 use snapbox::str;
 
 use crate::worker::{
-    STOCK_SETTINGS, VERSION, assert_history, built_home, failing, is, port_and_token, saying,
-    words, worker_add,
+    STOCK_SETTINGS, VERSION, assert_history, built_home, failing, from_here, is, port_and_token,
+    saying, words, worker, worker_add,
 };
 
 const ON_GITHUB: &str = "git@github.com:p-jackson/brig.git";
@@ -136,7 +136,7 @@ fn expect(stand_in: &SbxStandIn, steps: &[Vec<&str>]) -> Result<()> {
 }
 
 fn expect_removal(stand_in: &SbxStandIn) -> Result<()> {
-    stand_in.expect(["ls"], &saying("brig-brig-1\n"))?;
+    stand_in.expect(["ls", "--quiet"], &saying("brig-brig-1\n"))?;
     stand_in.expect(["rm", "--force", SANDBOX], &Answer::default())
 }
 
@@ -175,13 +175,13 @@ Next: brig worker open brig-1
     let expected = [
         &["create", "claude", "--name", SANDBOX, "--skills", "off"][..],
         &["--kit", &brig_worker, "--kit", &gh_stack],
-        &["--kit", "org/node:1", "--kit", "./one"],
+        &["--kit", "org/node:1", "--kit", &from_here("one")],
         &["--env", &url, "--env", "BRIG_WORKER_TOKEN"],
         &["--clone", clone],
     ];
     assert_eq!(made[2], expected.concat());
     let token = ["secret", "set", "github", "--sandbox", SANDBOX];
-    let command = ["--command", TOKEN_COMMAND];
+    let command = ["--no-input", "--command", TOKEN_COMMAND];
     assert_eq!(made[4], [&token[..], &command].concat());
     let set: Vec<_> = made
         .iter()
@@ -373,4 +373,114 @@ warning: the Worker starts from what the checkout of brig holds already, because
     let said = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
     assert!(!said.contains("error:"), "{said}");
     assert_eq!(stand_in.calls().unwrap().len(), steps.len() + 1);
+}
+
+fn with_a_worker_and_an_edited_repository() -> Result<(Registered, u16)> {
+    let registered = Registered::on_github()?;
+    let stand_in = SbxStandIn::new()?;
+    expect(&stand_in, &steps())?;
+    let own_kits = ["--kit", "org/own:1", "--kit", "an own kit"];
+    registered.add(&stand_in, &own_kits).code(0);
+    let (port, _) = port_and_token(&stand_in.calls()?)?;
+    let other = registered.home.path().join("other");
+    write_script(&other, WRITES_WHAT_IT_WAS_TOLD)?;
+    let stand_in = SbxStandIn::new()?;
+    stand_in.expect(["ls"], &saying("brig-brig-1\n"))?;
+    stand_in.expect(["secret", "rm"], &Answer::default())?;
+    stand_in.expect(["secret", "set"], &Answer::default())?;
+    registered
+        .home
+        .brig(["repo", "edit", "brig", "--kit", "org/node:2"])
+        .args(["--setup", "other"])
+        .args(["--github-token-command", "pass show b"])
+        .current_dir(registered.home.path())
+        .envs(stand_in.environment())
+        .assert()
+        .code(0);
+    git(&registered.checkout, ["update-ref", LEFT_BY_SBX, "HEAD"])?;
+    Ok((registered, port))
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn a_recreated_worker_keeps_its_own_kits_and_takes_what_its_repository_has_now() {
+    let (registered, port) = with_a_worker_and_an_edited_repository().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in).unwrap();
+    expect(&stand_in, &steps()).unwrap();
+    worker(&registered.home, &stand_in, &["recreate", "brig-1"])
+        .code(0)
+        .stdout_eq(str![[r#"
+Made the Worker brig-1 in the Sandbox brig-brig-1
+Next: brig worker open brig-1
+
+"#]])
+        .stderr_eq("Copying\n");
+    let calls = stand_in.calls().unwrap();
+    let (new_port, _) = port_and_token(&calls).unwrap();
+    assert_ne!(new_port, port);
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    let made: Vec<_> = calls.iter().map(words).collect();
+    let first: Vec<_> = made.iter().take(5).map(|words| &*words[0]).collect();
+    assert_eq!(first, ["version", "ls", "rm", "ls", "create"]);
+    let kits = made[4].iter().skip_while(|word| *word != "org/node:2");
+    let kits: Vec<_> = kits.step_by(2).take(3).collect();
+    assert_eq!(kits, ["org/node:2", "org/own:1", "an own kit"]);
+    assert_eq!(made[6].last().unwrap(), "pass show b");
+    assert!(registered.home.path().join("other.told").exists());
+    assert!(!registered.has_ref(LEFT_BY_SBX));
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn a_recreation_that_fails_says_which_step_and_that_the_worker_is_gone() {
+    let (registered, port) = with_a_worker_and_an_edited_repository().unwrap();
+    let home = &registered.home;
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in).unwrap();
+    expect(&stand_in, &steps()[..2]).unwrap();
+    stand_in.expect(["policy"], &failing("no luck")).unwrap();
+    expect_removal(&stand_in).unwrap();
+    worker(home, &stand_in, &["recreate", "brig-1"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: the Worker brig-1 is gone, and only `brig worker add --repo brig --name brig-1 --kit org/own:1 --kit 'an own kit'` makes it again: could not make the Worker brig-1: adding the network rule failed: `sbx policy` ended with exit status: 1: no luck
+
+"#]]);
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    worker(home, &stand_in, &["list"]).code(0).stdout_eq("");
+}
+
+#[test]
+#[ignore = "needs `cargo xtask build`"]
+fn a_recreation_that_cannot_begin_or_is_cut_short_is_run_again() {
+    let (registered, port) = with_a_worker_and_an_edited_repository().unwrap();
+    let recreate =
+        |stand_in: &SbxStandIn| worker(&registered.home, stand_in, &["recreate", "brig-1"]);
+    let secret = registered.checkout.join(".env");
+    fs::write(&secret, "").unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect(&stand_in, &[]).unwrap();
+    recreate(&stand_in)
+        .code(1)
+        .stderr_eq("error: the Coordinator refused: the checkout is not clean: ignored: .env\n");
+    TcpStream::connect(("127.0.0.1", port)).unwrap();
+    fs::remove_file(secret).unwrap();
+
+    expect(&stand_in, &[]).unwrap();
+    stand_in.expect(["ls"], &saying("brig-brig-1\n")).unwrap();
+    stand_in.expect(["rm"], &failing("in use")).unwrap();
+    recreate(&stand_in).code(1).stdout_eq("").stderr_eq(str![[r#"
+warning: could not remove the Sandbox brig-brig-1: [..]
+error: the Worker brig-1 is removed, but not all that it left behind is: run `brig worker recreate brig-1` again to finish, which frees its name
+
+"#]]);
+
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in).unwrap();
+    expect(&stand_in, &steps()).unwrap();
+    recreate(&stand_in).code(0);
+    let created = words(&stand_in.calls().unwrap()[4]);
+    assert!(created.contains(&"org/own:1".to_owned()));
 }

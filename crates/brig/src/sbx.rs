@@ -12,6 +12,7 @@ use serde_json::Value;
 pub const SSH_AGENT: &str = "SSH_AUTH_SOCK";
 const PROGRAM: &str = "sbx";
 const TESTED_VERSION: &str = "v0.57.0";
+const NO_SECRET: &str = "no secret found for service";
 
 pub struct Sandbox {
     name: String,
@@ -124,8 +125,16 @@ impl Sandbox {
 
     pub fn set_github_token(&self, command: &str) -> Result<()> {
         let words = ["secret", "set", "github", "--sandbox"];
-        answer_of(sbx(words).args([&self.name, "--command", command]))?;
+        answer_of(sbx(words).args([&self.name, "--no-input", "--command", command]))?;
         Ok(())
+    }
+
+    pub fn remove_github_token(&self) -> Result<()> {
+        let words = ["secret", "rm", "github", "--force", "--sandbox"];
+        match answer_of(sbx(words).arg(&self.name)) {
+            Err(error) if !error.to_string().contains(NO_SECRET) => Err(error),
+            _ => Ok(()),
+        }
     }
 
     pub fn run(&self, words: &[&str]) -> Result<String> {

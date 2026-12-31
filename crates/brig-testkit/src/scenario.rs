@@ -53,6 +53,10 @@ pub fn one_live_worker(paths: &Paths) -> Result<LiveWorker> {
     workers.pop().context("no Worker was registered")
 }
 
+pub fn live_workers_of_a_repository(paths: &Paths, names: &[&str]) -> Result<Vec<LiveWorker>> {
+    live_workers(paths, names, Some("brig"))
+}
+
 pub fn live_workers_with_no_repository(paths: &Paths, names: &[&str]) -> Result<Vec<LiveWorker>> {
     live_workers(paths, names, None)
 }
@@ -184,6 +188,7 @@ async fn pending_worker(
         repository,
         brig_worker_version: "0.1.0".into(),
         kit_hash: "0".repeat(64),
+        kits: vec!["org/own:1".into()],
     };
     let registration = coordinator.register_worker(worker, Door::Socket).await?;
     Ok(LiveWorker {
