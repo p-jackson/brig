@@ -39,7 +39,7 @@ The file is TOML and holds a table for each reviewer that the Change needs:
   reviewer = \"code\"         code, security or interface, none of them twice
   result = \"pass\"           pass or changes, or could-not-run for the interface review
   attachment = 7            the id of an Attachment labelled self-review with what this reviewer
-                            found, which no other reviewer has
+                            found; reviewers who wrote the same text share one
 
   code       every Change needs it
   security   needed when the Risk Level is medium or high, a Sensitive Area is declared or a Watched

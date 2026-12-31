@@ -78,8 +78,8 @@ service WorkerService {
 // other calls because its messages may be far longer.
 service AttachmentService {
   // Adds an Attachment to the Task the caller holds. The same text with the same
-  // label and Change under the same Claim is added once, and answered with the same
-  // id each time. FAILED_PRECONDITION when the Task has no such Change.
+  // label and Change under the same Claim is answered with the same id until a Move
+  // names it, and is another Attachment after that. FAILED_PRECONDITION when the Task has no such Change.
   // RESOURCE_EXHAUSTED when the Claim has as many as it may.
   rpc AddAttachment(AddAttachmentRequest) returns (AddAttachmentResponse);
 }
@@ -558,7 +558,8 @@ message ReviewerResult {
   // What it said.
   ReviewResult result = 2;
   // The id of an Attachment labelled self-review with what it found, written under
-  // this Claim and named by no Move before nor by another result.
+  // this Claim and named by no Move before. Reviewers who wrote the same text share
+  // one.
   int64 attachment_id = 3;
 }
 

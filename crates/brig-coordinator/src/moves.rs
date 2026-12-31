@@ -36,6 +36,7 @@ mod tests {
 
     use super::*;
     use crate::TaskChange;
+    use crate::attachments::tests::attach;
     use crate::claims::tests::{out_of_order, reason, release, start};
     use crate::declarations::tests::declare;
     use crate::implementing::tests::{Building, git};
@@ -57,6 +58,18 @@ mod tests {
             checks_attachment_id: id,
         };
         request.try_into().unwrap()
+    }
+
+    fn passes(attachments: &[i64]) -> Vec<ReviewerResult> {
+        let reviewers = [worker::Reviewer::Code, worker::Reviewer::Security];
+        let results = reviewers.into_iter().zip(attachments);
+        results
+            .map(|(reviewer, &attachment_id)| ReviewerResult {
+                reviewer: reviewer.into(),
+                result: ReviewResult::Pass.into(),
+                attachment_id,
+            })
+            .collect()
     }
 
     fn shown(accepted: &Accepted) -> (Stage, Option<&str>, Option<u32>) {
@@ -101,6 +114,12 @@ mod tests {
                 results,
             };
             request.try_into().unwrap()
+        }
+
+        async fn count_of_moves(&self) -> i64 {
+            let moves = sqlx::query_scalar("SELECT count(*) FROM moves");
+            let pool = self.coordinator().store.pool();
+            moves.fetch_one(pool).await.unwrap()
         }
 
         async fn shows(&self) -> Vec<TaskChange> {
@@ -259,6 +278,7 @@ mod tests {
             sent.reverse();
         }
         assert_eq!(answers[0], answers[1]);
+        assert_eq!(building.count_of_moves().await, 4);
         sent.pop();
         let made = building.reviewed("schema", sent.clone());
         let refused = coordinator.make_move(building.worker, made).await;
@@ -351,6 +371,108 @@ mod tests {
         let looked = (worker::Reviewer::Interface, ReviewResult::CouldNotRun);
         let reviewed = building.review("schema", &[PASS, SAFE, looked]).await;
         assert_eq!(shown(&reviewed.unwrap()), (Stage::Verdict, None, None));
+    }
+
+    #[tokio::test]
+    async fn later_rounds_and_two_reviewers_may_have_the_same_text() {
+        let building = Building::of(&["schema", "api"]).await;
+        let (coordinator, task) = (building.coordinator(), building.task);
+        let attach = |label| attach(coordinator, building.worker, task, label, "- None\n");
+        let head = building.commits(&[("Cargo.lock", "a\n"), (".envrc", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        let mut attached = Vec::new();
+        for (round, result) in [(1, ChecksResult::Fail), (2, ChecksResult::Fail)] {
+            let id = attach(AttachmentLabel::Checks).await.unwrap();
+            assert_eq!(attach(AttachmentLabel::Checks).await.unwrap(), id);
+            assert!(!attached.contains(&id));
+            attached.push(id);
+            let made = checks(task, "schema", &head, result, id);
+            for _ in 0..2 {
+                let accepted = coordinator.make_move(building.worker, made.clone());
+                assert_eq!(accepted.await.unwrap().round, Some(round));
+            }
+        }
+        let api = building.commits(&[("b", "b\n")]);
+        building.implement("api", None, &api).await.unwrap();
+        for (change, head) in [("schema", &head), ("api", &api)] {
+            let id = attach(AttachmentLabel::Checks).await.unwrap();
+            let made = checks(task, change, head, ChecksResult::Pass, id);
+            coordinator.make_move(building.worker, made).await.unwrap();
+        }
+
+        let before = building.count_of_moves().await;
+        let mut last = None;
+        for reviews in 1..=2 {
+            let ids = [
+                attach(AttachmentLabel::SelfReview).await.unwrap(),
+                attach(AttachmentLabel::SelfReview).await.unwrap(),
+            ];
+            assert_eq!(ids[0], ids[1]);
+            assert_ne!(last.replace(ids[0]), Some(ids[0]));
+            let made = building.reviewed("schema", passes(&ids));
+            for _ in 0..2 {
+                let accepted = coordinator.make_move(building.worker, made.clone());
+                let accepted = accepted.await.unwrap();
+                assert_eq!(shown(&accepted).1, Some("api"));
+            }
+            assert_eq!(building.count_of_moves().await, before + reviews);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_self_review_made_again_after_a_declaration_is_not_taken_for_a_repeat() {
+        let building = Building::of(&["schema"]).await;
+        let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        let checked = building.check("schema", &head, ChecksResult::Pass);
+        checked.await.unwrap();
+        let id = building.attach(AttachmentLabel::SelfReview).await;
+        let other = building.attach(AttachmentLabel::SelfReview).await;
+        let made = building.reviewed("schema", passes(&[id, other]));
+        let accepted = coordinator.make_move(worker, made.clone()).await;
+        assert_eq!(shown(&accepted.unwrap()).0, Stage::Verdict);
+        let before = building.count_of_moves().await;
+
+        for level in [2, 3] {
+            let raise = |request: &mut worker::DeclareRequest| {
+                request.touches_interface = false;
+                request.risk_level = Some(level);
+            };
+            let declared = declare(coordinator, worker, task, "schema", raise).await;
+            declared.unwrap();
+            let refused = coordinator.make_move(worker, made.clone()).await;
+            let expected = (RefusalReason::AttachmentUsed, EVERY_MOVE.to_vec());
+            assert_eq!(out_of_order(refused), expected);
+            assert_eq!(building.count_of_moves().await, before);
+        }
+        let refused = building.review("schema", &[PASS]).await;
+        assert_eq!(reason(refused), RefusalReason::ReviewMissing);
+        let reviewed = building.review("schema", &[PASS, SAFE]).await;
+        assert_eq!(shown(&reviewed.unwrap()).0, Stage::Verdict);
+    }
+
+    #[tokio::test]
+    async fn a_change_above_one_that_is_not_implemented_takes_no_move() {
+        let building = Building::of(&["schema", "api", "web"]).await;
+        let coordinator = building.coordinator();
+        let head = building.commits(&[("a", "a\n")]);
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        for made in [
+            building.made("web", None, &head, evidence),
+            checks(building.task, "web", &head, ChecksResult::Pass, evidence),
+            building.reviewed("web", passes(&[evidence])),
+        ] {
+            let refused = coordinator.make_move(building.worker, made).await;
+            let Err(WorkerCallError::Refused { refusal, .. }) = refused else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(refusal.reason(), RefusalReason::ChangeBelowNotImplemented);
+            assert_eq!(refusal.change(), "schema");
+            let accepted_next: Vec<_> = refusal.accepted_next().collect();
+            assert_eq!(accepted_next, [worker::Move::Implement]);
+        }
+        building.implement_first(&head).await.unwrap();
     }
 
     #[tokio::test]

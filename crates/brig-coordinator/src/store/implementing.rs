@@ -15,7 +15,7 @@ use super::progress::progress_of;
 use super::stuck::end_being_stuck;
 use crate::claims::WorkerCallError;
 use crate::git::{Fetched, GitError, MOST_FETCHED_FOR_A_CLAIM};
-use crate::implementing::{Begun, Implemented, ToFetch, not_fetched};
+use crate::implementing::{Begun, Implemented, ToFetch, not_fetched, refused};
 
 impl Store {
     pub async fn begin_implement(
@@ -44,6 +44,7 @@ impl Store {
         Ok(Begun::ToFetch(ToFetch {
             room: MOST_FETCHED_FOR_A_CLAIM.saturating_sub(fetched_bytes),
             base: allowed.base.ok_or(sqlx::Error::RowNotFound)?,
+            accepted_next: allowed.accepted_next,
             worker_name: of_worker.name,
             checkout: of_worker.checkout.ok_or(sqlx::Error::RowNotFound)?.into(),
         }))
@@ -66,7 +67,7 @@ impl Store {
             call.transaction.commit().await?;
             return Ok(implemented);
         }
-        check(&mut call.transaction, held, last.as_ref(), made).await?;
+        let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
         let MoveValues::Implement(built) = &made.values else {
             return Err(sqlx::Error::RowNotFound.into());
         };
@@ -79,8 +80,10 @@ impl Store {
         }
         end_being_stuck(&mut call.transaction, claim, at).await?;
         let implemented = implemented(&mut call.transaction, held, made).await?;
-        keep.await
-            .map_err(|error| not_fetched(made.task, &error).about(made.task))?;
+        keep.await.map_err(|error| {
+            let reason = not_fetched(made.task, &error);
+            refused(made.task, reason, &allowed.accepted_next)
+        })?;
         call.transaction.commit().await?;
         Ok(implemented)
     }
@@ -97,16 +100,18 @@ pub fn base_of(changes: &[ChangeProgress], built: &BuiltChange) -> Result<Commit
         return base.ok_or_else(|| Refusal::from(RefusalReason::NoBase).naming("base"));
     };
     let key = below.key.as_str();
-    let Some(commits) = &below.commits else {
-        let reason = RefusalReason::ChangeBelowNotImplemented;
-        return Err(Refusal::from(reason).of_change(key));
-    };
-    let head = &commits.head;
+    let head = below.commits.as_ref().map(|commits| &commits.head);
+    let head = head.ok_or_else(|| below_is_not_implemented(below))?;
     if built.base.as_ref().is_some_and(|base| base != head) {
         let refusal = Refusal::from(RefusalReason::BaseNotTheHeadBelow);
         return Err(refusal.naming("base").of_change(key));
     }
     Ok(head.clone())
+}
+
+pub fn below_is_not_implemented(below: &ChangeProgress) -> Refusal {
+    let refusal = Refusal::from(RefusalReason::ChangeBelowNotImplemented);
+    refusal.of_change(below.key.as_str())
 }
 
 async fn watched_paths_of(

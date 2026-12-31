@@ -2,6 +2,8 @@
 
 mod key;
 
+use std::collections::BTreeSet;
+
 use brig_domain::{Move, MoveValues, NewMove, TaskKind};
 use brig_proto::decode_strict;
 use brig_proto::worker::{self, ReviewerResult, SelfReviewRequest};
@@ -18,11 +20,11 @@ fn is_result(sent: &ReviewerResult) -> bool {
         && (sent.result != COULD_NOT_RUN || sent.reviewer == INTERFACE)
 }
 
-fn shares_with_a_later_one(sent: &[ReviewerResult]) -> bool {
+fn names_a_reviewer_twice(sent: &[ReviewerResult]) -> bool {
     sent.iter().enumerate().any(|(place, one)| {
         sent.iter()
             .skip(place + 1)
-            .any(|other| other.reviewer == one.reviewer || other.attachment_id == one.attachment_id)
+            .any(|other| other.reviewer == one.reviewer)
     })
 }
 
@@ -32,7 +34,7 @@ fuzz_target!(|wire: &[u8]| {
     };
     let mut sent = request.results.clone();
     let is_move =
-        is_key(&request.change) && sent.iter().all(is_result) && !shares_with_a_later_one(&sent);
+        is_key(&request.change) && sent.iter().all(is_result) && !names_a_reviewer_twice(&sent);
     let made = NewMove::try_from(request.clone());
     assert_eq!(made.is_ok(), is_move);
     let Ok(made) = made else {
@@ -44,8 +46,8 @@ fuzz_target!(|wire: &[u8]| {
     assert!(made.repeats(&made));
     sent.sort_by_key(|sent| sent.reviewer);
     let attachments = made.attachments();
-    let expected = sent.iter().map(|sent| sent.attachment_id);
-    assert!(attachments.iter().map(|id| id.0).eq(expected));
+    let named: BTreeSet<_> = sent.iter().map(|sent| sent.attachment_id).collect();
+    assert!(attachments.iter().map(|id| id.0).eq(named));
     let MoveValues::SelfReview(reviewed) = made.values else {
         unreachable!("it is a Self-review Move");
     };

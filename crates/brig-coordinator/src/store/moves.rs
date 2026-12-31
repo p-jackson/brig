@@ -14,7 +14,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
-use super::implementing::base_of;
+use super::implementing::{base_of, below_is_not_implemented};
 use super::progress::{changes_of_claim, progress_of};
 use super::stuck::end_being_stuck;
 use super::task_changes::insert_changes;
@@ -30,7 +30,7 @@ impl Store {
     ) -> Result<Accepted, WorkerCallError> {
         let mut call = self.begin_call_about(made.task, worker, at).await?;
         let last = last_move(&mut call.transaction, worker, made.task).await?;
-        let is_repeated = last.as_ref().is_some_and(|last| made.repeats(last));
+        let mut is_repeated = last.as_ref().is_some_and(|last| made.repeats(last));
         let held = match holding(call.held.as_ref(), made.task) {
             Err(_) if is_repeated => {
                 call.transaction.commit().await?;
@@ -38,6 +38,11 @@ impl Store {
             }
             held => held?,
         };
+        if let MoveValues::SelfReview(reviewed) = &made.values {
+            let changes = changes_of_claim(&mut call.transaction, held.claim).await?;
+            is_repeated = is_repeated
+                && about(&changes, made).is_some_and(|change| change.still_counts(reviewed));
+        }
         if !is_repeated {
             let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
             let about = allowed.change.as_ref();
@@ -73,6 +78,7 @@ fn about<'a>(changes: &'a [ChangeProgress], made: &NewMove) -> Option<&'a Change
 
 pub struct Allowed {
     pub base: Option<CommitId>,
+    pub accepted_next: Vec<worker::Move>,
     change: Option<ChangeProgress>,
 }
 
@@ -100,10 +106,17 @@ pub async fn check(
         (None, Some(progress)) => progress.accepted_next,
         (None, None) => Vec::new(),
     };
+    let refusing = |refusal: Refusal| {
+        let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
+        refused_about_the_task(refusal.accepting(accepted_next).into())
+    };
     let is_in_order = match made.change() {
         Some(_) => !changes.is_empty(),
         None => accepted_next.contains(&made.kind()),
     };
+    if let Some(below) = change.and_then(|change| not_implemented_below(&changes, change)) {
+        return Err(refusing(below_is_not_implemented(below)));
+    }
     let mut refused = (!is_in_order).then_some(RefusalReason::MoveOutOfOrder);
     for attachment in attachments {
         if refused.is_some() {
@@ -123,12 +136,22 @@ pub async fn check(
         Some(reason) => Err(reason.into()),
         None => for_its_values(held, &changes, made),
     };
-    let base = base.map_err(|refusal: Refusal| {
-        let accepted_next = accepted_next.into_iter().map(worker::Move::from);
-        refused_about_the_task(refusal.accepting(accepted_next).into())
-    })?;
+    let base = base.map_err(refusing)?;
     let change = change.cloned();
-    Ok(Allowed { base, change })
+    let accepted_next = accepted_next.iter().copied().map(worker::Move::from);
+    Ok(Allowed {
+        base,
+        accepted_next: accepted_next.collect(),
+        change,
+    })
+}
+
+fn not_implemented_below<'a>(
+    changes: &'a [ChangeProgress],
+    change: &ChangeProgress,
+) -> Option<&'a ChangeProgress> {
+    let mut below = changes.iter().take_while(|below| below.key != change.key);
+    below.find(|below| below.commits.is_none())
 }
 
 fn for_its_values(

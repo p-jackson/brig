@@ -131,7 +131,7 @@ impl NewMove {
         }
     }
 
-    /// The Attachments it rests on.
+    /// The Attachments it rests on, each of them once.
     #[must_use]
     pub fn attachments(&self) -> Vec<AttachmentId> {
         let of_reviews = match &self.values {
@@ -140,7 +140,10 @@ impl NewMove {
         };
         let of_reviews = of_reviews.into_iter().flat_map(BTreeMap::values);
         let of_reviews = of_reviews.map(|review| review.attachment);
-        self.attachment.into_iter().chain(of_reviews).collect()
+        let mut attachments: Vec<_> = self.attachment.into_iter().chain(of_reviews).collect();
+        attachments.sort_unstable_by_key(|attachment| attachment.0);
+        attachments.dedup();
+        attachments
     }
 
     /// The key of the one Change it is about. None for a Move about the whole Task.
@@ -383,7 +386,7 @@ mod tests {
         let security = result(worker::Reviewer::Security, 5);
         let accepted = made(vec![code, security]);
         assert_eq!(accepted.kind(), Move::SelfReview);
-        assert_eq!(accepted.attachments(), [AttachmentId(6), AttachmentId(5)]);
+        assert_eq!(accepted.attachments(), [AttachmentId(5), AttachmentId(6)]);
         assert!(made(vec![security, code]).repeats(&accepted));
         assert!(!made(vec![code]).repeats(&accepted));
         assert_eq!(made(vec![]).attachments(), []);

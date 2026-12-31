@@ -62,7 +62,7 @@ words!(ReviewResult {
 pub struct GivenReview {
     /// The result.
     pub result: ReviewResult,
-    /// The Attachment with its findings, which is that of no other reviewer.
+    /// The Attachment with its findings. Reviewers who wrote the same text share one.
     pub attachment: AttachmentId,
 }
 
@@ -79,10 +79,6 @@ pub fn given_reviews(
             return Err(Malformed::CouldNotRun);
         }
         let attachment = AttachmentId(sent.attachment_id);
-        if reviews.values().any(|other| other.attachment == attachment) {
-            let field = "attachment_id";
-            return Err(Malformed::Twice { field });
-        }
         if reviews
             .insert(reviewer, GivenReview { result, attachment })
             .is_some()
@@ -106,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn each_reviewer_answers_once_with_an_attachment_of_its_own() {
+    fn each_reviewer_answers_once_and_names_an_attachment() {
         let given = given_reviews(vec![sent(3, 3, 7), sent(1, 1, 5), sent(2, 2, 6)]).unwrap();
         let given: Vec<_> = given
             .into_iter()
@@ -122,8 +118,8 @@ mod tests {
         let twice = |field| Err(Malformed::Twice { field });
         let refused = given_reviews(vec![sent(1, 1, 5), sent(1, 2, 6)]);
         assert_eq!(refused, twice("reviewer"));
-        let refused = given_reviews(vec![sent(1, 1, 5), sent(2, 1, 5)]);
-        assert_eq!(refused, twice("attachment_id"));
+        let shared = given_reviews(vec![sent(1, 1, 5), sent(2, 1, 5)]).unwrap();
+        assert!(shared.values().all(|given| given.attachment.0 == 5));
         let unspecified = |field| Err(Malformed::Unspecified { field });
         for unknown in [0, 4] {
             let refused = given_reviews(vec![sent(unknown, 1, 5)]);
