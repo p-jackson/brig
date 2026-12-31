@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use brig_coordinator::TaskSummary;
-use brig_domain::{TaskId, TaskState};
+use brig_domain::{AttachmentId, TaskId, TaskState};
 
 pub const ALL_TASKS: &str = "/tasks";
 pub const PANEL: &str = "panel";
@@ -67,6 +67,7 @@ impl Filter {
 pub struct Address {
     pub filter: Filter,
     pub picked: Option<TaskId>,
+    pub opened: Option<AttachmentId>,
     pub unfolded: BTreeSet<TaskId>,
 }
 
@@ -82,9 +83,13 @@ impl Address {
                     address.filter = asked_for.unwrap_or_default();
                 }
                 "task" => address.picked = task(),
+                "attachment" => address.opened = value.parse().ok().map(AttachmentId),
                 "unfolded" => address.unfolded.extend(task()),
                 _ => {}
             }
+        }
+        if address.picked.is_none() {
+            address.opened = None;
         }
         address
     }
@@ -100,14 +105,32 @@ impl Address {
     pub fn picking(&self, task: TaskId) -> String {
         let address = Self {
             picked: Some(task),
+            opened: None,
             ..self.clone()
         };
         address.at(PANEL)
     }
 
+    pub fn opening(&self, attachment: AttachmentId, focused: &str) -> String {
+        let address = Self {
+            opened: Some(attachment),
+            ..self.clone()
+        };
+        address.at(focused)
+    }
+
+    pub fn leaving(&self, focused: &str) -> String {
+        let address = Self {
+            opened: None,
+            ..self.clone()
+        };
+        address.at(focused)
+    }
+
     pub fn closing(&self, focused: &str) -> String {
         let address = Self {
             picked: None,
+            opened: None,
             ..self.clone()
         };
         address.at(focused)
@@ -134,6 +157,9 @@ impl Address {
         if let Some(task) = self.picked {
             add("task", &task.to_string());
         }
+        if let Some(attachment) = self.opened {
+            add("attachment", &attachment.to_string());
+        }
         for fold in &self.unfolded {
             add("unfolded", &fold.to_string());
         }
@@ -150,6 +176,10 @@ pub fn row_id(task: TaskId) -> String {
     format!("task-{task}")
 }
 
+pub fn attachment_id(attachment: AttachmentId) -> String {
+    format!("attachment-{attachment}")
+}
+
 pub fn fold_id(fold: TaskId) -> String {
     format!("fold-{fold}")
 }
@@ -164,6 +194,7 @@ mod tests {
         let expected = Address {
             filter: Filter::Ready,
             picked: Some(TaskId(7)),
+            opened: None,
             unfolded: [TaskId(1), TaskId(3)].into(),
         };
         assert_eq!(address, expected);
@@ -200,6 +231,34 @@ mod tests {
     }
 
     #[test]
+    fn an_opened_attachment_stays_open_until_another_task_is_picked() {
+        let address = Address::from_query("task=7&attachment=31&unfolded=1");
+        assert_eq!(address.opened, Some(AttachmentId(31)));
+        for (link, expected) in [
+            (
+                address.filtering(Filter::Ready),
+                "/tasks?filter=ready&task=7&attachment=31&unfolded=1#filter-ready",
+            ),
+            (
+                address.turning(TaskId(1)),
+                "/tasks?task=7&attachment=31#fold-1",
+            ),
+            (
+                address.opening(AttachmentId(32), "next"),
+                "/tasks?task=7&attachment=32&unfolded=1#next",
+            ),
+            (
+                address.leaving(&attachment_id(AttachmentId(31))),
+                "/tasks?task=7&unfolded=1#attachment-31",
+            ),
+            (address.picking(TaskId(7)), "/tasks?task=7&unfolded=1#panel"),
+            (address.closing("task-7"), "/tasks?unfolded=1#task-7"),
+        ] {
+            assert_eq!(link, expected);
+        }
+    }
+
+    #[test]
     fn what_an_address_cannot_mean_is_passed_over() {
         for query in [
             "",
@@ -207,6 +266,7 @@ mod tests {
             "filter=%3Cb%3E&task=seven",
             "task=&unfolded=x&=&&filter",
             "other=1",
+            "attachment=31",
             "task=99999999999999999999",
         ] {
             assert_eq!(Address::from_query(query), Address::default(), "{query}");

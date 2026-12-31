@@ -13,6 +13,7 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
+ammonia = "4"
 brig-domain = { path = "../crates/brig-domain" }
 brig-proto = { path = "../crates/brig-proto" }
 libfuzzer-sys = { version = "0.4.13", features = ["arbitrary-derive"] }
@@ -76,6 +77,13 @@ bench = false
 [[bin]]
 name = "implement_request"
 path = "fuzz_targets/implement_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markdown"
+path = "fuzz_targets/markdown.rs"
 test = false
 doc = false
 bench = false

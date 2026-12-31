@@ -121,11 +121,15 @@ mod tests {
 
         start(coordinator, ada).await;
         let label = AttachmentLabel::FollowUp;
+        assert_eq!(told(&mut updates), changed);
         let follow_up = attach(coordinator, ada, task, label, "- Later").await;
         let follow_up = AttachmentId(follow_up.unwrap());
-        told(&mut updates);
+        assert_eq!(told(&mut updates), changed);
+        let again = attach(coordinator, ada, task, label, "- Later").await;
+        assert_eq!(again.unwrap(), follow_up.0);
+        assert_eq!(told(&mut updates), []);
         hand_in_a_report(coordinator, ada, task).await;
-        assert_eq!(told(&mut updates), changed.repeat(2));
+        assert_eq!(told(&mut updates), changed.repeat(4));
         for expected in [&changed[..], &[]] {
             let marked = coordinator.mark_follow_up(follow_up, true, Door::Socket);
             marked.await.unwrap();
@@ -197,7 +201,7 @@ mod tests {
         let mut updates = coordinator.updates();
         let head = building.commits(&[("a", "a\n")]);
         building.implement_first(&head).await.unwrap();
-        assert_eq!(told(&mut updates), changed);
+        assert_eq!(told(&mut updates), changed.repeat(2));
         let raise = |request: &mut DeclareRequest| {
             request.touches_interface = true;
         };
@@ -206,11 +210,11 @@ mod tests {
         assert_eq!(told(&mut updates), changed);
         let checked = building.check("schema", &head, ChecksResult::Pass);
         checked.await.unwrap();
-        assert_eq!(told(&mut updates), changed);
+        assert_eq!(told(&mut updates), changed.repeat(2));
 
         let judged = vec![says("schema", Some(&head))];
         building.recommends(REVIEW_FIRST, judged).await.unwrap();
-        assert_eq!(told(&mut updates), changed);
+        assert_eq!(told(&mut updates), changed.repeat(2));
         let verdict_id = building.verdict().await.unwrap().id.0;
         let request = SendBackRequest {
             id: task,

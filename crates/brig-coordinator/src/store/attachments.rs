@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use brig_domain::{
     AttachmentId, AttachmentLabel, ChangeKey, NewAttachment, NewGuidance, TaskId, TaskState,
 };
@@ -15,6 +17,8 @@ use crate::claims::WorkerCallError;
 use crate::silence::Silence;
 use crate::{Attachment, Change, ChangeError, Door, ReadError, Unknown};
 
+const CHARACTERS_OF_AN_OPENING: i64 = 1_024;
+
 impl Store {
     pub async fn attachment(&self, id: AttachmentId) -> Result<(Attachment, String), ReadError> {
         let mut transaction = self.pool.begin().await?;
@@ -23,6 +27,25 @@ impl Store {
             .ok_or(Unknown::Attachment(id))?;
         let text = text(&mut transaction, id).await?;
         Ok((attachment, text))
+    }
+
+    pub async fn openings_of_attachments(
+        &self,
+        task: TaskId,
+        after: Option<AttachmentId>,
+    ) -> Result<BTreeMap<AttachmentId, String>, ReadError> {
+        let after = after.map(|id| id.0);
+        let openings = query!(
+            r#"SELECT id AS "id!", substr(text, 1, ?1) AS "opening!: String" FROM attachments
+               WHERE task_id = ?2 AND (?3 IS NULL OR id > ?3)"#,
+            CHARACTERS_OF_AN_OPENING,
+            task.0,
+            after
+        )
+        .map(|row| (AttachmentId(row.id), row.opening))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(openings.into_iter().collect())
     }
 
     pub async fn attachment_for_worker(
@@ -55,7 +78,7 @@ impl Store {
         attachment: &NewAttachment,
         most: u32,
         at: Timestamp,
-    ) -> Result<AttachmentId, WorkerCallError> {
+    ) -> Result<(AttachmentId, bool), WorkerCallError> {
         let mut call = self.begin_call_about(attachment.task, worker, at).await?;
         let claim = holding(call.held.as_ref(), attachment.task)?.claim;
         let label = attachment.label.as_str();
@@ -105,7 +128,7 @@ impl Store {
             insert(&mut call.transaction, &new, at).await?
         };
         call.transaction.commit().await?;
-        Ok(AttachmentId(id))
+        Ok((AttachmentId(id), added_before.is_none()))
     }
 
     pub async fn add_guidance(

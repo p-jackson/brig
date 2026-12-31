@@ -1,6 +1,7 @@
 use brig_coordinator::{Claim, TaskSummary};
 use brig_domain::{Stage, TaskId, TaskState};
 
+#[derive(PartialEq)]
 pub struct Standing {
     pub tone: &'static str,
     pub words: &'static str,

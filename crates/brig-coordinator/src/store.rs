@@ -454,8 +454,8 @@ pub mod tests {
                 change: None,
             };
             let attachment = NewAttachment::checked(request, 64).unwrap();
-            let id = store.add_attachment(1, &attachment, 9, at(3)).await;
-            let id = id.unwrap();
+            let added_now = store.add_attachment(1, &attachment, 9, at(3)).await;
+            let (id, _) = added_now.unwrap();
             added.push(id);
             let checks = NewMove {
                 task: TaskId(1),

@@ -78,7 +78,7 @@ test.describe("with Tasks in every state", () => {
     await expect(fold(page)).toHaveText("1 Task ended more than 14 days ago");
   });
 
-  test("the panel is always there and nothing a Worker wrote is shown", async ({ home, page }) => {
+  test("the panel is always there and says a Worker's words only as an Attachment's", async ({ home, page }) => {
     const { url } = await home.startCoordinator();
     await home.signIn(page);
     const box = await panel(page).boundingBox();
@@ -87,6 +87,13 @@ test.describe("with Tasks in every state", () => {
     for (let task = 1; task <= 13; task += 1) {
       await page.goto(`${url}/tasks?unfolded=1&task=${task.toString()}`);
       await expect(panel(page).getByRole("heading", { name: "History" })).toBeVisible();
+      const attachments = page.locator("#attachments");
+      if (await attachments.isVisible()) {
+        await expect(attachments).toContainText("by Worker");
+        await attachments.evaluate((list) => {
+          list.remove();
+        });
+      }
       expect(await page.content()).not.toMatch(written);
     }
     expect(await home.brig("task", "show", "9")).toMatch(written);

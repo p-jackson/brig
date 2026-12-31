@@ -1,0 +1,15 @@
+# Queues
+
+- **Use** the `outbox`
+- It *retries*
+  1. at once
+  2. later
+
+> Quoted\
+> twice
+
+---
+
+```rust
+let a = "<b>";
+```

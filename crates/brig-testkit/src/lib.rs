@@ -1,4 +1,5 @@
 mod all_tasks;
+mod attachments;
 mod browser;
 mod checkout;
 mod home;
