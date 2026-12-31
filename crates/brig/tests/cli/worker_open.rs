@@ -76,7 +76,7 @@ impl Open {
         Ok(kill_process(Pid::from_child(child), signal)?)
     }
 
-    fn signal_all(&self, signal: Signal) -> Result<()> {
+    pub fn signal_all(&self, signal: Signal) -> Result<()> {
         let child = self.child.as_ref().context("it has ended")?;
         Ok(kill_process_group(Pid::from_child(child), signal)?)
     }

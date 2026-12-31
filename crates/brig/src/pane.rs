@@ -3,6 +3,7 @@ use std::time::Duration;
 use anyhow::{Error, Result, anyhow, bail};
 use brig_coordinator::Paths;
 use brig_proto::host::{HoldPaneRequest, HoldPaneResponse, PaneTaken, WorkStanding};
+use brig_proto::worker::{Refusal, RefusalReason};
 use tokio::time::{sleep, timeout};
 use tonic::{Code, Status};
 
@@ -13,6 +14,7 @@ const BEFORE_ASKING_AGAIN: Duration = Duration::from_secs(1);
 const BEFORE_CHECKING_AGAIN: Duration = Duration::from_millis(50);
 const TIME_TO_CHECK: Duration = Duration::from_secs(1);
 
+#[derive(Clone)]
 pub struct Pane {
     client: Client,
     worker: String,
@@ -58,22 +60,29 @@ impl Pane {
                 Some(_) => Ok(self.hold(known).await),
                 None => timeout(CALL_LIMIT, self.hold(None)).await,
             };
-            let error = match answer {
+            let (error, has_failed) = match answer {
                 Ok(Ok(answer)) => return self.understood(answer),
-                Ok(Err(status)) => match self.lost(&status) {
-                    Some(lost) => return Err(lost),
-                    None => CallError::from(status),
-                },
-                Err(_) => CallError::TookTooLong,
-            };
-            match error {
-                CallError::NotReachable(_) | CallError::TookTooLong => {
-                    if !has_said_so {
-                        warn("no Session is started before the Coordinator is back");
-                        has_said_so = true;
+                Ok(Err(status)) => {
+                    if let Some(lost) = self.lost(&status) {
+                        return Err(lost);
                     }
+                    let has_failed = has_failed(&status);
+                    (CallError::from(status), has_failed)
                 }
-                error => return Err(error.into()),
+                Err(_) => (CallError::TookTooLong, false),
+            };
+            let is_away = matches!(error, CallError::NotReachable(_) | CallError::TookTooLong);
+            if !is_away && !has_failed {
+                return Err(error.into());
+            }
+            if !has_said_so {
+                let until = "no Session is started before the Coordinator";
+                if is_away {
+                    warn(&format!("{until} is back"));
+                } else {
+                    warn(&format!("{until} works again: {error}"));
+                }
+                has_said_so = true;
             }
             sleep(BEFORE_ASKING_AGAIN).await;
         }
@@ -161,6 +170,11 @@ impl Pane {
     }
 }
 
+fn has_failed(status: &Status) -> bool {
+    Refusal::from_status(status)
+        .is_some_and(|refusal| refusal.reason() == RefusalReason::CoordinatorFailed)
+}
+
 pub fn is_over(known: HoldPaneResponse, now: HoldPaneResponse) -> bool {
     let was_holding = known.standing() == WorkStanding::HoldingTask;
     match now.standing() {
@@ -178,7 +192,6 @@ mod tests {
     use std::sync::Mutex;
 
     use brig_proto::host::host_service_server::{HostService, HostServiceServer};
-    use brig_proto::worker::RefusalReason;
     use tokio::net::UnixListener;
     use tokio_stream::wrappers::UnixListenerStream;
     use tonic::transport::Server;
@@ -234,6 +247,7 @@ mod tests {
             taken.status_saying("it is taken"),
             RefusalReason::Version.status(),
             Status::not_found("there is no such Worker"),
+            RefusalReason::CoordinatorFailed.status(),
             RefusalReason::Version.status(),
         ];
         let home = tempfile::tempdir().unwrap();

@@ -8,7 +8,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use tokio::process::{Child, Command};
 use tokio::runtime::Runtime;
 use tokio::select;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::output::warn;
 use crate::pane::{Pane, is_over};
@@ -17,7 +17,8 @@ use crate::signals::{Signalled, Signals};
 use crate::terminal::Terminal;
 
 const TIME_TO_LET_GO: Duration = Duration::from_secs(5);
-const TIME_TO_LEAVE: Duration = Duration::from_secs(30);
+const TIME_TO_DETACH: Duration = Duration::from_secs(2);
+const TIME_TO_SEND_ITS_USAGE: Duration = Duration::from_secs(1);
 const SHORT_SESSION: Duration = Duration::from_secs(60);
 const MOST_SHORT_SESSIONS: u32 = 3;
 
@@ -28,6 +29,17 @@ struct Opened {
     sandbox: Sandbox,
     terminal: Terminal,
     session: Option<Child>,
+    is_lost: bool,
+}
+
+enum Ended {
+    ByTheOperator,
+    WithItsTerminal,
+    WithItsTask,
+    BeforeItsTask {
+        lasted: Duration,
+        answer: HoldPaneResponse,
+    },
 }
 
 #[derive(Default)]
@@ -46,6 +58,7 @@ pub fn open(paths: &Paths, name: &str, is_looping: bool) -> Result<()> {
             sandbox: Sandbox::of_worker(name),
             terminal: Terminal::save(),
             session: None,
+            is_lost: false,
         };
         let signalled = select! {
             biased;
@@ -69,6 +82,7 @@ impl Opened {
                 }
                 writeln!(io::stdout(), "waiting for a Task for `{}`", self.worker)?;
                 answer = self.pane.hold_until_another(answer).await?;
+                short_sessions = ShortSessions::default();
                 is_clean = false;
                 continue;
             }
@@ -79,37 +93,33 @@ impl Opened {
                 continue;
             }
 
-            let started = Instant::now();
-            let mut is_task_over = true;
-            if self.run_session(&mut answer).await? {
-                let lasted = started.elapsed();
-                self.terminal.restore();
-                if self.terminal.is_gone() {
+            match self.run_session(answer).await? {
+                Ended::ByTheOperator => return Ok(()),
+                Ended::WithItsTerminal => {
                     self.leave().await;
                     return Err(Signalled::HANGUP.into());
                 }
-                if !self.is_looping {
-                    return self.pane.check_not_lost().await;
+                Ended::WithItsTask => {
+                    let ended = self.end_what_runs().await;
+                    ended.with_context(|| self.no_session())?;
+                    short_sessions = ShortSessions::default();
+                    answer = self.pane.hold_again().await?;
                 }
-                let known = answer;
-                answer = self.pane.hold_again().await?;
-                is_task_over = is_over(known, answer);
-                if !is_task_over && short_sessions.are_too_many_with(lasted) {
-                    return Err(self.gave_up(answer));
+                Ended::BeforeItsTask {
+                    lasted,
+                    answer: newest,
+                } => {
+                    answer = newest;
+                    if short_sessions.are_too_many_with(lasted) {
+                        return Err(self.gave_up(answer));
+                    }
+                    is_clean = answer.standing() == WorkStanding::HoldingTask;
                 }
-            }
-            if is_task_over {
-                let ended = self.end_session().await;
-                ended.with_context(|| self.no_session())?;
-                short_sessions = ShortSessions::default();
-                answer = self.pane.hold_again().await?;
-            } else {
-                is_clean = answer.standing() == WorkStanding::HoldingTask;
             }
         }
     }
 
-    async fn end_what_was_left(&self) -> Result<()> {
+    async fn end_what_was_left(&mut self) -> Result<()> {
         let state = self.sandbox.state_now().await?;
         if state == State::Missing {
             bail!(
@@ -118,7 +128,7 @@ impl Opened {
             )
         }
         if state.may_be_running() {
-            let ended = self.sandbox.end_what_runs_in_it().await;
+            let ended = self.end_what_runs().await;
             ended.with_context(|| self.no_session())?;
         }
         Ok(())
@@ -129,34 +139,58 @@ impl Opened {
         format!("no Session is started, because the Sandbox {name} could not be stopped")
     }
 
-    async fn run_session(&mut self, known: &mut HoldPaneResponse) -> Result<bool> {
+    async fn run_session(&mut self, mut known: HoldPaneResponse) -> Result<Ended> {
         let command = if self.is_looping {
             self.sandbox.session_that_works()
         } else {
             self.sandbox.session()
         };
+        let started = Instant::now();
         let session = Command::from(command).spawn();
         let session = self
             .session
             .insert(session.context("could not start `sbx`")?);
+        let mut pane = self.pane.clone();
+        let mut over = Box::pin(self.pane.hold_until_over(&mut known));
         let lost = select! {
             ended = session.wait() => {
+                let lasted = started.elapsed();
+                self.terminal.restore();
                 ended.context("could not wait for `sbx run`")?;
-                return Ok(true);
+                if self.terminal.is_gone() {
+                    return Ok(Ended::WithItsTerminal);
+                }
+                if !self.is_looping {
+                    pane.check_not_lost().await?;
+                    return Ok(Ended::ByTheOperator);
+                }
+                let answer = pane.hold_again().await?;
+                drop(over);
+                return Ok(if is_over(known, answer) {
+                    Ended::WithItsTask
+                } else {
+                    Ended::BeforeItsTask { lasted, answer }
+                });
             }
-            over = self.pane.hold_until_over(known) => match over {
-                Ok(()) => return Ok(false),
+            over = &mut over => match over {
+                Ok(()) => return Ok(Ended::WithItsTask),
                 Err(lost) => lost,
             },
         };
+        drop(over);
+        self.is_lost = true;
         self.let_go_of_session().await;
         Err(lost)
     }
 
-    async fn end_session(&mut self) -> Result<()> {
-        let _ = self.sandbox.end_claude().await;
+    async fn end_what_runs(&mut self) -> Result<()> {
+        let has_ended_claude = self.sandbox.end_claude().await.is_ok();
+        let asked = Instant::now();
         if let Some(session) = &mut self.session {
             let _ = timeout(TIME_TO_LET_GO, session.wait()).await;
+        }
+        if has_ended_claude {
+            sleep_until(asked + TIME_TO_SEND_ITS_USAGE).await;
         }
         let stopped = self.sandbox.stop().await;
         self.let_go_of_session().await;
@@ -164,15 +198,17 @@ impl Opened {
     }
 
     async fn let_go_of_session(&mut self) {
-        if let Some(mut session) = self.session.take() {
-            let id = session.id().and_then(|id| i32::try_from(id).ok());
-            if let Some(process) = id.and_then(Pid::from_raw) {
-                let _ = kill_process(process, Signal::TERM);
-            }
-            if timeout(TIME_TO_LET_GO, session.wait()).await.is_err() {
-                let _ = session.kill().await;
-            }
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let id = session.id().and_then(|id| i32::try_from(id).ok());
+        if let Some(process) = id.and_then(Pid::from_raw) {
+            let _ = kill_process(process, Signal::TERM);
         }
+        if timeout(TIME_TO_DETACH, session.wait()).await.is_err() {
+            let _ = session.kill().await;
+        }
+        self.session = None;
         self.terminal.restore();
     }
 
@@ -180,15 +216,10 @@ impl Opened {
         if self.session.is_none() {
             return;
         }
-        if self.pane.is_lost().await {
+        if self.is_lost || self.pane.is_lost().await {
             self.let_go_of_session().await;
-            return;
-        }
-        let name = self.sandbox.name().to_owned();
-        let ended = timeout(TIME_TO_LEAVE, self.end_session()).await;
-        let ended = ended.unwrap_or_else(|_| Err(anyhow!("`sbx` did not answer in time")));
-        self.terminal.restore();
-        if let Err(error) = ended {
+        } else if let Err(error) = self.end_what_runs().await {
+            let name = self.sandbox.name();
             warn(&format!(
                 "the Sandbox {name} could not be stopped: {error:#}"
             ));
