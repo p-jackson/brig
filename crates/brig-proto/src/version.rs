@@ -2,7 +2,7 @@ use tonic::codegen::http::HeaderMap;
 use tonic::{Request, Status};
 
 /// The version of the protocol this build speaks. It goes up on every change to the Worker half.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// The request header that carries [`PROTOCOL_VERSION`] with every call.
 pub const PROTOCOL_VERSION_HEADER: &str = "brig-protocol-version";
@@ -54,13 +54,13 @@ mod tests {
             &[""],
             &["0"],
             &["1"],
-            &["14"],
-            &["16"],
-            &["015"],
-            &["+15"],
-            &["15.0"],
-            &["15", "15"],
-            &["15", "16"],
+            &["15"],
+            &["17"],
+            &["016"],
+            &["+16"],
+            &["16.0"],
+            &["16", "16"],
+            &["16", "17"],
         ] {
             assert!(
                 !has_supported_protocol_version(&headers(values)),

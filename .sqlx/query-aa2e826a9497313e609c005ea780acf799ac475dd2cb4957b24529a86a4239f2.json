@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT github_owner AS \"owner!\", github_name AS \"name!\"\n           FROM tasks JOIN repositories ON repositories.id = tasks.repository_id\n           WHERE tasks.id = ?1 AND github_owner IS NOT NULL AND github_name IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "owner!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "github_owner"
+          }
+        }
+      },
+      {
+        "name": "name!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "github_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "aa2e826a9497313e609c005ea780acf799ac475dd2cb4957b24529a86a4239f2"
+}

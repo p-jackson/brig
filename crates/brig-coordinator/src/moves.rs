@@ -19,7 +19,7 @@ impl Coordinator {
         let accepted = self.answer(worker, self.store.make_move(worker, &made, at));
         let accepted = accepted.await?;
         self.waits.look_again();
-        if matches!(made.kind(), Move::Plan | Move::Report) {
+        if matches!(made.kind(), Move::Plan | Move::Report | Move::Opened) {
             self.tidy_up(Some(made.task)).await;
         }
         Ok(accepted)

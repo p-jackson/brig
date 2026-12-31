@@ -25,6 +25,27 @@ impl Builder {
         head(&self.agent.clone)
     }
 
+    pub fn has_both_changes_through() -> Result<(Self, [String; 2])> {
+        let builder = Self::has_built_schema()?;
+        let schema = builder.gets_schema_through()?;
+        let api = commit(&builder.agent.clone, &[("api.rs", "1\n")])?;
+        builder.attach("evidence")?;
+        builder.uploads()?;
+        builder.implements("api", "5", &[]).code(0);
+        builder.attaches("checks", "- All passed too\n")?;
+        builder.checks("api", "pass", "6", &[]).code(0);
+        builder.attaches("self-review", "- None too\n")?;
+        let reviewed = builder.reviews("api", &format!("{PASSED}7\n"))?;
+        reviewed.code(0).stdout_eq(str![[r#"
+accepted
+Stage: verdict
+Accepted next: implement, checks, self-review, verdict, plan
+
+"#]]);
+        builder.attaches("verdict-reasons", "- All is met\n")?;
+        Ok((builder, [schema, api]))
+    }
+
     pub fn has_high_risk_and_no_checks_on_api() -> Result<(Self, [String; 2])> {
         let builder = Self::has_built_schema()?;
         let schema = builder.gets_schema_through()?;
@@ -37,6 +58,14 @@ impl Builder {
         builder.attaches("verdict-reasons", "- One test fails\n")?;
         Ok((builder, [schema, api]))
     }
+}
+
+pub fn verdict_to_open([schema, api]: &[String; 2]) -> String {
+    format!(
+        "recommendation = \"open\"\nreasons = 8\n\
+         [[change]]\nkey = \"schema\"\ncommit = \"{schema}\"\nread = false\n\
+         [[change]]\nkey = \"api\"\ncommit = \"{api}\"\nread = false\n"
+    )
 }
 
 pub fn verdict_on([schema, api]: &[String; 2], recommendation: &str) -> String {
@@ -188,30 +217,8 @@ fn a_verdict_is_shown_with_its_causes_its_commits_and_its_reasons() {
 
 #[test]
 fn a_verdict_to_open_leads_to_the_open_stage() {
-    let builder = Builder::has_built_schema().unwrap();
-    let schema = builder.gets_schema_through().unwrap();
-    let api = commit(&builder.agent.clone, &[("api.rs", "1\n")]).unwrap();
-    builder.attach("evidence").unwrap();
-    builder.uploads().unwrap();
-    builder.implements("api", "5", &[]).code(0);
-    builder.attaches("checks", "- All passed too\n").unwrap();
-    builder.checks("api", "pass", "6", &[]).code(0);
-    builder.attaches("self-review", "- None too\n").unwrap();
-    let reviewed = builder.reviews("api", &format!("{PASSED}7\n")).unwrap();
-    reviewed.code(0).stdout_eq(str![[r#"
-accepted
-Stage: verdict
-Accepted next: implement, checks, self-review, verdict, plan
-
-"#]]);
-    builder
-        .attaches("verdict-reasons", "- All is met\n")
-        .unwrap();
-    let text = format!(
-        "recommendation = \"open\"\nreasons = 8\n\
-         [[change]]\nkey = \"schema\"\ncommit = \"{schema}\"\nread = false\n\
-         [[change]]\nkey = \"api\"\ncommit = \"{api}\"\nread = false\n"
-    );
+    let (builder, commits) = Builder::has_both_changes_through().unwrap();
+    let text = verdict_to_open(&commits);
     let needless = text.replace("open", "review-first");
     let refused = builder.recommends(&needless).unwrap();
     refused.code(1).stdout_eq(str![[r#"
@@ -223,6 +230,7 @@ Accepted next: implement, checks, self-review, verdict, plan
     accepted.code(0).stdout_eq(str![[r#"
 accepted
 Stage: open
+Accepted next: opened
 
 "#]]);
     let listed = builder.brig(&["task", "list"]);

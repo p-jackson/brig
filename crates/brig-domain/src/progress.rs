@@ -233,12 +233,14 @@ impl Progress {
         };
         match (kind, last) {
             (_, None) => Some(of_the_task(Stage::Plan, &[Move::Plan])),
-            (_, Some(Move::Report)) => None,
+            (_, Some(Move::Report | Move::Opened)) => None,
             (TaskKind::Report, Some(_)) => Some(of_the_task(Stage::Investigate, &[Move::Report])),
             (TaskKind::PullRequest, Some(_)) => {
                 match recommendation {
                     None => {}
-                    Some(Recommendation::Open) => return Some(of_the_task(Stage::Open, &[])),
+                    Some(Recommendation::Open) => {
+                        return Some(of_the_task(Stage::Open, &[Move::Opened]));
+                    }
                     Some(Recommendation::ReviewFirst) => {
                         return Some(Self {
                             stage: None,
@@ -539,10 +541,13 @@ pub mod tests {
     }
 
     #[test]
-    fn after_a_verdict_a_task_is_open_or_waits_and_takes_no_move() {
+    fn after_a_verdict_a_task_takes_its_pull_requests_or_waits_and_takes_no_move() {
         use Recommendation::{Open, ReviewFirst};
         let changes = [through("schema"), planned("api")];
-        for (recommendation, stage) in [(Open, Some(Stage::Open)), (ReviewFirst, None)] {
+        for (recommendation, stage, accepted_next) in [
+            (Open, Some(Stage::Open), vec![Move::Opened]),
+            (ReviewFirst, None, vec![]),
+        ] {
             let (kind, last) = (TaskKind::PullRequest, Some(Move::Verdict));
             let progress = Progress::of(kind, last, Some(recommendation), &changes);
             let progress = progress.unwrap();
@@ -551,9 +556,11 @@ pub mod tests {
                 stage,
                 change: None,
                 round: None,
-                accepted_next: vec![],
+                accepted_next,
             };
             assert_eq!(progress, expected);
+            let last = Some(Move::Opened);
+            assert_eq!(Progress::of(kind, last, None, &changes), None);
         }
     }
 

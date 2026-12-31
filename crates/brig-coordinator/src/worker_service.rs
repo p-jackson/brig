@@ -14,10 +14,10 @@ use brig_proto::worker::{
     DeclareResponse, GetAttachmentRequest, GetAttachmentResponse, GetTaskRequest, GetTaskResponse,
     HeldTask, HelloRequest, HelloResponse, ImplementRequest, ImplementResponse,
     ListProjectTasksRequest, ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask,
-    PlanRequest, PlanResponse, Refusal, RefusalReason, ReportRequest, ReportResponse,
-    ResumeRequest, ResumeResponse, SelfReviewRequest, SelfReviewResponse, StuckRequest,
-    StuckResponse, TaskTitle, VerdictRequest, VerdictResponse, WaitEnd, WaitRequest, WaitResponse,
-    next_task_response,
+    OpenedRequest, OpenedResponse, PlanRequest, PlanResponse, Refusal, RefusalReason,
+    ReportRequest, ReportResponse, ResumeRequest, ResumeResponse, SelfReviewRequest,
+    SelfReviewResponse, StuckRequest, StuckResponse, TaskTitle, VerdictRequest, VerdictResponse,
+    WaitEnd, WaitRequest, WaitResponse, next_task_response,
 };
 use tokio::sync::watch;
 use tonic::body::Body;
@@ -33,7 +33,8 @@ use crate::server::hold;
 use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
 use crate::{
-    Attachment, Coordinator, Dependency, DroppedTaskChange, Task, TaskChange, TaskSummary,
+    Attachment, Coordinator, Dependency, DroppedTaskChange, OpenedPullRequest, Task, TaskChange,
+    TaskSummary,
 };
 
 const LONGEST_MESSAGE: usize = 64 * 1024;
@@ -361,6 +362,19 @@ impl WorkerService for Caller {
         }))
     }
 
+    async fn opened(
+        &self,
+        request: Request<OpenedRequest>,
+    ) -> Result<Response<OpenedResponse>, Status> {
+        let made = NewMove::try_from(request.into_inner());
+        let made = made.map_err(|error| malformed(&error))?;
+        let accepted = self.coordinator.make_move(self.worker, made).await;
+        Ok(Response::new(OpenedResponse {
+            is_held_by_caller: false,
+            no_longer_held: unless_lost(accepted)?.err(),
+        }))
+    }
+
     async fn report(
         &self,
         request: Request<ReportRequest>,
@@ -587,6 +601,19 @@ impl From<TaskSummary> for worker::TaskSummary {
             depends_on: task.depends_on.into_iter().map(|id| id.0).collect(),
             state: worker::TaskState::from(task.state).into(),
             holder: task.claim.map(|claim| claim.worker),
+            pull_requests: task.pull_requests.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<OpenedPullRequest> for worker::PullRequest {
+    fn from(opened: OpenedPullRequest) -> Self {
+        Self {
+            worker: opened.worker,
+            change: opened.change,
+            url: opened.url,
+            branch: opened.branch,
+            head: opened.head,
         }
     }
 }

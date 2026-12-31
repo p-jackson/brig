@@ -27,7 +27,7 @@ fn is_github_ticket(text: &str) -> bool {
             .is_some_and(|(owner, name)| is_on_github(owner, name))
 }
 
-fn is_number(text: &str) -> bool {
+pub fn is_number(text: &str) -> bool {
     text.starts_with(|first: char| matches!(first, '1'..='9')) && text.parse::<u32>().is_ok()
 }
 

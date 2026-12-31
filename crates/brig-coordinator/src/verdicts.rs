@@ -130,7 +130,7 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn a_verdict_to_open_leads_to_the_open_stage_and_nothing_more_is_accepted() {
+    async fn after_a_verdict_to_open_only_the_pull_requests_are_accepted() {
         let building = Building::of(&["schema", "api"]).await;
         let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
         let schema = building.gets_through("schema", &[("a", "a\n")]).await;
@@ -148,7 +148,7 @@ pub mod tests {
             stage: Some(Stage::Open),
             change: None,
             round: None,
-            accepted_next: vec![],
+            accepted_next: vec![Move::Opened],
         };
         for _ in 0..2 {
             let made = verdict(task, OPEN, changes.clone(), reasons);
@@ -167,7 +167,7 @@ pub mod tests {
             building.review("schema", &[PASS]).await,
         ];
         for refused in refused {
-            let expected = (RefusalReason::VerdictAccepted, vec![]);
+            let expected = (RefusalReason::VerdictAccepted, vec![worker::Move::Opened]);
             assert_eq!(out_of_order(refused), expected);
         }
         let refused = building.implement("api", None, &api).await;

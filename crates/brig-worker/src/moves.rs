@@ -12,6 +12,7 @@ use serde::Deserialize;
 use crate::changes::{print_planned_areas, read_plan, read_toml};
 use crate::client::{Coordinator, still_held};
 use crate::clone::head_of;
+use crate::opened::print_complete;
 use crate::sandbox::clone_directory;
 use crate::tasks::{print_accepted_next, print_stage};
 
@@ -259,9 +260,6 @@ pub async fn report(task_id: i64, report_attachment_id: i64, commit: Option<&str
     still_held(answer.no_longer_held)?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
-    writeln!(
-        stdout,
-        "Task {task_id} is complete: `brig-worker next` asks for another"
-    )?;
+    print_complete(&mut stdout, task_id)?;
     Ok(())
 }
