@@ -29,6 +29,8 @@ pub enum AttachmentLabel {
     FollowUp,
     /// What the host side tells the Task's Worker outside a Decision.
     Guidance,
+    /// What shows that a Change meets each criterion.
+    Evidence,
 }
 
 words!(AttachmentLabel {
@@ -36,6 +38,7 @@ words!(AttachmentLabel {
     Report = "report",
     FollowUp = "follow-up",
     Guidance = "guidance",
+    Evidence = "evidence",
 });
 
 /// An Attachment a Worker adds. Only the checked conversion makes one.
@@ -62,6 +65,7 @@ impl NewAttachment {
             worker::AttachmentLabel::Plan => AttachmentLabel::Plan,
             worker::AttachmentLabel::Report => AttachmentLabel::Report,
             worker::AttachmentLabel::FollowUp => AttachmentLabel::FollowUp,
+            worker::AttachmentLabel::Evidence => AttachmentLabel::Evidence,
             worker::AttachmentLabel::Guidance => return Err(Malformed::LabelNotTaken),
         };
         let change = request

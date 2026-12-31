@@ -3,6 +3,7 @@ mod board_sessions;
 mod changes;
 mod claims;
 mod follow_ups;
+mod implementing;
 mod in_line;
 mod moves;
 mod projects;
@@ -11,6 +12,7 @@ mod repositories;
 mod stuck;
 mod task_changes;
 mod tasks;
+mod tidy_up;
 mod workers;
 
 use std::fs::{self, File};

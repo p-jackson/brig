@@ -6,7 +6,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{env, thread};
 
-use brig_testkit::{Answer, SbxStandIn};
+use brig_testkit::{
+    Answer, SANDBOX_UPLOAD, SbxStandIn, add_remote_of_sandbox, commit, fixture_checkout,
+};
 
 fn command(program: &str, stand_in: &SbxStandIn) -> Command {
     let mut command = Command::new(program);
@@ -342,4 +344,61 @@ fn only_its_owner_can_read_what_it_records() {
     let bin = env::split_paths(path).next().unwrap();
     let root = bin.parent().map(Path::metadata).unwrap().unwrap();
     assert_eq!(root.permissions().mode() & 0o777, 0o700);
+}
+
+#[test]
+fn a_call_can_upload_a_fixture_clone_or_fail_or_hang() {
+    let stand_in = SbxStandIn::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let (checkout, clone) = (
+        directory.path().join("checkout"),
+        directory.path().join("clone"),
+    );
+    fixture_checkout(&checkout, "nowhere").unwrap();
+    fixture_checkout(&clone, "nowhere").unwrap();
+    add_remote_of_sandbox(&checkout, "brig-1").unwrap();
+    let head = commit(&clone, &[("new.txt", "new\n")]).unwrap();
+    let fetch = || {
+        let mut git = command("git", &stand_in);
+        git.current_dir(&checkout)
+            .args(["fetch", "--quiet", "sandbox-brig-1", &head]);
+        git
+    };
+    let has_it = || {
+        let mut git = command("git", &stand_in);
+        let asked = git.current_dir(&checkout).args(["cat-file", "-e", &head]);
+        asked.stderr(Stdio::null()).status().unwrap().success()
+    };
+
+    let fails = Answer {
+        stderr: b"the Sandbox is stopped\n".into(),
+        status: 1,
+        ..Answer::default()
+    };
+    stand_in.expect(SANDBOX_UPLOAD, &fails).unwrap();
+    let failed = fetch().output().unwrap();
+    assert_eq!(failed.status.code(), Some(128));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("the Sandbox is stopped"));
+    assert!(!has_it());
+
+    let uploads = Answer {
+        uploads_from: Some(clone),
+        ..Answer::default()
+    };
+    stand_in.expect(SANDBOX_UPLOAD, &uploads).unwrap();
+    assert!(fetch().status().unwrap().success());
+    assert!(has_it());
+
+    let hangs = Answer {
+        lasts_until_let_go: true,
+        ..uploads
+    };
+    stand_in.expect(SANDBOX_UPLOAD, &hangs).unwrap();
+    let mut hanging = fetch().spawn().unwrap();
+    while stand_in.calls().unwrap().len() < 3 {
+        thread::yield_now();
+    }
+    assert_eq!(hanging.try_wait().unwrap(), None);
+    stand_in.let_go().unwrap();
+    assert!(hanging.wait().unwrap().success());
 }

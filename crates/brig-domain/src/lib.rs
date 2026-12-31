@@ -4,11 +4,13 @@ mod attachment;
 mod batch;
 mod board_secret;
 mod change;
+mod commit;
 mod duration;
 mod edit;
 mod hex;
 mod history;
 mod malformed;
+mod matched_files;
 mod moves;
 mod name;
 mod project;
@@ -32,11 +34,13 @@ pub use change::{
     AddedValues, ChangeKey, ChangeValues, JudgementCall, JudgementCallKind, NewDeclaration,
     PlannedChange, SensitiveArea,
 };
+pub use commit::{CommitId, NotACommitId};
 pub use duration::in_words;
 pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
-pub use moves::{Move, MoveValues, NewMove};
+pub use matched_files::{MOST_FILES_NAMED, MatchedPath, cut_files};
+pub use moves::{BuiltChange, Move, MoveValues, NewMove};
 pub use name::NotAName;
 pub use project::{ProjectName, ProjectRename};
 pub use reason::TaskAndReason;
@@ -50,5 +54,5 @@ pub use watched_path::{
     WatchedPathMatch, WatchedPaths,
 };
 pub use words::NotAWord;
-pub use worker::{NewWorker, PaneHold, WorkStanding, WorkerName, WorkerRemoval};
+pub use worker::{NewWorker, PaneHold, WorkStanding, WorkerName, WorkerRemoval, sandbox_name};
 pub use worker_token::{TokenHash, WorkerToken};

@@ -10,12 +10,15 @@ pub enum Stage {
     Investigate,
     /// Building a Change.
     Implement,
+    /// Running the repository's checks on a Change.
+    Checks,
 }
 
 words!(Stage {
     Plan = "plan",
     Investigate = "investigate",
     Implement = "implement",
+    Checks = "checks",
 });
 
 impl Stage {
@@ -27,18 +30,20 @@ impl Stage {
             (_, None) => Some(Self::Plan),
             (TaskKind::PullRequest, Some(Move::Plan)) => Some(Self::Implement),
             (TaskKind::Report, Some(Move::Plan)) => Some(Self::Investigate),
+            (_, Some(Move::Implement)) => Some(Self::Checks),
             (_, Some(Move::Report)) => None,
         }
     }
 
-    /// The Moves the Coordinator accepts from here on a Task of this kind. A pull-request Task has
-    /// none yet once its plan is accepted.
+    /// The Moves the Coordinator accepts from here on a Task of this kind.
     #[must_use]
     pub const fn accepted_next(self, kind: TaskKind) -> &'static [Move] {
         match (kind, self) {
             (_, Self::Plan) => &[Move::Plan],
             (TaskKind::Report, Self::Investigate) => &[Move::Report],
-            (TaskKind::PullRequest, _) | (_, Self::Implement) => &[],
+            (TaskKind::PullRequest, Self::Implement | Self::Checks) => &[Move::Implement],
+            (TaskKind::PullRequest, Self::Investigate)
+            | (TaskKind::Report, Self::Implement | Self::Checks) => &[],
         }
     }
 }
@@ -63,13 +68,16 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_request_task_goes_from_plan_to_implement_and_no_further_yet() {
+    fn a_pull_request_task_goes_from_plan_to_implement_to_checks_and_no_further_yet() {
         let kind = TaskKind::PullRequest;
         let stage = Stage::after(kind, None).unwrap();
         assert_eq!(stage, Stage::Plan);
         assert_eq!(stage.accepted_next(kind), [Move::Plan]);
         let stage = Stage::after(kind, Some(Move::Plan)).unwrap();
         assert_eq!(stage, Stage::Implement);
-        assert_eq!(stage.accepted_next(kind), []);
+        assert_eq!(stage.accepted_next(kind), [Move::Implement]);
+        let stage = Stage::after(kind, Some(Move::Implement)).unwrap();
+        assert_eq!(stage, Stage::Checks);
+        assert_eq!(stage.accepted_next(kind), [Move::Implement]);
     }
 }

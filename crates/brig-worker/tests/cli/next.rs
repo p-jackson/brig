@@ -192,15 +192,20 @@ error: this is not a Sandbox, and the command deletes files that only a Sandbox 
 pub struct AgentWithAClone {
     pub home: BrigHome,
     pub worker: LiveWorker,
-    clone: PathBuf,
+    pub clone: PathBuf,
     _coordinator: RunningCoordinator,
 }
 
 impl AgentWithAClone {
     pub fn new() -> Result<Self> {
+        Self::under(BrigHome::start_coordinator)
+    }
+
+    pub fn under(start: impl FnOnce(&BrigHome) -> Result<RunningCoordinator>) -> Result<Self> {
         let home = new_home()?;
         let worker = one_live_worker(home.paths())?;
-        let coordinator = start_with_a_project(&home)?;
+        let coordinator = start(&home)?;
+        home.brig(["project", "add", "web"]).assert().code(0);
         let clone = home.path().join("clone");
         fixture_checkout(&home.path().join("origin"), "nowhere")?;
         git(home.path(), ["clone", "--quiet", "origin", "clone"])?;
@@ -212,12 +217,16 @@ impl AgentWithAClone {
         })
     }
 
-    pub fn next(&self) -> Command {
+    pub fn runs(&self, arguments: &[&str]) -> Command {
         let url = format!("http://127.0.0.1:{}", self.worker.port);
         brig_worker(&self.home, &url, &self.worker.token)
             .env("WORKSPACE_DIR", &self.clone)
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .arg("next")
+            .args(arguments)
+    }
+
+    pub fn next(&self) -> Command {
+        self.runs(&["next"])
     }
 
     fn works_and_leaves_it_all(&self) -> Result<()> {

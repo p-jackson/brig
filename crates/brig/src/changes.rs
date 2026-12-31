@@ -15,6 +15,18 @@ pub struct Change {
     sensitive_areas: Vec<&'static str>,
     custom_sensitive_areas: Vec<WorkersText>,
     judgement_calls: Vec<JudgementCall>,
+    base: Option<String>,
+    head: Option<String>,
+    is_due_again: bool,
+    watched_paths: Vec<WatchedPath>,
+}
+
+#[derive(Serialize)]
+struct WatchedPath {
+    pattern: String,
+    label: String,
+    files: Vec<WorkersText>,
+    matches: u64,
 }
 
 #[derive(Serialize)]
@@ -53,6 +65,19 @@ impl From<host::Change> for Change {
                     rejected: text(call.rejected),
                 })
                 .collect(),
+            base: change.base,
+            head: change.head,
+            is_due_again: change.is_due_again,
+            watched_paths: change
+                .watched_paths
+                .into_iter()
+                .map(|path| WatchedPath {
+                    pattern: path.pattern,
+                    label: path.label,
+                    files: path.files.into_iter().map(text).collect(),
+                    matches: path.matches,
+                })
+                .collect(),
             key: change.key,
         }
     }
@@ -71,6 +96,13 @@ pub fn print_change(out: &mut impl Write, mark: &Mark, change: &Change) -> io::R
         "no"
     };
     writeln!(out, "    Touches the interface: {interface}")?;
+    if let (Some(base), Some(head)) = (&change.base, &change.head) {
+        writeln!(out, "    Base: {base}")?;
+        writeln!(out, "    Head: {head}")?;
+    }
+    if change.is_due_again {
+        writeln!(out, "    Due again: the Change below it has moved")?;
+    }
     if !change.sensitive_areas.is_empty() {
         let areas = change.sensitive_areas.join(", ");
         writeln!(out, "    Sensitive Areas: {areas}")?;
@@ -86,6 +118,29 @@ pub fn print_change(out: &mut impl Write, mark: &Mark, change: &Change) -> io::R
         let (chosen, rejected) = (&call.chosen, &call.rejected);
         let text = format!("Chosen: {}\nRejected: {}", chosen.text, rejected.text);
         write!(out, "{}", mark.around(&chosen.worker, &text))?;
+    }
+    for path in &change.watched_paths {
+        print_watched_path(out, mark, path)?;
+    }
+    Ok(())
+}
+
+fn print_watched_path(out: &mut impl Write, mark: &Mark, path: &WatchedPath) -> io::Result<()> {
+    let (pattern, label, matches) = (&path.pattern, &path.label, path.matches);
+    let files = if matches == 1 { "file" } else { "files" };
+    let listed = path.files.len();
+    let listed = if u64::try_from(listed).is_ok_and(|listed| listed < matches) {
+        format!(", {listed} listed")
+    } else {
+        String::new()
+    };
+    writeln!(
+        out,
+        "    Watched Path: {pattern}  {label}  {matches} {files}{listed}"
+    )?;
+    if let Some(WorkersText { worker, .. }) = path.files.first() {
+        let files: Vec<_> = path.files.iter().map(|file| file.text.as_str()).collect();
+        write!(out, "{}", mark.around(worker, &files.join("\n")))?;
     }
     Ok(())
 }

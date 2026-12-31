@@ -1,4 +1,4 @@
-use brig_domain::{NewMove, TaskId};
+use brig_domain::{Move, NewMove, TaskId};
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::coordinator::Coordinator;
@@ -172,6 +172,9 @@ impl Coordinator {
         self.answer(worker, self.store.make_move(worker, &made, at))
             .await?;
         self.waits.look_again();
+        if made.kind() == Move::Report {
+            self.tidy_up(Some(made.task)).await;
+        }
         Ok(())
     }
 }
@@ -182,8 +185,8 @@ pub mod tests {
     use std::time::Duration;
 
     use brig_domain::{
-        AttachmentId, AttachmentLabel, HistoryFilter, Move, MoveValues, NewWorker, Stage,
-        TaskFilter, TaskState,
+        AttachmentId, AttachmentLabel, BuiltChange, HistoryFilter, Move, MoveValues, NewWorker,
+        Stage, TaskFilter, TaskState,
     };
     use brig_proto::host::{
         self, AddTasksRequest, CancelTaskRequest, EditTaskRequest, Priority, ReleaseTaskRequest,
@@ -315,6 +318,11 @@ pub mod tests {
         let values = match kind {
             Move::Plan => MoveValues::Plan(vec![]),
             Move::Report => MoveValues::Report,
+            Move::Implement => MoveValues::Implement(BuiltChange {
+                change: "api".to_owned().try_into().unwrap(),
+                base: None,
+                head: "a".repeat(40).parse().unwrap(),
+            }),
         };
         NewMove {
             task: TaskId(task),
@@ -367,7 +375,7 @@ pub mod tests {
         worker: i64,
         task: i64,
         attachment: i64,
-    ) -> [Result<(), WorkerCallError>; 9] {
+    ) -> [Result<(), WorkerCallError>; 10] {
         let id = TaskId(task);
         let read = coordinator.task_in_held_project(worker, id).await;
         let plan = AttachmentLabel::Plan;
@@ -382,6 +390,10 @@ pub mod tests {
             coordinator
                 .make_move(worker, made(Move::Report, task, attachment))
                 .await,
+            coordinator
+                .implement(worker, made(Move::Implement, task, attachment))
+                .await
+                .map(drop),
             say_stuck(coordinator, worker, task, "What for?").await,
             declare(coordinator, worker, task, "api", |_| ())
                 .await

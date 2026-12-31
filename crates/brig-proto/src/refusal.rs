@@ -107,7 +107,8 @@ impl RefusalReason {
             Self::TooManyAttachments
             | Self::TooManyStuckReasons
             | Self::TooManySensitiveAreas
-            | Self::TooManyJudgementCalls => RefusalKind::Count,
+            | Self::TooManyJudgementCalls
+            | Self::TooManyFiles => RefusalKind::Count,
             Self::NoTaskHeld
             | Self::WorkerPending
             | Self::StartNotConfirmed
@@ -117,8 +118,13 @@ impl RefusalReason {
             | Self::AttachmentUsed
             | Self::NoSuchChange
             | Self::RiskBelowMinimum
-            | Self::RiskLowered => RefusalKind::OutOfOrder,
-            Self::Stopping => RefusalKind::TryAgain,
+            | Self::RiskLowered
+            | Self::HeadNotACommit
+            | Self::NoBase
+            | Self::BaseNotAnAncestor
+            | Self::BaseNotTheHeadBelow
+            | Self::ChangeBelowNotImplemented => RefusalKind::OutOfOrder,
+            Self::Stopping | Self::NotFetched => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
     }
@@ -158,7 +164,7 @@ impl Refusal {
         }
     }
 
-    /// The same Refusal, naming the Change of a plan that failed by its key.
+    /// The same Refusal, naming a Change by its key.
     #[must_use]
     pub fn of_change(self, key: impl Into<String>) -> Self {
         Self {
@@ -277,6 +283,26 @@ impl fmt::Display for Refusal {
             RefusalReason::TooManyJudgementCalls => {
                 "the Change has as many Judgement Calls as it may"
             }
+            RefusalReason::NotFetched => {
+                "the Coordinator could not fetch the head from this Sandbox"
+            }
+            RefusalReason::HeadNotACommit => "the head is not a commit",
+            RefusalReason::NoBase => {
+                "the first Change needs the commit its own diff starts from: `--base` names it"
+            }
+            RefusalReason::BaseNotAnAncestor => {
+                "the base is not a commit that the head is built on"
+            }
+            RefusalReason::BaseNotTheHeadBelow => {
+                "the base has to be the recorded head of the Change below"
+            }
+            RefusalReason::ChangeBelowNotImplemented => {
+                "the Change below has to be implemented first"
+            }
+            RefusalReason::TooManyFiles => {
+                "the Change touches more files than the Coordinator reads: split it, or name a \
+                 later base"
+            }
         })?;
         if let Some(field) = &self.field {
             write!(formatter, ": `{field}`")?;
@@ -304,7 +330,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::TooManyJudgementCalls));
+        assert_eq!(last, Some(RefusalReason::TooManyFiles));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));

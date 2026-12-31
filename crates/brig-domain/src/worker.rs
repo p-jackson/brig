@@ -13,6 +13,12 @@ use crate::{Malformed, RepositoryName, TaskId};
 pub const LONGEST_VERSION: usize = 48;
 pub const KIT_HASH_DIGITS: usize = 64;
 
+/// The name of a Worker's Sandbox.
+#[must_use]
+pub fn sandbox_name(worker: &str) -> String {
+    format!("brig-{worker}")
+}
+
 /// The name of a Worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerName(String);

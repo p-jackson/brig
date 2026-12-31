@@ -15,6 +15,7 @@ pub enum Label {
     Plan,
     Report,
     FollowUp,
+    Evidence,
 }
 
 impl From<Label> for AttachmentLabel {
@@ -23,6 +24,7 @@ impl From<Label> for AttachmentLabel {
             Label::Plan => Self::Plan,
             Label::Report => Self::Report,
             Label::FollowUp => Self::FollowUp,
+            Label::Evidence => Self::Evidence,
         }
     }
 }

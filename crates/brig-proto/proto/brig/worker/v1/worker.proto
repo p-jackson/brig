@@ -54,6 +54,11 @@ service WorkerService {
   // of the Task does not accept it or it cannot rest on the Attachment it names.
   // Making the last accepted Move again is answered in the same way.
   rpc Plan(PlanRequest) returns (PlanResponse);
+  // Makes the Move that says a Change is built. The Coordinator fetches its head
+  // from the caller's Sandbox during the call, so it takes longer than the others:
+  // allow it 90 seconds. UNAVAILABLE when the fetch fails or takes too long.
+  // Otherwise it is refused as Plan is, and can be made again as Plan can.
+  rpc Implement(ImplementRequest) returns (ImplementResponse);
   // Makes the Move that hands in the report. It completes the Task and ends the
   // caller's Claim. It is refused as Plan is, and can be made again as Plan can.
   rpc Report(ReportRequest) returns (ReportResponse);
@@ -109,8 +114,6 @@ message HeldTask {
   // The Stage it is in.
   Stage stage = 3;
   // The Moves the Coordinator would accept next, once the start is confirmed.
-  // Empty for a pull-request Task past its plan, whose other Moves are not here
-  // yet.
   repeated Move accepted_next = 4;
   // Whether the caller said that it is stuck and has not carried on since.
   bool is_stuck = 5;
@@ -128,6 +131,14 @@ message Change {
   string key = 1;
   // What was declared about it.
   ChangeValues values = 2;
+  // The commit its own diff starts from, as the last implement Move on it gave it.
+  // Absent before the first.
+  optional string base = 3;
+  // The commit that Move named as its head. Absent before the first.
+  optional string head = 4;
+  // Whether it needs another implement Move, because the head of the Change below
+  // it is no longer its base.
+  bool is_due_again = 5;
 }
 
 // A Task that another depends on, with what it produced.
@@ -391,6 +402,60 @@ message PlanResponse {
   optional string stage_change = 5;
 }
 
+// The implement Move.
+message ImplementRequest {
+  // The id of the Task the caller holds.
+  int64 task_id = 1;
+  // The key of the Change that is built.
+  string change = 2;
+  // The commit the Change's own diff starts from, which its head is built on: 40
+  // lower-case hex digits. For a Change above another it is the recorded head of
+  // the one below, and absent it stands for that. The first Change needs it.
+  optional string base = 3;
+  // The commit the Change ends at: 40 lower-case hex digits.
+  string head = 4;
+  // The id of an Attachment labelled evidence, written under this Claim and named
+  // by no Move before.
+  int64 evidence_attachment_id = 5;
+}
+
+// The implement Move was accepted.
+message ImplementResponse {
+  // Whether the caller holds the Task.
+  bool is_held_by_caller = 1;
+  // The Stage the Task is in now.
+  Stage stage = 2;
+  // The Moves the Coordinator would accept next.
+  repeated Move accepted_next = 3;
+  // Set when the host side ended the caller's Claim on the Task.
+  optional LostTask no_longer_held = 4;
+  // The key of the Change the Stage is about. Absent when it is about the whole
+  // Task.
+  optional string stage_change = 5;
+  // The commit the Change's own diff starts from.
+  string base = 6;
+  // The Watched Paths that match a file of that diff, with at most 200 files among
+  // them.
+  repeated WatchedPathMatch watched_paths = 7;
+  // How many files they match in all. A file is counted once for each Watched Path
+  // that matches it.
+  uint64 matches = 8;
+}
+
+// A Watched Path that matches files of a Change's own diff.
+message WatchedPathMatch {
+  // Its pattern.
+  string pattern = 1;
+  // Its label.
+  string label = 2;
+  // Files it matches, by their paths from the repository's root. In a path that is
+  // not plain text the odd characters and bytes are written as escapes, and one
+  // that is too long ends in an ellipsis.
+  repeated string files = 3;
+  // How many files it matches in all.
+  uint64 matches = 4;
+}
+
 // The report Move.
 message ReportRequest {
   // The id of the Task the caller holds.
@@ -482,6 +547,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_FOLLOW_UP = 3;
   // What the host side tells the Task's Worker outside a Decision.
   ATTACHMENT_LABEL_GUIDANCE = 4;
+  // What shows that a Change meets each criterion.
+  ATTACHMENT_LABEL_EVIDENCE = 5;
 }
 
 // How soon a Task is handed out, compared with others.
@@ -604,6 +671,8 @@ enum Stage {
   STAGE_INVESTIGATE = 2;
   // Building a Change.
   STAGE_IMPLEMENT = 3;
+  // Running the repository's checks on a Change.
+  STAGE_CHECKS = 4;
 }
 
 // A Worker's statement that a Stage has ended.
@@ -614,6 +683,8 @@ enum Move {
   MOVE_PLAN = 1;
   // The report is handed in.
   MOVE_REPORT = 2;
+  // A Change is built.
+  MOVE_IMPLEMENT = 3;
 }
 
 // Why a call was refused. It travels as the details of the gRPC error status,
@@ -630,8 +701,9 @@ message Refusal {
   // How long to wait before the same call can be accepted, in milliseconds.
   // Absent unless the caller made too many calls.
   optional uint64 wait_ms = 4;
-  // The key of the Change of a plan that failed. Absent when no one Change did, or
-  // when its key is what failed.
+  // The key of the Change that failed, or that has to change before the call can be
+  // accepted. Absent when no one Change is in the way, or when its key is what
+  // failed.
   optional string change = 5;
 }
 
@@ -700,4 +772,19 @@ enum RefusalReason {
   REFUSAL_REASON_TOO_MANY_SENSITIVE_AREAS = 28;
   // The Change has as many Judgement Calls as it may.
   REFUSAL_REASON_TOO_MANY_JUDGEMENT_CALLS = 29;
+  // The Coordinator could not fetch the head from the Sandbox, or not in time. The
+  // same call can be made again.
+  REFUSAL_REASON_NOT_FETCHED = 30;
+  // The head is not a commit.
+  REFUSAL_REASON_HEAD_NOT_A_COMMIT = 31;
+  // The first Change names no base.
+  REFUSAL_REASON_NO_BASE = 32;
+  // The head is not built on the base.
+  REFUSAL_REASON_BASE_NOT_AN_ANCESTOR = 33;
+  // The base is not the recorded head of the Change below.
+  REFUSAL_REASON_BASE_NOT_THE_HEAD_BELOW = 34;
+  // The Change below has no implement Move yet.
+  REFUSAL_REASON_CHANGE_BELOW_NOT_IMPLEMENTED = 35;
+  // The Change's own diff touches more files than the Coordinator reads.
+  REFUSAL_REASON_TOO_MANY_FILES = 36;
 }

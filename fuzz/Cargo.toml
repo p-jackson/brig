@@ -25,6 +25,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "changed_files"
+path = "fuzz_targets/changed_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "commit_id"
+path = "fuzz_targets/commit_id.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "declare_request"
 path = "fuzz_targets/declare_request.rs"
 test = false
@@ -41,6 +55,13 @@ bench = false
 [[bin]]
 name = "http2_frames"
 path = "fuzz_targets/http2_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "implement_request"
+path = "fuzz_targets/implement_request.rs"
 test = false
 doc = false
 bench = false

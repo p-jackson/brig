@@ -99,6 +99,7 @@ Changes:
     Sensitive Areas: database-schema, money
     Custom Sensitive Areas: tax-rules
   api
+Accepted next: implement
 
 "#]]);
     }
@@ -153,6 +154,7 @@ Kind: pull-request
 Repository: brig
 Priority: normal
 Stage: implement, Change schema
+Accepted next: implement
 Changes:
   schema
     Risk Level: medium
@@ -289,7 +291,11 @@ fn the_host_side_reads_the_changes_as_json_with_who_wrote_each_text() {
             "text": "One table with a kind column"
           }
         }
-      ]
+      ],
+      "base": null,
+      "head": null,
+      "is_due_again": false,
+      "watched_paths": []
     },
 ...
       "worker": "brig-1",

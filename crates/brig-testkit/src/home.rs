@@ -17,6 +17,7 @@ use tempfile::TempDir;
 
 use crate::browser::opened_addresses;
 use crate::program::{built_program, outside_herdr};
+use crate::sbx::SbxStandIn;
 use crate::scenario::{empty, opened_in};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -81,6 +82,16 @@ impl BrigHome {
     pub fn start_coordinator(&self) -> Result<RunningCoordinator> {
         let log = File::create(self.log())?;
         self.start_coordinator_logging_to(log)
+    }
+
+    pub fn start_coordinator_with(&self, stand_in: &SbxStandIn) -> Result<RunningCoordinator> {
+        let mut command = outside_herdr(&self.program);
+        command
+            .args(["coordinator", "run"])
+            .stdin(Stdio::null())
+            .env("SSH_AUTH_SOCK", self.root.join("agent.sock"))
+            .envs(stand_in.environment());
+        self.start(command, File::create(self.log())?)
     }
 
     pub fn start_coordinator_logging_to(

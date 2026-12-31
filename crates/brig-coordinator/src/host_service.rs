@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
-    NewGuidance, NewRepository, NewTasks, NewWorker, PaneHold, ProjectName, ProjectRename,
-    RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter, TaskId,
-    WorkerName, WorkerRemoval,
+    MatchedPath, NewGuidance, NewRepository, NewTasks, NewWorker, PaneHold, ProjectName,
+    ProjectRename, RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason, TaskEdit, TaskFilter,
+    TaskId, WorkerName, WorkerRemoval,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -623,12 +623,31 @@ impl From<Task> for GetTaskResponse {
     }
 }
 
+fn on_the_wire(path: MatchedPath) -> host::WatchedPathMatch {
+    host::WatchedPathMatch {
+        pattern: path.pattern,
+        label: path.label,
+        files: path.files,
+        matches: path.matches,
+    }
+}
+
 impl From<TaskChange> for host::Change {
     fn from(change: TaskChange) -> Self {
+        let implemented = change.implemented;
+        let is_due_again = implemented.as_ref().is_some_and(|it| it.is_due_again);
+        let (base, head, watched_paths) = match implemented {
+            None => (None, None, Vec::new()),
+            Some(it) => (Some(it.base), Some(it.head), it.watched_paths),
+        };
         Self {
             worker: change.worker,
             key: change.key,
             values: Some(change.values.into()),
+            base,
+            head,
+            is_due_again,
+            watched_paths: watched_paths.into_iter().map(on_the_wire).collect(),
         }
     }
 }

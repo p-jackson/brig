@@ -17,6 +17,13 @@ pub struct Sandbox {
     home: PathBuf,
 }
 
+pub fn clone_directory() -> Result<PathBuf> {
+    env::var_os(CLONE)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .with_context(|| format!("{CLONE} does not say where the clone is"))
+}
+
 impl Sandbox {
     pub fn from_environment() -> Result<Self, UsageError> {
         let is_sandbox = env::var_os(NAME).is_some_and(|name| !name.is_empty());
@@ -43,10 +50,7 @@ impl Sandbox {
 
     pub fn reset_with_a_clone(&self, lock: &File) -> Result<String> {
         self.delete_memory()?;
-        let clone = env::var_os(CLONE)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .with_context(|| format!("{CLONE} does not say where the clone is"))?;
+        let clone = clone_directory()?;
         let branch = Clone::at(&clone, lock)?.reset()?;
         Ok(format!(
             "the clone was reset, and {} is at {branch} with no local branch",

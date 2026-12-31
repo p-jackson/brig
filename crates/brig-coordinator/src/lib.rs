@@ -16,7 +16,9 @@ mod declarations;
 mod feed;
 mod follow_ups;
 mod gate;
+mod git;
 mod host_service;
+mod implementing;
 mod panes;
 mod paths;
 mod project;
@@ -29,6 +31,7 @@ mod socket;
 mod status;
 mod store;
 mod task;
+mod tidy_up;
 mod waiting;
 mod worker_port;
 mod worker_service;
@@ -60,7 +63,8 @@ pub use socket::SocketError;
 pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
 pub use task::{
-    AddedTasks, Claim, DependenciesNotInLine, Dependency, Task, TaskChange, TaskSummary,
+    AddedTasks, Claim, DependenciesNotInLine, Dependency, ImplementedChange, Task, TaskChange,
+    TaskSummary,
 };
 pub use waiting::StuckReason;
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

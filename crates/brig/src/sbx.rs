@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::git_in;
+use brig_domain::sandbox_name;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -47,7 +48,7 @@ struct Listed {
 impl Sandbox {
     pub fn of_worker(worker: &str) -> Self {
         Self {
-            name: format!("brig-{worker}"),
+            name: sandbox_name(worker),
         }
     }
 

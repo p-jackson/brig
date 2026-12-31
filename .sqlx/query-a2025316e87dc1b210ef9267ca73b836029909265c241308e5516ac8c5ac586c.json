@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT pattern, label, files AS \"files: Json<Vec<String>>\", matches\n           FROM watched_path_matches WHERE claim_id = ?1 AND change_key = ?2 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "pattern",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "pattern"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "files: Json<Vec<String>>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "files"
+          }
+        }
+      },
+      {
+        "name": "matches",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "matches"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a2025316e87dc1b210ef9267ca73b836029909265c241308e5516ac8c5ac586c"
+}

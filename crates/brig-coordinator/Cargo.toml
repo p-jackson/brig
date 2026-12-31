@@ -13,11 +13,11 @@ brig-proto.workspace = true
 getrandom.workspace = true
 http-body.workspace = true
 jiff.workspace = true
-rustix = { workspace = true, features = ["time"] }
+rustix = { workspace = true, features = ["process", "time"] }
 serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-stream.workspace = true
 toml.workspace = true
 tonic = { workspace = true, features = ["codegen", "server"] }

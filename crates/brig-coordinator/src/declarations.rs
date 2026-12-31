@@ -1,14 +1,14 @@
-use brig_domain::{ChangeValues, NewDeclaration};
+use brig_domain::NewDeclaration;
 
-use crate::Coordinator;
 use crate::claims::WorkerCallError;
+use crate::{Coordinator, TaskChange};
 
 impl Coordinator {
     pub(crate) async fn declare(
         &self,
         worker: i64,
         declaration: &NewDeclaration,
-    ) -> Result<ChangeValues, WorkerCallError> {
+    ) -> Result<TaskChange, WorkerCallError> {
         let at = self.clock.now();
         self.answer(worker, self.store.declare(worker, declaration, at))
             .await
@@ -18,8 +18,8 @@ impl Coordinator {
 #[cfg(test)]
 pub mod tests {
     use brig_domain::{
-        AttachmentLabel, JudgementCall, Move, NewAttachment, NewMove, RiskLevel, Stage, TaskId,
-        TaskState,
+        AttachmentLabel, ChangeValues, JudgementCall, Move, NewAttachment, NewMove, RiskLevel,
+        Stage, TaskId, TaskState,
     };
     use brig_proto::host::{Priority, TaskKind};
     use brig_proto::worker::{
@@ -52,10 +52,11 @@ pub mod tests {
         };
         add(&mut request);
         let declaration = request.try_into().unwrap();
-        coordinator.declare(worker, &declaration).await
+        let declared = coordinator.declare(worker, &declaration).await;
+        declared.map(|change| change.values)
     }
 
-    fn planned(key: &str, level: worker::RiskLevel) -> PlannedChange {
+    pub fn planned(key: &str, level: worker::RiskLevel) -> PlannedChange {
         PlannedChange {
             key: key.into(),
             values: Some(Values {
@@ -65,7 +66,7 @@ pub mod tests {
         }
     }
 
-    fn plan(task_id: i64, attachment: i64, changes: Vec<PlannedChange>) -> NewMove {
+    pub fn plan(task_id: i64, attachment: i64, changes: Vec<PlannedChange>) -> NewMove {
         let request = PlanRequest {
             task_id,
             plan_attachment_id: attachment,
@@ -168,7 +169,7 @@ pub mod tests {
         let one = vec![planned("schema", worker::RiskLevel::Low)];
         for changes in [one, vec![]] {
             let refused = coordinator.make_move(ada, plan(task, held.plan, changes));
-            let expected = (RefusalReason::MoveOutOfOrder, vec![]);
+            let expected = (RefusalReason::MoveOutOfOrder, vec![worker::Move::Implement]);
             assert_eq!(out_of_order(refused.await), expected);
         }
         assert_eq!(keys(&held.shown().await), ["schema", "api"]);

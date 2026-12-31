@@ -194,6 +194,7 @@ impl Coordinator {
         let removed = self.store.remove_worker(removal, at, door).await?;
         self.close(removed.id).await;
         self.waits.look_again();
+        self.tidy_up(None).await;
         tracing::info!(worker = removal.name.as_str(), "removed a Worker");
         Ok(removed)
     }
