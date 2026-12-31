@@ -1,17 +1,17 @@
-use brig_domain::{ChangeKey, ChangeValues, NewDeclaration, PlannedChange, TaskId};
+use brig_domain::{ChangeKey, ChangeValues, NewDeclaration, PlannedChange, TaskId, cut_files};
 use brig_proto::worker::{Move, Refusal, RefusalReason};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
-use sqlx::{query, query_scalar};
+use sqlx::{query, query_as, query_scalar};
 
 use super::Store;
 use super::claims::holding;
 use super::implementing::matches_on;
 use super::moves::{accepted_next, last_move};
-use super::progress::changes_of_claim;
-use crate::TaskChange;
+use super::progress::{changes_of_claim, dropped_of_claim};
 use crate::claims::WorkerCallError;
+use crate::{DroppedTaskChange, TaskChange};
 
 impl Store {
     pub async fn declare(
@@ -89,7 +89,7 @@ async fn values(
     let key = key.as_str();
     let declared = query_scalar!(
         r#"SELECT declared AS "declared: Json<ChangeValues>" FROM changes
-           WHERE claim_id = ?1 AND key = ?2"#,
+           WHERE claim_id = ?1 AND key = ?2 AND dropped_by IS NULL"#,
         claim,
         key
     )
@@ -106,15 +106,34 @@ pub async fn has_change(
     Ok(values(connection, claim, key).await?.is_some())
 }
 
-pub async fn insert_changes(
+pub async fn revise_changes(
     connection: &mut SqliteConnection,
     claim: i64,
+    plan: i64,
     changes: &[PlannedChange],
 ) -> Result<(), sqlx::Error> {
+    for before in changes_of_claim(connection, claim).await? {
+        if changes.iter().any(|change| change.key == before.key) {
+            continue;
+        }
+        let key = before.key.as_str();
+        query!(
+            "UPDATE changes SET dropped_by = ?1, base = NULL, head = NULL, fingerprint = NULL,
+                 built_as_lowest = 0
+             WHERE claim_id = ?2 AND key = ?3",
+            plan,
+            claim,
+            key
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
     for (position, change) in (1_i64..).zip(changes) {
         let (key, declared) = (change.key.as_str(), Json(&change.values));
         query!(
-            "INSERT INTO changes (claim_id, key, position, declared) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO changes (claim_id, key, position, declared) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (claim_id, key)
+             DO UPDATE SET position = excluded.position, declared = excluded.declared",
             claim,
             key,
             position,
@@ -126,20 +145,32 @@ pub async fn insert_changes(
     Ok(())
 }
 
-pub async fn changes_of(
+struct LatestClaim {
+    id: i64,
+    worker: String,
+}
+
+async fn latest_claim(
     connection: &mut SqliteConnection,
     task: TaskId,
-) -> Result<Vec<TaskChange>, sqlx::Error> {
-    let found = query!(
+) -> Result<Option<LatestClaim>, sqlx::Error> {
+    query_as!(
+        LatestClaim,
         r#"SELECT claims.id AS "id!", workers.name AS worker
            FROM claims JOIN workers ON workers.id = claims.worker_id
            WHERE claims.id = (SELECT max(id) FROM claims WHERE task_id = ?1)
                AND claims.lost_as IS NOT 'released'"#,
         task.0
     )
-    .fetch_optional(&mut *connection)
-    .await?;
-    let Some(claim) = found else {
+    .fetch_optional(connection)
+    .await
+}
+
+pub async fn changes_of(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+) -> Result<Vec<TaskChange>, sqlx::Error> {
+    let Some(claim) = latest_claim(connection, task).await? else {
         return Ok(Vec::new());
     };
     let mut changes = Vec::new();
@@ -148,4 +179,33 @@ pub async fn changes_of(
         changes.push(TaskChange::new(claim.worker.clone(), change, watched_paths));
     }
     Ok(changes)
+}
+
+pub async fn dropped_changes_of(
+    connection: &mut SqliteConnection,
+    task: TaskId,
+) -> Result<Vec<DroppedTaskChange>, sqlx::Error> {
+    let Some(claim) = latest_claim(connection, task).await? else {
+        return Ok(Vec::new());
+    };
+    let mut dropped = dropped_of_claim(connection, claim.id).await?;
+    dropped.retain(|change| !change.causes().is_empty());
+    let mut matched = Vec::new();
+    let mut counts = Vec::with_capacity(dropped.len());
+    for change in &dropped {
+        let of_change = matches_on(connection, claim.id, change.key.as_str()).await?;
+        counts.push(of_change.len());
+        matched.extend(of_change);
+    }
+    cut_files(&mut matched);
+    let mut matched = matched.into_iter();
+    let dropped = dropped.into_iter().zip(counts);
+    Ok(dropped
+        .map(|(change, count)| DroppedTaskChange {
+            worker: claim.worker.clone(),
+            key: change.key.to_string(),
+            values: change.values,
+            watched_paths: matched.by_ref().take(count).collect(),
+        })
+        .collect())
 }

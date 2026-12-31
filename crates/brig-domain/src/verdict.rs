@@ -8,7 +8,9 @@ use crate::change::CHANGES_OF_A_PLAN;
 use crate::task::check_count;
 use crate::text::one_line;
 use crate::words::words;
-use crate::{ChangeKey, ChangeProgress, CommitId, Malformed, RiskLevel};
+use crate::{
+    ChangeKey, ChangeProgress, ChangeValues, CommitId, DroppedChange, Malformed, RiskLevel,
+};
 
 const MOST_FILES: usize = 50;
 const LONGEST_PATH: u32 = 1_024;
@@ -203,14 +205,16 @@ pub struct GivenVerdict {
 }
 
 impl GivenVerdict {
-    /// Whether it may be accepted on the Changes of its Task as they are, the lowest first. Gives
-    /// every cause for the Operator's review, which are none for one that is to open.
+    /// Whether it may be accepted on the Changes of its Task as they are, the lowest first, and on
+    /// those that a later plan dropped. Gives every cause for the Operator's review, which are none
+    /// for one that is to open. Those of the dropped Changes come last.
     pub fn judged_on(
         &self,
         changes: &[ChangeProgress],
+        dropped: &[DroppedChange],
     ) -> Result<Vec<CausesOfChange>, Box<Refusal>> {
         self.check_keys(changes)?;
-        let causes = self.causes_on(changes);
+        let causes = self.causes_on(changes, dropped);
         match self.recommendation {
             Recommendation::Open if !causes.is_empty() => {
                 let causes = causes.into_iter().map(Into::into);
@@ -240,7 +244,11 @@ impl GivenVerdict {
         Ok(())
     }
 
-    fn causes_on(&self, changes: &[ChangeProgress]) -> Vec<CausesOfChange> {
+    fn causes_on(
+        &self,
+        changes: &[ChangeProgress],
+        dropped: &[DroppedChange],
+    ) -> Vec<CausesOfChange> {
         let causes = changes.iter().map(|change| {
             let stated = self.changes.get(&change.key);
             let stated = stated.into_iter().flat_map(|stated| &stated.causes);
@@ -249,6 +257,11 @@ impl GivenVerdict {
                 causes: change.causes().into_iter().chain(stated.copied()).collect(),
             }
         });
+        let kept = dropped.iter().map(|dropped| CausesOfChange {
+            change: dropped.key.clone(),
+            causes: dropped.causes(),
+        });
+        let causes = causes.chain(kept);
         causes.filter(|causes| !causes.causes.is_empty()).collect()
     }
 
@@ -286,15 +299,23 @@ fn not_implemented(change: &ChangeProgress) -> Box<Refusal> {
 
 impl ChangeProgress {
     fn causes(&self) -> BTreeSet<Cause> {
-        let values = &self.values;
+        let mut causes = self.values.causes(self.is_watched);
+        if self.stage().is_some() {
+            causes.insert(Cause::NotThrough);
+        }
+        causes
+    }
+}
+
+impl ChangeValues {
+    pub(crate) fn causes(&self, is_watched: bool) -> BTreeSet<Cause> {
         let has_an_area =
-            !values.sensitive_areas.is_empty() || !values.custom_sensitive_areas.is_empty();
+            !self.sensitive_areas.is_empty() || !self.custom_sensitive_areas.is_empty();
         [
-            (Cause::HighRisk, values.risk_level == RiskLevel::High),
+            (Cause::HighRisk, self.risk_level == RiskLevel::High),
             (Cause::SensitiveArea, has_an_area),
-            (Cause::JudgementCall, !values.judgement_calls.is_empty()),
-            (Cause::WatchedPath, self.is_watched),
-            (Cause::NotThrough, self.stage().is_some()),
+            (Cause::JudgementCall, !self.judgement_calls.is_empty()),
+            (Cause::WatchedPath, is_watched),
         ]
         .into_iter()
         .filter_map(|(cause, is_there)| is_there.then_some(cause))
@@ -306,6 +327,7 @@ impl ChangeProgress {
 mod tests {
     use super::*;
     use crate::progress::tests::{implemented, planned, through};
+    use crate::split::tests::{call, dropped};
     use crate::{JudgementCall, JudgementCallKind, SensitiveArea};
 
     fn sent(change: &str, commit: Option<char>) -> worker::ChangeInVerdict {
@@ -328,7 +350,7 @@ mod tests {
     }
 
     fn refused(verdict: &GivenVerdict, changes: &[ChangeProgress]) -> (RefusalReason, String) {
-        let refusal = verdict.judged_on(changes).unwrap_err();
+        let refusal = verdict.judged_on(changes, &[]).unwrap_err();
         (refusal.reason(), refusal.change().into())
     }
 
@@ -340,6 +362,7 @@ mod tests {
     }
 
     type Alter<'a> = &'a dyn Fn(&mut ChangeProgress);
+    type AlterDropped<'a> = &'a dyn Fn(&mut DroppedChange);
 
     use Recommendation::{Open, ReviewFirst};
 
@@ -348,7 +371,7 @@ mod tests {
         let changes = [through("schema"), through("api")];
         let both = vec![sent("api", Some('a')), sent("schema", Some('a'))];
         let open = verdict(Open, both.clone());
-        assert_eq!(open.judged_on(&changes), Ok(vec![]));
+        assert_eq!(open.judged_on(&changes, &[]), Ok(vec![]));
         let review = verdict(ReviewFirst, both);
         let no_cause = (RefusalReason::NoCauseForReview, String::new());
         assert_eq!(refused(&review, &changes), no_cause);
@@ -382,10 +405,10 @@ mod tests {
             change(&mut above);
             let changes = [through("schema"), above];
             let both = vec![sent("schema", Some('a')), sent("api", Some('a'))];
-            let refusal = verdict(Open, both.clone()).judged_on(&changes);
+            let refusal = verdict(Open, both.clone()).judged_on(&changes, &[]);
             let refusal = refusal.unwrap_err();
             assert_eq!(refusal.reason(), RefusalReason::CauseForReview);
-            let judged = verdict(ReviewFirst, both).judged_on(&changes).unwrap();
+            let judged = verdict(ReviewFirst, both).judged_on(&changes, &[]).unwrap();
             let on_the_wire = judged.iter().cloned().map(worker::CausesOfChange::from);
             assert!(refusal.causes.into_iter().eq(on_the_wire));
             let causes = causes_of(&judged);
@@ -407,9 +430,48 @@ mod tests {
             let changes = [through("api")];
             let refusal = refused(&verdict(Open, vec![stated.clone()]), &changes);
             assert_eq!(refusal.0, RefusalReason::CauseForReview);
-            let judged = verdict(ReviewFirst, vec![stated]).judged_on(&changes);
+            let judged = verdict(ReviewFirst, vec![stated]).judged_on(&changes, &[]);
             assert_eq!(causes_of(&judged.unwrap()), [("api", vec![cause])]);
         }
+    }
+
+    #[test]
+    fn a_dropped_change_still_gives_its_causes_and_needs_no_entry() {
+        let changes = [through("schema")];
+        let one = vec![sent("schema", Some('a'))];
+        let judged = |verdict: &GivenVerdict, gone: DroppedChange| {
+            let judged = verdict.judged_on(&changes, &[dropped("web", |_| ()), gone]);
+            judged.map_err(|refusal| (refusal.reason(), refusal.causes))
+        };
+        let alters: [(Cause, AlterDropped<'_>); 5] = [
+            (Cause::HighRisk, &|gone| {
+                gone.values.risk_level = RiskLevel::High;
+            }),
+            (Cause::SensitiveArea, &|gone| {
+                gone.values.sensitive_areas = [SensitiveArea::Money].into();
+            }),
+            (Cause::SensitiveArea, &|gone| {
+                gone.values.custom_sensitive_areas = ["tax-rules".into()].into();
+            }),
+            (Cause::JudgementCall, &|gone| {
+                gone.values.judgement_calls = vec![call("Two")];
+            }),
+            (Cause::WatchedPath, &|gone| gone.is_watched = true),
+        ];
+        for (cause, alter) in alters {
+            let kept = judged(&verdict(ReviewFirst, one.clone()), dropped("api", alter));
+            let kept = kept.unwrap();
+            assert_eq!(causes_of(&kept), [("api", vec![cause])]);
+            let refused = judged(&verdict(Open, one.clone()), dropped("api", alter));
+            let causes = kept.into_iter().map(Into::into).collect();
+            assert_eq!(refused, Err((RefusalReason::CauseForReview, causes)));
+        }
+        let medium = |gone: &mut DroppedChange| gone.values.risk_level = RiskLevel::Medium;
+        let open = verdict(Open, one.clone());
+        assert_eq!(judged(&open, dropped("api", medium)), Ok(vec![]));
+        let both = verdict(ReviewFirst, vec![one[0].clone(), sent("api", None)]);
+        let refused = judged(&both, dropped("api", |gone| gone.is_watched = true));
+        assert_eq!(refused.unwrap_err().0, RefusalReason::NoSuchChange);
     }
 
     #[test]
@@ -432,10 +494,17 @@ mod tests {
             causes: vec![4, 5, 6],
             ..sent(key, None)
         });
-        let refusal = verdict(Open, given.collect()).judged_on(&changes);
+        let gone = (12..48).map(|number| {
+            dropped(&format!("a{number:0>31}"), |dropped| {
+                dropped.values = changes[0].values.clone();
+                dropped.is_watched = true;
+            })
+        });
+        let gone: Vec<_> = gone.collect();
+        let refusal = verdict(Open, given.collect()).judged_on(&changes, &gone);
         let every_move = [2, 1, 3, 4, 5, 6].map(|each| worker::Move::try_from(each).unwrap());
         let refusal = refusal.unwrap_err().accepting(every_move);
-        assert_eq!(refusal.causes.len(), 12);
+        assert_eq!(refusal.causes.len(), 48);
         for (causes, key) in refusal.causes.iter().zip(keys) {
             assert_eq!(causes.change, key);
             assert_eq!(causes.said_by_worker, [1, 2, 3, 4, 5, 6]);
@@ -455,7 +524,7 @@ mod tests {
             let changes = vec![sent("schema", schema), sent("api", api), sent("web", web)];
             verdict(ReviewFirst, changes)
         };
-        let judged = given(Some('a'), Some('b'), None).judged_on(&changes);
+        let judged = given(Some('a'), Some('b'), None).judged_on(&changes, &[]);
         let not_through = vec![Cause::NotThrough];
         let expected = [("api", not_through.clone()), ("web", not_through)];
         assert_eq!(causes_of(&judged.unwrap()), expected);
@@ -494,7 +563,7 @@ mod tests {
             ];
             verdict(ReviewFirst, changes)
         };
-        given(None, None).judged_on(&changes).unwrap();
+        given(None, None).judged_on(&changes, &[]).unwrap();
         let not_built = (RefusalReason::ChangeNotImplemented, "api".to_owned());
         assert_eq!(refused(&given(Some('a'), None), &changes), not_built);
         assert_eq!(refused(&given(None, Some('a')), &changes), not_built);

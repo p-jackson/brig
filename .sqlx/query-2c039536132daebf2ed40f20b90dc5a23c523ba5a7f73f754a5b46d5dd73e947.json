@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT key, declared AS \"declared: Json<ChangeValues>\", base, head, fingerprint,\n               EXISTS (SELECT 1 FROM watched_path_matches\n                       WHERE claim_id = changes.claim_id AND change_key = changes.key)\n                   AS \"is_watched!: bool\"\n           FROM changes WHERE claim_id = ?1 ORDER BY position",
+  "query": "SELECT key, declared AS \"declared: Json<ChangeValues>\", base, head, fingerprint,\n               built_as_lowest AS \"built_as_lowest: bool\",\n               EXISTS (SELECT 1 FROM watched_path_matches\n                       WHERE claim_id = changes.claim_id AND change_key = changes.key)\n                   AS \"is_watched!: bool\"\n           FROM changes WHERE claim_id = ?1 AND dropped_by IS NULL ORDER BY position",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,19 @@
         }
       },
       {
-        "name": "is_watched!: bool",
+        "name": "built_as_lowest: bool",
         "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "built_as_lowest"
+          }
+        }
+      },
+      {
+        "name": "is_watched!: bool",
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": "Expression"
       }
@@ -74,8 +85,9 @@
       true,
       true,
       true,
+      false,
       false
     ]
   },
-  "hash": "9b71b572cdcc8857119ed015732236488b356c1a2b5d011f78dd9bc7b440ab71"
+  "hash": "2c039536132daebf2ed40f20b90dc5a23c523ba5a7f73f754a5b46d5dd73e947"
 }

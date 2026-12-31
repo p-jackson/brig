@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use brig_proto::worker::{
-    Change, ChangeValues, DeclareRequest, JudgementCall, JudgementCallKind, PlannedChange,
-    Reviewer, RiskLevel, SensitiveArea,
+    Change, ChangeValues, DeclareRequest, DroppedChange, JudgementCall, JudgementCallKind,
+    PlannedChange, Reviewer, RiskLevel, SensitiveArea,
 };
 use clap::{Args, ValueEnum};
 use serde::Deserialize;
@@ -33,6 +33,14 @@ Task. A report Task has no file.
 All the Changes together may take 64 KiB, which is less than every Judgement Call at its longest. \
 Shorten a plan that is refused for its size, or leave Judgement Calls out and add them with \
 `brig-worker declare` once the plan is accepted.
+
+The plan of a pull-request Task can be handed in again, with another Attachment, whenever an \
+implement Move is accepted. A Change that keeps its key keeps its results. Say again all that was \
+declared about it, and any more: a lower Risk Level, a Sensitive Area that is left out or an \
+interface that is no longer marked is refused, and only Judgement Calls can be left out, which stay \
+all the same. A Change that is left out is dropped with its results. Every cause it gave for the \
+Operator's review stays, and no later Change can have its key. All the plans for a Task may have 48 \
+Changes between them.
 
 ";
 
@@ -251,12 +259,39 @@ pub fn print_changes(out: &mut impl Write, changes: &[Change]) -> io::Result<()>
         print_commits(out, change)?;
         print_results(out, change)?;
         print_areas(out, values)?;
-        for call in &values.judgement_calls {
-            let kind = words(call.kind().as_str_name(), "JUDGEMENT_CALL_KIND_");
-            writeln!(out, "    Judgement Call: {kind}")?;
-            writeln!(out, "      Chosen: {}", call.chosen)?;
-            writeln!(out, "      Rejected: {}", call.rejected)?;
+        print_judgement_calls(out, values)?;
+    }
+    Ok(())
+}
+
+pub fn print_dropped_changes(out: &mut impl Write, dropped: &[DroppedChange]) -> io::Result<()> {
+    if !dropped.is_empty() {
+        writeln!(
+            out,
+            "Dropped Changes, whose causes for the Operator's review stay:"
+        )?;
+    }
+    for change in dropped {
+        writeln!(out, "  {}", change.key)?;
+        let values = change.values.clone().unwrap_or_default();
+        if values.risk_level() == RiskLevel::High {
+            writeln!(out, "    Risk Level: high")?;
         }
+        print_areas(out, &values)?;
+        print_judgement_calls(out, &values)?;
+        if change.is_watched {
+            writeln!(out, "    A Watched Path matched")?;
+        }
+    }
+    Ok(())
+}
+
+fn print_judgement_calls(out: &mut impl Write, values: &ChangeValues) -> io::Result<()> {
+    for call in &values.judgement_calls {
+        let kind = words(call.kind().as_str_name(), "JUDGEMENT_CALL_KIND_");
+        writeln!(out, "    Judgement Call: {kind}")?;
+        writeln!(out, "      Chosen: {}", call.chosen)?;
+        writeln!(out, "      Rejected: {}", call.rejected)?;
     }
     Ok(())
 }
@@ -269,7 +304,7 @@ fn print_commits(out: &mut impl Write, change: &Change) -> io::Result<()> {
     if change.is_due_again {
         writeln!(
             out,
-            "    Due again: the Change below has moved, so this one needs another implement Move"
+            "    Due again: what is below it has changed, so it needs another implement Move"
         )?;
     }
     Ok(())

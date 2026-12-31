@@ -141,6 +141,16 @@ impl NewMove {
         }
     }
 
+    /// The same Move with this base, when it is an implement Move.
+    #[must_use]
+    pub fn on(&self, base: &CommitId) -> Self {
+        let mut made = self.clone();
+        if let MoveValues::Implement(built) = &mut made.values {
+            built.base = Some(base.clone());
+        }
+        made
+    }
+
     /// The Attachments it rests on, each of them once.
     #[must_use]
     pub fn attachments(&self) -> Vec<AttachmentId> {

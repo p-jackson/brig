@@ -44,7 +44,7 @@ impl Coordinator {
             Ok(untidied) => untidied,
             Err(error) => {
                 let error: &dyn Error = &error;
-                tracing::warn!(error, "could not find what ended Tasks left behind");
+                tracing::warn!(error, "could not find what Tasks left behind");
                 return;
             }
         };

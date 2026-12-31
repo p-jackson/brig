@@ -19,7 +19,7 @@ pub const IMPLEMENT_HELP: &str = "\
 Commit the Change first: the Coordinator fetches the commit from this Sandbox during the call, \
 which can take over a minute. Give each Change a commit range of its own, from the head of the \
 Change below to its own head. When a Change moves, the ones above it need another implement Move on \
-its new head.
+its new head. So does a Change that another plan put somewhere else in the order.
 
 The answer names the Watched Paths that match a file of that range. One match is enough for the \
 Operator to review the Task before its pull requests are opened.";
@@ -131,7 +131,8 @@ pub async fn plan(task_id: i64, plan_attachment_id: i64, file: Option<&Path>) ->
     still_held(answer.no_longer_held)?;
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
-    print_stage(&mut stdout, stage, answer.stage_change.as_deref(), None)?;
+    let (change, round) = (answer.stage_change.as_deref(), answer.stage_round);
+    print_stage(&mut stdout, stage, change, round)?;
     print_planned_areas(&mut stdout, &request.changes)?;
     print_accepted_next(&mut stdout, &accepted_next)?;
     Ok(())

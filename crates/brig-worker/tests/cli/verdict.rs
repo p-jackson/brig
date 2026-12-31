@@ -58,7 +58,7 @@ Causes:
   api: high-risk, said by this Worker
   api: rounds-exhausted, said by this Worker
   api: not-through, found by the Coordinator
-Accepted next: implement, checks, self-review, verdict
+Accepted next: implement, checks, self-review, verdict, plan
 
 "#]]);
     for _ in 0..2 {
@@ -201,7 +201,7 @@ fn a_verdict_to_open_leads_to_the_open_stage() {
     reviewed.code(0).stdout_eq(str![[r#"
 accepted
 Stage: verdict
-Accepted next: implement, checks, self-review, verdict
+Accepted next: implement, checks, self-review, verdict, plan
 
 "#]]);
     builder
@@ -216,7 +216,7 @@ Accepted next: implement, checks, self-review, verdict
     let refused = builder.recommends(&needless).unwrap();
     refused.code(1).stdout_eq(str![[r#"
 refused: out of order: there is no cause for the Operator's review: recommend to open, or say you are stuck when a doubt fits no cause
-Accepted next: implement, checks, self-review, verdict
+Accepted next: implement, checks, self-review, verdict, plan
 
 "#]]);
     let accepted = builder.recommends(&text).unwrap();

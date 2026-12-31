@@ -32,7 +32,9 @@ use crate::refusals::{AboutTask, Recorder};
 use crate::server::hold;
 use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
-use crate::{Attachment, Coordinator, Dependency, Task, TaskChange, TaskSummary};
+use crate::{
+    Attachment, Coordinator, Dependency, DroppedTaskChange, Task, TaskChange, TaskSummary,
+};
 
 const LONGEST_MESSAGE: usize = 64 * 1024;
 const UPLOAD_BESIDES_THE_TEXT: u32 = 16 * 1024;
@@ -232,6 +234,7 @@ impl WorkerService for Caller {
                     stage: shown.stage.unwrap_or_default(),
                     accepted_next: shown.accepted_next,
                     stage_change: shown.change,
+                    stage_round: shown.round,
                     no_longer_held: None,
                 }
             }
@@ -435,6 +438,7 @@ impl From<Task> for HeldTask {
         let shown = Shown::from(claim.map(|claim| claim.progress.clone()));
         Self {
             changes: task.changes.into_iter().map(Into::into).collect(),
+            dropped_changes: task.dropped_changes.into_iter().map(Into::into).collect(),
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
             stage: shown.stage,
             accepted_next: shown.accepted_next,
@@ -445,6 +449,16 @@ impl From<Task> for HeldTask {
                 description: task.description,
             }),
             dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<DroppedTaskChange> for worker::DroppedChange {
+    fn from(change: DroppedTaskChange) -> Self {
+        Self {
+            key: change.key,
+            values: Some(change.values.into()),
+            is_watched: !change.watched_paths.is_empty(),
         }
     }
 }
@@ -1131,6 +1145,7 @@ mod tests {
             is_stuck: false,
             changes: vec![],
             stage_change: None,
+            dropped_changes: vec![],
             stage_round: None,
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
@@ -1251,9 +1266,9 @@ mod tests {
         let expected = PlanResponse {
             is_held_by_caller: true,
             stage: worker::Stage::Implement.into(),
-            accepted_next: vec![worker::Move::Implement.into()],
+            accepted_next: vec![worker::Move::Implement.into(), worker::Move::Plan.into()],
             stage_change: Some("schema".into()),
-            no_longer_held: None,
+            ..Default::default()
         };
         for _ in 0..2 {
             let accepted = client.plan(plan.clone()).await.unwrap();
@@ -1524,6 +1539,7 @@ mod tests {
                 stage: worker::Stage::Investigate.into(),
                 accepted_next: vec![worker::Move::Report.into()],
                 stage_change: None,
+                stage_round: None,
                 no_longer_held: None,
             };
             let accepted = client.plan(plan).await.unwrap();

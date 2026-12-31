@@ -19,7 +19,7 @@ impl Coordinator {
         let accepted = self.answer(worker, self.store.make_move(worker, &made, at));
         let accepted = accepted.await?;
         self.waits.look_again();
-        if made.kind() == Move::Report {
+        if matches!(made.kind(), Move::Plan | Move::Report) {
             self.tidy_up(Some(made.task)).await;
         }
         Ok(accepted)
@@ -226,7 +226,8 @@ pub mod tests {
         let expected = (Stage::SelfReview, Some("schema"), Some(1));
         assert_eq!(shown(&accepted), expected);
         let accepted_next = accepted.progress.unwrap().accepted_next;
-        assert_eq!(accepted_next[2..], [Move::SelfReview, Move::Verdict]);
+        let expected = [Move::SelfReview, Move::Verdict, Move::Plan];
+        assert_eq!(accepted_next[2..], expected);
         let accepted = building.review("schema", &[PASS, SAFE]).await.unwrap();
         assert_eq!(shown(&accepted), (Stage::Verdict, None, None));
 

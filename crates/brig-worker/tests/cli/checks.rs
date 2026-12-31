@@ -59,7 +59,7 @@ fn a_worker_checks_and_reviews_a_change_round_by_round_and_the_host_side_sees_it
 accepted
 Stage: checks, Change schema, round 1
 Round: 1 of Change schema
-Accepted next: implement, checks, verdict
+Accepted next: implement, checks, verdict, plan
 
 "#]]);
     }
@@ -77,7 +77,7 @@ Accepted next: implement, checks
     reviewed.code(0).stdout_eq(str![[r#"
 accepted
 Stage: self-review, Change schema, round 2
-Accepted next: implement, checks, self-review, verdict
+Accepted next: implement, checks, self-review, verdict, plan
 
 "#]]);
     let listed = builder.brig(&["task", "list"]);
@@ -91,7 +91,7 @@ Accepted next: implement, checks, self-review, verdict
     reviewed.code(0).stdout_eq(str![[r#"
 accepted
 Stage: implement, Change api
-Accepted next: implement, checks, self-review
+Accepted next: implement, checks, self-review, plan
 
 "#]]);
 }

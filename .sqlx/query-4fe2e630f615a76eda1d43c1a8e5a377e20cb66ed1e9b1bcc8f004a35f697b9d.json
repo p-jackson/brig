@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT declared AS \"declared: Json<ChangeValues>\" FROM changes\n           WHERE claim_id = ?1 AND key = ?2",
+  "query": "SELECT declared AS \"declared: Json<ChangeValues>\" FROM changes\n           WHERE claim_id = ?1 AND key = ?2 AND dropped_by IS NULL",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "f6edbfb31865cb681d6a3a7c97adcd260d8c55365ec45ded446aadd85492b10d"
+  "hash": "4fe2e630f615a76eda1d43c1a8e5a377e20cb66ed1e9b1bcc8f004a35f697b9d"
 }

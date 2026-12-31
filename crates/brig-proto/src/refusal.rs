@@ -109,7 +109,8 @@ impl RefusalReason {
             | Self::TooManySensitiveAreas
             | Self::TooManyJudgementCalls
             | Self::ChangeTooLarge
-            | Self::TooManyBytes => RefusalKind::Count,
+            | Self::TooManyBytes
+            | Self::TooManyChanges => RefusalKind::Count,
             Self::NoTaskHeld
             | Self::WorkerPending
             | Self::StartNotConfirmed
@@ -133,7 +134,9 @@ impl RefusalReason {
             | Self::ChangeLeftOut
             | Self::CommitLeftOut
             | Self::CauseForReview
-            | Self::NoCauseForReview => RefusalKind::OutOfOrder,
+            | Self::NoCauseForReview
+            | Self::ValueLeftOut
+            | Self::ChangeDropped => RefusalKind::OutOfOrder,
             Self::Stopping | Self::NotFetched => RefusalKind::TryAgain,
             Self::Unspecified | Self::CoordinatorFailed => RefusalKind::CoordinatorsFault,
         }
@@ -232,6 +235,16 @@ impl RefusalReason {
             Self::NoCauseForReview => {
                 "there is no cause for the Operator's review: recommend to open, or say you are \
                  stuck when a doubt fits no cause"
+            }
+            Self::ValueLeftOut => {
+                "the plan leaves out what was declared about the Change, and nothing is taken away"
+            }
+            Self::ChangeDropped => {
+                "an earlier plan dropped the Change with that key: give this one another key"
+            }
+            Self::TooManyChanges => {
+                "the plans for the Task have had as many Changes in all as they may: keep to those \
+                 of the last one, or say you are stuck"
             }
         }
     }
@@ -380,7 +393,7 @@ mod tests {
     #[test]
     fn every_reason_travels_in_its_status_and_fits() {
         let last = every_reason().last();
-        assert_eq!(last, Some(RefusalReason::NoCauseForReview));
+        assert_eq!(last, Some(RefusalReason::TooManyChanges));
         for reason in every_reason() {
             let status = reason.status();
             assert_eq!(Refusal::from_status(&status), Some(reason.into()));

@@ -458,6 +458,44 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_lowest_change_from_before_revised_splits_stands_on_a_base_of_its_own() {
+        const START: &str = "1111111111111111111111111111111111111111";
+        const VALUES: &str = r#"{"risk_level":"low","sensitive_areas":[],"custom_sensitive_areas":[],
+            "judgement_calls":[],"touches_interface":false}"#;
+        let (_directory, paths) = home();
+        let earlier = MIGRATIONS.iter().filter(|known| known.version <= 29);
+        let earlier = Migrator::with_migrations(earlier.cloned().collect());
+        let old = Store::open_and_migrate(&paths, &earlier).await.unwrap();
+        let sql = "INSERT INTO changes VALUES (1, 'schema', 1, ?1, ?2, ?2, 'one'),
+                                              (1, 'api', 2, ?1, ?2, ?2, 'two'),
+                                              (2, 'web', 1, ?1, NULL, NULL, NULL)";
+        let mut connection = old.pool.acquire().await.unwrap();
+        for sql in ["PRAGMA foreign_keys = OFF", sql, "PRAGMA foreign_keys = ON"] {
+            let done = sqlx::query(sql).bind(VALUES).bind(START);
+            done.execute(&mut *connection).await.unwrap();
+        }
+        drop(connection);
+        old.close().await;
+
+        let store = Store::open(&paths).await.unwrap();
+        let mut connection = store.pool.acquire().await.unwrap();
+        let changes = progress::changes_of_claim(&mut connection, 1).await;
+        let changes = changes.unwrap().into_iter();
+        let is_due: Vec<_> = changes
+            .map(|change| change.commits.unwrap().is_due_again)
+            .collect();
+        assert_eq!(is_due, [false, false]);
+        let lowest: Vec<String> =
+            query_scalar("SELECT key FROM changes WHERE built_as_lowest AND dropped_by IS NULL")
+                .fetch_all(&mut *connection)
+                .await
+                .unwrap();
+        assert_eq!(lowest, ["schema"]);
+        drop(connection);
+        store.close().await;
+    }
+
+    #[tokio::test]
     async fn a_database_from_a_newer_brig_is_refused_and_not_copied() {
         let (_directory, paths) = home();
         let newer = with_another("CREATE TABLE later (id INTEGER PRIMARY KEY) STRICT");

@@ -27,7 +27,7 @@ impl Coordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -55,7 +55,7 @@ mod tests {
     const MINUTE: Duration = Duration::from_secs(60);
     const WAITING: (TaskState, Option<Stage>) = (TaskState::WaitingForReview, None);
 
-    fn says(change: &str, commit: Option<&str>) -> worker::ChangeInVerdict {
+    pub fn says(change: &str, commit: Option<&str>) -> worker::ChangeInVerdict {
         worker::ChangeInVerdict {
             change: change.into(),
             commit: commit.map(Into::into),
@@ -79,11 +79,11 @@ mod tests {
         request.try_into().unwrap()
     }
 
-    const OPEN: worker::Recommendation = worker::Recommendation::Open;
-    const REVIEW_FIRST: worker::Recommendation = worker::Recommendation::ReviewFirst;
+    pub const OPEN: worker::Recommendation = worker::Recommendation::Open;
+    pub const REVIEW_FIRST: worker::Recommendation = worker::Recommendation::ReviewFirst;
 
     impl Building {
-        async fn gets_through(&self, change: &str, files: &[(&str, &str)]) -> String {
+        pub async fn gets_through(&self, change: &str, files: &[(&str, &str)]) -> String {
             let head = self.commits(files);
             let base = (change == "schema").then_some(&*self.start);
             self.implement(change, base, &head).await.unwrap();
@@ -93,7 +93,7 @@ mod tests {
             head
         }
 
-        async fn recommends(
+        pub async fn recommends(
             &self,
             recommendation: worker::Recommendation,
             changes: Vec<worker::ChangeInVerdict>,
@@ -116,7 +116,7 @@ mod tests {
             standing(self.coordinator(), self.task).await
         }
 
-        async fn verdict(&self) -> Option<Verdict> {
+        pub async fn verdict(&self) -> Option<Verdict> {
             let task = self.coordinator().task(TaskId(self.task)).await;
             task.unwrap().verdict
         }
@@ -268,7 +268,8 @@ mod tests {
         let of = |commit: &str| vec![says("schema", Some(commit))];
         let refused = building.recommends(REVIEW_FIRST, of(&head)).await;
         let not_built = RefusalReason::ChangeNotImplemented;
-        let expected = (not_built, vec![worker::Move::Implement]);
+        let accepted_next = vec![worker::Move::Implement, worker::Move::Plan];
+        let expected = (not_built, accepted_next);
         assert_eq!(out_of_order(refused), expected);
         let refused = building.recommends(OPEN, of(&head)).await;
         assert_eq!(reason(refused), RefusalReason::CauseForReview);
@@ -278,6 +279,7 @@ mod tests {
             worker::Move::Implement,
             worker::Move::Checks,
             worker::Move::Verdict,
+            worker::Move::Plan,
         ];
         let expected = (RefusalReason::CommitNotTheHead, expected);
         assert_eq!(out_of_order(refused), expected);

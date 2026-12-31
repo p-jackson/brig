@@ -697,6 +697,23 @@ message GetTaskResponse {
   optional RiskLevel risk_level = 8;
   // The last Verdict accepted under that Claim. Absent when there is none.
   optional Verdict verdict = 9;
+  // The Changes that a later plan under that Claim dropped and that still give a cause
+  // for the Operator's review, the first dropped first.
+  repeated DroppedChange dropped_changes = 10;
+}
+
+// A Change that a later plan left out. Every cause it gave for the Operator's review
+// stands against a Verdict to open.
+message DroppedChange {
+  // The name of the Worker that declared it.
+  string worker = 1;
+  // The key it had. No later Change under the same Claim has it.
+  string key = 2;
+  // What was declared about it.
+  ChangeValues values = 3;
+  // The Watched Paths that matched a file of it in any implement Move. They have at
+  // most 200 files among all the dropped Changes.
+  repeated WatchedPathMatch watched_paths = 4;
 }
 
 // What a Worker recommended to do with the Changes of a Task.
@@ -707,8 +724,9 @@ message Verdict {
   Recommendation recommendation = 2;
   // What it says of each Change, the lowest first.
   repeated ChangeInVerdict changes = 3;
-  // Every cause for the Operator's review there was when it was accepted, the lowest
-  // Change first. Empty when it is to open.
+  // Every cause for the Operator's review there was when it was accepted: the lowest
+  // Change first, and after them those that a later plan had dropped. Empty when it is
+  // to open.
   repeated CausesOfChange causes = 4;
   // The id of the Attachment with its reasons.
   int64 reasons_attachment_id = 5;
@@ -742,8 +760,9 @@ message Change {
   optional string base = 4;
   // The commit that Move named as its head. Absent before the first.
   optional string head = 5;
-  // Whether it needs another implement Move, because the head of the Change below
-  // it is no longer its base.
+  // Whether it needs another implement Move, because its base is not the head that
+  // the Change below it has now, or because it is the lowest now and was not when it
+  // was built.
   bool is_due_again = 6;
   // The Watched Paths that matched a file of its own diff in any implement Move on
   // it.
