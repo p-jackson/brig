@@ -706,6 +706,33 @@ message Change {
   string key = 2;
   // What was declared about it.
   ChangeValues values = 3;
+  // The commit its own diff starts from, as the last accepted implement Move on it
+  // gave it. Absent before the first.
+  optional string base = 4;
+  // The commit that Move named as its head. Absent before the first.
+  optional string head = 5;
+  // Whether it needs another implement Move, because the head of the Change below
+  // it is no longer its base.
+  bool is_due_again = 6;
+  // The Watched Paths that matched a file of its own diff in any implement Move on
+  // it.
+  repeated WatchedPathMatch watched_paths = 7;
+}
+
+// A Watched Path that matched files of a Change's own diff.
+message WatchedPathMatch {
+  // Its pattern, as it was then.
+  string pattern = 1;
+  // Its label, as it was then.
+  string label = 2;
+  // Files it matched, by their paths from the repository's root, in the last
+  // implement Move in which it matched any. They are a Worker's own words and not
+  // to be trusted. In a path that is not plain text the odd characters and bytes
+  // are written as escapes, and one that is too long ends in an ellipsis. There are
+  // at most 200 among all the Watched Paths of a Change.
+  repeated string files = 3;
+  // How many files it matched in that Move in all.
+  uint64 matches = 4;
 }
 
 // What a Worker said when it could not carry on.
@@ -759,6 +786,8 @@ enum AttachmentLabel {
   ATTACHMENT_LABEL_FOLLOW_UP = 3;
   // What the host side tells the Task's Worker outside a Decision.
   ATTACHMENT_LABEL_GUIDANCE = 4;
+  // What shows that a Change meets each criterion.
+  ATTACHMENT_LABEL_EVIDENCE = 5;
 }
 
 // Which Follow-ups to list.
@@ -977,6 +1006,8 @@ enum Stage {
   STAGE_INVESTIGATE = 2;
   // Building a Change.
   STAGE_IMPLEMENT = 3;
+  // Running the repository's checks on a Change.
+  STAGE_CHECKS = 4;
 }
 
 // Which part of the record to read.

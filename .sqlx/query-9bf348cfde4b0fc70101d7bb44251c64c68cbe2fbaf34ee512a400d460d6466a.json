@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO watched_path_matches\n             (claim_id, change_key, pattern, label, files, matches, move_id)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\n         ON CONFLICT (claim_id, change_key, pattern)\n         DO UPDATE SET label = excluded.label, files = excluded.files,\n             matches = excluded.matches, move_id = excluded.move_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "9bf348cfde4b0fc70101d7bb44251c64c68cbe2fbaf34ee512a400d460d6466a"
+}

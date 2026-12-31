@@ -7,9 +7,10 @@ use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::claims::holding;
+use super::implementing::matches_on;
 use super::moves::accepted_next;
-use crate::TaskChange;
 use crate::claims::WorkerCallError;
+use crate::{ImplementedChange, TaskChange};
 
 impl Store {
     pub async fn declare(
@@ -17,7 +18,7 @@ impl Store {
         worker: i64,
         declaration: &NewDeclaration,
         at: Timestamp,
-    ) -> Result<ChangeValues, WorkerCallError> {
+    ) -> Result<TaskChange, WorkerCallError> {
         let task = declaration.task;
         let mut call = self.begin_call_about(task, worker, at).await?;
         let held = holding(call.held.as_ref(), task)?;
@@ -34,33 +35,45 @@ impl Store {
         };
         let after = before.with(&declaration.added);
         let after = after.map_err(|reason| refused(reason.into()))?;
-        if after == before {
-            call.transaction.commit().await?;
-            return Ok(before);
+        if after != before {
+            add(&mut call.transaction, claim, declaration, &after, at).await?;
         }
-        let (key, at) = (key.as_str(), at.as_millisecond());
-        let (declared, added) = (Json(&after), Json(&declaration.added));
-        query!(
-            "UPDATE changes SET declared = ?1 WHERE claim_id = ?2 AND key = ?3",
-            declared,
-            claim,
-            key
-        )
-        .execute(&mut *call.transaction)
-        .await?;
-        query!(
-            "INSERT INTO declarations (claim_id, change_key, added, accepted_at_ms)
-             VALUES (?1, ?2, ?3, ?4)",
-            claim,
-            key,
-            added,
-            at
-        )
-        .execute(&mut *call.transaction)
-        .await?;
+        let changes = changes_of(&mut call.transaction, task).await?;
+        let mut changes = changes.into_iter();
+        let declared = changes.find(|change| change.key == key.as_str());
         call.transaction.commit().await?;
-        Ok(after)
+        Ok(declared.ok_or(sqlx::Error::RowNotFound)?)
     }
+}
+
+async fn add(
+    connection: &mut SqliteConnection,
+    claim: i64,
+    declaration: &NewDeclaration,
+    after: &ChangeValues,
+    at: Timestamp,
+) -> Result<(), sqlx::Error> {
+    let (key, at) = (declaration.change.as_str(), at.as_millisecond());
+    let (declared, added) = (Json(after), Json(&declaration.added));
+    query!(
+        "UPDATE changes SET declared = ?1 WHERE claim_id = ?2 AND key = ?3",
+        declared,
+        claim,
+        key
+    )
+    .execute(&mut *connection)
+    .await?;
+    query!(
+        "INSERT INTO declarations (claim_id, change_key, added, accepted_at_ms)
+             VALUES (?1, ?2, ?3, ?4)",
+        claim,
+        key,
+        added,
+        at
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 async fn values(
@@ -112,9 +125,9 @@ pub async fn changes_of(
     connection: &mut SqliteConnection,
     task: TaskId,
 ) -> Result<Vec<TaskChange>, sqlx::Error> {
-    query!(
-        r#"SELECT workers.name AS worker, changes.key,
-               changes.declared AS "declared: Json<ChangeValues>"
+    let rows = query!(
+        r#"SELECT changes.claim_id, workers.name AS worker, changes.key,
+               changes.declared AS "declared: Json<ChangeValues>", changes.base, changes.head
            FROM changes JOIN claims ON claims.id = changes.claim_id
                JOIN workers ON workers.id = claims.worker_id
            WHERE claims.id = (SELECT max(id) FROM claims WHERE task_id = ?1)
@@ -122,11 +135,33 @@ pub async fn changes_of(
            ORDER BY changes.position"#,
         task.0
     )
-    .map(|row| TaskChange {
-        worker: row.worker,
-        key: row.key,
-        values: row.declared.0,
-    })
-    .fetch_all(connection)
-    .await
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut changes = Vec::with_capacity(rows.len());
+    let mut head_below = None;
+    for row in rows {
+        let implemented = match row.base.zip(row.head) {
+            None => {
+                head_below = None;
+                None
+            }
+            Some((base, head)) => {
+                let is_due_again = head_below.is_some_and(|below| below != base);
+                head_below = Some(head.clone());
+                Some(ImplementedChange {
+                    base,
+                    head,
+                    is_due_again,
+                    watched_paths: matches_on(connection, row.claim_id, &row.key).await?,
+                })
+            }
+        };
+        changes.push(TaskChange {
+            worker: row.worker,
+            key: row.key,
+            values: row.declared.0,
+            implemented,
+        });
+    }
+    Ok(changes)
 }

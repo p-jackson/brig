@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT watched_paths AS \"own: Json<Vec<WatchedPath>>\",\n               default_watched_paths_off AS \"switched_off: Json<Vec<String>>\"\n           FROM repositories JOIN tasks ON tasks.repository_id = repositories.id\n           WHERE tasks.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "own: Json<Vec<WatchedPath>>",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "watched_paths"
+          }
+        }
+      },
+      {
+        "name": "switched_off: Json<Vec<String>>",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "default_watched_paths_off"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "03814f0e031691b1ed33be925f17daf81927bb27272546fee2a9c02890029357"
+}

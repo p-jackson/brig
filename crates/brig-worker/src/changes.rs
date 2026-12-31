@@ -244,6 +244,7 @@ pub fn print_changes(out: &mut impl Write, changes: &[Change]) -> io::Result<()>
             "no"
         };
         writeln!(out, "    Touches the interface: {interface}")?;
+        print_commits(out, change)?;
         print_areas(out, values)?;
         for call in &values.judgement_calls {
             let kind = words(call.kind().as_str_name(), "JUDGEMENT_CALL_KIND_");
@@ -251,6 +252,20 @@ pub fn print_changes(out: &mut impl Write, changes: &[Change]) -> io::Result<()>
             writeln!(out, "      Chosen: {}", call.chosen)?;
             writeln!(out, "      Rejected: {}", call.rejected)?;
         }
+    }
+    Ok(())
+}
+
+fn print_commits(out: &mut impl Write, change: &Change) -> io::Result<()> {
+    if let (Some(base), Some(head)) = (&change.base, &change.head) {
+        writeln!(out, "    Base: {base}")?;
+        writeln!(out, "    Head: {head}")?;
+    }
+    if change.is_due_again {
+        writeln!(
+            out,
+            "    Due again: the Change below has moved, so this one needs another implement Move"
+        )?;
     }
     Ok(())
 }

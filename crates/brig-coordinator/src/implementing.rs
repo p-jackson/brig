@@ -1,0 +1,909 @@
+use std::path::PathBuf;
+
+use brig_domain::{CommitId, MatchedPath, MoveValues, NewMove, TaskId};
+use brig_proto::worker::RefusalReason;
+
+use crate::Coordinator;
+use crate::claims::WorkerCallError;
+use crate::git::{FetchError, GitError, RegisteredCheckout};
+
+pub enum Begun {
+    Accepted(Implemented),
+    ToFetch(ToFetch),
+}
+
+pub struct ToFetch {
+    pub base: CommitId,
+    pub worker_name: String,
+    pub checkout: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Implemented {
+    pub base: CommitId,
+    pub stage_change: String,
+    pub watched_paths: Vec<MatchedPath>,
+}
+
+impl Coordinator {
+    pub(crate) async fn implement(
+        &self,
+        worker: i64,
+        made: NewMove,
+    ) -> Result<Implemented, WorkerCallError> {
+        let implemented = self.answer(worker, Box::pin(self.fetch_and_accept(worker, made)));
+        let implemented = implemented.await?;
+        self.waits.look_again();
+        Ok(implemented)
+    }
+
+    async fn fetch_and_accept(
+        &self,
+        worker: i64,
+        mut made: NewMove,
+    ) -> Result<Implemented, WorkerCallError> {
+        let task = made.task;
+        let begun = self.store.begin_implement(worker, &made, self.clock.now());
+        let found = match begun.await? {
+            Begun::Accepted(implemented) => return Ok(implemented),
+            Begun::ToFetch(found) => found,
+        };
+        let MoveValues::Implement(built) = &mut made.values else {
+            return Err(RefusalReason::MoveOutOfOrder.into());
+        };
+        built.base = Some(found.base.clone());
+        let (change, head) = (built.change.clone(), built.head.clone());
+        let Some(_alone) = self.fetches.begin(worker) else {
+            return Err(WorkerCallError::from(RefusalReason::NotFetched).about(task));
+        };
+        let checkout = RegisteredCheckout::at(&self.clock, &found.checkout);
+        let fetched = checkout.fetch(&found.worker_name, &found.base, &head).await;
+        let fetched = fetched.map_err(|error| refused(task, &error).about(task))?;
+        let keep = checkout.keep(task, &change, &head);
+        let at = self.clock.now();
+        self.store
+            .finish_implement(worker, &made, &fetched, at, keep)
+            .await
+    }
+}
+
+fn refused(task: TaskId, error: &FetchError) -> WorkerCallError {
+    let reason = match error {
+        FetchError::HeadNotACommit => RefusalReason::HeadNotACommit,
+        FetchError::BaseNotAnAncestor => RefusalReason::BaseNotAnAncestor,
+        FetchError::TooManyFiles => RefusalReason::TooManyFiles,
+        FetchError::Git(error) => return not_fetched(task, error),
+    };
+    reason.into()
+}
+
+pub fn not_fetched(task: TaskId, error: &GitError) -> WorkerCallError {
+    tracing::warn!(%task, %error, "could not fetch a Change from its Worker");
+    RefusalReason::NotFetched.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::Duration;
+
+    use brig_domain::{AttachmentLabel, Move, RepositoryEdit, Stage, TaskState, WorkerRemoval};
+    use brig_proto::host::edit_repository_request::WatchedPathEdit;
+    use brig_proto::host::{self, EditRepositoryRequest, Priority, RemoveWorkerRequest, TaskKind};
+    use brig_proto::worker::{self, ImplementRequest};
+    use tempfile::TempDir;
+    use tokio::task::yield_now;
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::attachments::tests::attach;
+    use crate::claims::tests::{
+        add_in, cancel, hand_in_a_report, live_in, next, out_of_order, reason, release, served,
+        standing, start,
+    };
+    use crate::declarations::tests::{plan, planned};
+    use crate::git::LONGEST_FETCH;
+    use crate::server::tests::{Served, register_repository};
+    use crate::{Clock, Door, ImplementedChange};
+
+    const NOWHERE: &str = "0000000000000000000000000000000000000000";
+
+    struct Building {
+        served: Served,
+        directory: TempDir,
+        worker: i64,
+        task: i64,
+        start: String,
+    }
+
+    fn git(directory: &Path, arguments: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(directory)
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(arguments)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{arguments:?}: {said}");
+        String::from_utf8(output.stdout).unwrap().trim_end().into()
+    }
+
+    impl Building {
+        async fn planning(clock: Clock, changes: &[&str]) -> Self {
+            let served = served(clock).await;
+            let coordinator = &served.coordinator;
+            register_repository(coordinator, "brig").await;
+            let directory = tempfile::tempdir().unwrap();
+            let checkout = directory.path().join("checkout");
+            fs::create_dir(&checkout).unwrap();
+            git(&checkout, &["init", "--quiet", "--initial-branch", "main"]);
+            fs::write(checkout.join("README.md"), "Start\n").unwrap();
+            git(&checkout, &["add", "."]);
+            git(&checkout, &["commit", "--quiet", "--message", "Start"]);
+            git(
+                directory.path(),
+                &["clone", "--quiet", "checkout", "sandbox"],
+            );
+            sqlx::query("UPDATE repositories SET path = ?1")
+                .bind(checkout.to_str().unwrap())
+                .execute(coordinator.store.pool())
+                .await
+                .unwrap();
+            let task = add_in(coordinator, "brig", TaskKind::PullRequest, Priority::Normal);
+            let task = task.await;
+            let worker = live_in(coordinator, "ada", "brig").await;
+            let building = Self {
+                start: git(&checkout, &["rev-parse", "HEAD"]),
+                served,
+                directory,
+                worker,
+                task,
+            };
+            git(
+                &checkout,
+                &["config", "remote.sandbox-brig-ada.url", "/workspace"],
+            );
+            building.sandbox_runs("shift; exec git upload-pack \"$SANDBOX\"");
+            building.begin(changes).await;
+            building
+        }
+
+        async fn of(changes: &[&str]) -> Self {
+            Self::planning(Clock::system(), changes).await
+        }
+
+        async fn begin(&self, changes: &[&str]) {
+            assert_eq!(start(self.coordinator(), self.worker).await, self.task);
+            let attached = self.attach(AttachmentLabel::Plan).await;
+            let changes = changes
+                .iter()
+                .map(|key| planned(key, worker::RiskLevel::Low));
+            let made = plan(self.task, attached, changes.collect());
+            let accepted = self.coordinator().make_move(self.worker, made);
+            accepted.await.unwrap();
+        }
+
+        fn coordinator(&self) -> &Coordinator {
+            &self.served.coordinator
+        }
+
+        fn checkout(&self) -> PathBuf {
+            self.directory.path().join("checkout")
+        }
+
+        fn sandbox(&self) -> PathBuf {
+            self.directory.path().join("sandbox")
+        }
+
+        fn sandbox_runs(&self, script: &str) {
+            let (program, sandbox) = (self.directory.path().join("sbx"), self.sandbox());
+            let (here, sandbox) = (self.directory.path().display(), sandbox.display());
+            let script = format!("#!/bin/sh\nHERE='{here}'\nSANDBOX='{sandbox}'\n{script}\n");
+            fs::write(&program, script).unwrap();
+            fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+            let upload = format!("{} upload", program.display());
+            let setting = "remote.sandbox-brig-ada.uploadpack";
+            git(&self.checkout(), &["config", setting, &upload]);
+        }
+
+        fn commits(&self, files: &[(&str, &str)]) -> String {
+            for (name, text) in files {
+                let file = self.sandbox().join(name);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
+            self.commits_all()
+        }
+
+        fn commits_all(&self) -> String {
+            git(&self.sandbox(), &["add", "--all"]);
+            let commit = ["commit", "--quiet", "--allow-empty", "--message", "Change"];
+            git(&self.sandbox(), &commit);
+            git(&self.sandbox(), &["rev-parse", "HEAD"])
+        }
+
+        async fn attach(&self, label: AttachmentLabel) -> i64 {
+            let sql = "SELECT count(*) FROM attachments";
+            let count = sqlx::query_scalar::<_, i64>(sql);
+            let count = count.fetch_one(self.coordinator().store.pool()).await;
+            let text = format!("- Text {}", count.unwrap());
+            let added = attach(self.coordinator(), self.worker, self.task, label, &text);
+            added.await.unwrap()
+        }
+
+        fn made(&self, change: &str, base: Option<&str>, head: &str, evidence: i64) -> NewMove {
+            let request = ImplementRequest {
+                task_id: self.task,
+                change: change.into(),
+                base: base.map(Into::into),
+                head: head.into(),
+                evidence_attachment_id: evidence,
+            };
+            request.try_into().unwrap()
+        }
+
+        async fn implement(
+            &self,
+            change: &str,
+            base: Option<&str>,
+            head: &str,
+        ) -> Result<Implemented, WorkerCallError> {
+            let evidence = self.attach(AttachmentLabel::Evidence).await;
+            let made = self.made(change, base, head, evidence);
+            self.coordinator().implement(self.worker, made).await
+        }
+
+        async fn implement_first(&self, head: &str) -> Result<Implemented, WorkerCallError> {
+            self.implement("schema", Some(&self.start), head).await
+        }
+
+        async fn matched_in(&self, head: &str) -> Vec<(String, Vec<String>)> {
+            let implemented = self.implement_first(head).await.unwrap();
+            files_of(&implemented.watched_paths)
+        }
+
+        async fn changes(&self) -> Vec<Option<ImplementedChange>> {
+            let task = self.coordinator().task(TaskId(self.task)).await.unwrap();
+            let changes = task.changes.into_iter();
+            changes.map(|change| change.implemented).collect()
+        }
+
+        async fn fingerprint(&self) -> String {
+            let sql = "SELECT fingerprint FROM changes WHERE key = 'schema'
+                       ORDER BY claim_id DESC LIMIT 1";
+            let pool = self.coordinator().store.pool();
+            sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+        }
+
+        fn refs(&self) -> Vec<String> {
+            let format = "--format=%(refname) %(objectname)";
+            let refs = git(&self.checkout(), &["for-each-ref", format]);
+            refs.lines()
+                .filter(|line| !line.starts_with("refs/heads/main "))
+                .map(Into::into)
+                .collect()
+        }
+
+        fn objects_of_failed_fetches(&self) -> usize {
+            let entries = fs::read_dir(self.checkout().join(".git/objects")).unwrap();
+            let names = entries.map(|entry| entry.unwrap().file_name());
+            names.filter(|name| name.len() > 4).count()
+        }
+
+        async fn watch(&self, edit: WatchedPathEdit) {
+            let request = EditRepositoryRequest {
+                name: "brig".into(),
+                watched_path_edit: Some(edit),
+                ..Default::default()
+            };
+            let edit = RepositoryEdit::try_from(request).unwrap();
+            let edited = self.coordinator().edit_repository(&edit, Door::Socket);
+            edited.await.unwrap();
+        }
+
+        async fn add_pattern(&self, pattern: &str) {
+            let (pattern, label) = (pattern.into(), "Mine".into());
+            let path = host::WatchedPath { pattern, label };
+            self.watch(WatchedPathEdit::Add(path)).await;
+        }
+    }
+
+    fn files_of(paths: &[MatchedPath]) -> Vec<(String, Vec<String>)> {
+        let paths = paths.iter();
+        let paths = paths.map(|path| (path.pattern.clone(), path.files.clone()));
+        paths.collect()
+    }
+
+    fn found(pattern: &str, files: &[&str]) -> (String, Vec<String>) {
+        let files = files.iter().map(|&file| file.into());
+        (pattern.into(), files.collect())
+    }
+
+    fn names(text: &str) -> Vec<String> {
+        text.lines().map(Into::into).collect()
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "it waits for processes, which take no time from the Clock"
+    )]
+    async fn until(is_so: impl Fn() -> bool) {
+        let waited = timeout(Duration::from_secs(20), async {
+            while !is_so() {
+                yield_now().await;
+            }
+        });
+        waited.await.unwrap();
+    }
+
+    fn is_alive(process: &str) -> bool {
+        Command::new("kill")
+            .args(["-0", process])
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    #[tokio::test]
+    async fn an_implement_move_fetches_the_head_and_nothing_else_of_the_sandbox() {
+        let building = Building::of(&["schema", "api"]).await;
+        let head = building.commits(&[("src/a.rs", "a\n"), (".envrc", "use flake\n")]);
+        let sandbox = building.sandbox();
+        git(&sandbox, &["tag", "v1"]);
+        git(&sandbox, &["tag", "--annotate", "v2", "--message", "Two"]);
+        git(&sandbox, &["branch", "other"]);
+
+        let implemented = building.implement_first(&head).await.unwrap();
+        assert_eq!(implemented.base.as_str(), building.start);
+        assert_eq!(implemented.stage_change, "schema");
+        let expected = vec![MatchedPath {
+            pattern: ".envrc".into(),
+            label: "Scripts that run unasked".into(),
+            files: vec![".envrc".into()],
+            matches: 1,
+        }];
+        assert_eq!(implemented.watched_paths, expected);
+
+        let hidden = format!("refs/brig/{}/schema {head}", building.task);
+        assert_eq!(building.refs(), [hidden]);
+        let checkout = building.checkout();
+        assert_eq!(git(&checkout, &["status", "--porcelain", "--ignored"]), "");
+        assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), building.start);
+        for left in ["FETCH_HEAD", "shallow", "ORIG_HEAD"] {
+            assert!(!checkout.join(".git").join(left).exists(), "{left}");
+        }
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+        git(&checkout, &["fsck", "--strict"]);
+
+        let shown = building.coordinator().task(TaskId(building.task)).await;
+        let claim = shown.unwrap().summary.claim.unwrap();
+        assert_eq!(claim.stage, Stage::Checks);
+        assert_eq!(claim.stage_change.as_deref(), Some("schema"));
+        let schema = ImplementedChange {
+            base: building.start.clone(),
+            head,
+            is_due_again: false,
+            watched_paths: expected,
+        };
+        assert_eq!(building.changes().await, [Some(schema), None]);
+    }
+
+    #[tokio::test]
+    async fn the_same_move_made_again_is_answered_without_a_fetch() {
+        let building = Building::of(&["schema", "api"]).await;
+        let head = building.commits(&[(".envrc", "a\n")]);
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let start = building.start.clone();
+        let made = building.made("schema", Some(&start), &head, evidence);
+        let coordinator = building.coordinator();
+        let first = coordinator.implement(building.worker, made.clone()).await;
+        let first = first.unwrap();
+        building.sandbox_runs("exit 1");
+        let again = coordinator.implement(building.worker, made).await;
+        assert_eq!(again.unwrap(), first);
+
+        building.sandbox_runs("shift; exec git upload-pack \"$SANDBOX\"");
+        let above = building.commits(&[("src/b.rs", "b\n")]);
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let made = building.made("api", None, &above, evidence);
+        let first = coordinator.implement(building.worker, made.clone()).await;
+        let first = first.unwrap();
+        assert_eq!(first.base.as_str(), head);
+        building.sandbox_runs("exit 1");
+        let again = coordinator.implement(building.worker, made).await;
+        assert_eq!(again.unwrap(), first);
+        let moves = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM moves");
+        let moves = moves.fetch_one(coordinator.store.pool()).await.unwrap();
+        assert_eq!(moves, 3);
+    }
+
+    #[tokio::test]
+    async fn a_change_is_built_on_the_recorded_head_of_the_one_below() {
+        let building = Building::of(&["schema", "api", "web"]).await;
+        let start = building.start.clone();
+        let refused = building.implement("api", Some(&start), &start).await;
+        let expected = RefusalReason::ChangeBelowNotImplemented;
+        let accepted_next = vec![worker::Move::Implement];
+        let refused = out_of_order(refused.map(drop));
+        assert_eq!(refused, (expected, accepted_next));
+        let refused = building.implement("schema", None, &start).await;
+        assert_eq!(reason(refused), RefusalReason::NoBase);
+        let refused = building.implement("other", Some(&start), &start).await;
+        assert_eq!(reason(refused), RefusalReason::NoSuchChange);
+
+        let schema = building.commits(&[("schema.sql", "1\n")]);
+        let api = building.commits(&[("api.rs", "1\n")]);
+        let web = building.commits(&[("web.ts", "1\n")]);
+        building.implement_first(&schema).await.unwrap();
+        let refused = building.implement("api", Some(&start), &api).await;
+        assert_eq!(reason(refused), RefusalReason::BaseNotTheHeadBelow);
+        building
+            .implement("api", Some(&schema), &api)
+            .await
+            .unwrap();
+        building.implement("web", None, &web).await.unwrap();
+        let due = |changes: Vec<Option<ImplementedChange>>| {
+            let changes = changes.into_iter();
+            changes
+                .map(|change| change.unwrap().is_due_again)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(due(building.changes().await), [false, false, false]);
+
+        let sandbox = building.sandbox();
+        git(&sandbox, &["checkout", "--quiet", &schema]);
+        let schema = building.commits(&[("schema.sql", "2\n")]);
+        building.implement_first(&schema).await.unwrap();
+        assert_eq!(due(building.changes().await), [false, true, false]);
+        let refused = building.implement("api", None, &api).await;
+        assert_eq!(reason(refused), RefusalReason::BaseNotAnAncestor);
+        git(&sandbox, &["cherry-pick", &api]);
+        let api = git(&sandbox, &["rev-parse", "HEAD"]);
+        building.implement("api", None, &api).await.unwrap();
+        assert_eq!(due(building.changes().await), [false, false, true]);
+    }
+
+    #[tokio::test]
+    async fn the_commits_named_have_to_be_commits_and_in_order() {
+        let building = Building::of(&["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        let (start, sandbox) = (building.start.clone(), building.sandbox());
+        let tree = git(&sandbox, &["rev-parse", "HEAD^{tree}"]);
+        git(&sandbox, &["tag", "--annotate", "v1", "--message", "One"]);
+        let tag = git(&sandbox, &["rev-parse", "v1"]);
+        for not_one in [&tree, &tag] {
+            let refused = building.implement_first(not_one).await;
+            assert_eq!(reason(refused), RefusalReason::HeadNotACommit);
+        }
+        git(&sandbox, &["checkout", "--quiet", "--orphan", "unrelated"]);
+        let unrelated = building.commits_all();
+        for base in [&tree, &tag, &unrelated, &NOWHERE.to_owned()] {
+            let refused = building.implement("schema", Some(base), &head).await;
+            assert_eq!(reason(refused), RefusalReason::BaseNotAnAncestor, "{base}");
+        }
+        let refused = building.implement("schema", Some(&head), &start).await;
+        assert_eq!(reason(refused), RefusalReason::BaseNotAnAncestor);
+        assert_eq!(building.refs(), [""; 0]);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+        assert_eq!(building.changes().await, [None]);
+        let packs = building.checkout().join(".git/objects/pack");
+        assert_eq!(fs::read_dir(packs).unwrap().count(), 0);
+
+        building
+            .implement("schema", Some(&start), &start)
+            .await
+            .unwrap();
+        assert_eq!(building.fingerprint().await, "");
+    }
+
+    #[tokio::test]
+    async fn a_fetch_that_fails_changes_nothing_and_can_be_tried_again() {
+        let building = Building::of(&["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        let refused = building.implement_first(NOWHERE).await;
+        assert_eq!(reason(refused), RefusalReason::NotFetched);
+        let checkout = building.checkout();
+        let setting = "remote.sandbox-brig-ada.url";
+        git(&checkout, &["config", "--unset", setting]);
+        let refused = building.implement_first(&head).await;
+        assert_eq!(reason(refused), RefusalReason::NotFetched);
+        git(&checkout, &["config", setting, "/workspace"]);
+        building.sandbox_runs("echo 'not running' >&2; exit 1");
+        let refused = building.implement_first(&head).await;
+        assert_eq!(reason(refused), RefusalReason::NotFetched);
+        assert_eq!(building.refs(), [""; 0]);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+        let claimed = (TaskState::Claimed, Some(Stage::Implement));
+        assert_eq!(
+            standing(building.coordinator(), building.task).await,
+            claimed
+        );
+        building.sandbox_runs("shift; exec git upload-pack \"$SANDBOX\"");
+        building.implement_first(&head).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fetch_that_hangs_is_killed_with_all_it_started_after_a_minute() {
+        let (time, clock) = Clock::set_at(jiff::Timestamp::UNIX_EPOCH);
+        let building = Building::planning(clock, &["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        building.sandbox_runs("sleep 1000 & echo $! $$ > \"$HERE/processes\"; wait");
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let made = building.made("schema", Some(&building.start), &head, evidence);
+        let coordinator = std::sync::Arc::clone(&building.served.coordinator);
+        let (worker, again) = (building.worker, made.clone());
+        let call = tokio::spawn(async move { coordinator.implement(worker, made).await });
+        let file = building.directory.path().join("processes");
+        let processes = || fs::read_to_string(&file).unwrap_or_default();
+        until(|| processes().ends_with('\n')).await;
+        let second = building.coordinator().implement(worker, again).await;
+        assert_eq!(reason(second), RefusalReason::NotFetched);
+        time.pass(LONGEST_FETCH.saturating_sub(Duration::from_millis(1)));
+        yield_now().await;
+        assert!(!call.is_finished());
+        time.pass(Duration::from_millis(1));
+        assert_eq!(reason(call.await.unwrap()), RefusalReason::NotFetched);
+        for process in processes().split_whitespace() {
+            until(|| !is_alive(process)).await;
+        }
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_watched_path_matches_what_is_added_edited_deleted_or_renamed() {
+        let building = Building::of(&["schema"]).await;
+        let files = [
+            ("edited/a.key", "1\n"),
+            ("deleted/b.key", "2\n"),
+            ("from/c.key", "a long enough text to be found again\n"),
+            ("from/d", "another text that is long enough to be found\n"),
+            ("untouched/f.key", "6\n"),
+        ];
+        let base = building.commits(&files);
+        let sandbox = building.sandbox();
+        fs::create_dir(sandbox.join("to")).unwrap();
+        fs::rename(sandbox.join("from/c.key"), sandbox.join("to/c")).unwrap();
+        fs::rename(sandbox.join("from/d"), sandbox.join("to/d.key")).unwrap();
+        fs::remove_file(sandbox.join("deleted/b.key")).unwrap();
+        let head = building.commits(&[("edited/a.key", "one\n"), ("added/e.key", "5\n")]);
+        let implemented = building.implement("schema", Some(&base), &head).await;
+        let expected = [found(
+            "**/*.key",
+            &[
+                "added/e.key",
+                "deleted/b.key",
+                "edited/a.key",
+                "from/c.key",
+                "to/d.key",
+            ],
+        )];
+        assert_eq!(files_of(&implemented.unwrap().watched_paths), expected);
+    }
+
+    #[tokio::test]
+    async fn a_match_stays_and_an_edited_pattern_counts_from_the_next_move() {
+        let building = Building::of(&["schema"]).await;
+        let head = building.commits(&[("src/a.rs", "a\n"), (".envrc", "a\n")]);
+        let envrc = found(".envrc", &[".envrc"]);
+        assert_eq!(building.matched_in(&head).await, slice(&envrc));
+        building.add_pattern("src/*").await;
+        let off = WatchedPathEdit::SwitchOff(".envrc".into());
+        building.watch(off).await;
+        let recorded = async || {
+            let changes = building.changes().await;
+            files_of(&changes[0].as_ref().unwrap().watched_paths)
+        };
+        assert_eq!(recorded().await, slice(&envrc));
+
+        let head = building.commits(&[("src/b.rs", "b\n")]);
+        let own = found("src/*", &["src/a.rs", "src/b.rs"]);
+        assert_eq!(building.matched_in(&head).await, slice(&own));
+        assert_eq!(recorded().await, [envrc.clone(), own.clone()]);
+
+        let remove = WatchedPathEdit::Remove("src/*".into());
+        building.watch(remove).await;
+        let head = building.commits(&[("src/c.rs", "c\n")]);
+        assert_eq!(building.matched_in(&head).await, []);
+        assert_eq!(recorded().await, [envrc, own]);
+    }
+
+    fn slice<T: Clone>(one: &T) -> [T; 1] {
+        [one.clone()]
+    }
+
+    #[tokio::test]
+    async fn the_fingerprint_is_that_of_the_diff_with_its_whitespace() {
+        let building = Building::of(&["schema"]).await;
+        let sandbox = building.sandbox();
+        let mut fingerprints = Vec::new();
+        for (base, files) in [
+            ("Start\n", [("a", "one\n")]),
+            ("Other\n", [("a", "one\n")]),
+            ("Start\n", [("a", "one \n")]),
+            ("Start\n", [("a", "\0one\n")]),
+            ("Start\n", [("a", "\0two\n")]),
+        ] {
+            git(&sandbox, &["checkout", "--quiet", &building.start]);
+            let base = building.commits(&[("base", base)]);
+            let head = building.commits(&files);
+            building
+                .implement("schema", Some(&base), &head)
+                .await
+                .unwrap();
+            fingerprints.push(building.fingerprint().await);
+        }
+        assert_eq!(fingerprints[0].len(), 40);
+        assert_eq!(fingerprints[0], fingerprints[1]);
+        fingerprints.remove(1);
+        fingerprints.sort();
+        fingerprints.dedup();
+        assert_eq!(fingerprints.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn nothing_in_a_repository_makes_git_run_a_program() {
+        let building = Building::of(&["schema"]).await;
+        let (checkout, ran) = (building.checkout(), building.directory.path().join("ran"));
+        let touch = format!("touch {}", ran.display());
+        for hook in ["reference-transaction", "post-checkout", "pre-auto-gc"] {
+            let hooks = checkout.join(".git/hooks");
+            fs::create_dir_all(&hooks).unwrap();
+            let hook = hooks.join(hook);
+            fs::write(&hook, format!("#!/bin/sh\n{touch}\n")).unwrap();
+            fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
+        }
+        for (name, value) in [
+            ("diff.shown.textconv", &*touch),
+            ("diff.shown.command", &touch),
+            ("diff.external", &touch),
+            ("filter.shown.smudge", &touch),
+            ("core.fsmonitor", &touch),
+        ] {
+            git(&checkout, &["config", name, value]);
+        }
+        let of_submodule = format!("160000,{},ext/lib", building.start);
+        let sandbox = building.sandbox();
+        let add = ["update-index", "--add", "--cacheinfo", &of_submodule];
+        git(&sandbox, &add);
+        let files = [
+            (".gitattributes", "* diff=shown filter=shown\n"),
+            ("a", "a\n"),
+        ];
+        for (name, text) in files {
+            fs::write(sandbox.join(name), text).unwrap();
+            git(&sandbox, &["add", name]);
+        }
+        let modules = "[submodule \"lib\"]\n\tpath = ext/lib\n\turl = ../nowhere\n";
+        fs::write(sandbox.join(".gitmodules"), modules).unwrap();
+        git(&sandbox, &["add", ".gitmodules"]);
+        git(&sandbox, &["commit", "--quiet", "--message", "Change"]);
+        let head = git(&sandbox, &["rev-parse", "HEAD"]);
+        let matched = building.matched_in(&head).await;
+        let expected = [
+            found(".gitmodules", &[".gitmodules"]),
+            found(".gitattributes", &[".gitattributes"]),
+        ];
+        assert_eq!(matched, expected);
+        assert!(!ran.exists());
+    }
+
+    #[tokio::test]
+    async fn what_git_would_not_check_out_safely_is_not_fetched() {
+        let building = Building::of(&["schema"]).await;
+        let sandbox = building.sandbox();
+        let blob = git(&sandbox, &["rev-parse", "HEAD:README.md"]);
+        for (entry, name) in [("100644 blob", ".git"), ("100644 blob", "..")] {
+            let tree = building.directory.path().join("tree");
+            fs::write(&tree, format!("{entry} {blob}\t{name}\n")).unwrap();
+            let write = format!("git mktree < '{}'", tree.display());
+            let made = Command::new("sh")
+                .current_dir(&sandbox)
+                .args(["-c", &write])
+                .output()
+                .unwrap();
+            let tree = String::from_utf8(made.stdout).unwrap();
+            let commit = ["commit-tree", tree.trim_end(), "-p", "HEAD", "-m", "Bad"];
+            let head = git(&sandbox, &commit);
+            let refused = building.implement_first(&head).await;
+            assert_eq!(reason(refused), RefusalReason::NotFetched, "{name}");
+        }
+        assert_eq!(building.refs(), [""; 0]);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_shallow_clone_does_not_make_the_checkout_shallow() {
+        let building = Building::of(&["schema"]).await;
+        building.commits(&[("a", "a\n")]);
+        let base = building.commits(&[("b", "b\n")]);
+        let head = building.commits(&[("c", "c\n")]);
+        let sandbox = building.sandbox();
+        fs::write(sandbox.join(".git/shallow"), format!("{base}\n")).unwrap();
+        let refused = building.implement("schema", Some(&base), &head).await;
+        assert_eq!(reason(refused), RefusalReason::NotFetched);
+        assert!(!building.checkout().join(".git/shallow").exists());
+        assert_eq!(building.refs(), [""; 0]);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_file_name_that_is_no_text_is_matched_and_named_in_one_line() {
+        let building = Building::of(&["schema"]).await;
+        building.add_pattern("odd/**").await;
+        let head = building.commits(&[("odd/a\nb", ""), ("odd/--c \"d\"", ""), ("odd/é", "")]);
+        let expected = found("odd/**", &["odd/--c \"d\"", r"odd/a\nb", "odd/é"]);
+        assert_eq!(building.matched_in(&head).await, [expected]);
+    }
+
+    #[tokio::test]
+    async fn a_diff_of_too_many_files_is_refused() {
+        let building = Building::of(&["schema"]).await;
+        let sandbox = building.sandbox();
+        let blob = git(&sandbox, &["rev-parse", "HEAD:README.md"]);
+        let mut tree = String::new();
+        for number in 0..4_096 {
+            let name = "n".repeat(120);
+            let _ = writeln!(tree, "100644 blob {blob}\t{number:04}{name}");
+        }
+        let file = building.directory.path().join("tree");
+        for depth in 0..2 {
+            fs::write(&file, &tree).unwrap();
+            let write = format!("git mktree < '{}'", file.display());
+            let made = Command::new("sh")
+                .current_dir(&sandbox)
+                .args(["-c", &write])
+                .output()
+                .unwrap();
+            let id = String::from_utf8(made.stdout).unwrap();
+            if depth == 1 {
+                let commit = ["commit-tree", id.trim_end(), "-p", "HEAD", "-m", "Big"];
+                let head = git(&sandbox, &commit);
+                let refused = building.implement_first(&head).await;
+                assert_eq!(reason(refused), RefusalReason::TooManyFiles);
+                break;
+            }
+            tree.clear();
+            for number in 0..4_096 {
+                let _ = writeln!(tree, "040000 tree {}\t{number:04}", id.trim_end());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hidden_refs_go_when_the_task_ends_in_any_way() {
+        let building = Building::of(&["schema", "api"]).await;
+        let coordinator = building.coordinator();
+        let schema = building.commits(&[("a", "a\n")]);
+        let api = building.commits(&[("b", "b\n")]);
+        let implement_both = async || {
+            building.implement_first(&schema).await.unwrap();
+            building.implement("api", None, &api).await.unwrap();
+            assert_eq!(building.refs().len(), 2);
+        };
+        let of_another_task = format!("refs/brig/{}1/schema", building.task);
+        let checkout = building.checkout();
+        let others = [&*of_another_task, "refs/brig/other"];
+        for other in others {
+            git(&checkout, &["update-ref", other, "HEAD"]);
+        }
+        let left = building.refs();
+        for other in others {
+            git(&checkout, &["update-ref", "-d", other]);
+        }
+        implement_both().await;
+        for other in others {
+            git(&checkout, &["update-ref", other, "HEAD"]);
+        }
+        release(coordinator, building.task).await.unwrap();
+        assert_eq!(building.refs(), left);
+        for other in others {
+            git(&checkout, &["update-ref", "-d", other]);
+        }
+        assert_eq!(building.changes().await, []);
+
+        building.begin(&["schema", "api"]).await;
+        implement_both().await;
+        cancel(coordinator, building.task).await.unwrap();
+        assert_eq!(building.refs(), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn the_hidden_refs_go_with_a_worker_that_is_removed() {
+        let building = Building::of(&["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        let request = RemoveWorkerRequest {
+            name: "ada".into(),
+            is_forced: true,
+            ..Default::default()
+        };
+        let removal = WorkerRemoval::try_from(request).unwrap();
+        let removed = building
+            .served
+            .coordinator
+            .remove_worker(removal, Door::Socket);
+        removed.await.unwrap();
+        assert_eq!(building.refs(), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn hidden_refs_that_could_not_be_deleted_go_when_the_coordinator_starts() {
+        let building = Building::of(&["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        let (checkout, away) = (building.checkout(), building.directory.path().join("away"));
+        fs::rename(&checkout, &away).unwrap();
+        cancel(building.coordinator(), building.task).await.unwrap();
+        fs::rename(&away, &checkout).unwrap();
+        assert_eq!(building.refs().len(), 1);
+        let Building {
+            served, directory, ..
+        } = building;
+        let _served = served.restart(async || {}).await;
+        let left = git(&directory.path().join("checkout"), &["for-each-ref"]);
+        assert_eq!(names(&left).len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_task_released_during_the_fetch_keeps_no_ref() {
+        let building = Building::of(&["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        building.sandbox_runs(
+            "touch \"$HERE/begun\"\n\
+             until test -e \"$HERE/go\"; do sleep 0.01; done\n\
+             exec git upload-pack \"$SANDBOX\"",
+        );
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let made = building.made("schema", Some(&building.start), &head, evidence);
+        let coordinator = std::sync::Arc::clone(&building.served.coordinator);
+        let worker = building.worker;
+        let call = tokio::spawn(async move { coordinator.implement(worker, made).await });
+        let here = building.directory.path();
+        until(|| here.join("begun").exists()).await;
+        release(building.coordinator(), building.task)
+            .await
+            .unwrap();
+        fs::write(here.join("go"), "").unwrap();
+        let ended = call.await.unwrap();
+        assert!(matches!(ended, Err(WorkerCallError::NoLongerHeld(_))));
+        assert_eq!(building.refs(), [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn an_implement_move_is_refused_where_the_stage_does_not_accept_it() {
+        let building = Building::of(&["schema"]).await;
+        let coordinator = building.coordinator();
+        let head = building.commits(&[("a", "a\n")]);
+        let plan = building.attach(AttachmentLabel::Plan).await;
+        let made = building.made("schema", Some(&building.start), &head, plan);
+        let refused = coordinator.implement(building.worker, made).await;
+        assert_eq!(reason(refused), RefusalReason::AttachmentLabel);
+        cancel(coordinator, building.task).await.unwrap();
+        let report = add_in(coordinator, "brig", TaskKind::Report, Priority::Normal).await;
+        let handed = next(coordinator, building.worker).await;
+        assert_eq!(handed, Some((report, true)));
+        let confirmed = coordinator.confirm_start(building.worker, TaskId(report));
+        confirmed.await.unwrap();
+        let evidence = AttachmentLabel::Evidence;
+        let evidence = attach(coordinator, building.worker, report, evidence, "- So");
+        let request = ImplementRequest {
+            task_id: report,
+            change: "schema".into(),
+            base: Some(building.start.clone()),
+            head,
+            evidence_attachment_id: evidence.await.unwrap(),
+        };
+        let refused = coordinator.implement(building.worker, request.try_into().unwrap());
+        let expected = (
+            RefusalReason::MoveOutOfOrder,
+            vec![worker::Move::from(Move::Plan)],
+        );
+        assert_eq!(out_of_order(refused.await.map(drop)), expected);
+        hand_in_a_report(coordinator, building.worker, report).await;
+    }
+}

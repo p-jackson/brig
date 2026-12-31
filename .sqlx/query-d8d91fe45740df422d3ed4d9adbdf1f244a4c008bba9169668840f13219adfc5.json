@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE changes SET base = ?1, head = ?2, fingerprint = ?3\n         WHERE claim_id = ?4 AND key = ?5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d8d91fe45740df422d3ed4d9adbdf1f244a4c008bba9169668840f13219adfc5"
+}

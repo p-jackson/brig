@@ -29,6 +29,7 @@ pub struct Answer {
     pub variable_of_create: String,
     pub lasts_until_let_go: bool,
     pub lasts_until_call: Vec<OsString>,
+    pub uploads_from: Option<PathBuf>,
 }
 
 pub struct Call {
@@ -97,6 +98,9 @@ impl SbxStandIn {
             entry.join("lasts-until-call"),
             encode(&answer.lasts_until_call),
         )?;
+        if let Some(clone) = &answer.uploads_from {
+            symlink(clone, entry.join("uploads-from"))?;
+        }
         Ok(())
     }
 
@@ -170,6 +174,15 @@ pub fn answer_sbx_call() -> Result<ExitCode> {
     if !answer.lasts_until_call.is_empty() {
         while root.exists() && !is_followed_by(&root, &call, &answer.lasts_until_call)? {
             thread::sleep(PAUSE);
+        }
+    }
+    if let Some(clone) = &answer.uploads_from {
+        let upload = process::Command::new("git")
+            .arg("upload-pack")
+            .arg(clone)
+            .status()?;
+        if !upload.success() {
+            return Ok(ExitCode::FAILURE);
         }
     }
     Ok(ExitCode::from(answer.status))
@@ -310,6 +323,7 @@ fn read_answer(entry: &Path) -> Result<Answer> {
         variable_of_create: fs::read_to_string(entry.join("variable"))?,
         lasts_until_let_go: entry.join("lasts").exists(),
         lasts_until_call: decode(&fs::read(entry.join("lasts-until-call"))?),
+        uploads_from: fs::read_link(entry.join("uploads-from")).ok(),
     })
 }
 

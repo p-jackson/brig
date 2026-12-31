@@ -41,6 +41,14 @@ impl ChangeKey {
     }
 }
 
+impl TryFrom<String> for ChangeKey {
+    type Error = Malformed;
+
+    fn try_from(value: String) -> Result<Self, Malformed> {
+        Self::from_field("change", value)
+    }
+}
+
 impl fmt::Display for ChangeKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)

@@ -18,7 +18,7 @@ fuzz_target!(|wire: &[u8]| {
         && sent
             .chars()
             .all(|each| each == '\n' || each == '\t' || !each.is_control());
-    let has_a_label = (1..=3).contains(&request.label);
+    let has_a_label = matches!(request.label, 1..=3 | 5);
     let change = request.change.clone();
     let has_a_key = change.as_ref().is_none_or(|key| {
         key.len() <= LONGEST_KEY

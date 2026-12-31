@@ -18,6 +18,8 @@ use tonic::{Code, Request, Response, Status, TimeoutExpired};
 use crate::tasks::lost_in_words;
 
 const CALL_LIMIT: Duration = Duration::from_secs(30);
+const FETCHING_CALL_LIMIT: Duration = Duration::from_secs(90);
+const LAST_FETCH_BEGINS_AFTER: Duration = Duration::from_secs(20);
 const RETRY_LIMIT: Duration = Duration::from_secs(90);
 const FIRST_PAUSES: [Duration; 4] = [
     Duration::from_secs(1),
@@ -181,11 +183,7 @@ impl Coordinator {
     pub async fn wait(&self, task_id: i64, hold: Duration) -> Result<WaitResponse, CallError> {
         let until = Instant::now() + hold;
         let limit = hold + CALL_LIMIT;
-        let patient = Self {
-            endpoint: self.endpoint.clone().timeout(limit),
-            headers: self.headers.clone(),
-        };
-        patient
+        self.waiting_at_most(limit)
             .retry(hold, limit, async |connection| {
                 let left = until.saturating_duration_since(Instant::now());
                 let hold_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
@@ -193,6 +191,25 @@ impl Coordinator {
                 Client::new(connection).wait(request).await
             })
             .await
+    }
+
+    pub async fn call_that_fetches<T>(
+        &self,
+        make: impl AsyncFn(&mut Client) -> Result<Response<T>, Status>,
+    ) -> Result<T, CallError> {
+        let (begin, end) = (LAST_FETCH_BEGINS_AFTER, FETCHING_CALL_LIMIT);
+        self.waiting_at_most(end)
+            .retry(begin, end, async |connection| {
+                make(&mut Client::new(connection)).await
+            })
+            .await
+    }
+
+    fn waiting_at_most(&self, limit: Duration) -> Self {
+        Self {
+            endpoint: self.endpoint.clone().timeout(limit),
+            headers: self.headers.clone(),
+        }
     }
 
     async fn retry<T>(
@@ -509,6 +526,39 @@ mod tests {
         assert_eq!(printed(result).1, 3);
         assert_eq!(took, 130);
         assert_eq!(stand_in.answers.lock().unwrap().len(), 1);
+    }
+
+    async fn fetched(url: String) -> (Result<(), CallError>, u64) {
+        let coordinator = Coordinator::at(url, "token").unwrap();
+        let started = Instant::now();
+        let result = coordinator
+            .call_that_fetches(async |client| client.hello(HelloRequest {}).await)
+            .await;
+        (result.map(|_| ()), started.elapsed().as_secs())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_fetch_is_tried_again_while_another_can_end_in_time() {
+        let failed = || Answer::Refuse(RefusalReason::NotFetched.status());
+        let (url, _) = serve([failed(), failed(), Answer::Accept]).await;
+        let (result, took) = fetched(url).await;
+        result.unwrap();
+        assert_eq!(took, 3);
+        let (url, stand_in) = serve(iter::repeat_with(failed).take(20)).await;
+        let (result, took) = fetched(url).await;
+        let expected = "refused: try again: the Coordinator could not fetch the head from this \
+                        Sandbox";
+        assert_eq!(printed(result), (expected.into(), 3));
+        assert_eq!(took, 20);
+        assert_eq!(stand_in.answers.lock().unwrap().len(), 14);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_fetches_is_given_ninety_seconds() {
+        let (url, _) = serve([Answer::Nothing]).await;
+        let (result, took) = fetched(url).await;
+        assert_eq!(printed(result).1, 3);
+        assert_eq!(took, 90);
     }
 
     fn too_many_calls(wait: Duration) -> Answer {

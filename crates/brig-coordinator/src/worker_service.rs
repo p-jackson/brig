@@ -12,10 +12,10 @@ use brig_proto::worker::{
     self, AddAttachmentRequest, AddAttachmentResponse, CheckInRequest, CheckInResponse,
     ConfirmStartRequest, ConfirmStartResponse, DeclareRequest, DeclareResponse,
     GetAttachmentRequest, GetAttachmentResponse, GetTaskRequest, GetTaskResponse, HeldTask,
-    HelloRequest, HelloResponse, ListProjectTasksRequest, ListProjectTasksResponse,
-    NextTaskRequest, NextTaskResponse, NoTask, PlanRequest, PlanResponse, Refusal, RefusalReason,
-    ReportRequest, ReportResponse, ResumeRequest, ResumeResponse, StuckRequest, StuckResponse,
-    TaskTitle, WaitEnd, WaitRequest, WaitResponse, next_task_response,
+    HelloRequest, HelloResponse, ImplementRequest, ImplementResponse, ListProjectTasksRequest,
+    ListProjectTasksResponse, NextTaskRequest, NextTaskResponse, NoTask, PlanRequest, PlanResponse,
+    Refusal, RefusalReason, ReportRequest, ReportResponse, ResumeRequest, ResumeResponse,
+    StuckRequest, StuckResponse, TaskTitle, WaitEnd, WaitRequest, WaitResponse, next_task_response,
 };
 use tokio::sync::watch;
 use tonic::body::Body;
@@ -30,7 +30,7 @@ use crate::refusals::{AboutTask, Recorder};
 use crate::server::hold;
 use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
-use crate::{Attachment, Coordinator, Dependency, Task, TaskSummary};
+use crate::{Attachment, Coordinator, Dependency, Task, TaskChange, TaskSummary};
 
 const LONGEST_MESSAGE: usize = 64 * 1024;
 const UPLOAD_BESIDES_THE_TEXT: u32 = 16 * 1024;
@@ -206,12 +206,9 @@ impl WorkerService for Caller {
         let declaration = declaration.map_err(|error| malformed(&error))?;
         let declared = self.coordinator.declare(self.worker, &declaration).await;
         Ok(Response::new(match unless_lost(declared)? {
-            Ok(values) => DeclareResponse {
+            Ok(change) => DeclareResponse {
                 is_held_by_caller: true,
-                change: Some(worker::Change {
-                    key: declaration.change.to_string(),
-                    values: Some(values.into()),
-                }),
+                change: Some(change.into()),
                 no_longer_held: None,
             },
             Err(lost) => DeclareResponse {
@@ -237,6 +234,45 @@ impl WorkerService for Caller {
                 no_longer_held: None,
             },
             Err(lost) => PlanResponse {
+                no_longer_held: Some(lost),
+                ..Default::default()
+            },
+        }))
+    }
+
+    async fn implement(
+        &self,
+        request: Request<ImplementRequest>,
+    ) -> Result<Response<ImplementResponse>, Status> {
+        let made = NewMove::try_from(request.into_inner());
+        let made = made.map_err(|error| malformed(&error))?;
+        let kind = made.task_kind();
+        let stage = Stage::after(kind, Some(made.kind()));
+        let implemented = self.coordinator.implement(self.worker, made);
+        let implemented = hold(self.stopped.clone(), implemented).await?;
+        Ok(Response::new(match unless_lost(implemented)? {
+            Ok(implemented) => {
+                let watched_paths = implemented.watched_paths.into_iter();
+                let watched_paths: Vec<_> = watched_paths
+                    .map(|path| worker::WatchedPathMatch {
+                        pattern: path.pattern,
+                        label: path.label,
+                        files: path.files,
+                        matches: path.matches,
+                    })
+                    .collect();
+                ImplementResponse {
+                    is_held_by_caller: true,
+                    stage: on_the_wire(stage),
+                    accepted_next: accepted_next(kind, stage),
+                    stage_change: Some(implemented.stage_change),
+                    base: implemented.base.to_string(),
+                    matches: watched_paths.iter().map(|path| path.matches).sum(),
+                    watched_paths,
+                    no_longer_held: None,
+                }
+            }
+            Err(lost) => ImplementResponse {
                 no_longer_held: Some(lost),
                 ..Default::default()
             },
@@ -318,12 +354,8 @@ impl From<Task> for HeldTask {
     fn from(task: Task) -> Self {
         let claim = task.summary.claim.as_ref();
         let stage = claim.map(|claim| claim.stage);
-        let changes = task.changes.into_iter().map(|change| worker::Change {
-            key: change.key,
-            values: Some(change.values.into()),
-        });
         Self {
-            changes: changes.collect(),
+            changes: task.changes.into_iter().map(Into::into).collect(),
             stage_change: claim.and_then(|claim| claim.stage_change.clone()),
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
             stage: on_the_wire(stage),
@@ -333,6 +365,21 @@ impl From<Task> for HeldTask {
                 description: task.description,
             }),
             dependencies: task.dependencies.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<TaskChange> for worker::Change {
+    fn from(change: TaskChange) -> Self {
+        let implemented = change.implemented;
+        let is_due_again = implemented.as_ref().is_some_and(|it| it.is_due_again);
+        let (base, head) = implemented.map(|it| (it.base, it.head)).unzip();
+        Self {
+            key: change.key,
+            values: Some(change.values.into()),
+            base,
+            head,
+            is_due_again,
         }
     }
 }
@@ -1083,7 +1130,7 @@ mod tests {
         let expected = PlanResponse {
             is_held_by_caller: true,
             stage: worker::Stage::Implement.into(),
-            accepted_next: vec![],
+            accepted_next: vec![worker::Move::Implement.into()],
             stage_change: Some("schema".into()),
             no_longer_held: None,
         };
@@ -1102,6 +1149,7 @@ mod tests {
         let [schema, api] = ["schema", "api"].map(|key| worker::Change {
             key: key.into(),
             values: planned(key).values,
+            ..Default::default()
         });
         let api = worker::Change {
             values: api.values.map(|values| worker::ChangeValues {

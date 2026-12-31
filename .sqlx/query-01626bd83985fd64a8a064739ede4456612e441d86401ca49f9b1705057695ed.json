@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT below.key AS \"below?\", below.head\n           FROM changes LEFT JOIN changes AS below\n               ON below.claim_id = changes.claim_id AND below.position = changes.position - 1\n           WHERE changes.claim_id = ?1 AND changes.key = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "below?",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "head",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "head"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "01626bd83985fd64a8a064739ede4456612e441d86401ca49f9b1705057695ed"
+}

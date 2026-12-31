@@ -25,6 +25,7 @@ use crate::attachment::Label;
 use crate::changes::{AREAS_HELP, DECLARE_HELP, PLAN_HELP, Values};
 use crate::check_in::StopWork;
 use crate::client::{CallError, NoLongerHeld, UsageError};
+use crate::moves::IMPLEMENT_HELP;
 use crate::tasks::print_accepted_next;
 
 const DEFAULT_HOLD: u64 = 100;
@@ -132,6 +133,23 @@ enum Command {
         #[arg(help = "A TOML file with the Changes of a pull-request Task")]
         file: Option<PathBuf>,
     },
+    #[command(about = "Say that a Change is built, which ends its implement Stage")]
+    #[command(after_long_help = IMPLEMENT_HELP)]
+    Implement {
+        #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
+        task: i64,
+        #[arg(long, value_name = "KEY", help = "The Change, by its key in the plan")]
+        change: String,
+        #[arg(long, value_name = "COMMIT")]
+        #[arg(help = "The commit the Change starts from, in full; only the first Change needs it")]
+        base: Option<String>,
+        #[arg(long, value_name = "COMMIT")]
+        #[arg(help = "The commit the Change ends at, in full [default: the clone's HEAD]")]
+        head: Option<String>,
+        #[arg(long, value_name = "ATTACHMENT")]
+        #[arg(help = "The id of an Attachment labelled evidence")]
+        evidence: i64,
+    },
     #[command(about = "Hand in the report, which completes the Task")]
     Report {
         #[arg(long, value_name = "ID", help = "The Task this Worker holds")]
@@ -190,6 +208,16 @@ fn run(command: &Command) -> Result<()> {
                 values,
             } => changes::declare(*task, change, values).await,
             Command::Plan { task, plan, file } => moves::plan(*task, *plan, file.as_deref()).await,
+            Command::Implement {
+                task,
+                change,
+                base,
+                head,
+                evidence,
+            } => {
+                let (base, head) = (base.as_deref(), head.as_deref());
+                moves::implement(*task, change, base, head, *evidence).await
+            }
             Command::Report {
                 task,
                 report,

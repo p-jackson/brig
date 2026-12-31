@@ -2,6 +2,7 @@ use brig_proto::LONGEST_HOLD;
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::change::{LONGEST_AREA_NAME, LONGEST_CHANGE_KEY};
+use crate::commit::COMMIT_ID_DIGITS;
 use crate::reason::LONGEST_REASON;
 use crate::repository::LONGEST_LINE;
 use crate::task::{LONGEST_DESCRIPTION, LONGEST_TITLE};
@@ -188,6 +189,14 @@ pub enum Malformed {
     /// A `Wait` is to be held for no time or for too long.
     #[error("`hold_ms` is not a time to hold a call for: it is 1 to {}", LONGEST_HOLD.as_millis())]
     Hold,
+    /// A field that should hold the id of a commit does not.
+    #[error(
+        "`{field}` is not the id of a commit: an id is {COMMIT_ID_DIGITS} lower-case hex digits"
+    )]
+    CommitId {
+        /// The field, as the message calls it.
+        field: &'static str,
+    },
     /// A report Move carries a commit from a Worker the Coordinator takes none from.
     #[error("`commit` is set and no commit is taken from this Worker")]
     CommitNotTaken,
@@ -253,6 +262,7 @@ impl Malformed {
             | Self::NotOneLine { field }
             | Self::ChangeKey { field }
             | Self::Twice { field }
+            | Self::CommitId { field }
             | Self::NotADefault { field } => field,
             Self::Title => "title",
             Self::Description | Self::NothingDescribed => "description",
@@ -334,6 +344,7 @@ mod tests {
             },
             Malformed::NothingDeclared,
             Malformed::Hold,
+            Malformed::CommitId { field: "head" },
             Malformed::CommitNotTaken,
             Malformed::BrigWorkerVersion,
             Malformed::KitHash,

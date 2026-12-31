@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT pattern, label, files AS \"files: Json<Vec<String>>\", matches\n           FROM watched_path_matches\n           WHERE move_id = (SELECT max(id) FROM moves WHERE claim_id = ?1) ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "pattern",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "pattern"
+          }
+        }
+      },
+      {
+        "name": "label",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "files: Json<Vec<String>>",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "files"
+          }
+        }
+      },
+      {
+        "name": "matches",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "watched_path_matches",
+            "name": "matches"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c36da5863c8951a50e3447ac13d98452fa697892ed29f92d79f5d52ba30baaa3"
+}

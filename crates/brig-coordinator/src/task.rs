@@ -1,4 +1,6 @@
-use brig_domain::{ChangeValues, Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState};
+use brig_domain::{
+    ChangeValues, MatchedPath, Priority, RiskLevel, Stage, TaskId, TaskKind, TaskState,
+};
 
 use crate::{Attachment, StuckReason};
 
@@ -110,6 +112,22 @@ pub struct TaskChange {
     pub key: String,
     /// What was declared about it.
     pub values: ChangeValues,
+    /// What its last accepted implement Move said. None before the first.
+    pub implemented: Option<ImplementedChange>,
+}
+
+/// Where a Change stands since its last accepted implement Move.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImplementedChange {
+    /// The commit its own diff starts from.
+    pub base: String,
+    /// The commit it ends at.
+    pub head: String,
+    /// Whether it needs another implement Move, because the head of the Change below it is no
+    /// longer its base.
+    pub is_due_again: bool,
+    /// The Watched Paths that matched a file of its own diff in any implement Move on it.
+    pub watched_paths: Vec<MatchedPath>,
 }
 
 /// A Task that another depends on, with what it produced.

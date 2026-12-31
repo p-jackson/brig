@@ -15,6 +15,7 @@ use tokio::sync::watch;
 
 use crate::board_sessions::BoardLinks;
 use crate::feed::Feed;
+use crate::git::Fetches;
 use crate::panes::Panes;
 use crate::refusals::Refusals;
 use crate::silence::Listening;
@@ -37,6 +38,7 @@ pub struct Coordinator {
     pub(crate) board_address: SocketAddr,
     pub(crate) board_links: BoardLinks,
     pub(crate) feed: Feed,
+    pub(crate) fetches: Fetches,
     pub(crate) listening: Listening,
     pub(crate) heard: Notify,
     pub(crate) waits: Waits,
@@ -67,9 +69,11 @@ impl Coordinator {
             board_address,
             board_links: BoardLinks::default(),
             feed: Feed::new(),
+            fetches: Fetches::default(),
             opened,
             open_ports: Mutex::default(),
         };
+        coordinator.tidy_up(None).await;
         let workers = coordinator.store.workers().await?;
         for worker in workers.into_iter().filter(|worker| !worker.is_removed) {
             let (name, port) = (worker.name.clone(), worker.port);
@@ -150,6 +154,7 @@ impl Coordinator {
         let silence = self.silence();
         self.store.cancel_task(cancel, &silence, door).await?;
         self.waits.look_again();
+        self.tidy_up(Some(cancel.task)).await;
         Ok(())
     }
 
@@ -162,6 +167,7 @@ impl Coordinator {
         let silence = self.silence();
         self.store.release_task(release, &silence, door).await?;
         self.waits.look_again();
+        self.tidy_up(Some(release.task)).await;
         Ok(())
     }
 

@@ -6,7 +6,7 @@ mod sbx;
 mod scenario;
 
 pub use browser::stand_in_for_browser;
-pub use checkout::{fixture_checkout, git};
+pub use checkout::{SANDBOX_UPLOAD, add_remote_of_sandbox, commit, fixture_checkout, git, head};
 pub use home::{BrigHome, CoordinatorWithSetClock, RunningCoordinator};
 pub use program::{built_program, outside_herdr};
 pub use rustix::process::Signal;

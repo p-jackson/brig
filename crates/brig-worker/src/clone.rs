@@ -38,6 +38,11 @@ const OF_THE_LAST_TASK: [&str; 9] = [
 ];
 const SUBMODULE: &[u8] = b"160000 ";
 
+pub fn head_of(clone: &Path) -> Result<String> {
+    let question = ["rev-parse", "--verify", "HEAD^{commit}"];
+    text(git_with(clone, Stdio::null(), &question)?)
+}
+
 pub struct Clone<'a> {
     top: PathBuf,
     git_directory: PathBuf,
@@ -229,6 +234,11 @@ fn text(answer: Vec<u8>) -> Result<String> {
 }
 
 fn git(directory: &Path, lock: &File, arguments: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
+    let lock_held_while_git_lives = Stdio::from(lock.try_clone()?);
+    git_with(directory, lock_held_while_git_lives, arguments)
+}
+
+fn git_with(directory: &Path, stdin: Stdio, arguments: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
     let mut command = Command::new("git");
     for variable in VARIABLES_THAT_POINT_GIT_ELSEWHERE {
         command.env_remove(variable);
@@ -236,12 +246,11 @@ fn git(directory: &Path, lock: &File, arguments: &[impl AsRef<OsStr>]) -> Result
     for setting in SETTINGS {
         command.args(["-c", setting]);
     }
-    let lock_held_while_git_lives = Stdio::from(lock.try_clone()?);
     let output = command
         .args(arguments)
         .current_dir(directory)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(lock_held_while_git_lives)
+        .stdin(stdin)
         .output()
         .with_context(|| format!("could not start `git` in {}", directory.display()))?;
     if !output.status.success() {
