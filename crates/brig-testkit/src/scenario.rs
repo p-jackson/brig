@@ -14,6 +14,7 @@ use crate::all_tasks::all_tasks;
 use crate::attachments::attachments;
 use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
+use crate::follow_ups::follow_ups;
 use crate::in_progress::in_progress;
 use crate::ports::worker_ports;
 use crate::verdicts::verdicts;
@@ -47,6 +48,7 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
         "empty" => empty(paths),
         "all-tasks" => all_tasks(paths),
         "attachments" => attachments(paths),
+        "follow-ups" => follow_ups(paths),
         "in-progress" => in_progress(paths),
         "verdicts" => verdicts(paths),
         "held-task" => held_task(paths),
@@ -197,8 +199,18 @@ pub async fn register_a_fixture(
     paths: &Paths,
     name: &str,
 ) -> Result<RepositoryName> {
+    let origin = "https://github.com/p-jackson/brig.git";
+    register_a_fixture_of(coordinator, paths, name, origin).await
+}
+
+pub async fn register_a_fixture_of(
+    coordinator: &Coordinator,
+    paths: &Paths,
+    name: &str,
+    origin: &str,
+) -> Result<RepositoryName> {
     let checkout = paths.config_file().with_file_name("checkouts").join(name);
-    fixture_checkout(&checkout, "https://github.com/p-jackson/brig.git")?;
+    fixture_checkout(&checkout, origin)?;
     let request = AddRepositoryRequest {
         name: name.into(),
         path: checkout

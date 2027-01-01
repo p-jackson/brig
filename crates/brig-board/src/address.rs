@@ -6,24 +6,31 @@ use brig_domain::{AttachmentId, ClaimId, DecisionKind, ShownClaim, TaskId, TaskS
 
 pub const IN_PROGRESS: &str = "/in-progress";
 pub const ALL_TASKS: &str = "/tasks";
+pub const FOLLOW_UPS: &str = "/follow-ups";
 pub const PANEL: &str = "panel";
 pub const DECIDED: &str = "decided";
 pub const RELEASE: &str = "release";
 pub const RELEASED: &str = "released";
+pub const ADD: &str = "add";
+pub const ADDED: &str = "added";
+pub const DEALT_WITH: &str = "dealt-with";
+const SHOWN: &str = "shown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     InProgress,
     AllTasks,
+    FollowUps,
 }
 
 impl View {
-    pub const EVERY: [Self; 2] = [Self::InProgress, Self::AllTasks];
+    pub const EVERY: [Self; 3] = [Self::InProgress, Self::AllTasks, Self::FollowUps];
 
     pub const fn path(self) -> &'static str {
         match self {
             Self::InProgress => IN_PROGRESS,
             Self::AllTasks => ALL_TASKS,
+            Self::FollowUps => FOLLOW_UPS,
         }
     }
 
@@ -31,6 +38,7 @@ impl View {
         match self {
             Self::InProgress => "In progress",
             Self::AllTasks => "All Tasks",
+            Self::FollowUps => "Follow-ups",
         }
     }
 
@@ -38,6 +46,7 @@ impl View {
         match self {
             Self::InProgress => "view-in-progress",
             Self::AllTasks => "view-all-tasks",
+            Self::FollowUps => "view-follow-ups",
         }
     }
 }
@@ -127,6 +136,12 @@ impl Act {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Adding {
+    Form(AttachmentId),
+    Done(AttachmentId),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     pub view: View,
@@ -134,6 +149,8 @@ pub struct Address {
     pub picked: Option<TaskId>,
     pub opened: Option<AttachmentId>,
     pub act: Option<Act>,
+    pub adding: Option<Adding>,
+    pub shows_dealt_with: bool,
     pub unfolded: BTreeSet<TaskId>,
 }
 
@@ -145,6 +162,8 @@ impl Address {
             picked: None,
             opened: None,
             act: None,
+            adding: None,
+            shows_dealt_with: false,
             unfolded: BTreeSet::new(),
         }
     }
@@ -155,6 +174,10 @@ impl Address {
             let task = || value.parse().ok().map(TaskId);
             match name {
                 "filter" | "unfolded" if view != View::AllTasks => {}
+                ADD | ADDED | DEALT_WITH if view != View::FollowUps => {}
+                ADD => address.adding = value.parse().ok().map(AttachmentId).map(Adding::Form),
+                ADDED => address.adding = value.parse().ok().map(AttachmentId).map(Adding::Done),
+                DEALT_WITH => address.shows_dealt_with = value == SHOWN,
                 "filter" => {
                     let mut filters = Filter::EVERY.into_iter();
                     let asked_for = filters.find(|filter| filter.word() == value);
@@ -168,6 +191,9 @@ impl Address {
         }
         if address.picked.is_none() {
             address.opened = None;
+            address.act = None;
+        }
+        if let Some(Adding::Form(_)) = address.adding {
             address.act = None;
         }
         address
@@ -198,6 +224,7 @@ impl Address {
             picked: Some(task),
             opened: None,
             act: Some(Act::Decide(kind, verdict)),
+            adding: None,
             ..self.clone()
         };
         address.at(&words_id(kind.as_str(), task))
@@ -208,6 +235,7 @@ impl Address {
             picked: Some(task),
             opened: None,
             act: Some(Act::Release(claim)),
+            adding: None,
             ..self.clone()
         };
         address.at(&words_id(RELEASE, task))
@@ -237,6 +265,49 @@ impl Address {
             ..self.clone()
         };
         address.at(DECIDED)
+    }
+
+    pub fn adding(&self, follow_up: AttachmentId) -> String {
+        let address = Self {
+            act: None,
+            adding: Some(Adding::Form(follow_up)),
+            ..self.clone()
+        };
+        address.at(&title_id(follow_up))
+    }
+
+    pub fn added(&self, follow_up: AttachmentId) -> String {
+        let address = Self {
+            adding: Some(Adding::Done(follow_up)),
+            ..self.clone()
+        };
+        address.at(ADDED)
+    }
+
+    pub fn not_adding(&self, focused: &str) -> String {
+        let address = Self {
+            adding: None,
+            ..self.clone()
+        };
+        address.at(focused)
+    }
+
+    pub fn turning_dealt_with(&self) -> String {
+        let address = Self {
+            shows_dealt_with: !self.shows_dealt_with,
+            ..self.clone()
+        };
+        address.at(DEALT_WITH)
+    }
+
+    pub fn reading(&self, task: TaskId, follow_up: AttachmentId) -> String {
+        let address = Self {
+            picked: Some(task),
+            opened: Some(follow_up),
+            act: None,
+            ..self.clone()
+        };
+        address.at(PANEL)
     }
 
     pub fn listing(&self, filter: Filter, fragment: &str) -> String {
@@ -322,6 +393,14 @@ impl Address {
             let (name, of) = act.as_pair();
             add(name, &of);
         }
+        match self.adding {
+            Some(Adding::Form(of)) => add(ADD, &of.to_string()),
+            Some(Adding::Done(of)) => add(ADDED, &of.to_string()),
+            None => {}
+        }
+        if self.shows_dealt_with {
+            add(DEALT_WITH, SHOWN);
+        }
         for fold in &self.unfolded {
             add("unfolded", &fold.to_string());
         }
@@ -348,6 +427,14 @@ pub fn open_id(name: &str) -> String {
 
 pub fn words_id(name: &str, task: TaskId) -> String {
     format!("{name}-{task}-text")
+}
+
+pub fn title_id(follow_up: AttachmentId) -> String {
+    format!("{ADD}-{follow_up}-title")
+}
+
+pub fn follow_up_id(follow_up: AttachmentId) -> String {
+    format!("follow-up-{follow_up}")
 }
 
 pub fn card_id(task: TaskId) -> String {
@@ -382,6 +469,8 @@ mod tests {
             picked: Some(TaskId(7)),
             opened: None,
             act: None,
+            adding: None,
+            shows_dealt_with: false,
             unfolded: [TaskId(1), TaskId(3)].into(),
         };
         assert_eq!(address, expected);

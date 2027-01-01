@@ -604,11 +604,11 @@ async fn open(
 
 #[cfg(test)]
 pub mod tests {
-    use brig_domain::HistoryFilter;
+    use brig_domain::{FollowUpFilter, HistoryFilter};
     use topcoat::router::{Method, header};
 
     use super::*;
-    use crate::server::tests::{Answer, Pages, on_pages};
+    use crate::server::tests::{Answer, Pages, on_pages, on_pages_of_scenario};
 
     pub const FORM: &str = "application/x-www-form-urlencoded";
     const WITHOUT_TEXT: &str = "task=1&verdict=1&at=";
@@ -651,14 +651,24 @@ pub mod tests {
 
     #[tokio::test]
     async fn only_a_form_that_the_board_posts_changes_anything() {
-        on_pages(async |pages| {
+        on_pages_of_scenario("follow-ups", async |pages| {
             pages.create("web").await;
             let task = pages.add("web", "One", &[]).await;
-            let body = format!("task={task}&verdict=1&claim=1&text=No&at=/tasks?task={task}");
+            let open = FollowUpFilter::default();
+            let follow_up = pages.coordinator.follow_ups(&open).await.unwrap()[0].id;
+            let box_of_a_task = format!("task={task}&verdict=1&claim=1&text=No");
+            let seal = pages.seal("add", 0, follow_up);
+            let form = format!("title=Two&description=Two&project=web&kind=report&seal={seal}");
+            let rest =
+                format!("repository=&priority=normal&is_dealt_with=true&at=/tasks?task={task}");
+            let body = format!("{box_of_a_task}&follow_up={follow_up}&{form}&{rest}");
             let count = pages.count_of_changes().await;
             let not_allowed = StatusCode::METHOD_NOT_ALLOWED;
             let routes = ROUTES.map(|(path, _)| path);
-            for path in routes.into_iter().chain(["/release"]) {
+            for path in routes
+                .into_iter()
+                .chain(["/release", "/add-task", "/mark-follow-up"])
+            {
                 for method in [Method::GET, Method::HEAD, Method::PUT, Method::DELETE] {
                     let query = format!("{path}?{body}");
                     let answer = pages.ask(method, &query).await;

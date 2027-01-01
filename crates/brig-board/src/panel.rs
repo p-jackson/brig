@@ -54,7 +54,7 @@ struct Related {
 }
 
 fn changes_the_panel(update: Update) -> bool {
-    update != Update::BoardSessions
+    !matches!(update, Update::BoardSessions | Update::Repositories)
 }
 
 async fn read(
@@ -174,6 +174,9 @@ fn place_in_list(
         return None;
     }
     let oldest = all.iter().find(|other| other.project == task.project)?.id;
+    if address.view == BoardView::FollowUps {
+        return None;
+    }
     if address.view == BoardView::InProgress {
         let is_shown = task.claim.is_some();
         return Some(if is_shown {
@@ -243,7 +246,7 @@ pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
 #[component]
 pub async fn close(cx: &Cx, address: &Address, place: Option<&str>) -> Result<impl View> {
     let elsewhere = match address.view {
-        BoardView::InProgress => address.view.id().to_owned(),
+        BoardView::InProgress | BoardView::FollowUps => address.view.id().to_owned(),
         BoardView::AllTasks => filter_id(address.filter),
     };
     let link = address.closing(place.unwrap_or(&elsewhere));

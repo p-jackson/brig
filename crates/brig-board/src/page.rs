@@ -6,6 +6,7 @@ use topcoat::view::{Child, View as Markup, component, view};
 
 use crate::address::{Address, PANEL, View};
 use crate::counts::counts;
+use crate::follow_ups::how_many_to_deal_with;
 use crate::panel::panel;
 use crate::status::status;
 
@@ -52,6 +53,7 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                 </p>
                 <header>
                     <nav aria-label="Views">
+                        #[key(view.id())]
                         for view in View::EVERY {
                             <a
                                 id=(view.id())
@@ -61,6 +63,9 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                                 }
                             >
                                 (view.name())
+                                if view == View::FollowUps {
+                                    how_many_to_deal_with()
+                                }
                             </a>
                         }
                     </nav>
@@ -79,8 +84,8 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                     }
                 >
                     panel(address: address)
-                    <p id="said" role="status"></p>
                 </aside>
+                <p id="said" role="status"></p>
             </body>
         </html>
     })

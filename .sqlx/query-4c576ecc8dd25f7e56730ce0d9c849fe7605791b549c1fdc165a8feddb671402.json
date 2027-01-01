@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, workers.name AS worker,\n                   follow_up_marks.attachment_id IS NOT NULL AS \"is_dealt_with!: bool\",\n                   follow_up_marks.became_task_id\n               FROM attachments JOIN claims ON claims.id = attachments.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n                   JOIN tasks ON tasks.id = attachments.task_id\n                   LEFT JOIN follow_up_marks ON follow_up_marks.attachment_id = attachments.id\n               WHERE attachments.label = 'follow-up'\n                   AND (?1 IS NULL OR tasks.project_id = ?1)\n                   AND (?2 OR follow_up_marks.attachment_id IS NULL)\n               ORDER BY attachments.id",
+  "query": "SELECT attachments.id AS \"id!\", attachments.task_id, workers.name AS worker,\n                   follow_up_marks.attachment_id IS NOT NULL AS \"is_dealt_with!: bool\",\n                   follow_up_marks.became_task_id,\n                   octet_length(attachments.text) AS \"bytes!: u64\"\n               FROM attachments JOIN claims ON claims.id = attachments.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n                   JOIN tasks ON tasks.id = attachments.task_id\n                   LEFT JOIN follow_up_marks ON follow_up_marks.attachment_id = attachments.id\n               WHERE attachments.label = 'follow-up'\n                   AND (?1 IS NULL OR tasks.project_id = ?1)\n                   AND (?2 OR follow_up_marks.attachment_id IS NULL)\n               ORDER BY attachments.id",
   "describe": {
     "columns": [
       {
@@ -52,6 +52,12 @@
             "name": "became_task_id"
           }
         }
+      },
+      {
+        "name": "bytes!: u64",
+        "ordinal": 5,
+        "type_info": "Null",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -62,8 +68,9 @@
       false,
       false,
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "59ce5343e6569850f3a90f0fba2e8c5db8db7b60daa1e0db9c323daefa75a676"
+  "hash": "4c576ecc8dd25f7e56730ce0d9c849fe7605791b549c1fdc165a8feddb671402"
 }

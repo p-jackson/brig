@@ -6,6 +6,8 @@ use pulldown_cmark::{
     Tag, TagEnd,
 };
 
+use crate::AttachmentId;
+
 const SHOWS_IMAGES: bool = true;
 const MOST_NESTED: usize = 32;
 const MOST_ELEMENTS: usize = 20_000;
@@ -23,7 +25,8 @@ const LONGEST_SUMMARY_LINE: usize = 160;
 /// `referrerpolicy` on an image. None of their values comes from the document but the address of an
 /// image and the number a list starts at.
 ///
-/// The ids are `d1`, `d2` and so on, in the order the elements open. A browser that merges a page
+/// The ids are `d1`, `d2` and so on, in the order the elements open. Those of an Attachment that
+/// shares its page with others have its number too, as in `d7-1`. A browser that merges a page
 /// into the one it shows compares each element without an id to every sibling after it, and a
 /// document of ten thousand short paragraphs then stops it for a quarter of a minute.
 ///
@@ -36,6 +39,7 @@ const LONGEST_SUMMARY_LINE: usize = 160;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedMarkdown {
     html: String,
+    elements: usize,
     is_as_written: bool,
 }
 
@@ -46,14 +50,32 @@ impl RenderedMarkdown {
     /// reads, is given as it was written.
     #[must_use]
     pub fn of(text: &str) -> Self {
+        Self::with_ids(text, "")
+    }
+
+    /// Renders an Attachment as [`of`](Self::of) does, for a page that shows others beside it. No id
+    /// in it is in another.
+    #[must_use]
+    pub fn of_one_among_others(text: &str, id: AttachmentId) -> Self {
+        Self::with_ids(text, &format!("{id}-"))
+    }
+
+    fn with_ids(text: &str, prefix: &str) -> Self {
         let text = &*with_one_kind_of_line_end(text);
-        let laid_out = laid_out(text);
+        let laid_out = laid_out(text, prefix);
         let is_as_written = laid_out.is_none();
-        let html = laid_out.unwrap_or_else(|| as_written(text));
+        let Writer { html, elements, .. } = laid_out.unwrap_or_else(|| as_written(text, prefix));
         Self {
             html,
+            elements,
             is_as_written,
         }
+    }
+
+    /// How many elements are in it.
+    #[must_use]
+    pub fn elements(&self) -> usize {
+        self.elements
     }
 
     /// The HTML.
@@ -78,8 +100,8 @@ fn with_one_kind_of_line_end(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn as_written(text: &str) -> String {
-    let mut writer = Writer::of(text);
+fn as_written<'a>(text: &'a str, prefix: &'a str) -> Writer<'a> {
+    let mut writer = Writer::of(text, prefix);
     writer.element("pre", "");
     let mut lines = text.split_inclusive('\n').peekable();
     while lines.peek().is_some() {
@@ -90,14 +112,14 @@ fn as_written(text: &str) -> String {
         writer.tag("</code>");
     }
     writer.tag("</pre>");
-    writer.html
+    writer
 }
 
-fn laid_out(text: &str) -> Option<String> {
+fn laid_out<'a>(text: &'a str, prefix: &'a str) -> Option<Writer<'a>> {
     if text.matches('\n').count() > MOST_LINES || table_cells_at_most(text) > MOST_ELEMENTS {
         return None;
     }
-    let mut writer = Writer::of(text);
+    let mut writer = Writer::of(text, prefix);
     for (event, place) in events(text) {
         writer.write(event, place);
         if writer.nested > MOST_NESTED || writer.elements > MOST_ELEMENTS {
@@ -105,7 +127,7 @@ fn laid_out(text: &str) -> Option<String> {
         }
     }
     writer.definitions_before(text.len());
-    Some(writer.html)
+    Some(writer)
 }
 
 /// The first line of the summary that a document opens with, as plain text that is not escaped. A
@@ -257,6 +279,7 @@ fn is_https(address: &str) -> bool {
 
 struct Writer<'a> {
     source: &'a str,
+    prefix: &'a str,
     seen: usize,
     html: String,
     nested: usize,
@@ -269,9 +292,10 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn of(source: &'a str) -> Self {
+    fn of(source: &'a str, prefix: &'a str) -> Self {
         Self {
             source,
+            prefix,
             seen: 0,
             html: String::new(),
             nested: 0,
@@ -492,7 +516,8 @@ impl<'a> Writer<'a> {
     fn begin(&mut self, name: &str) {
         self.elements += 1;
         let id = self.elements.to_string();
-        self.html.extend(["<", name, " id=\"d", &id, "\""]);
+        self.html
+            .extend(["<", name, " id=\"d", self.prefix, &id, "\""]);
     }
 
     fn tag(&mut self, tag: &str) {
@@ -780,6 +805,18 @@ mod tests {
             (&long, &cut),
         ] {
             assert_eq!(summary_line(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn documents_that_share_a_page_share_no_id() {
+        for text in ["- *One* <b>\n\n`id=\"d1\"`\n", &"- a\n".repeat(10_001)] {
+            let alone = RenderedMarkdown::of(text);
+            let first = RenderedMarkdown::of_one_among_others(text, AttachmentId(7));
+            let expected = alone.as_str().replace(" id=\"d", " id=\"d7-");
+            assert_eq!(first.as_str(), expected);
+            assert_eq!(first.elements(), expected.matches(" id=\"d7-").count());
+            assert_eq!(first.is_as_written(), alone.is_as_written());
         }
     }
 }

@@ -93,7 +93,7 @@ const fn changes_a_worker(update: Update) -> bool {
         Update::Task(_) | Update::Workers | Update::Panes | Update::Silence | Update::Status => {
             true
         }
-        Update::Project | Update::BoardSessions => false,
+        Update::Project | Update::Repositories | Update::BoardSessions => false,
     }
 }
 

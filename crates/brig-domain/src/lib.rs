@@ -71,7 +71,8 @@ pub use review::{ChecksResult, GivenReview, ReviewResult, Reviewer};
 pub use split::{DroppedChange, revised_by};
 pub use stage::Stage;
 pub use task::{
-    ClaimId, NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState,
+    ClaimId, LONGEST_DESCRIPTION, NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId,
+    TaskKind, TaskState,
 };
 pub use verdict::{
     Cause, CausesOfChange, ChangeInVerdict, ClaimMarks, CoveredCommit, CoveredCommits,

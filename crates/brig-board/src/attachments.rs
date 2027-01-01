@@ -8,7 +8,7 @@ use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, link_attrs};
 use topcoat::view::{Unescaped, View, component, view};
 
-use crate::address::{Address, PANEL, attachment_id};
+use crate::address::{Address, PANEL, View as BoardView, attachment_id, follow_up_id};
 use crate::panel::close;
 use crate::results::{Moves, Results, change_of, grouped, marks};
 use crate::session::{SignedInUpdates, coordinator};
@@ -252,6 +252,10 @@ pub async fn document(
         place_in_list,
     } = document;
     let writer = writer_of(attachment);
+    let in_follow_ups =
+        address.view == BoardView::FollowUps && attachment.label == AttachmentLabel::FollowUp;
+    let in_follow_ups = in_follow_ups.then(|| follow_up_id(attachment.id));
+    let place = place_in_list.clone().or(in_follow_ups);
     Ok(view! {
         <div class="reader">
             <nav aria-label="Attachments">
@@ -259,7 +263,7 @@ pub async fn document(
                 step(id: PREVIOUS, words: "Previous", to: *previous, address: address)
                 step(id: NEXT, words: "Next", to: *next, address: address)
                 <span class="dim">(number.to_string()) " of " (count.to_string())</span>
-                close(address: address, place: place_in_list.as_deref())
+                close(address: address, place: place.as_deref())
             </nav>
             <p>"Written by " <strong>(&writer)</strong></p>
         </div>

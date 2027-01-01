@@ -93,7 +93,7 @@ code {
 .board {
   height: 100vh;
   display: grid;
-  grid-template: auto auto minmax(0, 1fr) / minmax(0, 3fr) minmax(0, 2fr);
+  grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 3fr) minmax(0, 2fr);
 }
 
 .board header {
@@ -676,7 +676,7 @@ button .warning,
   font-weight: 600;
 }
 
-.decision textarea,
+.decision :is(textarea, input, select),
 .decision .button,
 #decided,
 #released {
@@ -687,7 +687,8 @@ button .warning,
   scroll-margin-top: clamp(16px, 100vh - 520px, 340px);
 }
 
-.decision textarea {
+.decision :is(textarea, input, select),
+.by-hand textarea {
   display: block;
   width: 100%;
   padding: 8px 10px;
@@ -697,6 +698,84 @@ button .warning,
   color: inherit;
   font: inherit;
   resize: vertical;
+}
+
+#to-deal-with > h2 {
+  padding-top: 14px;
+}
+
+#added {
+  margin: 14px 0 0;
+  background: var(--card);
+  scroll-margin-top: 14px;
+}
+
+.follow-ups > li {
+  margin-top: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.follow-ups > li > * + :is(p, div, article, blockquote, section) {
+  margin: 8px 0 0;
+}
+
+.follow-ups h3,
+.follow-ups h3 + .origin {
+  margin-top: 0;
+}
+
+.follow-ups h3 {
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.follow-ups blockquote {
+  white-space: pre-wrap;
+}
+
+.follow-ups .choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.past > li {
+  background: none;
+}
+
+.fields-in-line {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0 12px;
+}
+
+.decision .fields-in-line p {
+  margin: 0;
+}
+
+.decision [name="description"] {
+  min-height: 8lh;
+  margin-bottom: 8px;
+  field-sizing: content;
+}
+
+.by-hand {
+  width: min(640px, 90vw);
+  border: 1px solid var(--dim);
+  border-radius: 8px;
+  background: var(--card);
+  color: inherit;
+}
+
+.by-hand textarea {
+  height: 50vh;
+  margin: 8px 0;
 }
 
 .changed p,
@@ -723,9 +802,8 @@ button .warning,
 }
 
 #said {
-  position: sticky;
-  bottom: 0;
-  margin-top: 10px;
+  grid-area: 4 / 1 / auto / -1;
+  overflow-wrap: anywhere;
 }
 
 #said:not(:empty) {
@@ -1080,6 +1158,16 @@ button .warning,
   .board aside.empty,
   .board main:has(+ aside:not(.empty)) {
     display: none;
+  }
+}
+
+@media (max-width: 400px) {
+  .board header {
+    padding: 10px;
+  }
+
+  .board nav a {
+    padding: 5px 7px;
   }
 }
 
