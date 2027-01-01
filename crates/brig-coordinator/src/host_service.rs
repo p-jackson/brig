@@ -6,7 +6,7 @@ use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
     MatchedPath, NewGuidance, NewRejection, NewRepository, NewSendBack, NewTasks, NewWorker,
     PaneHold, ProjectName, ProjectRename, RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason,
-    TaskEdit, TaskFilter, TaskId, WorkerName, WorkerRemoval,
+    TaskEdit, TaskFilter, TaskId, UsageFilter, WorkerName, WorkerRemoval,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -21,10 +21,10 @@ use brig_proto::host::{
     HoldPaneRequest, HoldPaneResponse, ListFollowUpsRequest, ListFollowUpsResponse,
     ListLeftoversRequest, ListLeftoversResponse, ListProjectsRequest, ListProjectsResponse,
     ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse,
-    ListTasksRequest, ListTasksResponse, ListWorkersRequest, ListWorkersResponse,
-    MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse,
-    OpenReviewRequest, OpenReviewResponse, RegisterWorkerRequest, RegisterWorkerResponse,
-    RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
+    ListTasksRequest, ListTasksResponse, ListUsageRequest, ListUsageResponse, ListWorkersRequest,
+    ListWorkersResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
+    OpenBoardResponse, OpenReviewRequest, OpenReviewResponse, RegisterWorkerRequest,
+    RegisterWorkerResponse, RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
     RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse,
     RenameProjectRequest, RenameProjectResponse, SendBackRequest, SendBackResponse,
     TestAlertRequest, TestAlertResponse, WorkerConfirmed, WorkerRegistered, host_side_change,
@@ -45,8 +45,8 @@ use crate::{
     Coordinator, DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, Edited,
     EditedRepository, EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover,
     OpenBoardError, OpenReviewError, OpenedPullRequest, PaneStanding, Project, ReadError,
-    RefusalRow, RegisterWorkerError, RemovedWorker, Report, Repository, StuckReason, Task,
-    TaskChange, TaskSummary, Unknown, Verdict, Worker, WorkerStanding,
+    RecordedUsage, RefusalRow, RegisterWorkerError, RemovedWorker, Report, Repository, StuckReason,
+    Task, TaskChange, TaskSummary, Unknown, Verdict, Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -457,6 +457,17 @@ impl HostService for Host {
     ) -> Result<Response<ListRefusalsResponse>, Status> {
         let rows = self.coordinator.refusals().await.map_err(failed)?;
         Ok(Response::new(ListRefusalsResponse {
+            rows: rows.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    async fn list_usage(
+        &self,
+        request: Request<ListUsageRequest>,
+    ) -> Result<Response<ListUsageResponse>, Status> {
+        let filter: UsageFilter = checked(request)?;
+        let rows = self.coordinator.usage(&filter).await.map_err(failed)?;
+        Ok(Response::new(ListUsageResponse {
             rows: rows.into_iter().map(Into::into).collect(),
         }))
     }
@@ -923,6 +934,33 @@ impl From<FollowUp> for host::FollowUp {
             worker: follow_up.worker,
             is_dealt_with: follow_up.is_dealt_with,
             became_task_id: follow_up.became.map(|task| task.0),
+        }
+    }
+}
+
+impl From<RecordedUsage> for host::UsageRow {
+    fn from(recorded: RecordedUsage) -> Self {
+        let row = recorded.row;
+        Self {
+            id: recorded.id,
+            worker_id: recorded.worker_id,
+            worker: recorded.worker,
+            requested_at_ms: row.requested_at.as_millisecond(),
+            arrived_at_ms: recorded.arrived_at.as_millisecond(),
+            session_id: row.session_id,
+            request_id: row.request_id,
+            model: row.model,
+            effort: row.effort,
+            speed: row.speed,
+            source: row.source,
+            skill_name: row.skill_name,
+            agent_name: row.agent_name,
+            input_tokens: row.input_tokens,
+            output_tokens: row.output_tokens,
+            cache_read_tokens: row.cache_read_tokens,
+            cache_write_tokens: row.cache_write_tokens,
+            duration_ms: row.duration_ms,
+            estimate_usd_micros: row.estimate_usd_micros,
         }
     }
 }

@@ -28,6 +28,7 @@ mod skill;
 mod status;
 mod task;
 mod terminal;
+mod usage;
 mod verdict;
 mod watched_path;
 mod worker;
@@ -105,6 +106,11 @@ enum Command {
     Status(Output),
     #[command(subcommand, about = "Add, edit, end and read Tasks")]
     Task(TaskCommand),
+    #[command(
+        subcommand,
+        about = "Read what the Workers' Sessions spend, as Claude Code reports it"
+    )]
+    Usage(UsageCommand),
     #[command(
         subcommand,
         name = "watched-path",
@@ -289,6 +295,12 @@ enum TaskCommand {
 }
 
 #[derive(Subcommand)]
+enum UsageCommand {
+    #[command(about = "Write every request to the model to stdout, as CSV")]
+    Export(usage::Days),
+}
+
+#[derive(Subcommand)]
 enum WatchedPathCommand {
     #[command(about = "Give a Repository a pattern of its own, such as 'docs/agents/**'")]
     Add {
@@ -421,6 +433,7 @@ fn run(command: Command) -> Result<()> {
             TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),
             TaskCommand::History { id, output } => history::show_task(&paths, id, output.json),
         },
+        Command::Usage(UsageCommand::Export(days)) => usage::export(&paths, &days),
         Command::WatchedPath(command) => match command {
             WatchedPathCommand::Add { path, label } => watched_path::add(&paths, path, label),
             WatchedPathCommand::Remove(path) => watched_path::remove(&paths, path),

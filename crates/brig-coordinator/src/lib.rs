@@ -49,6 +49,7 @@ mod status;
 mod store;
 mod task;
 mod tidy_up;
+mod usage;
 mod verdicts;
 mod waiting;
 mod worker_port;
@@ -92,6 +93,7 @@ pub use task::{
     ImplementedChange, LatestChecks, LatestReview, OpenedPullRequest, PastClaim, Report, Task,
     TaskChange, TaskSummary,
 };
+pub use usage::{DroppedUsage, RecordedUsage};
 pub use verdicts::Verdict;
 pub use waiting::{StuckEnd, StuckReason};
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

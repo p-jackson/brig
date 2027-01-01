@@ -16,6 +16,7 @@ mod skill;
 mod status;
 mod task;
 mod task_repository;
+mod usage;
 mod watched_path;
 mod worker;
 mod worker_loop;

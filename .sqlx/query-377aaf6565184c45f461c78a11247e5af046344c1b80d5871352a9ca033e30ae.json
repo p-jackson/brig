@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT count(*) FROM usage_rows\n         WHERE worker_id = ?1 AND arrived_at_ms > ?2 AND arrived_at_ms <= ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "count(*)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "377aaf6565184c45f461c78a11247e5af046344c1b80d5871352a9ca033e30ae"
+}

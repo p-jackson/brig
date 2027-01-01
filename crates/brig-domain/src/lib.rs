@@ -31,6 +31,7 @@ mod stage;
 mod task;
 mod text;
 mod ticket;
+mod usage;
 mod verdict;
 mod waiting;
 mod watched_path;
@@ -78,6 +79,7 @@ pub use task::{
     TaskKind, TaskState,
 };
 pub use ticket::{LinearWorkspace, NotALinearWorkspace, NotATicket, Ticket};
+pub use usage::{Usage, UsageFilter, UsageRow};
 pub use verdict::{
     Cause, CausesOfChange, ChangeInVerdict, ClaimMarks, CoveredCommit, CoveredCommits,
     GivenVerdict, Recommendation,

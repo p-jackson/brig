@@ -4,7 +4,7 @@ mod fixed;
 mod model;
 mod requests;
 mod spoil;
-mod stored;
+pub mod stored;
 mod strategy;
 
 use std::collections::BTreeMap;

@@ -199,13 +199,14 @@ pub fn parse_date(text: &str) -> Result<Date, &'static str> {
         .ok_or("a date is a year, a month and a day, such as 2026-12-29")
 }
 
+pub fn midnight_ms(date: Date) -> Result<i64> {
+    let midnight = date.to_zoned_datetime(TimeZone::system())?;
+    Ok(midnight.timestamp().as_millisecond())
+}
+
 pub fn show(paths: &Paths, since: Option<Date>, json: bool) -> Result<()> {
-    let since_ms = since
-        .map(|date| date.to_zoned_datetime(TimeZone::system()))
-        .transpose()?
-        .map(|midnight| midnight.timestamp().as_millisecond());
     let request = GetHistoryRequest {
-        since_ms,
+        since_ms: since.map(midnight_ms).transpose()?,
         task_id: None,
     };
     let answer = read(paths, request).map_err(|error| match error {

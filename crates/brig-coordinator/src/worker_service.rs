@@ -1,11 +1,13 @@
 use std::convert::Infallible;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use brig_domain::{
     AttachmentId, Malformed, NewAttachment, NewDeclaration, NewMove, NewStuckReason, NewWait,
     Progress, TaskId,
 };
+use brig_proto::otlp::logs_service_server::LogsServiceServer;
 use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
 use brig_proto::worker::{
@@ -30,6 +32,7 @@ use crate::claims::{ClaimEnd, LostTask, Standing, WorkerCallError};
 use crate::gate::{Check, Gate, Recorded, worker_check};
 use crate::refusals::{AboutTask, Recorder};
 use crate::server::hold;
+use crate::usage::UsageDoor;
 use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
 use crate::workers::to_its_end;
@@ -40,6 +43,9 @@ use crate::{
 
 const LONGEST_MESSAGE: usize = 64 * 1024;
 const UPLOAD_BESIDES_THE_TEXT: u32 = 16 * 1024;
+const LONGEST_EXPORT: usize = 1024 * 1024;
+const EXPORTS_AT_ONCE: u32 = 20;
+const BETWEEN_EXPORTS: Duration = Duration::from_secs(1);
 
 pub struct Caller {
     pub coordinator: Arc<Coordinator>,
@@ -657,6 +663,7 @@ impl From<OpenedPullRequest> for worker::PullRequest {
 pub struct WorkerServices {
     calls: WorkerServiceServer<Caller>,
     uploads: AttachmentServiceServer<Caller>,
+    exports: LogsServiceServer<UsageDoor>,
 }
 
 impl Service<http::Request<Body>> for WorkerServices {
@@ -672,6 +679,8 @@ impl Service<http::Request<Body>> for WorkerServices {
         let service = request.uri().path().split('/').nth(1);
         if service == Some(AttachmentServiceServer::<Caller>::NAME) {
             self.uploads.call(request)
+        } else if service == Some(LogsServiceServer::<UsageDoor>::NAME) {
+            self.exports.call(request)
         } else {
             self.calls.call(request)
         }
@@ -690,6 +699,9 @@ pub fn worker_service(
         .config
         .attachment_bytes
         .saturating_add(UPLOAD_BESIDES_THE_TEXT);
+    let clock = coordinator.clock.clone();
+    let rate_of_exports = CallRate::of(EXPORTS_AT_ONCE, BETWEEN_EXPORTS, clock);
+    let door = UsageDoor::new(Arc::clone(&coordinator), port);
     let caller = Arc::new(Caller {
         coordinator,
         worker: port.worker,
@@ -702,8 +714,9 @@ pub fn worker_service(
             .max_decoding_message_size(LONGEST_MESSAGE),
         uploads: AttachmentServiceServer::from_arc(caller)
             .max_decoding_message_size(usize::try_from(longest_upload).unwrap_or(usize::MAX)),
+        exports: LogsServiceServer::new(door).max_decoding_message_size(LONGEST_EXPORT),
     };
-    let check = worker_check(port.token_hash.clone(), rate);
+    let check = worker_check(port.token_hash.clone(), rate, rate_of_exports);
     Recorded::new(Gate::new(services, check), recorder)
 }
 
@@ -711,7 +724,6 @@ pub fn worker_service(
 mod tests {
     use std::future::poll_fn;
     use std::pin::Pin;
-    use std::time::Duration;
 
     use brig_domain::RefusalRowKind;
     use brig_proto::RefusalKind;
@@ -722,7 +734,9 @@ mod tests {
     use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
     use brig_proto::worker::next_task_response::Answer;
     use brig_proto::worker::worker_service_client::WorkerServiceClient;
-    use brig_proto::{PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, send_protocol_version};
+    use brig_proto::{
+        EXPORT_PATH, PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, send_protocol_version,
+    };
     use http_body::{Body as HttpBody, Frame};
     use jiff::Timestamp;
     use tonic::Code;
@@ -1685,6 +1699,138 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    const METRICS: &str = "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export";
+    const TRACES: &str = "/opentelemetry.proto.collector.trace.v1.TraceService/Export";
+    const OTHER_LOGS: &str = "/opentelemetry.proto.collector.logs.v1.LogsService/Import";
+    const UNKNOWN_FIELD: &str = "\x78\x01";
+
+    fn export(registration: &Registration) -> Sent {
+        Sent {
+            path: EXPORT_PATH,
+            version: 0,
+            body: framed(UNKNOWN_FIELD),
+            ..Sent::hello(registration)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_export_passes_every_check_but_the_version_and_what_is_strict() {
+        let served = Served::new(Clock::system()).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let largest = framed(&UNKNOWN_FIELD.repeat(LONGEST_EXPORT / 2));
+        for body in [framed(""), framed(UNKNOWN_FIELD), largest] {
+            let taken = Sent {
+                body,
+                ..export(&ada)
+            };
+            assert_eq!(taken.answer(ada.port).await.code(), Code::Ok);
+        }
+        let unknown_call = (RefusalKind::UnknownCall, None);
+        let malformed = |reason| (RefusalKind::Malformed, Some(reason));
+        let guess = |sent: &mut Sent| sent.authorization = "Bearer guess".into();
+        let too_long = |sent: &mut Sent| sent.body = framed(&"x".repeat(LONGEST_EXPORT + 1));
+        let cases: [(fn(&mut Sent), _, _); 12] = [
+            (guess, (RefusalKind::Identity, None), "Export - - -"),
+            (
+                |sent| sent.encoding = Some("gzip"),
+                unknown_call,
+                "Export - - -",
+            ),
+            (|sent| sent.path = METRICS, unknown_call, "- - - -"),
+            (|sent| sent.path = TRACES, unknown_call, "- - - -"),
+            (|sent| sent.path = OTHER_LOGS, unknown_call, "- - - -"),
+            (too_long, (RefusalKind::Size, None), "Export - - -"),
+            (
+                |sent| sent.content_type = "application/json",
+                malformed(RefusalReason::NotGrpc),
+                "Export NOT_GRPC - -",
+            ),
+            (
+                |sent| sent.method = "PUT",
+                malformed(RefusalReason::NotGrpc),
+                "Export NOT_GRPC - -",
+            ),
+            (
+                |sent| sent.body = framed("").repeat(2),
+                malformed(RefusalReason::NotOneMessage),
+                "Export NOT_ONE_MESSAGE - -",
+            ),
+            (
+                |sent| sent.body = framed("\x0a\x09private"),
+                malformed(RefusalReason::NotProtobuf),
+                "Export NOT_PROTOBUF - -",
+            ),
+            (
+                |sent| sent.path = HELLO,
+                (RefusalKind::Version, Some(RefusalReason::Version)),
+                "Hello VERSION - -",
+            ),
+            (
+                |sent| (sent.path, sent.version) = (HELLO, PROTOCOL_VERSION),
+                malformed(RefusalReason::NotCanonical),
+                "Hello NOT_CANONICAL - -",
+            ),
+        ];
+        for (change, expected, recorded) in cases {
+            let mut sent = export(&ada);
+            change(&mut sent);
+            let answer = sent.answer(ada.port).await;
+            assert_eq!(kind_and_reason(&answer), expected, "{recorded}");
+            let rows = details(&served).await;
+            assert!(rows.iter().any(|row| row.2 == recorded), "{rows:?}");
+        }
+        let rows = details(&served).await;
+        let counts: Vec<_> = rows.iter().map(|row| (row.0, row.1)).collect();
+        let expected = [
+            (RefusalRowKind::Identity, 1),
+            (RefusalRowKind::UnknownCall, 4),
+            (RefusalRowKind::Version, 1),
+            (RefusalRowKind::Size, 1),
+            (RefusalRowKind::Malformed, 5),
+        ];
+        assert_eq!(counts, expected);
+        let unseen = served.coordinator.unseen_refusals().await.unwrap();
+        assert_eq!(unseen, expected.len());
+    }
+
+    #[tokio::test]
+    async fn exports_have_a_rate_of_their_own() {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let config = Config {
+            worker_calls_per_minute: 1,
+            ..Config::default()
+        };
+        let served = Served::configured(clock, config).await;
+        let ada = coordinator_with_tasks(&served).await;
+        let grace = served
+            .coordinator
+            .register_worker(new_worker("grace"), Door::Socket);
+        let grace = grace.await.unwrap();
+        hello(&ada).await;
+        let take = async |count| {
+            for _ in 0..count {
+                let taken = export(&ada).answer(ada.port).await;
+                assert_eq!(taken.code(), Code::Ok);
+            }
+            let refused = export(&ada).answer(ada.port).await;
+            let expected = (Code::ResourceExhausted, RefusalReason::TooManyCalls);
+            assert_eq!(told(&refused), expected);
+            Refusal::from_status(&refused).unwrap().wait()
+        };
+        let second = Duration::from_secs(1);
+        assert_eq!(take(20).await, Some(second));
+        assert_eq!(
+            export(&grace).answer(grace.port).await.code(),
+            Code::Ok,
+            "one Worker's exports are not another's"
+        );
+        time.pass(second * 3);
+        assert_eq!(take(3).await, Some(second));
+        time.pass(second * 60);
+        hello(&ada).await;
+        assert_eq!(take(20).await, Some(second));
     }
 
     #[tokio::test]

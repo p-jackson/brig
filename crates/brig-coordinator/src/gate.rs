@@ -7,7 +7,7 @@ use std::task::ready;
 
 use brig_domain::TokenHash;
 use brig_proto::worker::{Refusal, RefusalReason};
-use brig_proto::{has_supported_protocol_version, worker_call_name};
+use brig_proto::{EXPORT_CALL, EXPORT_PATH, has_supported_protocol_version, worker_call_name};
 use http_body::{Body as HttpBody, Frame, SizeHint};
 use tonic::body::Body;
 use tonic::codegen::http::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -95,7 +95,7 @@ where
     }
 
     fn call(&mut self, request: Request<Body>) -> Self::Future {
-        let call = worker_call_name(request.uri().path());
+        let call = call_name(request.uri().path());
         let recorder = self.recorder.clone();
         let is_given_up = Arc::new(AtomicBool::new(false));
         let answer = self.service.call(request.map(|body| {
@@ -145,8 +145,20 @@ impl HttpBody for Watched {
     }
 }
 
-pub fn worker_check(token_hash: TokenHash, rate: CallRate) -> impl Check {
-    let rate = Arc::new(rate);
+fn call_name(path: &str) -> Option<&'static str> {
+    if path == EXPORT_PATH {
+        Some(EXPORT_CALL)
+    } else {
+        worker_call_name(path)
+    }
+}
+
+pub fn worker_check(
+    token_hash: TokenHash,
+    rate: CallRate,
+    rate_of_exports: CallRate,
+) -> impl Check {
+    let (rate, rate_of_exports) = (Arc::new(rate), Arc::new(rate_of_exports));
     move |request| {
         let headers = request.headers();
         let authorizations = headers.get_all(AUTHORIZATION).iter();
@@ -155,15 +167,18 @@ pub fn worker_check(token_hash: TokenHash, rate: CallRate) -> impl Check {
                 "this port needs the token of the Worker it belongs to",
             ));
         }
-        if worker_call_name(request.uri().path()).is_none() {
+        let path = request.uri().path();
+        if call_name(path).is_none() {
             return Ok(());
         }
+        let is_export = path == EXPORT_PATH;
+        let rate = if is_export { &rate_of_exports } else { &rate };
         rate.take().map_err(|wait| {
             Refusal::from(RefusalReason::TooManyCalls)
                 .after(wait)
                 .status()
         })?;
-        if !has_supported_protocol_version(headers) {
+        if !is_export && !has_supported_protocol_version(headers) {
             return Err(RefusalReason::Version.status());
         }
         check_grpc(request)

@@ -16,7 +16,9 @@ cargo-fuzz = true
 ammonia = "4"
 brig-domain = { path = "../crates/brig-domain" }
 brig-proto = { path = "../crates/brig-proto" }
+jiff = { version = "1", default-features = false, features = ["std"] }
 libfuzzer-sys = { version = "0.4.13", features = ["arbitrary-derive"] }
+prost = "0.14"
 
 [[bin]]
 name = "add_attachment_request"
@@ -140,6 +142,13 @@ bench = false
 [[bin]]
 name = "token_check"
 path = "fuzz_targets/token_check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "usage_export"
+path = "fuzz_targets/usage_export.rs"
 test = false
 doc = false
 bench = false
