@@ -101,6 +101,6 @@ fn kind(text: &str) -> Result<RefusalRowKind, sqlx::Error> {
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))
 }
 
-fn time(milliseconds: i64) -> Result<Timestamp, sqlx::Error> {
+pub fn time(milliseconds: i64) -> Result<Timestamp, sqlx::Error> {
     Timestamp::from_millisecond(milliseconds).map_err(|error| sqlx::Error::Decode(error.into()))
 }

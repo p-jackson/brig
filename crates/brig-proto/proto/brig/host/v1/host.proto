@@ -145,6 +145,10 @@ service HostService {
   // Lists what the Coordinator refused each Worker, folded to one row for each
   // Worker and kind.
   rpc ListRefusals(ListRefusalsRequest) returns (ListRefusalsResponse);
+  // Lists what Claude Code said of each request to the model, in the order it
+  // came in and at most 1,000 rows at a time. The id of the last row asks for
+  // the next ones, and a row that comes in meanwhile is after all of them.
+  rpc ListUsage(ListUsageRequest) returns (ListUsageResponse);
   // Sends the Operator a sample Alert and waits for the Alert command to end.
   // FAILED_PRECONDITION when Alerts are off and when the command did not work, with
   // why.
@@ -1556,6 +1560,71 @@ message RefusalRow {
   // The field of the request that failed in the last one. Absent when no one
   // field did.
   optional string field = 11;
+}
+
+// Which rows to list.
+message ListUsageRequest {
+  // Leaves out the row with this id and every one before it. Absent, the list
+  // starts at the first row.
+  optional int64 after_id = 1;
+  // Leaves out the requests made before this time, in milliseconds since the
+  // Unix epoch. Absent, nothing is left out.
+  optional int64 since_ms = 2;
+  // Leaves out the requests made at this time or later, in milliseconds since
+  // the Unix epoch. Absent, nothing is left out.
+  optional int64 until_ms = 3;
+}
+
+// The next rows.
+message ListUsageResponse {
+  // The rows, in the order they came in. None when there are no more.
+  repeated UsageRow rows = 1;
+}
+
+// One request to the model, as the Worker's Claude Code reported it. Every text
+// but the Worker's name is at most 64 letters, digits and - _ . : / [ ].
+message UsageRow {
+  // The id of the row.
+  int64 id = 1;
+  // The id of the Worker, known from the port that was called. Names are used
+  // again, and ids never are.
+  int64 worker_id = 2;
+  // The name of the Worker.
+  string worker = 3;
+  // When the request was, in milliseconds since the Unix epoch. Never later than
+  // it arrived.
+  int64 requested_at_ms = 4;
+  // When the Coordinator took it, in milliseconds since the Unix epoch.
+  int64 arrived_at_ms = 5;
+  // The id of the Session.
+  string session_id = 6;
+  // The API's own id of the request.
+  string request_id = 7;
+  // The model that answered.
+  string model = 8;
+  // The effort level. Absent when the request had none.
+  optional string effort = 9;
+  // The speed it ran at.
+  string speed = 10;
+  // What in Claude Code made the request.
+  string source = 11;
+  // The skill whose turn it was made in. Absent when there was none.
+  optional string skill_name = 12;
+  // The type of the subagent that made it. Absent when none did.
+  optional string agent_name = 13;
+  // The input tokens that no cache held.
+  uint32 input_tokens = 14;
+  // The output tokens.
+  uint32 output_tokens = 15;
+  // The input tokens read from the cache.
+  uint32 cache_read_tokens = 16;
+  // The input tokens written to the cache.
+  uint32 cache_write_tokens = 17;
+  // How long the request took, in milliseconds.
+  uint32 duration_ms = 18;
+  // What it would have cost at list price, in millionths of a US dollar. It is
+  // an estimate and not a charge.
+  uint32 estimate_usd_micros = 19;
 }
 
 // A kind of Refusal, or of trouble with a connection to a Worker's port.

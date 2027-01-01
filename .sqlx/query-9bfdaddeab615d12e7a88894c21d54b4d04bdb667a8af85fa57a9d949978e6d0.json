@@ -1,0 +1,242 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT usage_rows.id, worker_id, workers.name AS worker, requested_at_ms,\n                   arrived_at_ms, session_id, request_id, model, effort, speed, source, skill_name,\n                   agent_name, input_tokens AS \"input_tokens: u32\",\n                   output_tokens AS \"output_tokens: u32\",\n                   cache_read_tokens AS \"cache_read_tokens: u32\",\n                   cache_write_tokens AS \"cache_write_tokens: u32\", duration_ms AS \"duration_ms: u32\",\n                   estimate_usd_micros AS \"estimate_usd_micros: u32\"\n               FROM usage_rows JOIN workers ON workers.id = worker_id\n               WHERE usage_rows.id > ?1\n                   AND (?2 IS NULL OR requested_at_ms >= ?2)\n                   AND (?3 IS NULL OR requested_at_ms < ?3)\n               ORDER BY usage_rows.id LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "worker_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "requested_at_ms",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "requested_at_ms"
+          }
+        }
+      },
+      {
+        "name": "arrived_at_ms",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "arrived_at_ms"
+          }
+        }
+      },
+      {
+        "name": "session_id",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "request_id",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "request_id"
+          }
+        }
+      },
+      {
+        "name": "model",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "name": "effort",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "effort"
+          }
+        }
+      },
+      {
+        "name": "speed",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "speed"
+          }
+        }
+      },
+      {
+        "name": "source",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "skill_name",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "skill_name"
+          }
+        }
+      },
+      {
+        "name": "agent_name",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "agent_name"
+          }
+        }
+      },
+      {
+        "name": "input_tokens: u32",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "input_tokens"
+          }
+        }
+      },
+      {
+        "name": "output_tokens: u32",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "output_tokens"
+          }
+        }
+      },
+      {
+        "name": "cache_read_tokens: u32",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "cache_read_tokens"
+          }
+        }
+      },
+      {
+        "name": "cache_write_tokens: u32",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "cache_write_tokens"
+          }
+        }
+      },
+      {
+        "name": "duration_ms: u32",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "duration_ms"
+          }
+        }
+      },
+      {
+        "name": "estimate_usd_micros: u32",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "estimate_usd_micros"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9bfdaddeab615d12e7a88894c21d54b4d04bdb667a8af85fa57a9d949978e6d0"
+}

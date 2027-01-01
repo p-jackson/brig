@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT worker_id, failed, count, first_at_ms, last_at_ms FROM dropped_usage\n             ORDER BY worker_id, failed",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dropped_usage",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "failed",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "dropped_usage",
+            "name": "failed"
+          }
+        }
+      },
+      {
+        "name": "count",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dropped_usage",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "name": "first_at_ms",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dropped_usage",
+            "name": "first_at_ms"
+          }
+        }
+      },
+      {
+        "name": "last_at_ms",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dropped_usage",
+            "name": "last_at_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2709477155c7f9b29ff61f1c260dbf26c525d3bc64210ea09397e6d5ebf3043a"
+}

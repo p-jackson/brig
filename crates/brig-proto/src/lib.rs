@@ -7,21 +7,26 @@ mod marked;
 mod pane;
 mod refusal;
 mod strict;
+mod usage_export;
 mod version;
 
 #[cfg(test)]
 mod schema_rules;
 
-pub use calls::worker_call_name;
+pub use calls::{EXPORT_CALL, EXPORT_PATH, worker_call_name};
 pub use frames::{Frame, FrameReader, NotHttp2};
 pub use hold::LONGEST_HOLD;
 pub use marked::Mark;
 pub use refusal::RefusalKind;
 pub use strict::{StrictCodec, StrictDecodeError, StrictDecoder, decode_strict};
+pub use usage_export::{Given, NotAnExport, RequestEvent, UnreadExport};
 pub use version::{
     PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER, has_supported_protocol_version,
     send_protocol_version,
 };
+
+/// OpenTelemetry's logs service, which brings Usage, and its messages.
+pub mod otlp;
 
 /// The host half, `brig.host.v1`.
 #[expect(

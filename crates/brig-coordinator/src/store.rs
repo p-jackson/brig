@@ -19,6 +19,7 @@ mod stuck;
 mod task_changes;
 mod tasks;
 mod tidy_up;
+mod usage;
 mod verdicts;
 mod workers;
 

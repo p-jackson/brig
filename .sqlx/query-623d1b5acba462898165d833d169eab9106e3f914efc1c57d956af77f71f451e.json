@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO dropped_usage (worker_id, failed, count, first_at_ms, last_at_ms)\n                 VALUES (?1, ?2, ?3, ?4, ?4)\n                 ON CONFLICT (worker_id, failed) DO UPDATE SET\n                     count = count + excluded.count,\n                     last_at_ms = max(last_at_ms, excluded.last_at_ms)\n                 RETURNING count",
+  "describe": {
+    "columns": [
+      {
+        "name": "count",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "dropped_usage",
+            "name": "count"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "623d1b5acba462898165d833d169eab9106e3f914efc1c57d956af77f71f451e"
+}

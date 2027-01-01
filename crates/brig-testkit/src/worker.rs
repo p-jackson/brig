@@ -1,4 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
+use brig_proto::otlp::ExportLogsServiceRequest;
+use brig_proto::otlp::logs_service_client::LogsServiceClient;
 use brig_proto::send_protocol_version;
 use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
 use brig_proto::worker::next_task_response::Answer;
@@ -25,6 +27,18 @@ pub struct CallingWorker {
     pub said: String,
     moves: WorkerServiceClient<InterceptedService<Channel, Headers>>,
     attachments: AttachmentServiceClient<InterceptedService<Channel, Headers>>,
+    claude_code: LogsServiceClient<InterceptedService<Channel, TokenAlone>>,
+}
+
+#[derive(Clone)]
+struct TokenAlone(MetadataValue<Ascii>);
+
+impl Interceptor for TokenAlone {
+    fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
+        let metadata = request.metadata_mut();
+        metadata.insert("authorization", self.0.clone());
+        Ok(request)
+    }
 }
 
 #[derive(Clone)]
@@ -42,12 +56,20 @@ impl CallingWorker {
     pub async fn connect(worker: &LiveWorker) -> Result<Self> {
         let endpoint = Endpoint::from_shared(format!("http://127.0.0.1:{}", worker.port))?;
         let channel = endpoint.connect().await?;
-        let headers = Headers(format!("Bearer {}", worker.token).parse()?);
+        let authorization: MetadataValue<_> = format!("Bearer {}", worker.token).parse()?;
+        let headers = Headers(authorization.clone());
+        let token_alone = TokenAlone(authorization);
         Ok(Self {
             said: WRITTEN_BY_A_WORKER.into(),
             moves: WorkerServiceClient::with_interceptor(channel.clone(), headers.clone()),
-            attachments: AttachmentServiceClient::with_interceptor(channel, headers),
+            attachments: AttachmentServiceClient::with_interceptor(channel.clone(), headers),
+            claude_code: LogsServiceClient::with_interceptor(channel, token_alone),
         })
+    }
+
+    pub async fn exports_usage(&mut self, export: ExportLogsServiceRequest) -> Result<()> {
+        self.claude_code.export(export).await?;
+        Ok(())
     }
 
     pub async fn takes_a_task(&mut self) -> Result<i64> {

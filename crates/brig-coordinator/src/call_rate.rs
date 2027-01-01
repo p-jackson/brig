@@ -19,10 +19,14 @@ struct Taken {
 
 impl CallRate {
     pub fn new(calls_per_minute: u32, clock: Clock) -> Self {
-        let between_calls = MINUTE / calls_per_minute.max(1);
+        let calls_per_minute = calls_per_minute.max(1);
+        Self::of(calls_per_minute, MINUTE / calls_per_minute, clock)
+    }
+
+    pub fn of(at_once: u32, between_calls: Duration, clock: Clock) -> Self {
         Self {
             between_calls,
-            time_to_refill: between_calls * calls_per_minute.max(1),
+            time_to_refill: between_calls * at_once,
             taken: Mutex::new(Taken {
                 time_to_give_back: Duration::ZERO,
                 at: passed(&clock),

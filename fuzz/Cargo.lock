@@ -91,7 +91,9 @@ dependencies = [
  "ammonia",
  "brig-domain",
  "brig-proto",
+ "jiff",
  "libfuzzer-sys",
+ "prost",
 ]
 
 [[package]]

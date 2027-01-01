@@ -11,6 +11,7 @@ mod program;
 mod refusals;
 mod sbx;
 mod scenario;
+mod usage;
 mod verdicts;
 mod worker;
 
@@ -25,3 +26,5 @@ pub use scenario::{
     LiveWorker, build_scenario, live_workers_of_a_repository, live_workers_with_no_repository,
     one_live_worker, one_pending_worker, worker_holding_a_pull_request_task, worker_holding_a_task,
 };
+pub use usage::{NEVER_KEPT, add_usage, export_of, request};
+pub use worker::CallingWorker;
