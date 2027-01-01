@@ -72,6 +72,7 @@ impl Shop<'_> {
                 kind: TaskKind::PullRequest.into(),
                 repository: Some(shop.to_string()),
                 title: "Charge a card only once".into(),
+                ticket: Some("corner-shop/shop#12".into()),
                 description: Some("- However often the page is sent".into()),
                 ..Default::default()
             },
@@ -125,7 +126,11 @@ impl Shop<'_> {
         let grace = live_worker(self.coordinator, "grace", None).await?;
         let mut grace = CallingWorker::connect(&grace).await?;
         let title = "Find out why webhooks arrive late";
-        add_task(self.coordinator, report("shop", title)).await?;
+        let late = NewTask {
+            ticket: Some("SHOP-7".into()),
+            ..report("shop", title)
+        };
+        add_task(self.coordinator, late).await?;
         let task = grace.takes_a_task().await?;
         for text in [LOG, RETRIES] {
             grace.writes(task, AttachmentLabel::FollowUp, text).await?;
@@ -135,6 +140,8 @@ impl Shop<'_> {
         grace.reports(task).await?;
         let add = NewTask {
             follow_up: Some(old),
+            ticket: Some("SHOP-8".into()),
+            is_part_of_ticket: true,
             ..report("shop", "Remove the settings of the old queue")
         };
         add_task(self.coordinator, add).await?;
@@ -158,7 +165,11 @@ impl Shop<'_> {
         linus.leaves_its_access(self.paths)?;
         let mut linus = CallingWorker::connect(&linus).await?;
         let title = "List every page that is slow to open";
-        add_task(self.coordinator, report("website", title)).await?;
+        let slow = NewTask {
+            ticket: Some("corner-shop/website#31".into()),
+            ..report("website", title)
+        };
+        add_task(self.coordinator, slow).await?;
         let task = linus.takes_a_task().await?;
         let text = "- The pictures on the front page are ten times too large\n";
         let done = linus.writes(task, AttachmentLabel::FollowUp, text).await?;

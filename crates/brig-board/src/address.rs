@@ -432,6 +432,14 @@ pub fn row_id(task: TaskId) -> String {
     format!("task-{task}")
 }
 
+pub fn ticket_id(task: TaskId) -> String {
+    format!("ticket-{task}")
+}
+
+pub fn pull_request_id(task: TaskId) -> String {
+    format!("pull-request-{task}")
+}
+
 pub fn attachment_id(attachment: AttachmentId) -> String {
     format!("attachment-{attachment}")
 }

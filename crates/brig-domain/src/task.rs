@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use brig_proto::host::{self, ListTasksRequest};
 use serde::{Deserialize, Serialize};
 
-use crate::ticket::is_ticket;
+use crate::ticket::{NotATicket, Ticket};
 use crate::words::words;
 use crate::{AttachmentId, Malformed, Progress, ProjectName, RepositoryName, TaskKey};
 
@@ -250,7 +250,8 @@ pub fn check_has_repository(kind: TaskKind, has_repository: bool) -> Result<(), 
 }
 
 pub fn check_ticket(text: &str) -> Result<(), Malformed> {
-    is_ticket(text).then_some(()).ok_or(Malformed::Ticket)
+    let parsed = text.parse::<Ticket>();
+    parsed.map(drop).map_err(|NotATicket| Malformed::Ticket)
 }
 
 pub fn check_description(text: &str) -> Result<(), Malformed> {

@@ -14,7 +14,8 @@ use crate::attachments::{Document, Listed, Texts, document, list_of_attachments,
 use crate::changes::table_of_changes;
 use crate::covered::short_commit;
 use crate::decisions::{DROPPED, decided, decision};
-use crate::history::entry_of;
+use crate::history::{FieldEdit, TICKET, entry_of};
+use crate::links::{pull_request_or_requests, pull_requests, ticket, urls_of};
 use crate::release::{released, with_nothing_shown};
 use crate::results::Moves;
 use crate::session::{SignedInUpdates, coordinator};
@@ -311,7 +312,8 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
         related(id: "holds-up", heading: "Holds up", tasks: holds_up, address: address)
         <h3>"History"</h3>
         <ol class="history">
-            for HostSideChange { at, door, change, dropped_at } in history {
+            for (number, made) in history.iter().enumerate() {
+                let HostSideChange { at, door, change, dropped_at } = made;
                 if let Some(entry) = entry_of(change.clone()) {
                     <li>
                         <p class="dim">time(at: *at) " " (through(*door))</p>
@@ -333,23 +335,7 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
                             <p>(DROPPED) ". Dropped at " time(at: *dropped_at) "."</p>
                         }
                         if !entry.edits.is_empty() {
-                            <dl>
-                                for edit in &entry.edits {
-                                    <dt>(edit.field)</dt>
-                                    <dd class="written">
-                                        <del>
-                                            <span class="unseen">"before: "</span>
-                                            (edit.before.trim_end())
-                                        </del>
-                                    </dd>
-                                    <dd class="written">
-                                        <ins>
-                                            <span class="unseen">"after: "</span>
-                                            (edit.after.trim_end())
-                                        </ins>
-                                    </dd>
-                                }
-                            </dl>
+                            edits_made(edits: &entry.edits, entry: number)
                         }
                     </li>
                 }
@@ -360,6 +346,40 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
 }
 
 #[component]
+async fn edits_made(cx: &Cx, edits: &[FieldEdit], entry: usize) -> Result<impl View> {
+    Ok(view! {
+        <dl>
+            for edit in edits {
+                <dt>(edit.field)</dt>
+                <dd class="written">
+                    <del>
+                        <span class="unseen">"before: "</span>
+                        value(edit: edit, text: &edit.before, id: format!("ticket-before-{entry}"))
+                    </del>
+                </dd>
+                <dd class="written">
+                    <ins>
+                        <span class="unseen">"after: "</span>
+                        value(edit: edit, text: &edit.after, id: format!("ticket-after-{entry}"))
+                    </ins>
+                </dd>
+            }
+        </dl>
+    })
+}
+
+#[component]
+async fn value(cx: &Cx, edit: &FieldEdit, text: &str, id: String) -> Result<impl View> {
+    Ok(view! {
+        if edit.field == TICKET {
+            ticket(identifier: text, id: id)
+        } else {
+            (text.trim_end())
+        }
+    })
+}
+
+#[component]
 async fn fields(
     cx: &Cx,
     task: &Task,
@@ -367,6 +387,7 @@ async fn fields(
     holder: Option<&Holder>,
 ) -> Result<impl View> {
     let summary = &task.summary;
+    let urls = urls_of(&summary.pull_requests);
     Ok(view! {
         <dl class="fields">
             <dt>"State"</dt>
@@ -401,13 +422,22 @@ async fn fields(
                 <dt>"Minimum Risk Level"</dt>
                 <dd>(level.as_str())</dd>
             }
-            if let Some(ticket) = &summary.ticket {
+            if let Some(identifier) = &summary.ticket {
                 <dt>"Ticket"</dt>
                 <dd>
                     if summary.is_part_of_ticket {
                         "part of "
                     }
-                    (ticket)
+                    ticket(identifier: identifier, id: "picked-ticket".into())
+                </dd>
+            }
+            if !urls.is_empty() {
+                <dt>(pull_request_or_requests(urls.len()))</dt>
+                <dd>
+                    pull_requests(
+                        urls: &urls,
+                        id: "picked-pull-request".into(),
+                    )
                 </dd>
             }
         </dl>

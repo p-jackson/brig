@@ -7,8 +7,8 @@ use brig_proto::worker::{self, Refusal, RefusalReason};
 use crate::change::CHANGES_OF_A_PLAN;
 use crate::repository::is_on_github;
 use crate::task::check_count;
-use crate::ticket::is_number;
-use crate::{ChangeKey, CommitId, CoveredCommits, GitHubRepository, Malformed};
+use crate::ticket::number_of;
+use crate::{ChangeKey, CommitId, CoveredCommits, GitHubRepository, Malformed, WebAddress};
 
 pub const LONGEST_PULL_REQUEST_URL: usize = 300;
 pub const LONGEST_BRANCH_NAME: usize = 200;
@@ -37,6 +37,18 @@ impl PullRequestUrl {
         owner.eq_ignore_ascii_case(&repository.owner) && name.eq_ignore_ascii_case(&repository.name)
     }
 
+    /// The pull request as `owner/repo#7`.
+    #[must_use]
+    pub fn in_short(&self) -> String {
+        format!("{}#{}", self.repository, self.number)
+    }
+
+    /// Where it is read.
+    #[must_use]
+    pub fn address(&self) -> WebAddress {
+        WebAddress::on_github(&self.repository, "pull", self.number)
+    }
+
     fn is_that_of(&self, other: &Self) -> bool {
         self.number == other.number && self.is_in(&other.repository)
     }
@@ -50,14 +62,12 @@ impl FromStr for PullRequestUrl {
             let path = text.strip_prefix("https://github.com/")?;
             let (owner, rest) = path.split_once('/')?;
             let (name, number) = rest.split_once("/pull/")?;
-            let is_one = text.len() <= LONGEST_PULL_REQUEST_URL
-                && is_on_github(owner, name)
-                && is_number(number);
+            let is_one = text.len() <= LONGEST_PULL_REQUEST_URL && is_on_github(owner, name);
             let repository = GitHubRepository {
                 owner: owner.into(),
                 name: name.into(),
             };
-            is_one.then_some((repository, number.parse().ok()?))
+            is_one.then_some((repository, number_of(number)?))
         };
         let (repository, number) = parts().ok_or(NotAPullRequestUrl)?;
         Ok(Self { repository, number })
@@ -66,8 +76,7 @@ impl FromStr for PullRequestUrl {
 
 impl fmt::Display for PullRequestUrl {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { repository, number } = self;
-        write!(formatter, "https://github.com/{repository}/pull/{number}")
+        formatter.write_str(self.address().as_str())
     }
 }
 
@@ -281,6 +290,14 @@ mod tests {
             let url = text.parse::<PullRequestUrl>();
             assert_eq!(url, Err(NotAPullRequestUrl), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_pull_request_in_short_says_where_its_address_leads() {
+        let url: PullRequestUrl = URL.parse().unwrap();
+        assert_eq!(url.in_short(), "ada/brig#7");
+        let address = url.address();
+        assert_eq!((address.as_str(), address.site()), (URL, "GitHub"));
     }
 
     #[test]

@@ -99,6 +99,7 @@ pub mod tests {
 
     use super::*;
     use crate::all_tasks::tests::part;
+    use crate::links::tests::links_outside;
 
     const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
@@ -192,6 +193,7 @@ pub mod tests {
             let request = request.header(RUNTIME_HEADER.clone(), "true");
             let answer = self.send(request, r#"{"signals":{}}"#).await;
             assert_eq!(answer.status, StatusCode::OK, "{path}");
+            links_outside(&answer.body);
             answer.body
         }
 
@@ -206,6 +208,7 @@ pub mod tests {
         pub async fn read(&self, path: &str) -> String {
             let answer = self.ask(Method::GET, path).await;
             assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            links_outside(&answer.body);
             answer.body
         }
 
@@ -237,23 +240,36 @@ pub mod tests {
 
     pub async fn on_pages(act: impl AsyncFnOnce(Pages)) {
         let home = tempfile::tempdir().unwrap();
-        on_pages_of(home.path(), Timestamp::UNIX_EPOCH, act).await;
+        on_pages_of(home.path(), Timestamp::UNIX_EPOCH, "", act).await;
     }
 
     pub async fn on_pages_of_scenario(name: &'static str, act: impl AsyncFnOnce(Pages)) {
+        on_configured_pages_of_scenario(name, "", act).await;
+    }
+
+    pub async fn on_configured_pages_of_scenario(
+        name: &'static str,
+        settings: &str,
+        act: impl AsyncFnOnce(Pages),
+    ) {
         let home = tempfile::tempdir().unwrap();
         let paths = Paths::under(home.path());
         let built = spawn_blocking(move || build_scenario(name, &paths));
         built.await.unwrap().unwrap();
-        on_pages_of(home.path(), Timestamp::now(), act).await;
+        on_pages_of(home.path(), Timestamp::now(), settings, act).await;
     }
 
-    async fn on_pages_of(home: &Path, now: Timestamp, act: impl AsyncFnOnce(Pages)) {
+    async fn on_pages_of(
+        home: &Path,
+        now: Timestamp,
+        settings: &str,
+        act: impl AsyncFnOnce(Pages),
+    ) {
         let (time, clock) = Clock::set_at(now);
         let paths = Paths::under(home);
         let opened = home.join("opened");
         let config = format!(
-            "alert_command = []\nbrowser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]"
+            "alert_command = []\nbrowser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]\n{settings}"
         );
         fs::write(paths.config_file(), config).unwrap();
         with_coordinator(&paths, clock, async |coordinator| {
@@ -367,7 +383,7 @@ pub mod tests {
             build_scenario(scenario, &Paths::under(home.path())).unwrap();
             let draws = move || {
                 let boxes = Cell::new(0);
-                let draws = on_pages_of(home.path(), Timestamp::now(), async |pages| {
+                let draws = on_pages_of(home.path(), Timestamp::now(), "", async |pages| {
                     boxes.set(every_box_is_open_once(&pages).await);
                 });
                 let runtime = runtime::Builder::new_current_thread()

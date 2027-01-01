@@ -1,6 +1,7 @@
 use brig_coordinator::{Change, Edited, EditedTask};
 use brig_domain::{CoveredCommit, RiskLevel};
 
+pub const TICKET: &str = "Ticket";
 const NONE: &str = "none";
 
 pub struct Entry {
@@ -107,7 +108,7 @@ fn edits_of(edited: EditedTask) -> Vec<FieldEdit> {
     [
         edit("Title", edited.title, |title| title),
         edit("Repository", edited.repository, or_none),
-        edit("Ticket", edited.ticket, or_none),
+        edit(TICKET, edited.ticket, or_none),
         edit("Part of its Ticket", edited.is_part_of_ticket, yes_or_no),
         edit("Minimum Risk Level", edited.minimum_risk, level_or_none),
         edit("Priority", edited.priority, |priority| {
