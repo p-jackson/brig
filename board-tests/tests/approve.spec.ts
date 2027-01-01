@@ -14,6 +14,7 @@ import {
   givesAnotherVerdict,
   listens,
   panel,
+  postsOf,
   said,
   sealOf,
   shown,
@@ -417,44 +418,68 @@ test("a lost connection stops the button", async ({ home, page }) => {
 });
 
 for (const key of ["Enter", "Space"]) {
-  test(`no address leaves Approve to ${key}`, async ({ home, page }) => {
-    const { url } = await home.startCoordinator();
-    await home.signIn(page);
-    const verdict = (await verdictOf(home, 4)).toString();
-    for (const [name, button] of [
-      ["approve", "approve-4-text"],
-      ["approve", "approve-4-text-sends"],
-      ["reject", "reject-4-text-sends"],
-      ["send-back", "send-back-4-text-sends"],
-    ] as const) {
-      await openLive(page, at(url, 4, `&${name}=${verdict}#${button}`));
+  for (const [name, fragment] of [
+    ["approve", "approve-4-text"],
+    ["approve", "approve-4-text-sends"],
+    ["reject", "reject-4-text-sends"],
+    ["send-back", "send-back-4-text-sends"],
+  ] as const) {
+    test(`the address of ${name} at #${fragment} leaves nothing to ${key}`, async ({
+      home,
+      page,
+    }) => {
+      const { url } = await home.startCoordinator();
+      await home.signIn(page);
+      const posts = postsOf(page);
+      const verdict = (await verdictOf(home, 4)).toString();
+      await openLive(page, at(url, 4, `&${name}=${verdict}#${fragment}`));
       await expectChoice(page, 4);
+      await expect(panel(page)).toBeFocused();
       await page.keyboard.press(key);
+      await expect(panel(page)).toBeFocused();
+      await expectChoice(page, 4);
       await page.keyboard.press("Tab");
+      const close = panel(page).getByRole("link", { name: "Close", exact: true });
+      await expect(close).toBeFocused();
       await page.keyboard.press(key);
-      await expect(page.getByRole("button", { name: /^(Approve|Reject|Send back)/ })).toHaveCount(0);
-    }
-    expect(await decisionsOn(home, 4)).toEqual([]);
-  });
-
-  test(`a page on another port cannot approve with a held ${key}`, async ({ home, page }) => {
-    const { url } = await home.startCoordinator();
-    await home.signIn(page);
-    const verdict = (await verdictOf(home, 4)).toString();
-    const other = await anotherPort();
-    const holds = async (): Promise<void> => {
-      for (let repeat = 0; repeat < 30; repeat += 1) {
-        await page.keyboard.down(key);
-        await page.waitForTimeout(40);
+      if (key === "Enter") {
+        await expect(page).toHaveURL(`${url}/in-progress#task-4`);
+        await expect(card(page, 4)).toBeFocused();
+        await expect(page.locator("#decision")).toHaveCount(0);
+      } else {
+        await expect(close).toBeFocused();
+        await expectChoice(page, 4);
       }
-      await page.keyboard.up(key);
-    };
-    for (const link of [
-      at(url, 4, `&approve=${verdict}#approve-4-text-sends`),
-      at(url, 4, "#open-approve"),
-      at(url, 4, `&reject=${verdict}#reject-4-text-sends`),
-      at(url, 4, "#open-reject"),
-    ]) {
+      await expect(page.locator("form")).toHaveCount(0);
+      await expect(card(page, 4)).toContainText("Review first");
+      expect(posts).toEqual([]);
+      expect(await decisionsOn(home, 4)).toEqual([]);
+    });
+  }
+
+  for (const [name, fragment] of [
+    ["approve", "approve-4-text-sends"],
+    ["", "open-approve"],
+    ["reject", "reject-4-text-sends"],
+    ["", "open-reject"],
+  ] as const) {
+    test(`a page on another port cannot decide at #${fragment} with a held ${key}`, async ({
+      home,
+      page,
+    }) => {
+      const { url } = await home.startCoordinator();
+      await home.signIn(page);
+      const posts = postsOf(page);
+      const verdict = (await verdictOf(home, 4)).toString();
+      const other = await anotherPort();
+      const link = at(url, 4, `${name === "" ? "" : `&${name}=${verdict}`}#${fragment}`);
+      const holds = async (): Promise<void> => {
+        for (let repeat = 0; repeat < 30; repeat += 1) {
+          await page.keyboard.down(key);
+          await page.waitForTimeout(40);
+        }
+        await page.keyboard.up(key);
+      };
       await page.goto(other.url);
       await page.evaluate((link) => {
         addEventListener("keydown", () => {
@@ -473,10 +498,11 @@ for (const key of ["Enter", "Space"]) {
       await expectChoice(page, 4);
       await holds();
       await expectChoice(page, 4);
-    }
-    other.close();
-    expect(await decisionsOn(home, 4)).toEqual([]);
-  });
+      other.close();
+      expect(posts).toEqual([]);
+      expect(await decisionsOn(home, 4)).toEqual([]);
+    });
+  }
 
   test(`${key} held since before the box was there approves nothing`, async ({ home, page }) => {
     const { url } = await home.startCoordinator();

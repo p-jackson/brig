@@ -122,7 +122,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
   },
 
   violations: [
-    async ({ context }, use) => {
+    async ({ context, home }, use) => {
       const violations: string[] = [];
       await context.exposeFunction("reportViolation", (violation: string) => {
         violations.push(violation);
@@ -136,7 +136,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       for (const page of context.pages()) {
         await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
       }
-      expect(violations, "content security policy violations").toEqual([]);
+      expect(violations, `content security policy violations in ${home.path}`).toEqual([]);
     },
     { auto: true },
   ],

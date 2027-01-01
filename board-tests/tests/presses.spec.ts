@@ -6,6 +6,7 @@ import {
   at,
   decisionsOn,
   expectNotFromElsewhere,
+  postsOf,
   said,
 } from "./verdicts.ts";
 
@@ -38,6 +39,11 @@ async function clicksNow(page: Page, clickCount: number): Promise<void> {
   await page.mouse.down({ clickCount });
   await page.mouse.up({ clickCount });
 }
+
+const stopsTheClock = async (page: Page): Promise<void> => {
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(now + 60_000);
+};
 
 const watchesTheButton = (page: Page): Promise<void> =>
   page.evaluate(() => {
@@ -155,10 +161,12 @@ test("one click is taken while the Task is updated all the time", async ({ home,
 });
 
 test("the first press after the text box was made taller is taken", async ({ home, page }) => {
+  await page.clock.install();
   await opens(home, page, "Send back");
   const text = page.getByRole("textbox");
   await text.fill("- Round half a cent up");
   await expectReady(page);
+  await stopsTheClock(page);
   const before = await text.boundingBox();
   if (before === null) throw new Error("the text box is not shown");
   const [x, y] = [before.x + before.width - 4, before.y + before.height - 4];
@@ -169,47 +177,64 @@ test("the first press after the text box was made taller is taken", async ({ hom
   await page.mouse.up();
   const after = await text.boundingBox();
   expect(after?.height).toBeGreaterThan(before.height + 30);
+  await page.clock.runFor(500);
   await expectReady(page);
   await page.mouse.move(...(await middleOf(button(page))));
   await clicksNow(page, 1);
+  await page.clock.resume();
   await expect(decided(page)).toBeVisible();
 });
 
 async function clicksAsItOpens(home: Home, page: Page): Promise<void> {
+  await page.clock.install();
   await opens(home, page, "Approve");
+  const middle = await middleOf(button(page));
   await page.getByRole("link", { name: "Back", exact: true }).click();
   await choice(page, "Approve").focus();
+  await stopsTheClock(page);
   await page.keyboard.press("Enter");
   await expect(button(page)).toBeVisible();
-  await page.mouse.move(...(await middleOf(button(page))));
+  await page.mouse.move(...middle);
   await clicksNow(page, 1);
+  await expect(said(page)).toHaveText(
+    "Not sent: the button had only just come into its place. It is ready in a moment.",
+  );
+  await expect(button(page)).toHaveAttribute("aria-disabled", "true");
 }
 
 test("a press that comes too early is explained, and the next one is taken", async ({
   home,
   page,
 }) => {
+  const posts = postsOf(page);
   await clicksAsItOpens(home, page);
+  await page.clock.runFor(499);
+  await expect(button(page)).toHaveAttribute("aria-disabled", "true");
+  await page.clock.runFor(1);
   await expect(said(page)).toHaveText(READY);
-  expect(await decisionsOn(home, 2)).toEqual([]);
-  await page.waitForTimeout(300);
+  await expectReady(page);
+  expect(posts).toEqual([]);
   await clicksNow(page, 2);
+  await page.clock.resume();
   await expect(decided(page)).toBeVisible();
   expect(await decisionsOn(home, 2)).toHaveLength(1);
 });
 
 test("quick clicks are not taken, and the first one after a pause is", async ({ home, page }) => {
+  const posts = postsOf(page);
   await clicksAsItOpens(home, page);
   for (let click = 2; click < 12; click += 1) {
-    await page.waitForTimeout(100);
+    await page.clock.runFor(260);
     await clicksNow(page, click);
   }
   await expect(said(page)).toHaveText(
     "Not sent: that was one of several quick clicks. Wait a moment, and then press the button once.",
   );
+  expect(posts).toEqual([]);
   expect(await decisionsOn(home, 2)).toEqual([]);
-  await page.waitForTimeout(600);
+  await page.clock.runFor(500);
   await clicksNow(page, 12);
+  await page.clock.resume();
   await expect(decided(page)).toBeVisible();
   expect(await decisionsOn(home, 2)).toHaveLength(1);
 });
@@ -220,6 +245,7 @@ test("a filter that is selected already leaves the box open, and no fragment foc
 }) => {
   const { url } = await home.startCoordinator();
   await home.signIn(page);
+  const posts = postsOf(page);
   await openLive(page, `${url}/tasks?task=2`);
   await choice(page, "Approve").click();
   await expectReady(page);
@@ -237,67 +263,79 @@ test("a filter that is selected already leaves the box open, and no fragment foc
   }
   const named = await button(page).evaluate((button) => [button.id, button.getAttribute("name")]);
   expect(named).toEqual(["", null]);
+  expect(posts).toEqual([]);
   expect(await decisionsOn(home, 2)).toEqual([]);
   await expectReady(page);
   await button(page).click();
   await expect(decided(page)).toBeVisible();
 });
 
-test("no other page opens the board in a window of its own", async ({ context, home, page }) => {
-  const { url } = await home.startCoordinator();
-  await home.signIn(page);
-  const size = { width: 520, height: 620 };
-  const typed = await context.newPage();
-  await typed.setViewportSize(size);
-  await openLive(typed, at(url, 4, "#panel"));
-  const link = await choice(typed, "Approve").boundingBox();
-  await choice(typed, "Approve").click();
-  await expectReady(typed);
-  const sends = await button(typed).boundingBox();
-  if (link === null || sends === null) throw new Error("the Decision is not shown");
-  const [x, top] = [link.x + 20, Math.max(link.y, sends.y)];
-  const y = (top + Math.min(link.y + link.height, sends.y + sends.height)) / 2;
-  expect(y, "one place is on the link and then on the button").toBeGreaterThan(top);
-  await typed.close();
+const FAR = "https://far.example/";
+for (const [from, to] of [
+  ["another port", "the Task"],
+  ["another port", "the board"],
+  ["another port", "the sign-in page"],
+  ["another port", "a redirect"],
+  ["another site", "the Task"],
+  ["another site", "the sign-in page"],
+  ["another site", "a redirect"],
+] as const) {
+  test(`two slow clicks in a window that ${from} opened at ${to} decide nothing`, async ({
+    context,
+    home,
+    page,
+  }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    const size = { width: 520, height: 620 };
+    const board = at(url, 4, "#panel");
+    await page.setViewportSize(size);
+    await openLive(page, board);
+    const link = await choice(page, "Approve").boundingBox();
+    await choice(page, "Approve").click();
+    await expectReady(page);
+    const sends = await button(page).boundingBox();
+    if (link === null || sends === null) throw new Error("the Decision is not shown");
+    const [x, top] = [link.x + 20, Math.max(link.y, sends.y)];
+    const y = (top + Math.min(link.y + link.height, sends.y + sends.height)) / 2;
+    expect(y, "one place is on the link and then on the button").toBeGreaterThan(top);
 
-  const board = at(url, 4, "#panel");
-  const other = await anotherPort();
-  const leads = await anotherPort(board);
-  const far = "https://far.example/";
-  await context.route(`${far}**`, (route) =>
-    route.fulfill({ contentType: "text/html", body: "<!doctype html><p>Far away</p>" }),
-  );
-  for (const [from, to] of [
-    [other.url, board],
-    [other.url, `${url}/`],
-    [other.url, `${url}/sign-in#nothing`],
-    [other.url, leads.url],
-    [far, board],
-    [far, `${url}/sign-in#nothing`],
-    [far, leads.url],
-  ] as const) {
-    await page.goto(from);
+    const other = await anotherPort();
+    const leads = await anotherPort(board);
+    await context.route(`${FAR}**`, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html><p>Far away</p>" }),
+    );
+    await page.goto(from === "another port" ? other.url : FAR);
     const opening = page.waitForEvent("popup");
-    await page.evaluate((to) => {
-      window.open(to, "board", "width=520,height=620");
-    }, to);
+    await page.evaluate(
+      (to) => {
+        window.open(to, "board", "width=520,height=620");
+      },
+      {
+        "the Task": board,
+        "the board": `${url}/`,
+        "the sign-in page": `${url}/sign-in#nothing`,
+        "a redirect": leads.url,
+      }[to],
+    );
     const popup = await opening;
+    const posts = postsOf(popup);
     await popup.setViewportSize(size);
     await popup.waitForURL((address) => address.href.startsWith(url));
+    await popup.waitForLoadState();
     await popup.waitForTimeout(500);
     await popup.mouse.click(x, y);
     await popup.waitForTimeout(1_000);
     await popup.mouse.click(x, y);
-    await popup.waitForTimeout(300);
-    expect(await decisionsOn(home, 4)).toEqual([]);
     await expectNotFromElsewhere(popup);
     await popup.reload();
     await expectNotFromElsewhere(popup);
-    await popup.close();
-  }
-  other.close();
-  leads.close();
-});
+    expect(posts).toEqual([]);
+    expect(await decisionsOn(home, 4)).toEqual([]);
+    other.close();
+    leads.close();
+  });
+}
 
 test("an address that is typed opens the board, and a window of another page loses it", async ({
   home,
