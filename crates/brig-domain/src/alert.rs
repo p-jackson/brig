@@ -51,6 +51,28 @@ pub enum Alert {
     Sample,
 }
 
+/// The label of a Watched Path as an Alert shows it. Labels are in the order of their characters
+/// without regard to case, and those that differ in case alone have capitals first.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ShownLabel {
+    without_case: String,
+    text: String,
+}
+
+impl From<&str> for ShownLabel {
+    fn from(label: &str) -> Self {
+        let label = without_hidden(label);
+        let text = match label.trim() {
+            "" => "a Watched Path",
+            label => label,
+        };
+        Self {
+            without_case: text.to_lowercase(),
+            text: text.into(),
+        }
+    }
+}
+
 /// A cause for the Operator's review as an Alert names it. They are in the order an Alert names
 /// them in. Only a Watched Path's label is a text, and the Operator wrote it or Brig has it: what a
 /// Worker declared is here by its kind alone.
@@ -71,7 +93,7 @@ pub enum NamedCause {
     /// A Change used all its rounds.
     RoundsExhausted,
     /// A Watched Path with this label matched a file of a Change.
-    WatchedPath(String),
+    WatchedPath(ShownLabel),
     /// The Task was sent back before.
     SentBack,
     /// A later Move dropped an approval of the Task.
@@ -109,7 +131,11 @@ impl NamedCause {
                 Cause::FindingOpen => named.extend([Self::FindingOpen]),
                 Cause::RoundsExhausted => named.extend([Self::RoundsExhausted]),
                 Cause::WatchedPath => {
-                    named.extend(labels.iter().cloned().map(Self::WatchedPath));
+                    named.extend(
+                        labels
+                            .iter()
+                            .map(|label| Self::WatchedPath(label.as_str().into())),
+                    );
                 }
                 Cause::SentBack => named.extend([Self::SentBack]),
                 Cause::ApprovalDropped => named.extend([Self::ApprovalDropped]),
@@ -119,8 +145,8 @@ impl NamedCause {
         named
     }
 
-    fn in_words(&self) -> String {
-        let words = match self {
+    fn in_words(&self) -> &str {
+        match self {
             Self::HighRisk => "a high Risk Level",
             Self::SensitiveArea(area) => area.name(),
             Self::RepositoryDefinedArea => "a repository-defined Sensitive Area",
@@ -129,18 +155,11 @@ impl NamedCause {
             Self::CriterionNotMet => "a criterion not met",
             Self::FindingOpen => "a blocking finding left open",
             Self::RoundsExhausted => "rounds exhausted",
-            Self::WatchedPath(label) => {
-                let label = without_hidden(label);
-                return match label.trim() {
-                    "" => "a Watched Path".into(),
-                    label => label.into(),
-                };
-            }
+            Self::WatchedPath(label) => &label.text,
             Self::SentBack => "sent back before",
             Self::ApprovalDropped => "an approval was dropped",
             Self::NotThrough => "a Change is not through",
-        };
-        words.into()
+        }
     }
 }
 
@@ -214,8 +233,8 @@ fn cut_title(title: &str) -> String {
 fn names_of(causes: &BTreeSet<NamedCause>) -> Vec<String> {
     let mut names = Vec::with_capacity(causes.len());
     for name in causes.iter().map(NamedCause::in_words) {
-        if !names.contains(&name) {
-            names.push(name);
+        if !names.iter().any(|named| named == name) {
+            names.push(name.into());
         }
     }
     names
@@ -374,8 +393,8 @@ mod tests {
             "a criterion not met",
             "a blocking finding left open",
             "rounds exhausted",
-            "Ask Grace",
             "a Watched Path",
+            "Ask Grace",
             "sent back before",
             "an approval was dropped",
             "a Change is not through",
@@ -396,6 +415,11 @@ mod tests {
             (&["a", "b", "c", "d"], "a, b, c, and 1 more"),
             (&["e", "d", "c", "b", "a"], "a, b, c, and 2 more"),
             (&["a", "a ", " a", "b", "c"], "a, b, c"),
+            (
+                &["Zebra", "éclair", "apple", "Banana"],
+                "apple, Banana, Zebra, and 1 more",
+            ),
+            (&["b", "a", "B", "\u{200b}A"], "A, a, B, and 1 more"),
         ] {
             let alert = review("api-2", "Cache the answers", of_labels(labels));
             assert_eq!(alert.title(), "Brig: review needed");
