@@ -291,6 +291,17 @@ fn a_decision_that_cannot_be_made_says_why() {
     listed.stdout_eq("1  waiting-for-review, held by brig-1  web  brig  Cache the answers\n");
 }
 
+fn told_of_an_approval([schema, api]: &[String; 2]) -> String {
+    format!(
+        "Approved by the Operator: open the pull requests ready for review, not as drafts, from \
+         exactly these commits, and then report them with `brig-worker opened`\n  \
+         schema  {schema}\n  api  {api}\n\
+         An implement or plan Move drops this approval: its commits are ones nobody approved, so \
+         the Operator reviews the Task again. When no commit can fix what fails, `brig-worker \
+         stuck` keeps the approval\n"
+    )
+}
+
 #[test]
 fn an_approved_task_shows_as_not_yet_opened_until_its_worker_reports_the_pull_requests() {
     let (builder, commits) = Builder::waits_for_review().unwrap();
@@ -337,11 +348,7 @@ error: the Coordinator refused: Task 1 is claimed, and only a Task that waits fo
 "#]]);
     }
 
-    let approval = format!(
-        "Approved by the Operator: open the pull requests ready for review, not as drafts, from \
-         exactly these commits, and then report them with `brig-worker opened`\n  \
-         schema  {schema}\n  api  {api}\n"
-    );
+    let approval = told_of_an_approval(&commits);
     let wait = ["wait", "--task", "1", "--hold", "1"];
     let waited = builder.runs(&wait).code(0);
     let waited = String::from_utf8(waited.get_output().stdout.clone()).unwrap();
@@ -361,16 +368,17 @@ error: the Coordinator refused: Task 1 is claimed, and only a Task that waits fo
     guidance.stdout_eq("...\n- Against the release branch\n");
     let told = format!("accepted\nThe Operator approved Task 1\n{approval}");
     builder.runs(&wait).code(0).stdout_eq(told);
-    let next = format!("...\nStage: open\n{approval}Accepted next: opened\n...\n");
+    let next = format!("...\nStage: open\n{approval}Accepted next: opened, implement, plan\n...\n");
     builder.runs(&["next"]).code(0).stdout_eq(next);
     let again = builder.recommends(&verdict_on(&commits, "review-first"));
-    let repeated = format!("accepted\nStage: open\n{approval}Accepted next: opened\n");
+    let repeated =
+        format!("accepted\nStage: open\n{approval}Accepted next: opened, implement, plan\n");
     again.unwrap().code(0).stdout_eq(repeated);
 
     let other = pull_request("api", 8, schema) + &pull_request("schema", 7, schema);
     builder.opens(&other).unwrap().code(1).stdout_eq(str![[r#"
 refused: [..]
-Accepted next: opened
+Accepted next: opened, implement, plan
 
 "#]]);
     let both = pull_request("api", 8, api) + &pull_request("schema", 7, schema);
@@ -396,4 +404,85 @@ Accepted next: opened
           "change": "schema",
 ...
 "#]]);
+}
+
+#[test]
+fn new_commits_drop_an_approval_and_everyone_is_told() {
+    let (builder, [schema, api]) = Builder::waits_for_review().unwrap();
+    builder.approves_on_the_board(6).unwrap();
+    let later = commit(&builder.agent.clone, &[("api.rs", "2\n")]).unwrap();
+    builder.attach("evidence").unwrap();
+    builder.uploads().unwrap();
+    builder.implements("api", "7", &[]).code(0);
+
+    let listed = builder.brig(&["task", "list"]);
+    listed.stdout_eq("1  claimed by brig-1, checks api  web  brig  Cache the answers\n");
+    builder.brig(&["task", "show", "1"]).stdout_eq(str![[r#"
+Task 1: Cache the answers
+State: claimed
+Worker: brig-1
+Stage: checks, Change api
+...
+Verdict 6: review-first, by brig-1
+...
+  Approved, and then dropped by a later Move of its Worker: the approval allows nothing any more
+...
+"#]]);
+    let shown = builder.brig(&["task", "show", "1", "--json"]);
+    shown.stdout_eq("{\n...\n    \"approval_dropped_at_ms\": [..]\n...\n");
+    builder.runs(&["next"]).code(0).stdout_eq(str![[r#"
+accepted
+Resumed: this Worker held the Task already
+Task 1: Cache the answers
+Kind: pull-request
+Repository: brig
+Priority: normal
+Stage: checks, Change api
+An earlier approval was dropped: this Worker revised the Task after the Operator had approved it. That approval allows nothing any more, and every later Verdict has to be review-first
+Accepted next: implement, checks, self-review, verdict, plan
+Changes:
+...
+"#]]);
+    let both = pull_request("api", 8, &api) + &pull_request("schema", 7, &schema);
+    builder.opens(&both).unwrap().code(1).stdout_eq(str![[r#"
+refused: out of order: the Stage of the Task does not accept this Move
+Accepted next: implement, checks, self-review, verdict, plan
+
+"#]]);
+    let history = builder.brig(&["task", "history", "1"]);
+    history.stdout_eq(format!(
+        "...\n[..]  board   approved Task 1, held by brig-1, for Verdict 6: schema at {schema}, \
+         api at {api}; dropped at [..] by a later Move of its Worker\n"
+    ));
+    let history = builder.brig(&["task", "history", "1", "--json"]);
+    history.stdout_eq("{\n...\n      \"dropped_at_ms\": [..]\n...\n");
+
+    builder.attach("verdict-reasons").unwrap();
+    let commits = [schema, later];
+    let on_the_new_ones = |recommendation| {
+        let verdict = verdict_on(&commits, recommendation);
+        verdict.replace("reasons = 6", "reasons = 8")
+    };
+    let refused = builder.recommends(&on_the_new_ones("open")).unwrap();
+    refused.code(1).stdout_eq(str![[r#"
+refused: out of order: the Verdict cannot be to open while there is a cause for the Operator's review
+Causes:
+  the whole Task: approval-dropped, found by the Coordinator
+  api: high-risk, said by this Worker
+  api: rounds-exhausted, said by this Worker
+  api: not-through, found by the Coordinator
+Accepted next: implement, checks, self-review, verdict, plan
+
+"#]]);
+    let accepted = builder.recommends(&on_the_new_ones("review-first"));
+    accepted.unwrap().code(0);
+    builder.brig(&["task", "show", "1"]).stdout_eq(str![[r#"
+...
+Verdict 8: review-first, by brig-1
+  Cause: approval-dropped, the whole Task, found by the Coordinator
+...
+"#]]);
+    let shown = builder.brig(&["task", "show", "1", "--json"]);
+    let shown = String::from_utf8(shown.get_output().stdout.clone()).unwrap();
+    assert!(!shown.contains("approval_dropped_at_ms"));
 }

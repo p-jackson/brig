@@ -33,6 +33,9 @@ pub struct HostSideChange {
     pub door: Door,
     /// What was changed.
     pub change: Change,
+    /// When a later Move of the Worker dropped the approval this is. None for any other change,
+    /// and for an approval that no Move dropped.
+    pub dropped_at: Option<Timestamp>,
 }
 
 /// What a host-side change did. Names are the ones of that time.

@@ -12,7 +12,7 @@ use crate::all_tasks::changes_a_task;
 use crate::attachments::{Document, Listed, Texts, document, list_of_attachments, no_attachment};
 use crate::changes::table_of_changes;
 use crate::covered::short_commit;
-use crate::decisions::{decided, decision};
+use crate::decisions::{DROPPED, decided, decision};
 use crate::history::entry_of;
 use crate::results::Moves;
 use crate::session::{SignedInUpdates, coordinator};
@@ -272,7 +272,7 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
         related(id: "holds-up", heading: "Holds up", tasks: holds_up, address: address)
         <h3>"History"</h3>
         <ol class="history">
-            for HostSideChange { at, door, change } in history {
+            for HostSideChange { at, door, change, dropped_at } in history {
                 if let Some(entry) = entry_of(change.clone()) {
                     <li>
                         <p class="dim">time(at: *at) " " (through(*door))</p>
@@ -289,6 +289,9 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
                                     </li>
                                 }
                             </ul>
+                        }
+                        if let Some(dropped_at) = dropped_at {
+                            <p>(DROPPED) ". Dropped at " time(at: *dropped_at) "."</p>
                         }
                         if !entry.edits.is_empty() {
                             <dl>

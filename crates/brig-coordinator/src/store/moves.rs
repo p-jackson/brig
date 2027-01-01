@@ -3,9 +3,10 @@ use std::error::Error;
 
 use brig_domain::{
     AttachmentId, BranchName, BuiltChange, CausesOfChange, ChangeInVerdict, ChangeKey,
-    ChangeProgress, CheckedChange, CommitId, CoveredCommits, DecisionKind, DroppedChange,
-    GivenReview, GivenVerdict, LastVerdict, Move, MoveValues, NewMove, PlannedChange, Progress,
-    PullRequest, ReportedWork, ReviewedChange, Reviewer, TaskId, TaskKind, revised_by,
+    ChangeProgress, CheckedChange, ClaimMarks, CommitId, CoveredCommits, DecisionKind,
+    DroppedChange, GivenReview, GivenVerdict, LastVerdict, Move, MoveValues, NewMove,
+    PlannedChange, Progress, PullRequest, ReportedWork, ReviewedChange, Reviewer, TaskId, TaskKind,
+    VerdictId, revised_by,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -16,13 +17,14 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
-use super::decisions::{approved, approved_commits, sent_back};
+use super::decisions::{approved, approved_commits, sent_back, was_approval_dropped};
 use super::implementing::{base_of, below_is_not_implemented};
 use super::progress::{answer_in, changes_of_claim, dropped_of_claim, progress_of};
 use super::pull_requests::{self, opened_by, repository_on_github};
 use super::reports::keep_commit;
 use super::stuck::end_being_stuck;
 use super::task_changes::revise_changes;
+use crate::Attachment;
 use crate::claims::WorkerCallError;
 use crate::git::GitError;
 use crate::implementing::{not_fetched, refused};
@@ -92,6 +94,7 @@ impl Store {
 }
 
 pub struct LastMove {
+    id: i64,
     pub made: NewMove,
     answer: Option<DecisionKind>,
 }
@@ -103,6 +106,10 @@ impl LastMove {
 
     pub fn verdict(&self) -> Option<&GivenVerdict> {
         self.made.verdict().filter(|_| !self.is_sent_back())
+    }
+
+    pub fn standing_verdict(&self) -> Option<VerdictId> {
+        self.verdict().map(|_| VerdictId(self.id))
     }
 
     fn is_sent_back(&self) -> bool {
@@ -189,15 +196,20 @@ pub async fn check(
         &changes,
     );
     if verdict.is_some() && made.kind() != Move::Opened {
-        let accepted_next = progress.map_or_else(Vec::new, |progress| progress.accepted_next);
-        let accepted_next = accepted_next.into_iter().map(worker::Move::from);
-        let refusal = Refusal::from(RefusalReason::VerdictAccepted).accepting(accepted_next);
-        return Err(refused_about_the_task(refusal.into()));
+        let accepted_next = progress.as_ref().map(|it| &it.accepted_next[..]);
+        let accepted_next = accepted_next.unwrap_or_default();
+        if !accepted_next.contains(&made.kind()) {
+            let accepted_next: Vec<_> = accepted_next.iter().copied().map(Into::into).collect();
+            let reason = RefusalReason::VerdictAccepted;
+            return Err(refused(held.task, reason, &accepted_next));
+        }
     }
     let change = about(&changes, made);
     let is_sent_back = progress.as_ref().is_some_and(|it| it.is_sent_back);
     let accepted_next = match (change, progress) {
-        (Some(_), Some(progress)) if progress.is_sent_back => progress.accepted_next,
+        (Some(_), Some(progress)) if progress.is_sent_back || verdict.is_some() => {
+            progress.accepted_next
+        }
         (Some(change), _) => change.accepted_next().to_vec(),
         (None, Some(progress)) => progress.accepted_next,
         (None, None) => Vec::new(),
@@ -224,21 +236,11 @@ pub async fn check(
     if let Some(below) = change.and_then(|change| not_implemented_below(&changes, change)) {
         return Err(refusing(below_is_not_implemented(below)));
     }
-    let mut refused = (!is_in_order).then_some(RefusalReason::MoveOutOfOrder);
-    for attachment in attachments {
-        if refused.is_some() {
-            break;
-        }
-        refused = if !is_of_claim(connection, attachment.id, held.claim).await? {
-            Some(RefusalReason::AttachmentOfAnotherClaim)
-        } else if Some(attachment.label) != made.kind().rests_on() {
-            Some(RefusalReason::AttachmentLabel)
-        } else if is_used(connection, attachment.id).await? {
-            Some(RefusalReason::AttachmentUsed)
-        } else {
-            None
-        };
-    }
+    let out_of_order = (!is_in_order).then_some(RefusalReason::MoveOutOfOrder);
+    let refused = match out_of_order {
+        Some(reason) => Some(reason),
+        None => may_not_rest_on(connection, held, made, &attachments).await?,
+    };
     let grounds = match (refused, &made.values, verdict) {
         (Some(reason), _, _) => Err(Refusal::from(reason).into()),
         (None, MoveValues::Opened(opened), Some(verdict)) => {
@@ -246,7 +248,13 @@ pub async fn check(
             let allowed = allowed.map_err(|error| refused_about_the_task(error.into()))?;
             allowed.map(|()| Grounds::default())
         }
-        (None, _, _) => for_its_values(held, &changes, &dropped, sent_back.is_some(), made),
+        (None, _, _) => {
+            let marks = ClaimMarks {
+                was_sent_back: sent_back.is_some(),
+                was_approval_dropped: was_approval_dropped(connection, held.claim).await?,
+            };
+            for_its_values(held, &changes, &dropped, marks, made)
+        }
     };
     let Grounds {
         base,
@@ -264,6 +272,26 @@ pub async fn check(
         causes,
         planned,
     })
+}
+
+async fn may_not_rest_on(
+    connection: &mut SqliteConnection,
+    held: &Held,
+    made: &NewMove,
+    attachments: &[Attachment],
+) -> Result<Option<RefusalReason>, sqlx::Error> {
+    for attachment in attachments {
+        if !is_of_claim(connection, attachment.id, held.claim).await? {
+            return Ok(Some(RefusalReason::AttachmentOfAnotherClaim));
+        }
+        if Some(attachment.label) != made.kind().rests_on() {
+            return Ok(Some(RefusalReason::AttachmentLabel));
+        }
+        if is_used(connection, attachment.id).await? {
+            return Ok(Some(RefusalReason::AttachmentUsed));
+        }
+    }
+    Ok(None)
 }
 
 async fn may_open(
@@ -302,7 +330,7 @@ fn for_its_values(
     held: &Held,
     changes: &[ChangeProgress],
     dropped: &[DroppedChange],
-    was_sent_back: bool,
+    marks: ClaimMarks,
     made: &NewMove,
 ) -> Result<Grounds, Box<Refusal>> {
     let mut grounds = Grounds::default();
@@ -324,7 +352,7 @@ fn for_its_values(
             change()?.takes_reviews_of(|reviewer| reviews.contains_key(&reviewer))?;
         }
         MoveValues::Verdict(verdict) => {
-            grounds.causes = verdict.judged_on(changes, dropped, was_sent_back)?;
+            grounds.causes = verdict.judged_on(changes, dropped, marks)?;
         }
         MoveValues::Opened(_) => return Err(Refusal::from(RefusalReason::MoveOutOfOrder).into()),
     }
@@ -441,6 +469,7 @@ pub async fn last_move(
         Move::Opened => MoveValues::Opened(opened_by(connection, row.id).await?),
     };
     Ok(Some(LastMove {
+        id: row.id,
         made: NewMove {
             task,
             values,

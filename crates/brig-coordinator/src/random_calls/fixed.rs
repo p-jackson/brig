@@ -423,7 +423,7 @@ fn a_task_sent_back_takes_a_plan_or_an_implement_first_and_is_never_opened_unsee
 }
 
 #[test]
-fn an_approved_task_takes_its_pull_requests_and_nothing_else() {
+fn an_approved_task_takes_its_pull_requests_and_no_check_review_or_other_verdict() {
     let mut sequence = Sequence::of_plain(&['a']);
     sequence.does(ADA, build('a', Some(0), 1));
     let review_first = verdict(Recommendation::ReviewFirst, &[('a', 1)]);
@@ -436,11 +436,15 @@ fn an_approved_task_takes_its_pull_requests_and_nothing_else() {
     let again = sequence.take(Step::MakesItsLastMoveAgain(ADA));
     assert_eq!(*again, Expected::Answered);
     for request in [
-        split(&[('a', plain())]),
-        build('a', Some(0), 2),
         checks('a', 1, ChecksResult::Pass),
+        reviews('a', &[Reviewer::Code]),
+        verdict(Recommendation::ReviewFirst, &[('a', 1)]),
     ] {
-        sequence.is_refused(ADA, request, RefusalReason::VerdictAccepted);
+        let expected = sequence.tries(ADA, request);
+        let Expected::Refused(reasons) = expected else {
+            panic!("{expected:?}");
+        };
+        assert!(reasons.contains(&RefusalReason::VerdictAccepted));
     }
     for does in [HostSide::Approves, HostSide::SendsBack, HostSide::Rejects] {
         let expected = sequence.take(Step::HostSide(does, 1));
@@ -452,6 +456,112 @@ fn an_approved_task_takes_its_pull_requests_and_nothing_else() {
     let expected = sequence.calls(ADA, &[], wait());
     assert_eq!(*expected, Expected::Waits);
     sequence.does(ADA, Request::Resume(ResumeRequest::default()));
+    sequence.does(ADA, opened(0, &[('a', 1)]));
+    sequence.runs();
+}
+
+#[test]
+fn a_move_that_drops_an_approval_ends_what_it_allowed_and_marks_the_claim() {
+    for drops in [
+        build('a', Some(0), 2),
+        build('a', Some(0), 1),
+        split(&[('a', plain())]),
+    ] {
+        let head = if drops == build('a', Some(0), 2) {
+            2
+        } else {
+            1
+        };
+        let mut sequence = Sequence::of_plain(&['a']);
+        sequence.does(ADA, build('a', Some(0), 1));
+        sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 1)]));
+        sequence.host_side(HostSide::Approves, 1);
+        let on_nothing = build('a', Some(2), 1);
+        sequence.is_refused(ADA, on_nothing, RefusalReason::BaseNotAnAncestor);
+        sequence.calls(ADA, &[], Request::NextTask(NextTaskRequest::default()));
+        assert!(sequence.world.held_claim(ADA).unwrap().approved().is_some());
+
+        sequence.does(ADA, drops);
+        let pull_requests = opened(0, &[('a', 1)]);
+        let too_late = RefusalReason::MoveOutOfOrder;
+        sequence.is_refused(ADA, pull_requests.clone(), too_late);
+        let again = sequence.take(Step::MakesItsLastMoveAgain(ADA));
+        assert_eq!(*again, Expected::Answered);
+        sequence.is_refused(ADA, pull_requests.clone(), too_late);
+        sequence.calls(ADA, &[], Request::NextTask(NextTaskRequest::default()));
+        let expected = sequence.calls(ADA, &[], wait());
+        assert_eq!(
+            *expected,
+            Expected::StopsWaiting(vec![WaitEnds::NotWaiting])
+        );
+
+        sequence.does(ADA, checks('a', head, ChecksResult::Pass));
+        sequence.does(ADA, reviews('a', &[Reviewer::Code]));
+        sequence.is_refused(ADA, pull_requests, too_late);
+        let open = verdict(Recommendation::Open, &[('a', head)]);
+        sequence.is_refused(ADA, open, RefusalReason::CauseForReview);
+        let review_first = verdict(Recommendation::ReviewFirst, &[('a', head)]);
+        sequence.does(ADA, review_first);
+        sequence.is_refused(ADA, opened(0, &[('a', head)]), too_late);
+        sequence.runs();
+    }
+}
+
+#[test]
+fn a_dropped_approval_is_a_cause_through_a_send_back_and_another_approval() {
+    let mut sequence = Sequence::of_plain(&['a']);
+    sequence.does(ADA, build('a', Some(0), 1));
+    sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 1)]));
+    sequence.host_side(HostSide::Approves, 1);
+    sequence.is_through('a', Some(0), 2);
+    let cause = RefusalReason::CauseForReview;
+    sequence.is_refused(ADA, verdict(Recommendation::Open, &[('a', 2)]), cause);
+    sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 2)]));
+    sequence.host_side(HostSide::Approves, 1);
+    let before = opened(0, &[('a', 1)]);
+    sequence.is_refused(ADA, before, RefusalReason::HeadNotJudged);
+    sequence.is_through('a', Some(0), 1);
+    sequence.is_refused(ADA, verdict(Recommendation::Open, &[('a', 1)]), cause);
+    sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 1)]));
+    sequence.host_side(HostSide::SendsBack, 1);
+    sequence.is_through('a', Some(0), 2);
+    sequence.is_refused(ADA, verdict(Recommendation::Open, &[('a', 2)]), cause);
+    sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 2)]));
+    sequence.host_side(HostSide::Approves, 1);
+    sequence.does(ADA, opened(0, &[('a', 2)]));
+    sequence.runs();
+}
+
+#[test]
+fn a_dropped_verdict_to_open_marks_nothing() {
+    let mut sequence = Sequence::of_plain(&['a']);
+    sequence.is_through('a', Some(0), 1);
+    sequence.does(ADA, verdict(Recommendation::Open, &[('a', 1)]));
+    sequence.does(ADA, build('a', Some(0), 2));
+    let too_late = RefusalReason::MoveOutOfOrder;
+    sequence.is_refused(ADA, opened(0, &[('a', 1)]), too_late);
+    sequence.does(ADA, checks('a', 2, ChecksResult::Pass));
+    sequence.does(ADA, reviews('a', &[Reviewer::Code]));
+    let no_cause = RefusalReason::NoCauseForReview;
+    let review_first = verdict(Recommendation::ReviewFirst, &[('a', 2)]);
+    sequence.is_refused(ADA, review_first, no_cause);
+    sequence.does(ADA, verdict(Recommendation::Open, &[('a', 2)]));
+    sequence.does(ADA, opened(0, &[('a', 2)]));
+    sequence.runs();
+}
+
+#[test]
+fn a_release_takes_the_mark_of_a_dropped_approval_with_it() {
+    let mut sequence = Sequence::of_plain(&['a']);
+    sequence.does(ADA, build('a', Some(0), 1));
+    sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 1)]));
+    sequence.host_side(HostSide::Approves, 1);
+    sequence.does(ADA, build('a', Some(0), 2));
+    sequence.host_side(HostSide::Releases, 1);
+    sequence.claims(ADA);
+    sequence.does(ADA, split(&[('a', plain())]));
+    sequence.is_through('a', Some(0), 1);
+    sequence.does(ADA, verdict(Recommendation::Open, &[('a', 1)]));
     sequence.does(ADA, opened(0, &[('a', 1)]));
     sequence.runs();
 }

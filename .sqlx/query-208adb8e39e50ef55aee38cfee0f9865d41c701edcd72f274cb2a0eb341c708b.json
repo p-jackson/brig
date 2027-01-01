@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM dropped_approvals WHERE claim_id = ?1) AS \"was!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "was!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "208adb8e39e50ef55aee38cfee0f9865d41c701edcd72f274cb2a0eb341c708b"
+}

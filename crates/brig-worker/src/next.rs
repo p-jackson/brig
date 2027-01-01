@@ -6,7 +6,7 @@ use brig_proto::worker::{ConfirmStartRequest, HeldTask, HelloRequest, NextTaskRe
 
 use crate::changes::{print_changes, print_dropped_changes};
 use crate::client::{Coordinator, NoLongerHeld, still_held};
-use crate::opened::print_approval;
+use crate::opened::{print_approval, print_dropped_approval};
 use crate::sandbox::Sandbox;
 use crate::tasks::{
     print_accepted_next, print_dependencies, print_description, print_fields, print_stage,
@@ -110,6 +110,9 @@ fn print(held: HeldTask, how: &str) -> Result<()> {
     }
     if let Some(approval) = &held.approval {
         print_approval(&mut stdout, approval)?;
+    }
+    if held.was_approval_dropped {
+        print_dropped_approval(&mut stdout)?;
     }
     if held.is_stuck {
         writeln!(

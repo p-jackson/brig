@@ -78,6 +78,8 @@ enum Change {
         verdict_id: i64,
         worker: String,
         commits: Vec<ApprovedCommit>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dropped_at_ms: Option<i64>,
     },
     TaskSentBack {
         task_id: i64,
@@ -246,7 +248,16 @@ fn print(answer: GetHistoryResponse, json: bool) -> Result<()> {
     } in report.changes
     {
         let at = local_time(at_ms)?;
-        writeln!(stdout, "{at}  {door:<6}  {change}")?;
+        write!(stdout, "{at}  {door:<6}  {change}")?;
+        if let Change::TaskApproved {
+            dropped_at_ms: Some(at_ms),
+            ..
+        } = change
+        {
+            let at = local_time(at_ms)?;
+            write!(stdout, "; dropped at {at} by a later Move of its Worker")?;
+        }
+        writeln!(stdout)?;
     }
     Ok(())
 }
@@ -353,11 +364,13 @@ impl From<Option<host_side_change::Change>> for Change {
                 verdict_id,
                 worker,
                 commits,
+                dropped_at_ms,
             })) => Self::TaskApproved {
                 task_id,
                 verdict_id,
                 worker,
                 commits: commits.into_iter().map(Into::into).collect(),
+                dropped_at_ms,
             },
             Some(Sent::TaskSentBack(TaskSentBack {
                 task_id,
@@ -648,6 +661,7 @@ impl fmt::Display for Change {
                 verdict_id,
                 worker,
                 commits,
+                ..
             } => {
                 let commits: Vec<_> = commits.iter().map(ToString::to_string).collect();
                 write!(

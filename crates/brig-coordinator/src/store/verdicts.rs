@@ -8,6 +8,7 @@ use sqlx::types::Json;
 use sqlx::{query, query_scalar};
 
 use super::Store;
+use super::changes::time_of;
 use super::moves::undecodable;
 use crate::{TaskChange, Verdict};
 
@@ -37,7 +38,9 @@ pub async fn verdict_on(
                move_attachments.attachment_id AS "reasons!",
                (SELECT feedback_id FROM decisions WHERE verdict_id = moves.id) AS "feedback: i64",
                (SELECT was_listening FROM decisions WHERE verdict_id = moves.id)
-                   AS "was_listening: bool"
+                   AS "was_listening: bool",
+               (SELECT dropped_at_ms FROM dropped_approvals WHERE verdict_id = moves.id)
+                   AS "approval_dropped_at_ms: i64"
            FROM moves JOIN claims ON claims.id = moves.claim_id
                JOIN workers ON workers.id = claims.worker_id
                JOIN move_attachments ON move_attachments.move_id = moves.id
@@ -60,6 +63,7 @@ pub async fn verdict_on(
         id: VerdictId(row.id),
         feedback: row.feedback.map(AttachmentId),
         was_listening: row.was_listening,
+        approval_dropped_at: row.approval_dropped_at_ms.map(time_of).transpose()?,
         worker: row.worker,
         recommendation: row.recommendation.parse().map_err(undecodable)?,
         changes: said,

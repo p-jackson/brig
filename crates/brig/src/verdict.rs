@@ -22,6 +22,8 @@ pub struct Verdict {
     reasons: WorkersText,
     #[serde(skip_serializing_if = "Option::is_none")]
     feedback_attachment_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_dropped_at_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -63,6 +65,7 @@ pub fn with_its_reasons(paths: &Paths, verdict: host::Verdict) -> Result<Verdict
             .collect(),
         id: verdict.id,
         feedback_attachment_id: verdict.feedback_attachment_id,
+        approval_dropped_at_ms: verdict.approval_dropped_at_ms,
         reasons_attachment_id: id,
         reasons: text(reasons.text),
         worker: verdict.worker.clone(),
@@ -124,6 +127,13 @@ pub fn print_verdict(out: &mut impl Write, mark: &Mark, verdict: &Verdict) -> io
         writeln!(
             out,
             "  Sent back with the feedback in Attachment {feedback}"
+        )?;
+    }
+    if verdict.approval_dropped_at_ms.is_some() {
+        writeln!(
+            out,
+            "  Approved, and then dropped by a later Move of its Worker: the approval allows \
+             nothing any more"
         )?;
     }
     Ok(())

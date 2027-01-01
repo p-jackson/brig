@@ -75,7 +75,8 @@ impl<'a> Details<'a> {
             | Cause::CriterionNotMet
             | Cause::FindingOpen
             | Cause::RoundsExhausted
-            | Cause::SentBack => Self::None,
+            | Cause::SentBack
+            | Cause::ApprovalDropped => Self::None,
         }
     }
 
@@ -97,6 +98,7 @@ pub const fn cause_in_words(cause: Cause) -> &'static str {
         Cause::WatchedPath => "Watched Path",
         Cause::NotThrough => "Not through",
         Cause::SentBack => "You sent this Task back before",
+        Cause::ApprovalDropped => "Your approval was dropped",
     }
 }
 

@@ -451,6 +451,7 @@ impl From<Task> for HeldTask {
             dropped_changes: task.dropped_changes.into_iter().map(Into::into).collect(),
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
             approval: claim.and_then(|claim| claim.approved.clone()).map(approval),
+            was_approval_dropped: claim.is_some_and(|claim| claim.was_approval_dropped),
             sent_back: claim
                 .and_then(|claim| claim.sent_back)
                 .map(|sent_back| worker::SentBack {
@@ -1212,6 +1213,7 @@ mod tests {
             stage_round: None,
             sent_back: None,
             approval: None,
+            was_approval_dropped: false,
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
         let newly_claimed = Answer::NewlyClaimed(held.clone());

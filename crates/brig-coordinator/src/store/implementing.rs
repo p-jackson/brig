@@ -11,7 +11,7 @@ use sqlx::types::Json;
 use super::Store;
 use super::claims::{Held, holding};
 use super::decisions::sent_back;
-use super::moves::{after_a_send_back, check, insert, last_move, undecodable};
+use super::moves::{LastMove, after_a_send_back, check, insert, last_move, undecodable};
 use super::progress::progress_of;
 use super::reports::source_of;
 use super::stuck::end_being_stuck;
@@ -42,6 +42,7 @@ impl Store {
         let sent_back = sent_back(&mut call.transaction, held.claim).await?;
         Ok(Begun::ToFetch(ToFetch {
             feedback: sent_back.map(|sent_back| sent_back.feedback),
+            verdict: last.as_ref().and_then(LastMove::standing_verdict),
             source: source.ok_or(sqlx::Error::RowNotFound)?,
             is_lowest: allowed.is_lowest,
             builds_of_others: builds,
@@ -90,6 +91,11 @@ impl Store {
             let refusal = after_a_send_back(feedback);
             let refusal = refusal.accepting(allowed.accepted_next.iter().copied());
             return Err(WorkerCallError::from(refusal).about(made.task));
+        }
+        let verdict = last.as_ref().and_then(LastMove::standing_verdict);
+        if verdict.is_some() && verdict != found.verdict {
+            let reason = RefusalReason::VerdictAccepted;
+            return Err(refused(made.task, reason, &allowed.accepted_next));
         }
         if allowed.is_lowest && !found.is_lowest {
             is_not_on_what_was_below(found)

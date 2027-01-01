@@ -810,6 +810,7 @@ fn check_next(world: &World, next: NextTaskResponse) {
     let feedback = held.sent_back.map(|it| it.feedback_attachment_id);
     assert_eq!(feedback, claim.sent_back.as_ref().map(|it| it.feedback));
     assert_eq!(held.approval, approval_of(world, claim));
+    assert_eq!(held.was_approval_dropped, claim.was_approval_dropped);
     let dependencies = held.dependencies.iter();
     let ids: Vec<_> = dependencies.map(|it| check_dependency(world, it)).collect();
     assert_eq!(ids, summary.depends_on);

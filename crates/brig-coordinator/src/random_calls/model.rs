@@ -121,6 +121,8 @@ pub struct Claim {
     pub last_move: Option<Request>,
     pub verdict: Option<Verdict>,
     pub sent_back: Option<SentBack>,
+    pub was_approval_dropped: bool,
+    dropped_verdict: Option<Verdict>,
     read: BTreeSet<i64>,
 }
 
@@ -365,6 +367,8 @@ impl Claim {
             last_move: None,
             verdict: None,
             sent_back: None,
+            was_approval_dropped: false,
+            dropped_verdict: None,
             read: BTreeSet::new(),
         }
     }
@@ -387,7 +391,8 @@ impl Claim {
 
     fn has_only_dropped_causes(&self) -> bool {
         let is_a_cause_now = self.changes.iter().any(Change::is_a_cause);
-        self.has_cause() && self.sent_back.is_none() && !is_a_cause_now
+        let has_a_mark = self.sent_back.is_some() || self.was_approval_dropped;
+        self.has_cause() && !has_a_mark && !is_a_cause_now
     }
 
     pub fn has_dropped(&self, key: &str) -> bool {
@@ -405,6 +410,15 @@ impl Claim {
     pub fn approved(&self) -> Option<&[(String, String)]> {
         let verdict = self.verdict.as_ref().filter(|it| it.is_approved);
         verdict.map(|it| &it.commits[..])
+    }
+
+    pub fn has_a_dropped_verdict(&self) -> bool {
+        self.dropped_verdict.is_some()
+    }
+
+    pub fn allowed_to_open(&self) -> &[(String, String)] {
+        let verdict = self.verdict.as_ref().or(self.dropped_verdict.as_ref());
+        verdict.map_or(&[], |verdict| &verdict.commits)
     }
 
     pub fn may_be_approved(&self) -> bool {
@@ -476,6 +490,7 @@ impl Claim {
 
     pub fn has_cause(&self) -> bool {
         self.sent_back.is_some()
+            || self.was_approval_dropped
             || self.first_due().is_some()
             || self
                 .changes
@@ -831,6 +846,21 @@ impl World {
             Expected::Lost => self.reach("no longer held"),
             Expected::Refused(ref reasons) => {
                 self.reach("refused");
+                let claim = self.held_claim(worker);
+                let was_allowed = claim.is_some_and(|claim| {
+                    let Request::Opened(opened) = &request else {
+                        return false;
+                    };
+                    let before = claim.dropped_verdict.as_ref();
+                    let heads = opened.changes.iter().map(|it| (&it.change, &it.head));
+                    claim.verdict.is_none()
+                        && before.is_some_and(|before| {
+                            heads.eq(before.commits.iter().map(|(key, head)| (key, head)))
+                        })
+                });
+                if was_allowed {
+                    self.reach("pull requests of a dropped Verdict");
+                }
                 if let (Some(only), 1) = (reasons.first(), reasons.len()) {
                     self.reach(only.as_str_name());
                 }
@@ -1143,7 +1173,29 @@ impl World {
             sent_back.is_taken_up = true;
             self.reach("a revision after a send-back");
         }
+        if matches!(request, Request::Plan(_) | Request::Implement(_)) {
+            self.drops_what_allowed_to_open(index);
+        }
         Expected::Answered
+    }
+
+    fn drops_what_allowed_to_open(&mut self, index: usize) {
+        let claim = &mut self.claims[index];
+        let Some(dropped) = claim.verdict.take() else {
+            return;
+        };
+        let is_a_second = dropped.is_approved && claim.was_approval_dropped;
+        let is_approved = dropped.is_approved;
+        claim.was_approval_dropped |= is_approved;
+        claim.dropped_verdict = Some(dropped);
+        self.reach(if is_approved {
+            "a dropped approval"
+        } else {
+            "a dropped Verdict to open"
+        });
+        if is_a_second {
+            self.reach("a second dropped approval");
+        }
     }
 
     fn refused_for_its_order(&self, index: usize, request: &Request) -> BTreeSet<RefusalReason> {
@@ -1156,8 +1208,9 @@ impl World {
             Request::Opened(_) => !claim.is_to_open(),
             _ => is_a_report || !has_plan,
         };
-        let is_judged = claim.verdict.is_some() && !matches!(request, Request::Opened(_));
         let revises = matches!(request, Request::Plan(_) | Request::Implement(_));
+        let may_follow = matches!(request, Request::Opened(_)) || (claim.is_to_open() && revises);
+        let is_judged = claim.verdict.is_some() && !may_follow;
         refused_for([
             (!claim.is_confirmed, RefusalReason::StartNotConfirmed),
             (is_out_of_order, RefusalReason::MoveOutOfOrder),
@@ -1460,6 +1513,7 @@ impl World {
         let claim = &self.claims[index];
         let is_through = claim.first_due().is_none();
         let was_sent_back = claim.sent_back.is_some();
+        let was_approval_dropped = claim.was_approval_dropped;
         let says_none = !given.changes.iter().any(states_a_cause);
         let rests_on_dropped = says_none && claim.has_only_dropped_causes();
         let commits = given.changes.iter().filter_map(|said| {
@@ -1487,6 +1541,9 @@ impl World {
         }
         if was_sent_back {
             self.reach("another Verdict after a send-back");
+        }
+        if was_approval_dropped {
+            self.reach("another Verdict after a dropped approval");
         }
     }
 
@@ -1584,12 +1641,16 @@ impl World {
                 claim.stuck = None;
                 let (is_through, was_sent_back) =
                     (claim.first_due().is_none(), claim.sent_back.is_some());
+                let was_approval_dropped = claim.was_approval_dropped;
                 self.reach("an approval");
                 if !is_through {
                     self.reach("an approval of a Change that is not through");
                 }
                 if was_sent_back {
                     self.reach("an approval after a send-back");
+                }
+                if was_approval_dropped {
+                    self.reach("an approval after a dropped one");
                 }
             }
             HostSide::Guides => {

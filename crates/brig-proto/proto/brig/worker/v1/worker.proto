@@ -85,12 +85,18 @@ service WorkerService {
   // is a cause for a review, whether the caller said it or the Coordinator found it,
   // and the Refusal lists every one. A review is refused when there is none. It is
   // refused as Plan is, and can be made again as Plan can. Once it is accepted
-  // Declare adds nothing more. Opened is the only Move accepted after one to open,
-  // and none is after one that asks for a review until the Operator answers it.
+  // Declare adds nothing more. No Move is accepted after one that asks for a review
+  // until the Operator answers it.
   //
-  // Once the Operator has approved the Task, Opened is the only Move accepted, and
-  // Declare still adds nothing. The same Verdict made again is answered with the open
-  // Stage and the approval.
+  // After one to open, and once the Operator has approved the Task, it is in the open
+  // Stage. Opened is accepted then, and so are Implement and Plan, for when the pull
+  // requests cannot be opened without other commits. Declare still adds nothing. The
+  // same Verdict made again is answered with the open Stage, and with the approval when
+  // there is one. An Implement or a Plan accepted there drops the Verdict and the
+  // approval, and Opened is refused until another Verdict allows it. That an approval
+  // was dropped is a cause for a review from then on, for as long as the caller's Claim
+  // lasts. An Implement whose fetch began before the Verdict that stands now is refused.
+  // A call made again is a new one: it drops what stands when it arrives.
   //
   // Once the Operator has sent the Task back, Declare is accepted again, and of the
   // Moves Plan and Implement are. What was said of a Change stands until it moves. The
@@ -102,11 +108,11 @@ service WorkerService {
   rpc Verdict(VerdictRequest) returns (VerdictResponse);
   // Makes the Move that says the pull requests are open. It completes the Task and
   // ends the caller's Claim. It needs no Attachment. It is accepted only after a
-  // Verdict to open or one that the Operator approved, with one pull request for each
-  // Change that Verdict named, each in the Repository of the Task and at the commit the
-  // Verdict named, which is the one that was approved. The Coordinator
-  // makes no call to GitHub to look at them. Otherwise it is refused as Plan is, and
-  // can be made again as Plan can.
+  // Verdict to open or one that the Operator approved, while that is the last Move,
+  // with one pull request for each Change that Verdict named, each in the Repository of
+  // the Task and at the commit the Verdict named, which is the one that was approved.
+  // The Coordinator makes no call to GitHub to look at them. Otherwise it is refused as
+  // Plan is, and can be made again as Plan can.
   rpc Opened(OpenedRequest) returns (OpenedResponse);
   // Makes the Move that hands in the report. It completes the Task and ends the
   // caller's Claim. With a commit the Coordinator fetches it from the caller's Sandbox
@@ -185,12 +191,17 @@ message HeldTask {
   // was. While it is there only a Verdict that asks for a review is accepted.
   optional SentBack sent_back = 10;
   // The Operator's approval of its last Move, a Verdict. Absent when the last Move was
-  // not approved.
+  // not approved, so also once a later Move dropped the approval.
   optional Approval approval = 11;
+  // Whether a Move under this Claim dropped an approval of the Operator's, which then
+  // allows nothing any more. While it is set only a Verdict that asks for a review is
+  // accepted.
+  bool was_approval_dropped = 12;
 }
 
 // The Operator's answer to a Verdict, which lets the Worker open the pull requests of
-// its Changes. They are ready for review, and not drafts.
+// its Changes. They are ready for review, and not drafts. It lasts until the pull requests
+// are reported or an Implement or Plan is accepted, which drops it.
 message Approval {
   // The commit each Change was approved with, the lowest first. Opened takes these and
   // no others.
@@ -1059,6 +1070,8 @@ enum Cause {
   CAUSE_NOT_THROUGH = 8;
   // The Coordinator knows that the Task was sent back before under this Claim.
   CAUSE_SENT_BACK = 9;
+  // The Coordinator knows that a Move under this Claim dropped the Operator's approval.
+  CAUSE_APPROVAL_DROPPED = 10;
 }
 
 // What a Worker recommends to do with the Changes of its Task.

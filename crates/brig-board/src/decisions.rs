@@ -28,6 +28,8 @@ use crate::verdict::command_of_review;
 const APPROVE: &str = "/approve";
 const SEND_BACK: &str = "/send-back";
 const REJECT: &str = "/reject";
+pub const DROPPED: &str = "This approval was dropped: the Worker revised the Changes since, so it \
+                           allows nothing any more";
 const NOT_THIS_BOX: &str = "This box was not opened by a press in this page, or you have signed in \
                             to the board again since. Nothing was recorded. Reload the page and \
                             open the box again.";
@@ -209,7 +211,11 @@ fn answer_to(history: &[HostSideChange], verdict: VerdictId) -> Option<String> {
         )
     })?;
     let words = entry_of(entry.change.clone())?.words;
-    Some(format!("{words}, {}", through(entry.door)))
+    let door = through(entry.door);
+    Some(match entry.dropped_at {
+        None => format!("{words}, {door}"),
+        Some(_) => format!("{words}, {door}. {DROPPED}"),
+    })
 }
 
 impl Stands {
@@ -328,7 +334,9 @@ pub async fn decided(
         if let Some((answer, verdict)) = made {
             <p class="notice" id=(DECIDED) role="status" tabindex="-1">
                 <strong>(answer)</strong>
-                if verdict.was_listening == Some(true) {
+                if verdict.approval_dropped_at.is_some() {
+                    "."
+                } else if verdict.was_listening == Some(true) {
                     ". A Session was listening and was told at once."
                 } else if verdict.was_listening == Some(false) {
                     ". No Session was listening: one is told when it next waits or asks for work. \

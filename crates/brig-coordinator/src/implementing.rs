@@ -1,5 +1,6 @@
 use brig_domain::{
     AttachmentId, ChangeKey, CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId,
+    VerdictId,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
@@ -22,6 +23,7 @@ pub struct EarlierBuild {
 
 pub struct ToFetch {
     pub feedback: Option<AttachmentId>,
+    pub verdict: Option<VerdictId>,
     pub source: Source,
     pub base: CommitId,
     pub is_lowest: bool,

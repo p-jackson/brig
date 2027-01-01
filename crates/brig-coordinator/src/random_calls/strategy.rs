@@ -114,9 +114,12 @@ impl ReferenceStateMachine for Workers {
             (if is_idle { weight.min(2) } else { weight }, call)
         });
         let calls = Union::new_weighted(calls.collect());
-        let mut claims = world.ids().filter_map(|id| world.claim_on(id));
-        let is_to_review = claims.any(Claim::waits_for_review);
-        let acts = if is_to_review { 3 } else { 1 };
+        let claims = world.ids().filter_map(|id| world.claim_on(id));
+        let waiting = claims.filter(|claim| claim.waits_for_review());
+        let acts = waiting
+            .map(|claim| if claim.was_approval_dropped { 12 } else { 4 })
+            .max();
+        let acts = acts.unwrap_or(1);
         prop_oneof![20 => calls, acts => host_side(world)].boxed()
     }
 
@@ -138,7 +141,11 @@ fn host_side(world: &World) -> BoxedStrategy<Step> {
             acts.extend([(12, HostSide::Guides, id), (6, HostSide::Releases, id)]);
             if claim.waits_for_review() {
                 acts.extend([(160, HostSide::SendsBack, id), (40, HostSide::Rejects, id)]);
-                let weight = if claim.may_be_approved() { 120 } else { 20 };
+                let weight = match claim.may_be_approved() {
+                    false => 20,
+                    true if claim.was_approval_dropped => 480,
+                    true => 200,
+                };
                 acts.push((weight, HostSide::Approves, id));
             }
         }
@@ -210,6 +217,10 @@ fn out_of_turn(world: &World, worker: usize) -> BoxedStrategy<Step> {
     let splits = splits(world, claim, &plan);
     if !splits.is_empty() {
         moves.push(attach_first(AttachmentLabel::Plan, select(splits).boxed()));
+    }
+    if claim.has_a_dropped_verdict() {
+        let opens = Just(pull_requests(world, claim));
+        moves.push(call(world, worker, &[], opens));
     }
     if !built.is_empty() {
         let checks = built.into_iter().map(|position| check(claim, position));
@@ -594,7 +605,7 @@ fn recommendation(claim: &Claim) -> BoxedStrategy<Request> {
 fn pull_requests(world: &World, claim: &Claim) -> Request {
     let repository = world.task(claim.task).unwrap().new.repository;
     let start = pull_requests_of(repository.unwrap_or_default());
-    let commits = claim.verdict.iter().flat_map(|verdict| &verdict.commits);
+    let commits = claim.allowed_to_open().iter();
     let changes = commits.zip(1..).map(|((key, head), number)| OpenedChange {
         change: key.clone(),
         url: format!("{start}{}00{number}", claim.task),
@@ -633,7 +644,13 @@ fn next_move(world: &World, worker: usize, claim: &Claim) -> BoxedStrategy<Step>
         return attach_first(AttachmentLabel::Report, report(worker));
     }
     if claim.is_to_open() {
-        return call(world, worker, &[], Just(pull_requests(world, claim)));
+        let opens = call(world, worker, &[], Just(pull_requests(world, claim)));
+        let revises = match claim.approved() {
+            None => 1,
+            Some(_) if claim.was_approval_dropped => 30,
+            Some(_) => 4,
+        };
+        return prop_oneof![2 => opens, revises => revision(world, worker, claim)].boxed();
     }
     let recommend = || attach_first(AttachmentLabel::VerdictReasons, recommendation(claim));
     let revise = || attach_first(AttachmentLabel::Plan, split(world, claim));
@@ -654,10 +671,21 @@ fn next_move(world: &World, worker: usize, claim: &Claim) -> BoxedStrategy<Step>
     let builds_above = above
         .filter(|_| due != Due::Implement)
         .map(|above| attach_first(AttachmentLabel::Evidence, build(claim, above)));
+    let recommends = match due {
+        Due::Implement => 0,
+        _ if claim.was_approval_dropped => 20,
+        _ => 1,
+    };
+    let opens_too_late = if claim.has_a_dropped_verdict() {
+        call(world, worker, &[], Just(pull_requests(world, claim)))
+    } else {
+        onwards.clone()
+    };
     prop_oneof![
+        1 => opens_too_late,
         20 => onwards.clone(),
         6 => builds_above.unwrap_or(onwards),
-        u32::from(due != Due::Implement) => recommend(),
+        recommends => recommend(),
         if due == Due::Checks { 3 } else { 0 } => reviews(),
         revising => revise(),
     ]

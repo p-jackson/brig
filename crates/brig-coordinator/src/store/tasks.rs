@@ -1,6 +1,6 @@
 use brig_domain::{
     NewTask, NewTasks, NotAName, RiskLevel, TaskAndReason, TaskEdit, TaskEnd, TaskFields,
-    TaskFilter, TaskId, TaskState,
+    TaskFilter, TaskId, TaskKind, TaskState,
 };
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
@@ -11,7 +11,7 @@ use super::Store;
 use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::claims::end_claim;
-use super::decisions::{approved, sent_back};
+use super::decisions::{approved, sent_back, was_approval_dropped};
 use super::follow_ups::{follow_up_to_add_from, mark};
 use super::in_line::PullRequestDependencies;
 use super::moves::undecodable;
@@ -547,19 +547,11 @@ pub async fn summaries(
         let claim = match holder {
             None => None,
             Some((claim, (worker, id))) => {
-                let progress = marked_progress_of(connection, claim, kind).await?;
-                let causes = causes_waited_for(connection, claim).await?;
-                let sent_back = sent_back(connection, claim).await?;
-                let approved = approved(connection, claim).await?;
-                progress.map(|(progress, marks)| Claim {
-                    worker,
-                    is_worker_silent: !progress.waits_for_review() && silence.is_silent(id),
-                    progress,
-                    marks,
-                    causes,
+                let is_silent = silence.is_silent(id);
+                let claim = claim_of(connection, claim, kind, worker, is_silent).await?;
+                claim.map(|claim| Claim {
                     is_stuck: row.is_stuck,
-                    sent_back,
-                    approved,
+                    ..claim
                 })
             }
         };
@@ -597,6 +589,30 @@ pub async fn summaries(
         });
     }
     Ok(tasks)
+}
+
+async fn claim_of(
+    connection: &mut SqliteConnection,
+    claim: i64,
+    kind: TaskKind,
+    worker: String,
+    is_silent: bool,
+) -> Result<Option<Claim>, sqlx::Error> {
+    let progress = marked_progress_of(connection, claim, kind).await?;
+    let Some((progress, marks)) = progress else {
+        return Ok(None);
+    };
+    Ok(Some(Claim {
+        worker,
+        is_worker_silent: !progress.waits_for_review() && is_silent,
+        progress,
+        marks,
+        causes: causes_waited_for(connection, claim).await?,
+        is_stuck: false,
+        sent_back: sent_back(connection, claim).await?,
+        approved: approved(connection, claim).await?,
+        was_approval_dropped: was_approval_dropped(connection, claim).await?,
+    }))
 }
 
 fn time_of(at_ms: Option<i64>) -> Result<Option<Timestamp>, sqlx::Error> {
