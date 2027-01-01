@@ -3,7 +3,7 @@ use std::{io, thread};
 
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{GetStatusRequest, GetStatusResponse};
-use brig_testkit::outside_herdr;
+use brig_testkit::apart_from_the_desktop;
 use snapbox::str;
 use tokio::runtime::Runtime;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -27,6 +27,7 @@ impl HostService for WithoutUptime {
             commit: "an-older-commit".into(),
             protocol_version: 1,
             uptime_ms: None,
+            ..GetStatusResponse::default()
         }))
     }
 }
@@ -52,6 +53,7 @@ fn a_running_coordinator_is_shown() {
 Version: [VERSION] ([COMMIT])
 Protocol version: 20
 Up for: [..]s
+Alerts: none sent since the Coordinator started: `brig alert test` sends a sample
 Lead's skills: not installed: run `brig skill install`
 
 "#]])
@@ -72,6 +74,7 @@ fn json_holds_the_same() {
   "commit": "[COMMIT]",
   "protocol_version": 20,
   "uptime_ms": [..],
+  "alert_command": "not_run",
   "lead_skills": "not_installed"
 }
 
@@ -122,7 +125,7 @@ fn output_nobody_reads_does_not_hide_that_there_is_no_coordinator() {
     let home = new_home().unwrap();
     let (reader, writer) = io::pipe().unwrap();
     drop(reader);
-    let output = outside_herdr(env!("CARGO_BIN_EXE_brig"))
+    let output = apart_from_the_desktop(env!("CARGO_BIN_EXE_brig"))
         .arg("status")
         .env("BRIG_HOME", home.path())
         .stdout(writer)

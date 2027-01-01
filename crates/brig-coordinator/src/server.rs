@@ -251,8 +251,10 @@ pub mod tests {
         }
 
         async fn on(directory: TempDir, clock: Clock, config: Config) -> Self {
+            let is_default = config.alert_command == Config::default().alert_command;
             let config = Config {
                 worker_ports: WorkerPorts::OperatingSystem,
+                alert_command: config.alert_command.filter(|_| !is_default),
                 ..config
             };
             let board = configured_address(config.board_port);

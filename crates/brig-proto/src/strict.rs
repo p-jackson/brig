@@ -135,6 +135,7 @@ mod tests {
             commit: "4147aa2".into(),
             protocol_version: 300,
             uptime_ms: Some(60_000),
+            ..GetStatusResponse::default()
         }
     }
 

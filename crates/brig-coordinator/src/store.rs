@@ -1,3 +1,4 @@
+mod alerts;
 mod attachments;
 mod board_sessions;
 mod changes;

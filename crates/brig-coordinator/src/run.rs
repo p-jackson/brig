@@ -128,9 +128,11 @@ async fn run_on<B: Future<Output = ()>>(
         result = serve(Arc::clone(&coordinator), socket, worker_ports, board, stop) => result,
         never = coordinator.record_signs_of_life(run) => never,
         never = coordinator.watch_for_silence() => never,
+        never = coordinator.send_alerts() => never,
         never = coordinator.tell_when_panes_are_known() => never,
         () = tidy_up => Ok(()),
     };
+    coordinator.let_the_last_alert_go().await;
     coordinator.record_wakes(run).await;
     Ok(served?)
 }
@@ -148,6 +150,7 @@ mod tests {
     use crate::store::tests::{runs, wakes};
 
     const MINUTE: Duration = Duration::from_secs(60);
+    const CONFIG: &str = "board_port = \"os\"\nalert_command = []";
 
     struct Running {
         stop: oneshot::Sender<()>,
@@ -192,7 +195,7 @@ mod tests {
     async fn each_run_keeps_its_start_and_when_it_was_last_alive() {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::under(directory.path());
-        fs::write(paths.config_file(), "board_port = \"os\"").unwrap();
+        fs::write(paths.config_file(), CONFIG).unwrap();
         let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
 
         let first = Running::start(&paths, &clock);
@@ -215,7 +218,7 @@ mod tests {
     async fn each_wake_from_sleep_is_kept_with_its_run() {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::under(directory.path());
-        fs::write(paths.config_file(), "board_port = \"os\"").unwrap();
+        fs::write(paths.config_file(), CONFIG).unwrap();
         let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
 
         let first = Running::start(&paths, &clock);
@@ -242,7 +245,7 @@ mod tests {
     async fn a_wake_just_before_the_stop_is_kept() {
         let directory = tempfile::tempdir().unwrap();
         let paths = Paths::under(directory.path());
-        fs::write(paths.config_file(), "board_port = \"os\"").unwrap();
+        fs::write(paths.config_file(), CONFIG).unwrap();
         let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
         let running = Running::start(&paths, &clock);
         running.until(&paths, &[(0, 0)]).await;

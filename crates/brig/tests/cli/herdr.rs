@@ -241,7 +241,7 @@ fn a_worker_with_nothing_to_do_leaves_herdr_alone() {
 }
 
 #[test]
-fn outside_herdr_a_session_has_no_hint_and_no_name() {
+fn apart_from_the_desktop_a_session_has_no_hint_and_no_name() {
     let (home, _) = home_with_a_held_task().unwrap();
     let _coordinator = home.start_coordinator().unwrap();
     for (pane, more, code) in [

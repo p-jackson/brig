@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::Result;
 use brig_board::Board;
 use brig_coordinator::{Clock, ClockHands, Paths};
+use brig_testkit::refuse_real_alerts;
 use jiff::Timestamp;
 use tokio::sync::oneshot;
 
@@ -16,6 +17,7 @@ async fn main() -> Result<()> {
         .with_ansi(false)
         .init();
     let paths = Paths::from_environment()?;
+    refuse_real_alerts(&paths)?;
     let board = Board::load()?;
     let board = |coordinator, listener, stop| board.serve(coordinator, listener, stop);
     let (time, clock) = Clock::set_at(Timestamp::now());

@@ -1,6 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, expectSeen, type Home, openLive, test } from "./coordinator.ts";
@@ -418,8 +415,7 @@ test("a lost connection stops what changes anything and keeps what was written",
   await title(page).fill("Round only once");
   await entry(page, "calls the basket").getByRole("button", { name: /^Copy/ }).click();
   await expect(said(page)).toContainText("Nothing was copied");
-  const port = new URL(coordinator.url).port;
-  await writeFile(join(home.path, "config.toml"), `board_port = ${port}`);
+  await home.keepBoardOn(coordinator.url);
   await home.startCoordinator();
   await expect(page.locator("#lost-connection")).toBeHidden({ timeout: 20_000 });
   await expect(title(page)).toHaveValue("Round only once");

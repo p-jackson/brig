@@ -24,6 +24,8 @@ fn bad_usage_exits_2() {
         &["board", "--json"],
         &["board", "sign-in"],
         &["board", "sign-out", "now"],
+        &["alert"],
+        &["alert", "test", "--json"],
         &["coordinator"],
         &["coordinator", "stop"],
         &["status", "--yaml"],

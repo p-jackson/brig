@@ -7,6 +7,7 @@ use tokio::sync::{Notify, watch};
 
 use crate::claims::WorkerCallError;
 use crate::decisions::Approved;
+use crate::workers::to_its_end;
 use crate::{Coordinator, Update};
 
 /// What a Worker said when it could not carry on.
@@ -117,10 +118,18 @@ impl Coordinator {
         worker: i64,
         stuck: &NewStuckReason,
     ) -> Result<(), WorkerCallError> {
-        let at = self.clock.now();
-        self.answer(worker, self.store.say_stuck(worker, stuck, at))
-            .await?;
-        self.feed.tell(Update::Task(stuck.task));
+        let (at, task) = (self.clock.now(), stuck.task);
+        let (store, alerts) = (self.store.clone(), Arc::clone(&self.alerts));
+        let stuck = stuck.clone();
+        let said = to_its_end(async move {
+            let said = store.say_stuck(worker, &stuck, at).await;
+            if said.is_ok() {
+                alerts.look_again();
+            }
+            said
+        });
+        self.answer(worker, said).await?;
+        self.feed.tell(Update::Task(task));
         Ok(())
     }
 

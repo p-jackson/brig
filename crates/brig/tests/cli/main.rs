@@ -1,3 +1,4 @@
+mod alert;
 mod batch;
 mod board;
 mod command_line;

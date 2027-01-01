@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::AlertCommandStanding;
+
 /// The version of Brig this build is.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -21,4 +23,6 @@ pub struct Status {
     pub protocol_version: u32,
     /// How long the Coordinator has been up.
     pub uptime: Duration,
+    /// How the Alert command last did.
+    pub alert_command: AlertCommandStanding,
 }

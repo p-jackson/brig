@@ -14,6 +14,7 @@ use tonic::body::Body;
 use tonic::codegen::http::Response;
 use tonic::{Code, Status};
 
+use crate::alerts::Alerts;
 use crate::store::Store;
 use crate::{Coordinator, StoreError};
 
@@ -111,7 +112,7 @@ impl Refusals {
         }
     }
 
-    async fn write_to(&self, store: &Store) -> Result<(), StoreError> {
+    async fn write_to(&self, store: &Store, alerts: &Alerts) -> Result<(), StoreError> {
         let _one_at_a_time = self.writing.lock().await;
         let refusals = mem::take(&mut *self.unwritten());
         if refusals.is_empty() {
@@ -121,6 +122,11 @@ impl Refusals {
         if result.is_err() {
             self.put_back(refusals);
             self.added.notify_one();
+        } else if refusals
+            .keys()
+            .any(|(_, kind)| *kind == RefusalRowKind::Identity)
+        {
+            alerts.look_again();
         }
         result
     }
@@ -147,7 +153,8 @@ impl Coordinator {
 
     pub(crate) async fn write_refusals(&self) -> Result<(), StoreError> {
         let (refusals, store) = (Arc::clone(&self.refusals), self.store.clone());
-        let to_its_end = tokio::spawn(async move { refusals.write_to(&store).await });
+        let alerts = Arc::clone(&self.alerts);
+        let to_its_end = tokio::spawn(async move { refusals.write_to(&store, &alerts).await });
         to_its_end
             .await
             .unwrap_or(Err(StoreError::Write(sqlx::Error::WorkerCrashed)))

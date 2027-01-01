@@ -27,7 +27,7 @@ use brig_proto::host::{
     RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
     RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse,
     RenameProjectRequest, RenameProjectResponse, SendBackRequest, SendBackResponse,
-    WorkerConfirmed, WorkerRegistered, host_side_change,
+    TestAlertRequest, TestAlertResponse, WorkerConfirmed, WorkerRegistered, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -41,12 +41,12 @@ use crate::connection::Caller;
 use crate::gate::{Check, Gate, check_grpc};
 use crate::server::hold;
 use crate::{
-    AddedTasks, Attachment, Change, ChangeError, CheckRepositoryError, Claim, Coordinator,
-    DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, Edited, EditedRepository,
-    EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover, OpenBoardError, OpenReviewError,
-    OpenedPullRequest, PaneStanding, Project, ReadError, RefusalRow, RegisterWorkerError,
-    RemovedWorker, Report, Repository, StuckReason, Task, TaskChange, TaskSummary, Unknown,
-    Verdict, Worker, WorkerStanding,
+    AddedTasks, AlertCommandStanding, Attachment, Change, ChangeError, CheckRepositoryError, Claim,
+    Coordinator, DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, Edited,
+    EditedRepository, EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover,
+    OpenBoardError, OpenReviewError, OpenedPullRequest, PaneStanding, Project, ReadError,
+    RefusalRow, RegisterWorkerError, RemovedWorker, Report, Repository, StuckReason, Task,
+    TaskChange, TaskSummary, Unknown, Verdict, Worker, WorkerStanding,
 };
 
 pub struct Host {
@@ -67,6 +67,11 @@ impl HostService for Host {
             commit: status.commit.into(),
             protocol_version: status.protocol_version,
             uptime_ms: Some(status.uptime.as_millis().try_into().unwrap_or(u64::MAX)),
+            alert_command: host::AlertCommandStanding::from(&status.alert_command).into(),
+            alert_failure: match status.alert_command {
+                AlertCommandStanding::Failed(reason) => Some(reason),
+                _ => None,
+            },
         }))
     }
 
@@ -456,6 +461,15 @@ impl HostService for Host {
         }))
     }
 
+    async fn test_alert(
+        &self,
+        _: Request<TestAlertRequest>,
+    ) -> Result<Response<TestAlertResponse>, Status> {
+        let sent = self.coordinator.test_alert().await;
+        sent.map_err(|error| Status::failed_precondition(error.to_string()))?;
+        Ok(Response::new(TestAlertResponse {}))
+    }
+
     async fn open_board(
         &self,
         _: Request<OpenBoardRequest>,
@@ -557,6 +571,17 @@ fn unread(error: ReadError) -> Status {
 
 fn not_found(unknown: &Unknown) -> Status {
     Status::not_found(unknown.to_string())
+}
+
+impl From<&AlertCommandStanding> for host::AlertCommandStanding {
+    fn from(standing: &AlertCommandStanding) -> Self {
+        match standing {
+            AlertCommandStanding::Off => Self::Off,
+            AlertCommandStanding::NotRun => Self::NotRun,
+            AlertCommandStanding::Worked => Self::Worked,
+            AlertCommandStanding::Failed(_) => Self::Failed,
+        }
+    }
 }
 
 fn not_opened(error: OpenBoardError) -> Status {

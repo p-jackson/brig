@@ -50,7 +50,7 @@ test("a Coordinator that is back brings the board back with no reload", async ({
   const banner = page.getByRole("alert");
   await expect(banner).toBeVisible();
 
-  await writeFile(join(home.path, "config.toml"), `board_port = ${new URL(first.url).port}`);
+  await home.keepBoardOn(first.url);
   const second = await home.startCoordinator();
   expect(second.url).toBe(first.url);
   await expect(banner).toBeHidden({ timeout: 20_000 });
@@ -90,4 +90,10 @@ test("a Coordinator that is back but cannot show the board leaves the banner", a
   await expect(banner).toBeVisible();
   await expect(page.locator("main")).toHaveCSS("filter", "grayscale(1)");
   await expect(page.getByRole("button", { name: "Approve" })).toBeDisabled();
+});
+
+test("a Coordinator that would reach this desktop is not started", async ({ home }) => {
+  await writeFile(join(home.path, "config.toml"), 'board_port = "os"\n');
+  await expect(home.startCoordinator()).rejects.toThrow(/would raise notifications/);
+  await expect(home.startCoordinatorWithSetClock()).rejects.toThrow(/would raise notifications/);
 });

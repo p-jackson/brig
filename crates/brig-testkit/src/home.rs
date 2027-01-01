@@ -15,10 +15,11 @@ use snapbox::assert::DEFAULT_ACTION_ENV;
 use snapbox::{Assert, Redactions};
 use tempfile::TempDir;
 
+use crate::alerts::{refuse_real_alerts, sent_alerts};
 use crate::browser::opened_addresses;
-use crate::program::{built_program, outside_herdr};
+use crate::program::{apart_from_the_desktop, built_program};
 use crate::sbx::SbxStandIn;
-use crate::scenario::{empty, opened_in};
+use crate::scenario::{alerts_in, empty, opened_in};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(5);
@@ -74,7 +75,7 @@ impl BrigHome {
     }
 
     pub fn command(&self, program: impl AsRef<OsStr>) -> snapbox::cmd::Command {
-        snapbox::cmd::Command::from_std(outside_herdr(program))
+        snapbox::cmd::Command::from_std(apart_from_the_desktop(program))
             .with_assert(self.assert.clone())
             .timeout(PATIENCE)
     }
@@ -85,7 +86,7 @@ impl BrigHome {
     }
 
     pub fn start_coordinator_with(&self, stand_in: &SbxStandIn) -> Result<RunningCoordinator> {
-        let mut command = outside_herdr(&self.program);
+        let mut command = apart_from_the_desktop(&self.program);
         command
             .args(["coordinator", "run"])
             .stdin(Stdio::null())
@@ -98,14 +99,14 @@ impl BrigHome {
         &self,
         stderr: impl Into<Stdio>,
     ) -> Result<RunningCoordinator> {
-        let mut command = outside_herdr(&self.program);
+        let mut command = apart_from_the_desktop(&self.program);
         command.args(["coordinator", "run"]).stdin(Stdio::null());
         self.start(command, stderr)
     }
 
     pub fn start_coordinator_with_set_clock(&self) -> Result<CoordinatorWithSetClock> {
         let program = built_program("brig-testkit", "coordinator-with-set-clock")?;
-        let mut command = outside_herdr(program);
+        let mut command = apart_from_the_desktop(program);
         command.stdin(Stdio::piped());
         let mut coordinator = self.start(command, File::create(self.log())?)?;
         let child = coordinator.child.as_mut();
@@ -118,6 +119,7 @@ impl BrigHome {
     }
 
     fn start(&self, mut command: Command, stderr: impl Into<Stdio>) -> Result<RunningCoordinator> {
+        refuse_real_alerts(&self.paths)?;
         let child = command
             .env("BRIG_HOME", &self.root)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -136,6 +138,10 @@ impl BrigHome {
 
     pub fn opened_in_the_browser(&self) -> Result<Vec<String>> {
         Ok(opened_addresses(&opened_in(&self.paths))?)
+    }
+
+    pub fn sent_alerts(&self) -> Result<Vec<Vec<String>>> {
+        sent_alerts(&alerts_in(&self.paths))
     }
 
     fn log(&self) -> PathBuf {

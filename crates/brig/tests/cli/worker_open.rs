@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use brig_testkit::{
-    Answer, BrigHome, SbxStandIn, Signal, live_workers_with_no_repository, one_pending_worker,
-    outside_herdr,
+    Answer, BrigHome, SbxStandIn, Signal, apart_from_the_desktop, live_workers_with_no_repository,
+    one_pending_worker,
 };
 use rustix::fs::{Mode, OFlags, open};
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -36,7 +36,7 @@ pub fn wait_until(what: &str, mut is_so: impl FnMut() -> Result<bool>) -> Result
 }
 
 pub fn open_ada(home: &BrigHome, stand_in: &SbxStandIn) -> Command {
-    let mut command = outside_herdr(env!("CARGO_BIN_EXE_brig"));
+    let mut command = apart_from_the_desktop(env!("CARGO_BIN_EXE_brig"));
     command
         .args(["worker", "open", "ada"])
         .envs(stand_in.environment())

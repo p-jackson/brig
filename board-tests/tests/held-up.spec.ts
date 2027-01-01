@@ -630,8 +630,7 @@ test("a lost connection stops the release, and keeps what is written", async ({ 
   await expect(button(page)).toBeDisabled();
   await expect(box(page)).toHaveValue("It went the wrong way");
 
-  const { port } = new URL(first.url);
-  await writeFile(join(home.path, "config.toml"), `board_port = ${port}`);
+  await home.keepBoardOn(first.url);
   await home.startCoordinator();
   await expect(banner).toBeHidden({ timeout: 20_000 });
   await expect(box(page)).toHaveValue("It went the wrong way");

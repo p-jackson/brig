@@ -1,5 +1,6 @@
 //! The Coordinator: its store, its services, its listeners and its configuration.
 
+mod alerts;
 mod attachments;
 mod board_listener;
 mod board_sessions;
@@ -52,6 +53,7 @@ mod worker_port;
 mod worker_service;
 mod workers;
 
+pub use alerts::{AlertCommandStanding, TestAlertError};
 pub use attachments::{Attachment, HandedIn, HandedInResult};
 pub use board_listener::BoardListener;
 pub use board_sessions::{BOARD_SIGN_IN_PATH, OpenBoardError, RedeemBoardLinkError};

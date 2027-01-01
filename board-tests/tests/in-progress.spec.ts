@@ -265,8 +265,7 @@ test.describe("with a card in every column", () => {
     await card(page, 6).click();
     await expect(panel(page)).toContainText("Pick a Task to see it here.");
     await expect(page.locator(".card")).toHaveCount(7);
-    const { port } = new URL(first.url);
-    await writeFile(join(home.path, "config.toml"), `board_port = ${port}`);
+    await home.keepBoardOn(first.url);
     await home.startCoordinator();
     await home.brig("task", "release", "3");
     await expect(banner).toBeHidden({ timeout: 20_000 });

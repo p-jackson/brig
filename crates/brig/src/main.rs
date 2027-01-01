@@ -1,3 +1,4 @@
+mod alert;
 mod answer;
 mod attachment;
 mod batch;
@@ -59,6 +60,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(
+        subcommand,
+        about = "Try out how the Coordinator tells you that you are needed"
+    )]
+    Alert(AlertCommand),
     #[command(about = "Open the board in your browser")]
     Board {
         #[command(subcommand)]
@@ -107,6 +113,12 @@ enum Command {
     WatchedPath(WatchedPathCommand),
     #[command(subcommand, about = "Make, open, list, recreate and remove Workers")]
     Worker(WorkerCommand),
+}
+
+#[derive(Subcommand)]
+enum AlertCommand {
+    #[command(about = "Send a sample Alert and say whether the command for it worked")]
+    Test,
 }
 
 #[derive(Subcommand)]
@@ -357,6 +369,7 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<()> {
     let paths = Paths::from_environment()?;
     match command {
+        Command::Alert(AlertCommand::Test) => alert::test(&paths),
         Command::Board { command: None } => board::open(&paths),
         Command::Board {
             command: Some(BoardCommand::SignOut),

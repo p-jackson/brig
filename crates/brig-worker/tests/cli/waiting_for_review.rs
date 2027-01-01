@@ -3,7 +3,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
-use brig_testkit::{Answer, SbxStandIn, Signal, built_program, outside_herdr};
+use brig_testkit::{Answer, SbxStandIn, Signal, apart_from_the_desktop, built_program};
 use rustix::process::{Pid, kill_process};
 
 use crate::implement::Builder;
@@ -34,7 +34,7 @@ impl Open {
             stand_in.expect(RUN, session)?;
         }
         let home = &builder.agent.home;
-        let child = outside_herdr(built_program("brig", "brig")?)
+        let child = apart_from_the_desktop(built_program("brig", "brig")?)
             .args(["worker", "open", "brig-1"])
             .args(more)
             .envs(stand_in.environment())
