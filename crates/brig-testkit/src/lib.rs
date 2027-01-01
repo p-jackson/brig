@@ -12,6 +12,7 @@ mod refusals;
 mod sbx;
 mod scenario;
 mod usage;
+mod usage_by_stage;
 mod verdicts;
 mod worker;
 

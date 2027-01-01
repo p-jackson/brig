@@ -20,6 +20,7 @@ use crate::in_progress::in_progress;
 use crate::ports::{PORTS_OF_ONE_PROCESS, worker_ports};
 use crate::refusals::refusals;
 use crate::usage::usage;
+use crate::usage_by_stage::usage_by_stage;
 use crate::verdicts::verdicts;
 
 const OPENED: &str = "opened";
@@ -60,6 +61,7 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
         "in-progress" => in_progress(paths),
         "refusals" => refusals(paths),
         "usage" => usage(paths),
+        "usage-by-stage" => usage_by_stage(paths),
         "verdicts" => verdicts(paths),
         "held-task" => held_task(paths),
         "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),

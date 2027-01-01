@@ -93,7 +93,7 @@ pub use task::{
     ImplementedChange, LatestChecks, LatestReview, OpenedPullRequest, PastClaim, Report, Task,
     TaskChange, TaskSummary,
 };
-pub use usage::{DroppedUsage, RecordedUsage};
+pub use usage::{DroppedUsage, RecordedUsage, TaskUsage, UsageUnderClaim};
 pub use verdicts::Verdict;
 pub use waiting::{StuckEnd, StuckReason};
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

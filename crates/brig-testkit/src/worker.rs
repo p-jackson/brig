@@ -112,6 +112,10 @@ impl CallingWorker {
 
     pub async fn reports(&mut self, task_id: i64) -> Result<()> {
         self.plans(task_id, &[]).await?;
+        self.reports_what_it_planned(task_id).await
+    }
+
+    pub async fn reports_what_it_planned(&mut self, task_id: i64) -> Result<()> {
         let request = ReportRequest {
             task_id,
             report_attachment_id: self.attaches(task_id, AttachmentLabel::Report).await?,

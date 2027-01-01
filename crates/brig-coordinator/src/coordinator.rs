@@ -319,10 +319,7 @@ impl Coordinator {
             tokio::select! {
                 () = next => {
                     last_alive_at = self.clock.now();
-                    if let Err(error) = self.store.record_alive(run, last_alive_at).await {
-                        let error: &dyn Error = &error;
-                        tracing::warn!(error, "could not record that the Coordinator is alive");
-                    }
+                    self.record_alive(run, last_alive_at).await;
                     self.feed.tell(Update::Status);
                 }
                 () = self.listening.woke() => {}
@@ -331,7 +328,19 @@ impl Coordinator {
         }
     }
 
-    pub(crate) async fn record_wakes(&self, run: i64) {
+    pub(crate) async fn record_stop(&self, run: i64) {
+        self.record_wakes(run).await;
+        self.record_alive(run, self.clock.now()).await;
+    }
+
+    async fn record_alive(&self, run: i64, at: Timestamp) {
+        if let Err(error) = self.store.record_alive(run, at).await {
+            let error: &dyn Error = &error;
+            tracing::warn!(error, "could not record that the Coordinator is alive");
+        }
+    }
+
+    async fn record_wakes(&self, run: i64) {
         self.listening.look();
         while let Some(woke_at) = self.listening.first_unrecorded_wake() {
             if let Err(error) = self.store.record_wake(run, woke_at).await {

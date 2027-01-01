@@ -11,6 +11,7 @@ mod moves;
 mod progress;
 mod projects;
 mod pull_requests;
+mod read_usage;
 mod refusals;
 mod reports;
 mod repositories;

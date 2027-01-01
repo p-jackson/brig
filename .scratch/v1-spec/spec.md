@@ -809,7 +809,7 @@ Every value in [the limits](#75-limits) that is not one of the first five keys i
 - **Review worktrees and kept prototype commits.**
 - **Board sessions,** hashed, with their last use.
 - **The record of host-side changes.**
-- **When the Coordinator was running:** a start time, a "last alive" time written every minute, and each wake from sleep.
+- **When the Coordinator was running:** a start time, a "last alive" time written every minute and when it stops, and each wake from sleep.
 - **Refusal rows,** and which of them the Operator has seen.
 - **Alerts sent,** each with the episode it belongs to.
 - **Usage rows.**
@@ -896,11 +896,20 @@ Usage is Claude Code's own export of each request's token counts. Brig counts no
 - **Tying a row to a Task and a Stage** is worked out when read and never stored.
   - Task: the one the Worker held at the request's time.
   - Stage: the Stage whose Move next follows the request on that Task, with that Move's Change and round. Requests between an accepted "open" Verdict or an approval and the `Opened` Move belong to open. Every request after a report Task's plan Move belongs to the report Move.
-  - Three buckets beside the Stages: waiting for the Operator; no Move followed; no Task held.
+  - Three buckets beside the Stages: waiting for the Operator, between a "review first" Verdict and its Decision; no Move followed, after the last Move of a Claim; no Task held.
+  - The next Move is looked for under the Claim the request was made under, so the Move of a Worker that takes the Task later does not count.
+  - Being stuck is no bucket, and a Move made again changes nothing. What follows a send-back, or an approval that a Move then drops, belongs to the next Move.
+  - A request's time is when its answer ended, as Claude Code reports it. One that began before a Move and ended after it belongs to what follows the Move. One in the same millisecond as a claim, a Move, a Decision or the end of a Claim belongs to what was before it, because a Worker makes a call only after the request that told it to.
+  - **Two clocks.** Requests carry the Sandbox's time, and everything else the host's. Nothing corrects for a difference, which was within 0.1 seconds in the trial. A slow Sandbox clock moves the first requests of each Stage to the one before, and those just after a claim to no Task held. A fast one moves the last requests of a Stage to the next, by no more than the time an export takes to arrive. The CSV has both times of each request, so a slow clock shows there.
 - **A Worker may send Usage while it holds no Task.** It is booked to the Worker alone. A pending Worker may not, so the Usage of a `claude` that the Repository's setup script runs is refused and lost. A Session that is never given a prompt still makes one row, the quota check at start-up.
 - **A Task worked twice** keeps both attempts' rows, told apart by Worker. A removed or recreated Worker's rows stay with the Tasks it worked.
-- **Reading it.** `GetTaskUsage` gives a Task's Usage by Stage. `ListUsage` is paged by 1,000 rows and takes the last row's id to give the next page.
+- **Reading it.** `GetTaskUsage` gives a Task's Usage by Stage, for each Claim there was: a line for each Stage that ended with its Change, over all its rounds, also when no request was made in it. Then the two buckets a Task can have, and one total.
+  - Under Self-review each skill has a line of its own, except `brig-work`. Everything else is in a line "the rest", so that these add up to the Self-review. At most 20 are named, and as many models for a line.
+  - Sums are of whole millionths of a US dollar and are shown with all six decimals, so that the lines add up to the total as they are shown.
+- **`ListUsage`** is paged by 1,000 rows and takes the last row's id to give the next page.
 - **Gaps.** Every refused export, and everything sent while the Coordinator is down, is lost for good, and nothing in the Session shows it. The Usage section names any stretch inside a Stage when the Coordinator was down, from its own record of when it was running.
+  - It goes from the last time the Coordinator is known to have been up to its next start. After a crash the first can be up to a minute early, so what is named says that Usage may be missing and not that it is.
+  - A sleep is not named. The Sandboxes sleep with the machine, so no request is lost by it.
 
 ### The record of host-side changes
 
@@ -1118,7 +1127,7 @@ A Refusal is the Coordinator's "no" to something a Worker asked of it. It change
 | Tasks in one `AddTasks` | 200 |
 | Dependencies of one Task | 50 |
 | Message on the host service | 4 MiB |
-| `ListUsage` page | 1,000 rows, about 200 kB |
+| `ListUsage` page | 1,000 rows, about 350 kB |
 
 No count cap and no rate limit apply to the host side.
 
@@ -1230,6 +1239,9 @@ The last column says what the Lead's skills allow: freely, only on the Operator'
 - **`brig review`** is the Operator's alone. It prints the path and each Change's key, base and head.
 - **`brig board`** prints no link and cannot work over SSH or on a machine with no browser.
 - **`brig usage show`** prints a Task's Usage by Stage. **`brig usage export`** writes CSV to stdout, every row with Project, Task, Repository, Stage, Change, round, `brig-worker` version and kit hash already worked out, and pages through `ListUsage` itself.
+  - These columns come last, in this order. What is not known is empty. A bucket stands in the Stage's column as `waiting-for-operator`, `no-move-followed` or `no-task-held`, and a report Task's second Stage as `report`.
+  - The Repository is the one the Worker was made for, also for a Task that names none and with no Task held. The version and the hash are those of the Claim, and with no Task held the Worker's.
+  - The round is the Move's, so only checks and Self-review have one.
 - **`brig task list`** folds Tasks that ended more than two weeks ago unless given `--all`.
 - **`brig repo edit`** cannot change a Repository's name.
 

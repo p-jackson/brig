@@ -1,7 +1,9 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use brig_domain::{Usage, UsageFilter, UsageRow};
+use brig_domain::{
+    MissedUsage, Spent, SpentOn, TaskId, Usage, UsageFilter, UsageOfClaim, UsageRow,
+};
 use brig_proto::UnreadExport;
 use brig_proto::otlp::ExportLogsServiceResponse;
 use brig_proto::otlp::logs_service_server::LogsService;
@@ -13,7 +15,7 @@ use tonic::{Request, Response, Status};
 
 use crate::worker_port::WorkerPort;
 use crate::workers::to_its_end;
-use crate::{Coordinator, StoreError};
+use crate::{Coordinator, ReadError, StoreError};
 
 /// One request to the model that a Worker's Claude Code reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,56 @@ pub struct RecordedUsage {
     pub arrived_at: Timestamp,
     /// What was reported.
     pub row: UsageRow,
+    /// The name of the Project of the Task. None when the Worker held no Task.
+    pub project: Option<String>,
+    /// The Task the Worker held at the time of the request.
+    pub task: Option<TaskId>,
+    /// The name of the Repository the Worker was made for.
+    pub repository: Option<String>,
+    /// What the request went on, by the Moves there are now.
+    pub spent_on: SpentOn,
+    /// The version of `brig-worker` the Worker had when it was given the Task, or has when it held
+    /// none.
+    pub brig_worker_version: String,
+    /// The hash of the `brig-worker` kit it had then.
+    pub kit_hash: String,
+}
+
+/// What a Task's requests add up to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskUsage {
+    /// What they add up to under each Claim there was, oldest first.
+    pub claims: Vec<UsageUnderClaim>,
+}
+
+impl TaskUsage {
+    /// What every line of every Claim adds up to.
+    #[must_use]
+    pub fn total(&self) -> Spent {
+        let lines = self.claims.iter().flat_map(|claim| claim.usage.lines());
+        let mut total = Spent::default();
+        for line in lines {
+            total += &line.spent();
+        }
+        total
+    }
+}
+
+/// What a Worker used while it held a Task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageUnderClaim {
+    /// The id of the Worker. Names are used again, and ids never are.
+    pub worker_id: i64,
+    /// The name of the Worker.
+    pub worker: String,
+    /// The version of `brig-worker` the Worker had when it was given the Task.
+    pub brig_worker_version: String,
+    /// The hash of the `brig-worker` kit it had then.
+    pub kit_hash: String,
+    /// The Claim and its Usage by Stage.
+    pub usage: UsageOfClaim,
+    /// The times when the Coordinator was down, oldest first.
+    pub missed: Vec<MissedUsage>,
 }
 
 /// The requests of one Worker that were reported and not taken, for one reason.
@@ -70,13 +122,19 @@ impl Coordinator {
     }
 
     /// At most 1,000 of the rows a filter leaves, in the order they came in.
-    pub async fn usage(&self, filter: &UsageFilter) -> Result<Vec<RecordedUsage>, StoreError> {
+    pub async fn usage(&self, filter: &UsageFilter) -> Result<Vec<RecordedUsage>, ReadError> {
         self.store.usage(filter).await
     }
 
+    /// What a Task's requests add up to, by Stage and Change.
+    pub async fn task_usage(&self, task: TaskId) -> Result<TaskUsage, ReadError> {
+        self.store.task_usage(task).await
+    }
+
     /// What was reported and not taken, by the id of the Worker and then by what failed. A filter
-    /// leaves out what came in wholly before its `since`, and nothing else: a request can come in
-    /// after the time it was made at, and each count is of all there ever were.
+    /// leaves out what came in wholly before its `since` and what Workers sent that never held a Task
+    /// it is about, and nothing else: a request can come in after the time it was made at, and each
+    /// count is of all there ever were.
     pub async fn dropped_usage(
         &self,
         filter: &UsageFilter,
@@ -139,7 +197,9 @@ mod tests {
     use std::fs::{self, File};
     use std::time::Duration;
 
-    use brig_domain::{RefusalRowKind, TaskFilter, WorkerRemoval};
+    use brig_domain::{
+        AttachmentLabel, Move, ProjectName, RefusalRowKind, TaskFilter, UsagePlace, WorkerRemoval,
+    };
     use brig_proto::host::Priority;
     use brig_proto::otlp::any_value::Value;
     use brig_proto::otlp::logs_service_client::LogsServiceClient;
@@ -155,9 +215,11 @@ mod tests {
     use tonic::transport::{Channel, Endpoint};
 
     use super::*;
-    use crate::claims::tests::{add, execute, next};
+    use crate::attachments::tests::attach;
+    use crate::claims::tests::{add, execute, live, made, next, served, start};
     use crate::random_calls::stored::{Rows, Tables};
     use crate::server::tests::{Served, new_worker};
+    use crate::waiting::tests::say_stuck;
     use crate::{Clock, ClockHands, Config, Door, Registration};
 
     const NOW: Timestamp = Timestamp::constant(1_000_000, 0);
@@ -317,6 +379,12 @@ mod tests {
             worker: "ada".into(),
             arrived_at: NOW,
             row,
+            project: None,
+            task: None,
+            repository: None,
+            spent_on: SpentOn::bucket(UsagePlace::NoTaskHeld),
+            brig_worker_version: "0.1.0".into(),
+            kit_hash: "c0ffee".into(),
         };
         let expected = [
             kept(1, row("req_1", Timestamp::constant(999_999, 0))),
@@ -407,9 +475,9 @@ mod tests {
         let coordinator = &served.coordinator;
         let dropped = async |since, until| {
             let filter = UsageFilter {
-                after: None,
                 since,
                 until,
+                ..UsageFilter::default()
             };
             coordinator.dropped_usage(&filter).await.unwrap()
         };
@@ -613,6 +681,7 @@ mod tests {
                 after,
                 since,
                 until,
+                ..UsageFilter::default()
             };
             let rows = served.coordinator.usage(&filter).await.unwrap();
             let ids: Vec<_> = rows.iter().map(|kept| &kept.row.request_id).collect();
@@ -639,5 +708,206 @@ mod tests {
         let rows = coordinator.usage(&UsageFilter::default()).await.unwrap();
         let workers: Vec<_> = rows.iter().map(|kept| kept.worker_id).collect();
         assert_eq!(workers, [first.worker, second.worker]);
+    }
+
+    fn used(id: &str, requested_at: Timestamp) -> UsageRow {
+        UsageRow {
+            requested_at,
+            session_id: "session".into(),
+            request_id: id.into(),
+            model: "model".into(),
+            effort: None,
+            speed: "normal".into(),
+            source: "repl_main_thread".into(),
+            skill_name: None,
+            agent_name: None,
+            input_tokens: 1,
+            output_tokens: 1,
+            cache_read_tokens: 1,
+            cache_write_tokens: 1,
+            duration_ms: 1,
+            estimate_usd_micros: 1,
+        }
+    }
+
+    async fn places(served: &Served) -> Vec<(String, Option<i64>, UsagePlace)> {
+        let rows = served.coordinator.usage(&UsageFilter::default()).await;
+        let rows = rows.unwrap().into_iter();
+        rows.map(|kept| {
+            let task = kept.task.map(|task| task.0);
+            (kept.row.request_id, task, kept.spent_on.place)
+        })
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn being_stuck_or_making_a_move_again_ends_no_stage() {
+        let (time, clock) = Clock::set_at(NOW);
+        let served = served(clock).await;
+        let coordinator = &served.coordinator;
+        let ada = live(coordinator, "ada").await;
+        add(coordinator, "web", Priority::Normal, &[]).await;
+        let task = start(coordinator, ada).await;
+        let label = AttachmentLabel::Plan;
+        let plan = attach(coordinator, ada, task, label, "- Look").await;
+        let plan = made(Move::Plan, task, plan.unwrap());
+        time.pass(MINUTE);
+        coordinator.make_move(ada, plan.clone()).await.unwrap();
+        time.pass(MINUTE);
+        say_stuck(coordinator, ada, task, "Where?").await.unwrap();
+        time.pass(MINUTE);
+        coordinator.make_move(ada, plan).await.unwrap();
+        time.pass(MINUTE);
+        let label = AttachmentLabel::Report;
+        let report = attach(coordinator, ada, task, label, "- There").await;
+        let report = made(Move::Report, task, report.unwrap());
+        coordinator.make_move(ada, report).await.unwrap();
+        let half = Duration::from_secs(30);
+        let rows = ["plan", "before", "stuck", "after", "ended"];
+        let rows = (0..)
+            .zip(rows)
+            .map(|(minute, id)| used(id, NOW + minute * MINUTE + half));
+        let usage = Usage {
+            rows: rows.collect(),
+            ..Usage::default()
+        };
+        coordinator
+            .add_usage(ada, &usage, NOW + 5 * MINUTE)
+            .await
+            .unwrap();
+        let held = Some(task);
+        let expected = [
+            ("plan", held, UsagePlace::Plan),
+            ("before", held, UsagePlace::Report),
+            ("stuck", held, UsagePlace::Report),
+            ("after", held, UsagePlace::Report),
+            ("ended", None, UsagePlace::NoTaskHeld),
+        ];
+        let expected = expected.map(|(id, task, place)| (id.to_owned(), task, place));
+        assert_eq!(places(&served).await, expected);
+        let usage = coordinator.task_usage(TaskId(task)).await.unwrap();
+        assert_eq!(usage.total().requests, 4);
+    }
+
+    #[tokio::test]
+    async fn a_filter_gives_full_pages_of_what_was_asked_for_and_no_row_twice() {
+        let served = served(Clock::set_at(NOW).1).await;
+        let coordinator = &served.coordinator;
+        for name in ["ada", "grace", "joan"] {
+            live(coordinator, name).await;
+        }
+        for project in ["web", "api", "web"] {
+            add(coordinator, project, Priority::Normal, &[]).await;
+        }
+        let claims = "INSERT INTO claims (task_id, worker_id, brig_worker_version, kit_hash,
+                 claimed_at_ms, ended_at_ms)
+             VALUES (1, 1, '1', 'a', 0, 5000), (2, 1, '2', 'b', 5000, 9000),
+                 (3, 2, '1', 'a', 0, 9000), (1, 2, '2', 'b', 9000, NULL)";
+        execute(coordinator, claims).await;
+        let rows = "WITH RECURSIVE numbers (number) AS
+                 (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 12000)
+             INSERT INTO usage_rows (worker_id, requested_at_ms, arrived_at_ms, session_id,
+                 request_id, model, speed, source, input_tokens, output_tokens, cache_read_tokens,
+                 cache_write_tokens, duration_ms, estimate_usd_micros)
+             SELECT 1 + number % 3, 12001 - number, 20000, 's', number, 'm', 'n', 'q', 1, 1, 1, 1,
+                 1, 1
+             FROM numbers";
+        execute(coordinator, rows).await;
+        let dropped = "INSERT INTO dropped_usage VALUES (1, 'model', 1, 1, 1),
+             (2, 'model', 1, 1, 1), (3, 'model', 1, 1, 1)";
+        execute(coordinator, dropped).await;
+        let read = async |mut filter: UsageFilter| {
+            let (mut pages, mut rows) = (Vec::new(), Vec::new());
+            loop {
+                let page = coordinator.usage(&filter).await.unwrap();
+                let Some(last) = page.last() else {
+                    return (pages, rows);
+                };
+                filter.after = Some(last.id);
+                pages.push(page.len());
+                rows.extend(page);
+            }
+        };
+        let (pages, all) = read(UsageFilter::default()).await;
+        assert_eq!(pages, [1_000; 12]);
+        assert!(all.is_sorted_by(|one, next| one.id < next.id));
+        let web: ProjectName = "web".parse().unwrap();
+        let of_web = UsageFilter {
+            project: Some(web.clone()),
+            ..UsageFilter::default()
+        };
+        let of_task = |id| UsageFilter {
+            task: Some(TaskId(id)),
+            ..UsageFilter::default()
+        };
+        let in_the_middle = UsageFilter {
+            since: Some(Timestamp::from_millisecond(1_000).unwrap()),
+            until: Some(Timestamp::from_millisecond(4_000).unwrap()),
+            ..of_task(1)
+        };
+        let of_both = UsageFilter {
+            project: Some(web),
+            ..of_task(2)
+        };
+        for (filter, expected, workers) in [
+            (of_web, 1_667 + 3_000 + 1_000, vec![1, 2]),
+            (of_task(1), 1_667 + 1_000, vec![1, 2]),
+            (of_task(2), 1_333, vec![1]),
+            (in_the_middle, 1_000, vec![1, 2]),
+            (of_both, 0, vec![]),
+        ] {
+            let (pages, rows) = read(filter.clone()).await;
+            let (last, full) = pages.split_last().unwrap_or((&0, &[]));
+            assert!(full.iter().all(|&rows| rows == 1_000), "{pages:?}");
+            assert_eq!(full.len() * 1_000 + last, expected, "{filter:?}");
+            let mut by_hand = all.clone();
+            by_hand.retain(|row| {
+                let at = row.row.requested_at;
+                filter.task.is_none_or(|task| row.task == Some(task))
+                    && filter
+                        .project
+                        .as_ref()
+                        .is_none_or(|project| row.project.as_deref() == Some(project.as_str()))
+                    && filter.since.is_none_or(|since| at >= since)
+                    && filter.until.is_none_or(|until| at < until)
+            });
+            assert_eq!(rows, by_hand);
+            let filter = UsageFilter {
+                since: None,
+                ..filter
+            };
+            let dropped = coordinator.dropped_usage(&filter).await.unwrap();
+            let dropped: Vec<_> = dropped.iter().map(|dropped| dropped.worker_id).collect();
+            assert_eq!(dropped, workers);
+        }
+        let of_task_2 = all.iter().find(|row| row.task == Some(TaskId(2))).unwrap();
+        assert_eq!(of_task_2.brig_worker_version, "2");
+        assert_eq!(of_task_2.kit_hash, "b");
+        let usage = coordinator.task_usage(TaskId(1)).await.unwrap();
+        assert_eq!(usage.total().requests, 2_667);
+    }
+
+    #[tokio::test]
+    async fn a_crash_is_missed_from_the_last_sign_of_life_and_a_sleep_is_not_missed() {
+        let (time, clock) = Clock::set_at(NOW);
+        let served = served(clock).await;
+        let coordinator = &served.coordinator;
+        let ada = live(coordinator, "ada").await;
+        add(coordinator, "web", Priority::Normal, &[]).await;
+        let task = start(coordinator, ada).await;
+        let store = &coordinator.store;
+        let crashed = store.record_start(NOW - MINUTE).await.unwrap();
+        store.record_alive(crashed, NOW + MINUTE).await.unwrap();
+        store.record_wake(crashed, NOW + 30 * MINUTE).await.unwrap();
+        let slept = store.record_start(NOW + 40 * MINUTE).await.unwrap();
+        store.record_wake(slept, NOW + 90 * MINUTE).await.unwrap();
+        time.pass(100 * MINUTE);
+        let usage = coordinator.task_usage(TaskId(task)).await.unwrap();
+        let expected = MissedUsage {
+            from: NOW + 30 * MINUTE,
+            until: NOW + 40 * MINUTE,
+            spent_on: SpentOn::bucket(UsagePlace::NoMoveFollowed),
+        };
+        assert_eq!(usage.claims[0].missed, [expected]);
     }
 }

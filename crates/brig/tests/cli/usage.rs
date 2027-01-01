@@ -44,10 +44,10 @@ fn every_request_is_a_line_of_csv() {
         .assert()
         .code(0)
         .stdout_eq(str![[r#"
-worker,worker_id,requested_at,arrived_at,session_id,request_id,model,effort,speed,source,skill_name,agent_name,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,duration_ms,list_price_estimate_usd
-ada,1,2026-12-28T10:59:59.999Z,2026-12-28T11:01:00.000Z,00000000-0000-4000-8000-000000000001,req_1,claude-sonnet-5-6,,normal,quota_check,,,2,60,20000,30000,2500,0.000013
-ada,1,2026-12-28T11:00:00.000Z,2026-12-28T11:01:00.000Z,00000000-0000-4000-8000-000000000001,req_2,claude-sonnet-5-6,medium,normal,repl_main_thread,,,2,60,20000,30000,2500,0.120000
-grace,2,2026-12-28T11:30:00.250Z,2026-12-28T11:31:00.250Z,00000000-0000-4000-8000-000000000001,req_3,claude-sonnet-5-6,medium,normal,agent:builtin:Explore,code-review,Explore,2,60,20000,30000,2500,0.120000
+worker,worker_id,requested_at,arrived_at,session_id,request_id,model,effort,speed,source,skill_name,agent_name,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,duration_ms,list_price_estimate_usd,project,task,repository,stage,change,round,brig_worker_version,kit_hash
+ada,1,2026-12-28T10:59:59.999Z,2026-12-28T11:01:00.000Z,00000000-0000-4000-8000-000000000001,req_1,claude-sonnet-5-6,,normal,quota_check,,,2,60,20000,30000,2500,0.000013,,,,no-task-held,,,[VERSION],0000000000000000000000000000000000000000000000000000000000000000
+ada,1,2026-12-28T11:00:00.000Z,2026-12-28T11:01:00.000Z,00000000-0000-4000-8000-000000000001,req_2,claude-sonnet-5-6,medium,normal,repl_main_thread,,,2,60,20000,30000,2500,0.120000,,,,no-task-held,,,[VERSION],0000000000000000000000000000000000000000000000000000000000000000
+grace,2,2026-12-28T11:30:00.250Z,2026-12-28T11:31:00.250Z,00000000-0000-4000-8000-000000000001,req_3,claude-sonnet-5-6,medium,normal,agent:builtin:Explore,code-review,Explore,2,60,20000,30000,2500,0.120000,,,,no-task-held,,,[VERSION],0000000000000000000000000000000000000000000000000000000000000000
 
 "#]])
         .stderr_eq("");
@@ -59,7 +59,7 @@ fn what_is_not_a_day_or_not_an_option_exits_2() {
     for arguments in [
         &["--since", "yesterday"][..],
         &["--until", "2026-02-30"],
-        &["--project", "web"],
+        &["--task", "one"],
         &["--json"],
     ] {
         let arguments = ["usage", "export"].iter().chain(arguments);
@@ -172,7 +172,7 @@ fn what_was_dropped_is_told_beside_the_csv_and_logged_once() {
     ] {
         let output = home.brig(["usage", "export"]).args(arguments).assert();
         let told = String::from_utf8_lossy(&output.code(0).get_output().stderr).into_owned();
-        let ending = ", counted over every day and not only those asked for\n";
+        let ending = ", counted over all it ever sent and not only what was asked for\n";
         assert_eq!(told.ends_with(ending), is_told, "{arguments:?}: {told}");
         assert_eq!(told.is_empty(), !is_told);
     }
