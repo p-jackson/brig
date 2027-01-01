@@ -193,6 +193,12 @@ async fn keep(
         decision.reason,
         answered.is_listening
     )
+    .execute(&mut *connection)
+    .await?;
+    query!(
+        "UPDATE workers SET quiet_periods = quiet_periods + 1 WHERE id = ?1",
+        answered.id
+    )
     .execute(connection)
     .await?;
     Ok(())

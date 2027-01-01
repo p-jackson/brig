@@ -114,23 +114,20 @@ impl Drop for HeldWait<'_> {
 
 impl Coordinator {
     pub(crate) async fn say_stuck(
-        &self,
+        self: &Arc<Self>,
         worker: i64,
         stuck: &NewStuckReason,
     ) -> Result<(), WorkerCallError> {
-        let (at, task) = (self.clock.now(), stuck.task);
-        let (store, alerts) = (self.store.clone(), Arc::clone(&self.alerts));
-        let stuck = stuck.clone();
-        let said = to_its_end(async move {
-            let said = store.say_stuck(worker, &stuck, at).await;
-            if said.is_ok() {
-                alerts.look_again();
-            }
-            said
-        });
-        self.answer(worker, said).await?;
-        self.feed.tell(Update::Task(task));
-        Ok(())
+        let (coordinator, stuck) = (Arc::clone(self), stuck.clone());
+        to_its_end(async move {
+            let at = coordinator.clock.now();
+            let said = coordinator.store.say_stuck(worker, &stuck, at);
+            coordinator.answer(worker, said).await?;
+            coordinator.alerts.look_again();
+            coordinator.feed.tell(Update::Task(stuck.task));
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn resume(&self, worker: i64, task: TaskId) -> Result<(), WorkerCallError> {
@@ -188,7 +185,7 @@ pub mod tests {
     const PATIENCE: Duration = Duration::from_secs(20);
 
     pub async fn say_stuck(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         worker: i64,
         task_id: i64,
         reason: &str,

@@ -20,16 +20,28 @@ pub struct Silence<'a> {
     listening: &'a Listening,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Heard {
+    at: Duration,
+    quiet_period: i64,
+}
+
 pub struct Holder {
     pub claim: i64,
     pub worker: i64,
     pub worker_name: String,
     pub task: TaskId,
+    pub quiet_period: i64,
 }
 
 impl Silence<'_> {
     pub fn is_silent(&self, worker: i64) -> bool {
         self.time_left(worker).is_none()
+    }
+
+    pub fn is_silent_in(&self, worker: i64, quiet_period: i64) -> bool {
+        self.listening.catch_up(worker, quiet_period);
+        self.is_silent(worker)
     }
 
     fn time_left(&self, worker: i64) -> Option<Duration> {
@@ -41,6 +53,7 @@ impl Silence<'_> {
 }
 
 pub struct Listening {
+    clock: Clock,
     listened: Mutex<Listened>,
     woke: Notify,
 }
@@ -48,7 +61,7 @@ pub struct Listening {
 struct Listened {
     since: Duration,
     asleep: Duration,
-    heard: BTreeMap<i64, Duration>,
+    heard: BTreeMap<i64, Heard>,
     unrecorded_wakes: Vec<Timestamp>,
 }
 
@@ -56,6 +69,7 @@ impl Listening {
     pub fn start(clock: &Clock) -> Self {
         let moment = clock.moment();
         Self {
+            clock: clock.clone(),
             listened: Mutex::new(Listened {
                 since: moment.awake,
                 asleep: moment.asleep,
@@ -66,14 +80,31 @@ impl Listening {
         }
     }
 
-    pub fn hear(&self, worker: i64, clock: &Clock) {
-        let mut listened = self.lock();
-        listened.heard.insert(worker, clock.moment().awake);
+    pub fn know(&self, quiet_periods: impl IntoIterator<Item = (i64, i64)>) {
+        let known = quiet_periods.into_iter().map(|(worker, quiet_period)| {
+            let at = Duration::ZERO;
+            (worker, Heard { at, quiet_period })
+        });
+        self.lock().heard.extend(known);
     }
 
-    pub fn look(&self, clock: &Clock) -> Moment {
+    pub fn hear(&self, worker: i64) {
         let mut listened = self.lock();
-        let moment = clock.moment();
+        listened.heard.entry(worker).or_default().at = self.clock.moment().awake;
+    }
+
+    pub fn catch_up(&self, worker: i64, quiet_period: i64) {
+        let mut listened = self.lock();
+        let heard = listened.heard.entry(worker).or_default();
+        if heard.quiet_period < quiet_period {
+            let at = self.clock.moment().awake;
+            *heard = Heard { at, quiet_period };
+        }
+    }
+
+    pub fn look(&self) -> Moment {
+        let mut listened = self.lock();
+        let moment = self.clock.moment();
         let asleep = moment.asleep.saturating_sub(listened.asleep);
         if asleep >= SHORTEST_SLEEP {
             tracing::info!(?asleep, "the machine woke from sleep");
@@ -100,7 +131,7 @@ impl Listening {
     fn quiet_since(&self, worker: i64) -> Duration {
         let listened = self.lock();
         let heard = listened.heard.get(&worker).copied();
-        heard.unwrap_or_default().max(listened.since)
+        heard.unwrap_or_default().at.max(listened.since)
     }
 
     fn lock(&self) -> MutexGuard<'_, Listened> {
@@ -119,8 +150,16 @@ impl Listening {
 }
 
 impl Coordinator {
+    pub(crate) async fn count_silence_afresh(&self, worker: i64) {
+        self.listening.hear(worker);
+        if let Ok(quiet_period) = self.store.quiet_period(worker).await {
+            self.listening.catch_up(worker, quiet_period);
+        }
+        self.heard.notify_one();
+    }
+
     pub(crate) fn silence(&self) -> Silence<'_> {
-        let moment = self.listening.look(&self.clock);
+        let moment = self.listening.look();
         let minutes = u64::from(self.config.silent_after_minutes);
         Silence {
             now: moment.now,
@@ -144,7 +183,9 @@ impl Coordinator {
                             worker,
                             worker_name,
                             task,
+                            quiet_period,
                         } = holder;
+                        self.listening.catch_up(worker, quiet_period);
                         if let Some(left) = silence.time_left(worker) {
                             until_next_look = until_next_look.min(left);
                             if silent.contains(&claim) {
@@ -199,7 +240,7 @@ mod tests {
         let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
         let listening = Listening::start(&clock);
         let wake = || {
-            listening.look(&clock);
+            listening.look();
             listening.first_unrecorded_wake()
         };
         time.pass(20 * MINUTE);
@@ -224,7 +265,7 @@ mod tests {
         let clock = Clock::system();
         let listening = Listening::start(&clock);
         clock.sleep(Duration::from_millis(20)).await;
-        listening.look(&clock);
+        listening.look();
         assert_eq!(listening.first_unrecorded_wake(), None);
         assert!(clock.moment().awake >= Duration::from_millis(20));
     }

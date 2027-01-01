@@ -30,6 +30,12 @@ pub struct Moment {
     pub asleep: Duration,
 }
 
+impl Moment {
+    fn passed(self) -> Duration {
+        self.awake + self.asleep
+    }
+}
+
 impl ClockHands {
     /// Lets time pass on a machine that is awake.
     pub fn pass(&self, duration: Duration) {
@@ -126,7 +132,9 @@ impl Clock {
             }
             Source::Set(moment) => {
                 let mut moment = moment.clone();
-                if moment.wait_for(|moment| moment.now >= end).await.is_err() {
+                let most = moment.borrow().passed() + duration;
+                let is_over = |moment: &Moment| moment.now >= end || moment.passed() >= most;
+                if moment.wait_for(is_over).await.is_err() {
                     pending::<()>().await;
                 }
             }

@@ -42,9 +42,9 @@ impl Verdict {
 }
 
 impl Coordinator {
-    pub(crate) fn stop_waiting(&self, worker: Option<i64>) {
+    pub(crate) async fn stop_waiting(&self, worker: Option<i64>) {
         if let Some(worker) = worker {
-            self.listening.hear(worker, &self.clock);
+            self.count_silence_afresh(worker).await;
         }
     }
 }

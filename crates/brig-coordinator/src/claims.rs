@@ -103,8 +103,7 @@ impl Coordinator {
     ) -> Result<T, WorkerCallError> {
         let answer = call.await;
         if matches!(answer, Ok(_) | Err(WorkerCallError::NoLongerHeld(_))) {
-            self.listening.hear(worker, &self.clock);
-            self.heard.notify_one();
+            self.count_silence_afresh(worker).await;
         }
         answer
     }
@@ -117,7 +116,7 @@ impl Coordinator {
     /// Answers a Worker that asks what to work on: the Task it holds, or else one that is newly
     /// claimed for it, or none when there is nothing it may claim.
     pub async fn next_task(&self, worker: i64) -> Result<Option<NextTask>, WorkerCallError> {
-        self.listening.hear(worker, &self.clock);
+        self.listening.hear(worker);
         let silence = self.silence();
         let next = self
             .answer(worker, self.store.next_task(worker, &silence))
@@ -392,7 +391,7 @@ pub mod tests {
     }
 
     pub async fn everything_that_names_a_task(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         worker: i64,
         task: i64,
         attachment: i64,

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT quiet_periods FROM workers WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "quiet_periods",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "quiet_periods"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "18656636ce31715c3d4263ce022473518f7cc7713a44b2df5ff2fd5c8bcaba04"
+}

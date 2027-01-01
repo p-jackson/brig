@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE workers SET last_check_in_at_ms = ?1, quiet_periods = quiet_periods + 1\n           WHERE id = ?2 AND removed_at_ms IS NULL\n           RETURNING confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "is_confirmed!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "48485a6d811720c0f69d73169eaa6539013c54afb63647b1a6bf9787507b8b53"
+}

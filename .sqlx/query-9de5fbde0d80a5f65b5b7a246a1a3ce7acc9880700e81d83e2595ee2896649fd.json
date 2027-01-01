@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.id AS \"id!\", claims.task_id, claims.worker_id, workers.name\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.ended_at_ms IS NULL\n                   AND claims.id NOT IN (SELECT claim_id FROM claims_waiting_for_review)\n               ORDER BY claims.id",
+  "query": "SELECT claims.id AS \"id!\", claims.task_id, claims.worker_id, workers.name,\n                   workers.quiet_periods\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.ended_at_ms IS NULL\n                   AND claims.id NOT IN (SELECT claim_id FROM claims_waiting_for_review)\n               ORDER BY claims.id",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "name"
           }
         }
+      },
+      {
+        "name": "quiet_periods",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "quiet_periods"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "77ee940cda4882240f4d6fdb04ad14793a2f3c36dfa0b45b1c8430308dba9e19"
+  "hash": "9de5fbde0d80a5f65b5b7a246a1a3ce7acc9880700e81d83e2595ee2896649fd"
 }

@@ -174,7 +174,8 @@ impl Store {
 
     pub async fn holders_to_hear_from(&self) -> Result<Vec<Holder>, StoreError> {
         query!(
-            r#"SELECT claims.id AS "id!", claims.task_id, claims.worker_id, workers.name
+            r#"SELECT claims.id AS "id!", claims.task_id, claims.worker_id, workers.name,
+                   workers.quiet_periods
                FROM claims JOIN workers ON workers.id = claims.worker_id
                WHERE claims.ended_at_ms IS NULL
                    AND claims.id NOT IN (SELECT claim_id FROM claims_waiting_for_review)
@@ -185,10 +186,26 @@ impl Store {
             worker: row.worker_id,
             worker_name: row.name,
             task: TaskId(row.task_id),
+            quiet_period: row.quiet_periods,
         })
         .fetch_all(&self.pool)
         .await
         .map_err(StoreError::Read)
+    }
+
+    pub async fn quiet_period(&self, worker: i64) -> Result<i64, StoreError> {
+        query_scalar!("SELECT quiet_periods FROM workers WHERE id = ?1", worker)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(StoreError::Read)
+    }
+
+    pub async fn quiet_periods(&self) -> Result<Vec<(i64, i64)>, StoreError> {
+        query!("SELECT id, quiet_periods FROM workers")
+            .map(|row| (row.id, row.quiet_periods))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(StoreError::Read)
     }
 
     pub async fn claim(
@@ -293,7 +310,8 @@ async fn check_in(
 ) -> Result<bool, WorkerCallError> {
     let at = at.as_millisecond();
     query_scalar!(
-        r#"UPDATE workers SET last_check_in_at_ms = ?1 WHERE id = ?2 AND removed_at_ms IS NULL
+        r#"UPDATE workers SET last_check_in_at_ms = ?1, quiet_periods = quiet_periods + 1
+           WHERE id = ?2 AND removed_at_ms IS NULL
            RETURNING confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool""#,
         at,
         worker
