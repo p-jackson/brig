@@ -4,6 +4,7 @@ use std::num::NonZeroU16;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use brig_domain::LinearWorkspace;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
@@ -65,6 +66,10 @@ pub struct Config {
     /// How many days after its end a Task is folded away: at least 1.
     #[serde(deserialize_with = "whole_number::<_, 1, { u32::MAX }>")]
     pub fold_ended_after_days: u32,
+    /// The Operator's Linear workspace. None when it is not set, and then the board links no Ticket
+    /// in Linear.
+    #[serde(deserialize_with = "linear_workspace")]
+    pub linear_workspace: Option<LinearWorkspace>,
 }
 
 /// Where a new Worker's port comes from.
@@ -129,6 +134,7 @@ impl Default for Config {
             alert_command: Some(CommandLine::new(SENDS_AN_ALERT.0, SENDS_AN_ALERT.1)),
             silent_after_minutes: 15,
             fold_ended_after_days: 14,
+            linear_workspace: None,
         }
     }
 }
@@ -168,6 +174,13 @@ fn command_or_none<'de, D: Deserializer<'de>>(
     (!words.is_empty())
         .then(|| words.try_into().map_err(D::Error::custom))
         .transpose()
+}
+
+fn linear_workspace<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LinearWorkspace>, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    name.parse().map(Some).map_err(D::Error::custom)
 }
 
 fn worker_ports<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WorkerPorts, D::Error> {
@@ -254,6 +267,7 @@ mod tests {
             })),
             silent_after_minutes: 15,
             fold_ended_after_days: 14,
+            linear_workspace: None,
         };
         assert_eq!(absent, defaults);
         assert_eq!(read("").unwrap(), defaults);
@@ -266,7 +280,7 @@ mod tests {
              usage_rows_per_hour = 3\nworker_ports = \"os\"\nboard_port = \"os\"\n\
              browser_command = [\"firefox\", \"--new-window\"]\n\
              alert_command = [\"herdr\", \"{title}\"]\nsilent_after_minutes = 10\n\
-             fold_ended_after_days = 1\n",
+             fold_ended_after_days = 1\nlinear_workspace = \"acme\"\n",
         );
         let expected = Config {
             attachment_bytes: 65_536,
@@ -279,6 +293,7 @@ mod tests {
             alert_command: Some(command(&["herdr", "{title}"])),
             silent_after_minutes: 10,
             fold_ended_after_days: 1,
+            linear_workspace: Some("acme".parse().unwrap()),
         };
         assert_eq!(config.unwrap(), expected);
     }
@@ -339,6 +354,17 @@ mod tests {
         ] {
             assert!(refusal(text).contains("invalid type"), "{text}");
         }
+    }
+
+    #[test]
+    fn a_workspace_that_is_not_one_part_of_a_path_is_refused() {
+        for name in ["", "..", "acme/team", "acme?a", "https://linear.app/acme/"] {
+            let refusal = refusal(&format!("linear_workspace = \"{name}\""));
+            let expected = "expected the <name> in linear.app/<name>/";
+            assert!(refusal.contains(expected), "{refusal}");
+            assert!(refusal.contains("| linear_workspace"), "{refusal}");
+        }
+        assert!(refusal("linear_workspace = 1").contains("invalid type"));
     }
 
     #[test]

@@ -34,6 +34,7 @@ mod ticket;
 mod verdict;
 mod waiting;
 mod watched_path;
+mod web_address;
 mod words;
 mod worker;
 mod worker_token;
@@ -76,6 +77,7 @@ pub use task::{
     ClaimId, LONGEST_DESCRIPTION, NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId,
     TaskKind, TaskState,
 };
+pub use ticket::{LinearWorkspace, NotALinearWorkspace, NotATicket, Ticket};
 pub use verdict::{
     Cause, CausesOfChange, ChangeInVerdict, ClaimMarks, CoveredCommit, CoveredCommits,
     GivenVerdict, Recommendation,
@@ -85,6 +87,7 @@ pub use watched_path::{
     DefaultWatchedPath, MOST_WATCHED_PATHS, NotAPattern, WatchedPath, WatchedPathEdit,
     WatchedPathMatch, WatchedPaths,
 };
+pub use web_address::WebAddress;
 pub use words::NotAWord;
 pub use worker::{NewWorker, PaneHold, WorkStanding, WorkerName, WorkerRemoval, sandbox_name};
 pub use worker_token::{TokenHash, WorkerToken};

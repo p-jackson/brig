@@ -22,7 +22,7 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
   |
 2 | colour = "red"
   | ^^^^^^
-unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`, `browser_command`, `alert_command`, `silent_after_minutes`, `fold_ended_after_days`
+unknown field `colour`, expected one of `attachment_bytes`, `attachments_per_claim`, `worker_calls_per_minute`, `usage_rows_per_hour`, `worker_ports`, `board_port`, `browser_command`, `alert_command`, `silent_after_minutes`, `fold_ended_after_days`, `linear_workspace`
 
 "#]]);
     assert!(!home.paths().data_directory().exists());
@@ -60,6 +60,24 @@ error: [HOME]/config.toml is not a valid configuration: TOML parse error at line
 1 | fold_ended_after_days = 0
   |                         ^
 0 is not from 1 to 4294967295
+
+"#]]);
+}
+
+#[test]
+fn a_linear_workspace_that_is_an_address_refuses_the_start() {
+    let home = new_home().unwrap();
+    write_config(&home, "linear_workspace = \"linear.app/acme\"\n").unwrap();
+    home.brig(["coordinator", "run"])
+        .assert()
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error: [HOME]/config.toml is not a valid configuration: TOML parse error at line 1, column 20
+  |
+1 | linear_workspace = "linear.app/acme"
+  |                    ^^^^^^^^^^^^^^^^^
+expected the <name> in linear.app/<name>/ and nothing around it: 1 to 100 letters, digits, `-` and `_`
 
 "#]]);
 }

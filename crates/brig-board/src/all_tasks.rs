@@ -9,8 +9,12 @@ use topcoat::router::request::uri;
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
 use topcoat::view::{View, component, emit, live, view};
 
-use crate::address::{Address, Filter, View as BoardView, filter_id, fold_id, project_id, row_id};
+use crate::address::{
+    Address, Filter, View as BoardView, filter_id, fold_id, project_id, pull_request_id, row_id,
+    ticket_id,
+};
 use crate::decisions::only_on_what_there_is;
+use crate::links::{pull_request_or_requests, pull_requests, ticket, urls_of};
 use crate::page::frame;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{Standing, numbered};
@@ -61,6 +65,8 @@ struct Row {
     standing: Standing,
     dependencies: Option<String>,
     worker: Option<String>,
+    ticket: Option<String>,
+    pull_requests: Vec<String>,
 }
 
 impl Listed {
@@ -85,6 +91,8 @@ async fn read(cx: &Cx, updates: &SignedInUpdates<'_>, filter: Filter) -> Result<
             standing: Standing::of(task, is_complete),
             dependencies: (!is_said).then(|| numbered(&task.depends_on)),
             worker: task.claim.as_ref().map(|claim| claim.worker.clone()),
+            ticket: task.ticket.clone(),
+            pull_requests: urls_of(&task.pull_requests),
         }
     };
     let mut projects: BTreeMap<&str, Vec<&TaskSummary>> = BTreeMap::new();
@@ -221,6 +229,27 @@ async fn rows(cx: &Cx, rows: &[Row], address: &Address) -> Result<impl View> {
                             <span class="detail">(&row.standing.detail)</span>
                             <span class="worker">(row.worker.as_deref().unwrap_or_default())</span>
                         </a>
+                        if row.ticket.is_some() || !row.pull_requests.is_empty() {
+                            <p class="leads dim">
+                                if let Some(identifier) = &row.ticket {
+                                    <span>
+                                        "Ticket "
+                                        ticket(identifier: identifier, id: ticket_id(row.id))
+                                    </span>
+                                    " "
+                                }
+                                if !row.pull_requests.is_empty() {
+                                    <span>
+                                        (pull_request_or_requests(row.pull_requests.len()))
+                                        " "
+                                        pull_requests(
+                                            urls: &row.pull_requests,
+                                            id: pull_request_id(row.id),
+                                        )
+                                    </span>
+                                }
+                            </p>
+                        }
                     </li>
                 }
             </ul>

@@ -1477,7 +1477,11 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 ### Links
 
 - **Tickets.** A GitHub identifier links to its issue. A Linear one links only if the Operator has set their workspace name.
-- **Pull requests** are links.
+- **Pull requests** are links. Each reads `owner/repo#12`, which Brig makes from the address it leads to. Only a complete Task has any.
+- **They show wherever the identifier or the pull request does:** on a card, in All Tasks, in the panel with its history, and in Follow-ups. On a card and in All Tasks they stand below what picks the Task and are not part of it.
+- **An address is always put together from parts that Brig parsed.** An identifier or an address that it cannot parse stays plain text.
+- **Each opens in a new tab,** which is told neither the board's address nor the page that opened it, so a box that is open and what was written in it stay. Its name says so to a screen reader.
+- **They still work while the connection is lost,** because they change nothing and need nothing of the Coordinator.
 - Links inside Worker-written text stay plain text.
 
 ### A lost connection

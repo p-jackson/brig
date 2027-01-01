@@ -23,6 +23,7 @@ use crate::adding::{Choices, form, no_form, offer, why_no_form};
 use crate::address::{ADDED, Adding, Address, DEALT_WITH, View as BoardView, follow_up_id};
 use crate::counts::count_in_a_tab;
 use crate::decisions::only_on_what_there_is;
+use crate::links::{pull_request_or_requests, pull_requests, urls_of};
 use crate::page::frame;
 use crate::session::{SignedInUpdates, coordinator, logged};
 
@@ -85,7 +86,6 @@ impl Item {
     fn of(follow_up: FollowUp, tasks: &[TaskSummary]) -> Option<Self> {
         let at = tasks.binary_search_by_key(&follow_up.task, |task| task.id);
         let task = tasks.get(at.ok()?)?;
-        let pull_requests = task.pull_requests.iter();
         Some(Self {
             id: follow_up.id,
             worker: follow_up.worker,
@@ -93,7 +93,7 @@ impl Item {
             title: task.title.clone(),
             project: task.project.clone(),
             repository: task.repository.clone(),
-            pull_requests: pull_requests.map(|opened| opened.url.clone()).collect(),
+            pull_requests: urls_of(&task.pull_requests),
             standing: match (follow_up.is_dealt_with, follow_up.became) {
                 (false, _) => Standing::Open,
                 (true, None) => Standing::DealtWith,
@@ -432,12 +432,12 @@ async fn origin(cx: &Cx, item: &Item, address: &Address) -> Result<impl View> {
         </p>
         if !item.pull_requests.is_empty() {
             <p class="dim">
-                if item.pull_requests.len() == 1 {
-                    "Pull request of that Task: "
-                } else {
-                    "Pull requests of that Task: "
-                }
-                (item.pull_requests.join(", "))
+                (pull_request_or_requests(item.pull_requests.len()))
+                " of that Task: "
+                pull_requests(
+                    urls: &item.pull_requests,
+                    id: format!("{}-pull-request", follow_up_id(item.id)),
+                )
             </p>
         }
     })
@@ -682,6 +682,7 @@ mod tests {
 
     use super::*;
     use crate::all_tasks::tests::part;
+    use crate::links::tests::links_outside;
     use crate::server::tests::{Pages, on_pages, on_pages_of_scenario};
 
     async fn every(pages: &Pages) -> Vec<FollowUp> {
@@ -739,9 +740,13 @@ mod tests {
                 assert!(shown.contains(&writer), "{shown}");
                 assert!(shown.contains(&format!(">Task {}: ", follow_up.task)));
                 assert!(shown.contains(&format!(" id=\"d{id}-1\"")), "{shown}");
-                let pulls = shown.contains("https://github.com/corner-shop/shop/pull/42");
-                assert_eq!(pulls, follow_up.worker == "ada");
-                assert!(!shown.contains("href=\"https:"), "{shown}");
+                let pulls = ["41", "42"].map(|number| {
+                    let url = format!("https://github.com/corner-shop/shop/pull/{number}");
+                    (url, format!("corner-shop/shop#{number}"))
+                });
+                let is_hers = follow_up.worker == "ada";
+                let expected = if is_hers { &pulls[..] } else { &[] };
+                assert_eq!(links_outside(shown), expected);
             }
         })
         .await;

@@ -12,9 +12,11 @@ use topcoat::view::{View, component, emit, live, view};
 
 use crate::address::{
     Address, Filter, IN_PROGRESS, View as BoardView, card_id, counts_id, project_id, row_id,
+    ticket_id,
 };
 use crate::all_tasks::no_tasks_yet;
 use crate::decisions::only_on_what_there_is;
+use crate::links::ticket;
 use crate::page::frame;
 use crate::results::{examined, outcome_in_words};
 use crate::session::{SignedInUpdates, coordinator};
@@ -389,12 +391,14 @@ async fn card(cx: &Cx, card: &Card, address: &Address) -> Result<impl View> {
                     (card.id.to_string())
                     " \u{b7} "
                     (&card.worker)
-                    if let Some(ticket) = &card.ticket {
-                        " \u{b7} "
-                        (ticket)
-                    }
                 </span>
             </a>
+            if let Some(identifier) = &card.ticket {
+                <p class="leads dim">
+                    "Ticket "
+                    ticket(identifier: identifier, id: ticket_id(card.id))
+                </p>
+            }
         </li>
     })
 }

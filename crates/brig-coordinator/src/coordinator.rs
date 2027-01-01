@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use brig_domain::{
-    HistoryFilter, NewTasks, ProjectName, ProjectRename, ShownClaim, TaskAndReason, TaskEdit,
-    TaskFilter, TaskId,
+    HistoryFilter, LinearWorkspace, NewTasks, ProjectName, ProjectRename, ShownClaim,
+    TaskAndReason, TaskEdit, TaskFilter, TaskId,
 };
 use jiff::Timestamp;
 use tokio::sync::Notify;
@@ -271,6 +271,12 @@ impl Coordinator {
     #[must_use]
     pub fn fold_ended_after_days(&self) -> u32 {
         self.config.fold_ended_after_days
+    }
+
+    /// The Operator's Linear workspace, when the configuration names it.
+    #[must_use]
+    pub fn linear_workspace(&self) -> Option<&LinearWorkspace> {
+        self.config.linear_workspace.as_ref()
     }
 
     /// One Task in full.

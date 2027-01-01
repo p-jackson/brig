@@ -68,7 +68,8 @@ test.describe("with a card in every column", () => {
       const mark = card(page, 9).locator(".marks > span", { hasText: words });
       await expect(mark.locator(".said")).toHaveCount(isSeen ? 1 : 0);
     }
-    await expect(card(page, 6)).toContainText("#6 \u00b7 shop-4 \u00b7 ada/shop#12");
+    await expect(card(page, 6)).toContainText("#6 \u00b7 shop-4");
+    await expect(page.locator("#card-6")).toContainText("Ticket ada/shop#12");
     const docs = page.locator(".project", { hasText: "docs" });
     await expect(docs).toContainText("Nothing in progress.");
     await expect(docs.locator(".column")).toHaveCount(0);
