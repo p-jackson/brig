@@ -3,13 +3,14 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_coordinator::Paths;
-use brig_proto::host::{ListUsageRequest, UsageRow};
+use brig_proto::host::{DroppedUsage, ListUsageRequest, UsageRow};
 use clap::Args;
 use jiff::Timestamp;
 use jiff::civil::Date;
 
 use crate::client::call;
 use crate::history;
+use crate::output::{local_time, warn};
 
 const MICROS_IN_ONE: u32 = 1_000_000;
 const COLUMNS: [&str; 18] = [
@@ -58,13 +59,28 @@ pub fn export(paths: &Paths, days: &Days) -> Result<()> {
         };
         let page = call(paths, async |client| client.list_usage(request).await)?;
         let Some(last) = page.rows.last() else {
-            return Ok(());
+            return page.dropped.iter().try_for_each(warn_of);
         };
         after_id = Some(last.id);
         for row in &page.rows {
             writeln!(stdout, "{}", line(row)?)?;
         }
     }
+}
+
+fn warn_of(dropped: &DroppedUsage) -> Result<()> {
+    let requests = match dropped.count {
+        1 => "1 request".to_owned(),
+        count => format!("{count} requests"),
+    };
+    warn(&format!(
+        "{requests} of Worker {} could not be kept because of {}, from {} to {}",
+        dropped.worker,
+        dropped.failed,
+        local_time(dropped.first_at_ms)?,
+        local_time(dropped.last_at_ms)?
+    ));
+    Ok(())
 }
 
 fn line(row: &UsageRow) -> Result<String> {

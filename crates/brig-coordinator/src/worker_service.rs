@@ -1706,6 +1706,8 @@ mod tests {
     const OTHER_LOGS: &str = "/opentelemetry.proto.collector.logs.v1.LogsService/Import";
     const UNKNOWN_FIELD: &str = "\x78\x01";
 
+    const ONE_MIB: usize = 1_048_576;
+
     fn export(registration: &Registration) -> Sent {
         Sent {
             path: EXPORT_PATH,
@@ -1719,7 +1721,7 @@ mod tests {
     async fn an_export_passes_every_check_but_the_version_and_what_is_strict() {
         let served = Served::new(Clock::system()).await;
         let ada = coordinator_with_tasks(&served).await;
-        let largest = framed(&UNKNOWN_FIELD.repeat(LONGEST_EXPORT / 2));
+        let largest = framed(&UNKNOWN_FIELD.repeat(ONE_MIB / 2));
         for body in [framed(""), framed(UNKNOWN_FIELD), largest] {
             let taken = Sent {
                 body,
@@ -1730,7 +1732,7 @@ mod tests {
         let unknown_call = (RefusalKind::UnknownCall, None);
         let malformed = |reason| (RefusalKind::Malformed, Some(reason));
         let guess = |sent: &mut Sent| sent.authorization = "Bearer guess".into();
-        let too_long = |sent: &mut Sent| sent.body = framed(&"x".repeat(LONGEST_EXPORT + 1));
+        let too_long = |sent: &mut Sent| sent.body = framed(&"x".repeat(ONE_MIB + 1));
         let cases: [(fn(&mut Sent), _, _); 12] = [
             (guess, (RefusalKind::Identity, None), "Export - - -"),
             (
@@ -1808,6 +1810,8 @@ mod tests {
             .coordinator
             .register_worker(new_worker("grace"), Door::Socket);
         let grace = grace.await.unwrap();
+        let confirmed = served.coordinator.confirm_worker(&grace.name, Door::Socket);
+        confirmed.await.unwrap();
         hello(&ada).await;
         let take = async |count| {
             for _ in 0..count {

@@ -26,11 +26,13 @@ mod workers;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode};
 use sqlx::{SqlitePool, query};
+use tokio::sync::Mutex;
 
 use crate::Paths;
 
@@ -83,6 +85,7 @@ const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
+    turn_to_write: Arc<Mutex<()>>,
 }
 
 impl Store {
@@ -101,7 +104,10 @@ impl Store {
         let pool = SqlitePool::connect_with(options)
             .await
             .map_err(|source| StoreError::Open { path, source })?;
-        let store = Self { pool };
+        let store = Self {
+            pool,
+            turn_to_write: Arc::default(),
+        };
         match store.migrate(paths, migrations, is_new).await {
             Ok(()) => Ok(store),
             Err(error) => {

@@ -279,6 +279,19 @@ async fn free_name(
     }
 }
 
+impl Store {
+    pub async fn is_confirmed(&self, worker: i64) -> Result<bool, StoreError> {
+        query_scalar!(
+            r#"SELECT confirmed_at_ms IS NOT NULL AS "is_confirmed!: bool" FROM workers
+               WHERE id = ?1"#,
+            worker
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+}
+
 async fn standing(
     connection: &mut SqliteConnection,
     name: &WorkerName,

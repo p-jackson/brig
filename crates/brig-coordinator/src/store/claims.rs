@@ -3,18 +3,19 @@ use std::cmp::Reverse;
 use brig_domain::{RiskLevel, ShownClaim, TaskId, TaskKind, TaskState, WorkStanding};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
-use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
+use sqlx::sqlite::SqliteConnection;
 use sqlx::{query, query_as, query_scalar};
 
 use super::Store;
 use super::attachments::may_read_workers_text;
+use super::changes::Writing;
 use super::tasks::{is_in_project, summaries, task};
 use crate::claims::{ClaimEnd, LostTask, NextTask, Standing, WorkerCallError};
 use crate::silence::{Holder, Silence};
 use crate::{PastClaim, StoreError, Task, TaskSummary};
 
 pub struct Call {
-    pub transaction: SqliteTransaction<'static>,
+    pub transaction: Writing,
     worker: i64,
     pub held: Option<Held>,
     lost: Option<LostTask>,

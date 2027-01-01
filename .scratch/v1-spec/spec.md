@@ -791,6 +791,7 @@ Every value in [the limits](#75-limits) that is not one of the first five keys i
 - sqlx 0.9.1 with SQLite, in `brig-coordinator` only. Write-ahead logging, foreign keys on, `STRICT` tables.
 - Migrations are embedded with `sqlx::migrate!`, applied when the Coordinator starts, and forward-only. The database file is copied aside before one runs.
 - The Coordinator reads time from one injected clock.
+- Changes get their turn to write in the order they asked for it. A Usage export is written 100 rows at a time and takes no turn when it holds nothing new, so a flood of Usage holds up no Decision and no Move for long.
 - **Nothing is ever deleted from the record in v1,** and nothing is pruned: not Usage rows, not the record of host-side changes.
 
 ### What the Coordinator holds
@@ -889,13 +890,13 @@ Usage is Claude Code's own export of each request's token counts. Brig counts no
 - **The Coordinator answers every export it could decode with success,** whatever rows it then drops, because the exporter never sends anything twice.
 - **A row holds:** the Worker, the request's time and its arrival time, the Session id, the API's request id, model, effort, speed, the request's source, skill name, agent name, the four token counts (input, output, cache read, cache write), the duration, and the list-price estimate.
 - **Dropped on arrival and never logged:** the Operator's email, the organisation and account ids, the terminal type, and every field not listed above.
-- **Limits on a row.** Each text field is at most 64 characters from letters, digits and `- _ . : / [ ]`. Each number is within a fixed range: a token count from 0 to 100,000,000, the duration from 0 to 3,600,000 ms, the price estimate from 0 to 1,000 USD. A row that breaks this is dropped and counted, with the field that failed. A request id counts once for each Worker. A time later than its arrival is replaced by the arrival time.
+- **Limits on a row.** Each text field is at most 64 characters from letters, digits and `- _ . : / [ ]`. Each number is within a fixed range: a token count from 0 to 100,000,000, the duration from 0 to 3,600,000 ms, the price estimate from 0 to 1,000 USD. A row that breaks this is dropped and counted, with the field that failed, and `brig usage export` says so on stderr. A request id counts once for each Worker. A time later than its arrival is replaced by the arrival time.
 - **The cap on rows** for each Worker in an hour is `usage_rows_per_hour`.
 - **Tying a row to a Task and a Stage** is worked out when read and never stored.
   - Task: the one the Worker held at the request's time.
   - Stage: the Stage whose Move next follows the request on that Task, with that Move's Change and round. Requests between an accepted "open" Verdict or an approval and the `Opened` Move belong to open. Every request after a report Task's plan Move belongs to the report Move.
   - Three buckets beside the Stages: waiting for the Operator; no Move followed; no Task held.
-- **A Worker may send Usage while it holds no Task.** It is booked to the Worker alone. A Session that is never given a prompt still makes one row, the quota check at start-up.
+- **A Worker may send Usage while it holds no Task.** It is booked to the Worker alone. A pending Worker may not: it has had no Session yet. A Session that is never given a prompt still makes one row, the quota check at start-up.
 - **A Task worked twice** keeps both attempts' rows, told apart by Worker. A removed or recreated Worker's rows stay with the Tasks it worked.
 - **Reading it.** `GetTaskUsage` gives a Task's Usage by Stage. `ListUsage` is paged by 1,000 rows and takes the last row's id to give the next page.
 - **Gaps.** Every refused export, and everything sent while the Coordinator is down, is lost for good, and nothing in the Session shows it. The Usage section names any stretch inside a Stage when the Coordinator was down, from its own record of when it was running.

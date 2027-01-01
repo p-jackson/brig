@@ -36,6 +36,8 @@ pub struct RecordedUsage {
 pub struct DroppedUsage {
     /// The id of the Worker.
     pub worker_id: i64,
+    /// The name of the Worker.
+    pub worker: String,
     /// The field that failed, as Claude Code calls it, or `usage_rows_per_hour` when the Worker had
     /// as many rows in the hour as it may.
     pub failed: String,
@@ -72,9 +74,13 @@ impl Coordinator {
         self.store.usage(filter).await
     }
 
-    /// What was reported and not taken, by the id of the Worker and then by what failed.
-    pub async fn dropped_usage(&self) -> Result<Vec<DroppedUsage>, StoreError> {
-        self.store.dropped_usage().await
+    /// What was reported and not taken, by the id of the Worker and then by what failed. A filter
+    /// leaves out what was dropped wholly before or after its times.
+    pub async fn dropped_usage(
+        &self,
+        filter: &UsageFilter,
+    ) -> Result<Vec<DroppedUsage>, StoreError> {
+        self.store.dropped_usage(filter).await
     }
 }
 
@@ -103,6 +109,10 @@ impl LogsService for UsageDoor {
     ) -> Result<Response<ExportLogsServiceResponse>, Status> {
         let export = request.into_inner();
         let (coordinator, worker) = (Arc::clone(&self.coordinator), self.worker);
+        let is_confirmed = coordinator.store.is_confirmed(worker).await;
+        if !is_confirmed.map_err(failed)? {
+            return Err(RefusalReason::WorkerPending.status());
+        }
         let turn = Arc::clone(&self.one_at_a_time).lock_owned();
         to_its_end(async move {
             let _turn = turn.await;
@@ -110,15 +120,17 @@ impl LogsService for UsageDoor {
             let read = spawn_blocking(move || Usage::read(&export, arrived_at)).await;
             let usage = read.map_err(|_| RefusalReason::CoordinatorFailed.status())??;
             let added = coordinator.add_usage(worker, &usage, arrived_at).await;
-            added.map_err(|error| {
-                let error: Box<dyn Error> = error.into();
-                tracing::error!(error, "a Worker's Usage could not be kept");
-                RefusalReason::CoordinatorFailed.status()
-            })
+            added.map_err(failed)
         })
         .await?;
         Ok(Response::new(ExportLogsServiceResponse::default()))
     }
+}
+
+fn failed(error: StoreError) -> Status {
+    let error: Box<dyn Error> = error.into();
+    tracing::error!(error, "a Worker's Usage could not be kept");
+    RefusalReason::CoordinatorFailed.status()
 }
 
 #[cfg(test)]
@@ -132,6 +144,7 @@ mod tests {
     use brig_proto::otlp::{
         AnyValue, ExportLogsServiceRequest, KeyValue, LogRecord, ResourceLogs, ScopeLogs,
     };
+    use brig_proto::worker::Refusal;
     use tokio::task::JoinSet;
     use tonic::Code;
     use tonic::metadata::MetadataValue;
@@ -209,7 +222,10 @@ mod tests {
     async fn register(served: &Served, name: &str) -> Registration {
         let coordinator = &served.coordinator;
         let registered = coordinator.register_worker(new_worker(name), Door::Socket);
-        registered.await.unwrap()
+        let registered = registered.await.unwrap();
+        let confirmed = coordinator.confirm_worker(&registered.name, Door::Socket);
+        confirmed.await.unwrap();
+        registered
     }
 
     async fn client(
@@ -249,7 +265,11 @@ mod tests {
     }
 
     async fn dropped(served: &Served) -> Vec<(String, u64)> {
-        let dropped = served.coordinator.dropped_usage().await.unwrap();
+        let dropped = served
+            .coordinator
+            .dropped_usage(&UsageFilter::default())
+            .await
+            .unwrap();
         let dropped = dropped.into_iter();
         dropped.map(|it| (it.failed, it.count)).collect()
     }
@@ -338,7 +358,7 @@ mod tests {
         send(&ada, more).await.unwrap();
         assert_eq!(ids_of_ada(&served).await, ["a", "b", "c"]);
         let of_the_hour = |count| [("usage_rows_per_hour".to_owned(), count)];
-        assert_eq!(dropped(&served).await, of_the_hour(3));
+        assert_eq!(dropped(&served).await, of_the_hour(2));
 
         time.pass(29 * MINUTE + Duration::from_millis(59_999));
         send(&ada, export_of(["f"])).await.unwrap();
@@ -346,7 +366,7 @@ mod tests {
         time.pass(Duration::from_millis(1));
         send(&ada, export_of(["g", "h", "i"])).await.unwrap();
         assert_eq!(ids_of_ada(&served).await, ["a", "b", "c", "g", "h"]);
-        assert_eq!(dropped(&served).await, of_the_hour(5));
+        assert_eq!(dropped(&served).await, of_the_hour(4));
         send(&grace, export_of(["a"])).await.unwrap();
         assert_eq!(ids(&served).await.len(), 6);
 
@@ -375,13 +395,26 @@ mod tests {
         assert_eq!(ids_of_ada(&served).await, ["a"]);
         let row = |failed: &str, count, last_at| DroppedUsage {
             worker_id: ada.worker,
+            worker: "ada".into(),
             failed: failed.into(),
             count,
             first_at: NOW,
             last_at,
         };
         let expected = [row("model", 3, NOW + MINUTE), row("output_tokens", 1, NOW)];
-        assert_eq!(served.coordinator.dropped_usage().await.unwrap(), expected);
+        let coordinator = &served.coordinator;
+        let dropped = async |since, until| {
+            let filter = UsageFilter {
+                after: None,
+                since,
+                until,
+            };
+            coordinator.dropped_usage(&filter).await.unwrap()
+        };
+        assert_eq!(dropped(None, None).await, expected);
+        assert_eq!(dropped(Some(NOW), Some(NOW + MINUTE)).await, expected);
+        assert_eq!(dropped(Some(NOW + MINUTE), None).await, expected[..1]);
+        assert_eq!(dropped(None, Some(NOW)).await, []);
         assert_eq!(served.coordinator.refusals().await.unwrap(), []);
     }
 
@@ -397,8 +430,6 @@ mod tests {
         let (time, served) = served_at_now(20_000).await;
         let coordinator = &served.coordinator;
         let ada = register(&served, "ada").await;
-        let confirmed = coordinator.confirm_worker(&ada.name, Door::Socket);
-        confirmed.await.unwrap();
         let web = "web".parse().unwrap();
         coordinator
             .create_project(&web, Door::Socket)
@@ -434,6 +465,8 @@ mod tests {
         let (_time, served) = served_at_now(15).await;
         let ada = register(&served, "ada").await;
         let client = client(&ada).await;
+        let pool = served.coordinator.store.pool();
+        let holds_up_every_write = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
         let mut exports = JoinSet::new();
         for export in 0..8 {
             let mut client = client.clone();
@@ -442,12 +475,70 @@ mod tests {
                 client.export(export_of(ids)).await.unwrap();
             });
         }
+        Clock::system().sleep(Duration::from_millis(50)).await;
+        drop(holds_up_every_write);
         exports.join_all().await;
         let mut kept = ids_of_ada(&served).await;
         assert_eq!(kept.len(), 15);
         kept.sort_unstable();
         kept.dedup();
         assert_eq!(kept.len(), 15);
+    }
+
+    #[tokio::test]
+    async fn a_pending_workers_export_is_refused() {
+        let (_time, served) = served_at_now(20_000).await;
+        let coordinator = &served.coordinator;
+        let pending = coordinator.register_worker(new_worker("ada"), Door::Socket);
+        let pending = pending.await.unwrap();
+        let refused = send(&pending, export_of(["a"])).await.unwrap_err();
+        let reason = Refusal::from_status(&refused).unwrap().reason();
+        assert_eq!(reason, RefusalReason::WorkerPending);
+        assert_eq!(ids(&served).await, []);
+        let rows = coordinator.refusals().await.unwrap();
+        assert_eq!(rows[0].call.as_deref(), Some("Export"));
+        let confirmed = coordinator.confirm_worker(&pending.name, Door::Socket);
+        confirmed.await.unwrap();
+        send(&pending, export_of(["a"])).await.unwrap();
+        assert_eq!(ids_of_ada(&served).await, ["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_export_waits_for_no_other_write_and_makes_none_wait() {
+        let (_time, served) = served_at_now(2).await;
+        let ada = register(&served, "ada").await;
+        send(&ada, export_of(["a", "b"])).await.unwrap();
+        let pool = served.coordinator.store.pool();
+        let holds_up_every_write = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        send(&ada, export_of(["a", "b", "a"])).await.unwrap();
+        drop(holds_up_every_write);
+        assert_eq!(dropped(&served).await, []);
+    }
+
+    #[tokio::test]
+    async fn an_export_cut_off_part_way_can_be_sent_again_and_nothing_counts_twice() {
+        let (_time, served) = served_at_now(300).await;
+        let coordinator = &served.coordinator;
+        let ada = register(&served, "ada").await;
+        let sent = || {
+            let bad = event("claude_code.api_request", vec![]);
+            let requests = (0..310).map(|id| request(&id.to_string()));
+            export(requests.chain([bad]).collect())
+        };
+        let cut_off = "CREATE TRIGGER cut_off BEFORE INSERT ON usage_rows
+            WHEN NEW.request_id = '250' BEGIN SELECT raise(ABORT, 'cut off'); END";
+        execute(coordinator, cut_off).await;
+        let refused = send(&ada, sent()).await.unwrap_err();
+        assert_eq!(refused.code(), Code::Internal);
+        assert!(!ids(&served).await.is_empty(), "some were kept before it");
+        assert_eq!(dropped(&served).await, []);
+        execute(coordinator, "DROP TRIGGER cut_off").await;
+        send(&ada, sent()).await.unwrap();
+        let expected: Vec<_> = (0..300).map(|id| id.to_string()).collect();
+        assert_eq!(ids_of_ada(&served).await, expected);
+        let counts = [("session.id", 1), ("usage_rows_per_hour", 10)];
+        let counts = counts.map(|(failed, count)| (failed.to_owned(), count));
+        assert_eq!(dropped(&served).await, counts);
     }
 
     #[tokio::test]

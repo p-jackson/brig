@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT worker_id, failed, count, first_at_ms, last_at_ms FROM dropped_usage\n             ORDER BY worker_id, failed",
+  "query": "SELECT worker_id, workers.name AS worker, failed, count, first_at_ms, last_at_ms\n             FROM dropped_usage JOIN workers ON workers.id = worker_id\n             WHERE (?1 IS NULL OR last_at_ms >= ?1) AND (?2 IS NULL OR first_at_ms < ?2)\n             ORDER BY worker_id, failed",
   "describe": {
     "columns": [
       {
@@ -15,8 +15,19 @@
         }
       },
       {
-        "name": "failed",
+        "name": "worker",
         "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "failed",
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "count",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "first_at_ms",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "last_at_ms",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,9 +71,10 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 2
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -70,5 +82,5 @@
       false
     ]
   },
-  "hash": "2709477155c7f9b29ff61f1c260dbf26c525d3bc64210ea09397e6d5ebf3043a"
+  "hash": "eb92302a302f793fddd19952373eb7059dafefc9b0a9f5ef9a1e411f18913b1b"
 }
