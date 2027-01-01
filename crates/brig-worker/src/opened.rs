@@ -21,6 +21,11 @@ The file is TOML and holds a table for each Change the Verdict named, once its p
                             Verdict named
 
 It is accepted after a Verdict to open, or one that the Operator approved, and at no other time. \
+New commits drop both: when a push needs them, as for a pre-push hook or branch protection, make \
+another implement Move, and the Task goes through its checks to a new Verdict. After a dropped \
+approval that one has to be review-first. When no commit can fix the push, say that you are stuck, \
+which keeps the approval.
+
 After a Verdict to open the pull requests are drafts. After an approval they are ready for review. \
 A Change that went into a pull request \
 that was open already names that one, with the new commit. The Coordinator does not ask GitHub about \
@@ -84,7 +89,21 @@ pub fn print_approval(out: &mut impl Write, approval: &Approval) -> io::Result<(
     for approved in &approval.commits {
         writeln!(out, "  {}  {}", approved.change, approved.commit)?;
     }
-    Ok(())
+    writeln!(
+        out,
+        "An implement or plan Move drops this approval: its commits are ones nobody approved, so the \
+         Operator reviews the Task again. When no commit can fix what fails, `brig-worker stuck` \
+         keeps the approval"
+    )
+}
+
+pub fn print_dropped_approval(out: &mut impl Write) -> io::Result<()> {
+    writeln!(
+        out,
+        "An earlier approval was dropped: this Worker revised the Task after the Operator had \
+         approved it. That approval allows nothing any more, and every later Verdict has to be \
+         review-first"
+    )
 }
 
 pub fn print_complete(out: &mut impl Write, task_id: i64) -> io::Result<()> {

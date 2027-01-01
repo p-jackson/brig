@@ -7,7 +7,7 @@ use crate::claims::tests::{add, live, live_in, next, out_of_order, reason, serve
 use crate::declarations::tests::declare;
 use crate::implementing::tests::Building;
 use crate::moves::Accepted;
-use crate::verdicts::tests::{OPEN, REVIEW_FIRST, says};
+use crate::verdicts::tests::{IN_THE_OPEN_STAGE, OPEN, REVIEW_FIRST, says};
 use crate::{Clock, Coordinator, Door, OpenedPullRequest};
 
 pub fn opens(change: &str, number: u32, head: &str) -> OpenedChange {
@@ -168,7 +168,7 @@ async fn opened_is_refused_unless_it_is_what_the_verdict_allowed() {
         ),
     ] {
         let refused = building.opens(&changes).await;
-        let expected = (reason, vec![worker::Move::Opened]);
+        let expected = (reason, IN_THE_OPEN_STAGE.to_vec());
         assert_eq!(out_of_order(refused), expected);
     }
     assert_eq!(building.count_of_moves().await, moves);
@@ -179,7 +179,7 @@ async fn opened_is_refused_unless_it_is_what_the_verdict_allowed() {
         stage: Some(Stage::Open),
         change: None,
         round: None,
-        accepted_next: vec![Move::Opened],
+        accepted_next: vec![Move::Opened, Move::Implement, Move::Plan],
         is_sent_back: false,
     };
     assert_eq!(progress, expected);

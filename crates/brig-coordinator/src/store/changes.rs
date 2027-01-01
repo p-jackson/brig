@@ -22,7 +22,10 @@ impl Store {
         let task = filter.task.map(|id| id.0);
         let since = filter.since.map(Timestamp::as_millisecond);
         let changes = query!(
-            r#"SELECT at_ms, door AS "door: Door", change AS "change: Json<Change>"
+            r#"SELECT at_ms, door AS "door: Door", change AS "change: Json<Change>",
+                 (SELECT dropped_at_ms FROM dropped_approvals
+                  WHERE change ->> 'kind' = 'task_approved'
+                      AND verdict_id = change ->> 'verdict_id') AS "dropped_at_ms: i64"
              FROM host_side_changes
              WHERE (?1 IS NULL OR at_ms >= ?1) AND (?2 IS NULL OR task_id = ?2) ORDER BY id"#,
             since,
@@ -30,16 +33,20 @@ impl Store {
         )
         .try_map(|row| {
             Ok(HostSideChange {
-                at: Timestamp::from_millisecond(row.at_ms)
-                    .map_err(|error| sqlx::Error::Decode(error.into()))?,
+                at: time_of(row.at_ms)?,
                 door: row.door,
                 change: row.change.0,
+                dropped_at: row.dropped_at_ms.map(time_of).transpose()?,
             })
         })
         .fetch_all(&self.pool)
         .await?;
         Ok(changes)
     }
+}
+
+pub fn time_of(at_ms: i64) -> Result<Timestamp, sqlx::Error> {
+    Timestamp::from_millisecond(at_ms).map_err(|error| sqlx::Error::Decode(error.into()))
 }
 
 pub async fn record_change(
@@ -267,6 +274,7 @@ mod tests {
             .await
             .unwrap();
         let entry = |at, door, change| HostSideChange {
+            dropped_at: None,
             at: Timestamp::from_millisecond(at).unwrap(),
             door,
             change,

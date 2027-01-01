@@ -25,7 +25,7 @@ const MOST_TRIES_TO_SHORTEN: u32 = 5_000;
 const LONGEST_SHORTENING: u32 = 60 * 1000;
 const SEQUENCES_LOOKED_AT: usize = 200;
 const LEAST_REACHED: usize = 5;
-const FAR_FROM_THE_START: [&str; 29] = [
+const FAR_FROM_THE_START: [&str; 35] = [
     "no longer held",
     "a Move made again",
     "claimed with a dependency",
@@ -51,6 +51,12 @@ const FAR_FROM_THE_START: [&str; 29] = [
     "an approval",
     "an approval of a Change that is not through",
     "an approval after a send-back",
+    "a dropped Verdict to open",
+    "a dropped approval",
+    "pull requests of a dropped Verdict",
+    "another Verdict after a dropped approval",
+    "an approval after a dropped one",
+    "a second dropped approval",
     "approved pull requests",
     "a Task completed with pull requests",
     "a Task completed with a report",

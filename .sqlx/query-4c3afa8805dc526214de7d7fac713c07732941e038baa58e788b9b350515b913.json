@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT at_ms, door AS \"door: Door\", change AS \"change: Json<Change>\"\n             FROM host_side_changes\n             WHERE (?1 IS NULL OR at_ms >= ?1) AND (?2 IS NULL OR task_id = ?2) ORDER BY id",
+  "query": "SELECT at_ms, door AS \"door: Door\", change AS \"change: Json<Change>\",\n                 (SELECT dropped_at_ms FROM dropped_approvals\n                  WHERE change ->> 'kind' = 'task_approved'\n                      AND verdict_id = change ->> 'verdict_id') AS \"dropped_at_ms: i64\"\n             FROM host_side_changes\n             WHERE (?1 IS NULL OR at_ms >= ?1) AND (?2 IS NULL OR task_id = ?2) ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "change"
           }
         }
+      },
+      {
+        "name": "dropped_at_ms: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "accepted_at_ms"
+          }
+        }
       }
     ],
     "parameters": {
@@ -43,8 +54,9 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "aac69bd9826d866c730630d7cc4dbee7e53ff0ef7b14e45f0992fb8e0626a430"
+  "hash": "4c3afa8805dc526214de7d7fac713c07732941e038baa58e788b9b350515b913"
 }

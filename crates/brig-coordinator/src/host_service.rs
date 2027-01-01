@@ -837,6 +837,7 @@ impl From<Verdict> for host::Verdict {
             reasons_attachment_id: verdict.reasons.0,
             id: verdict.id.0,
             feedback_attachment_id: verdict.feedback.map(|feedback| feedback.0),
+            approval_dropped_at_ms: verdict.approval_dropped_at.map(Timestamp::as_millisecond),
         }
     }
 }
@@ -922,10 +923,14 @@ impl From<HostSideChange> for host::HostSideChange {
             Door::Board => host::Door::Board,
             Door::Socket => host::Door::Socket,
         };
+        let mut change = entry.change.into();
+        if let host_side_change::Change::TaskApproved(approved) = &mut change {
+            approved.dropped_at_ms = entry.dropped_at.map(Timestamp::as_millisecond);
+        }
         Self {
             at_ms: entry.at.as_millisecond(),
             door: door.into(),
-            change: Some(entry.change.into()),
+            change: Some(change),
         }
     }
 }
@@ -1029,6 +1034,7 @@ impl From<Change> for host_side_change::Change {
                         commit: covered.commit.to_string(),
                     })
                     .collect(),
+                dropped_at_ms: None,
             }),
             Change::TaskSentBack {
                 task_id,

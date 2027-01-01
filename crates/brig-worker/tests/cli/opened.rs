@@ -191,7 +191,7 @@ Accepted next: implement, checks, self-review, verdict, plan
 "#]]);
     let accepted = builder.recommends(&verdict_to_open(&commits)).unwrap();
     accepted.code(0);
-    let next = "Accepted next: opened\n";
+    let next = "Accepted next: opened, implement, plan\n";
     for (text, expected) in [
         (
             pull_request("schema", 7, schema),

@@ -582,6 +582,7 @@ pub mod tests {
             is_stuck: false,
             sent_back: None,
             approved: None,
+            was_approval_dropped: false,
         };
         assert_eq!(task.claim, Some(claim));
     }

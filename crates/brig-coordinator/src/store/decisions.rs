@@ -234,6 +234,18 @@ pub async fn approved_commits(
     Ok(commits.map(|Json(commits)| commits))
 }
 
+pub async fn was_approval_dropped(
+    connection: &mut SqliteConnection,
+    claim: i64,
+) -> Result<bool, sqlx::Error> {
+    query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM dropped_approvals WHERE claim_id = ?1) AS "was!: bool""#,
+        claim
+    )
+    .fetch_one(connection)
+    .await
+}
+
 pub async fn sent_back(
     connection: &mut SqliteConnection,
     claim: i64,

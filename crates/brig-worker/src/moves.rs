@@ -22,6 +22,10 @@ which can take over a minute. Give each Change a commit range of its own, from t
 Change below to its own head. When a Change moves, the ones above it need another implement Move on \
 its new head. So does a Change that another plan put somewhere else in the order.
 
+Once the Verdict is to open, or the Operator has approved it, this drops the Verdict and the approval: \
+the new commits are ones that nobody approved. Make it then only when the pull requests cannot be \
+opened without new commits. After a dropped approval the next Verdict has to be review-first.
+
 The answer names the Watched Paths that match a file of that range. One match is enough for the \
 Operator to review the Task before its pull requests are opened.";
 

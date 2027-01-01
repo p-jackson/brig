@@ -231,7 +231,7 @@ Accepted next: implement, checks, self-review, verdict, plan
     accepted.code(0).stdout_eq(str![[r#"
 accepted
 Stage: open
-Accepted next: opened
+Accepted next: opened, implement, plan
 
 "#]]);
     let listed = builder.brig(&["task", "list"]);

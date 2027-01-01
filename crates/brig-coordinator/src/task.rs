@@ -106,6 +106,9 @@ pub struct Claim {
     /// What the Operator approved. None unless its last Move is a Verdict that was
     /// approved.
     pub approved: Option<Approved>,
+    /// Whether a Move under it dropped an approval. From then on only a Verdict that asks for the
+    /// Operator's review is accepted.
+    pub was_approval_dropped: bool,
 }
 
 /// A Task in full.

@@ -3,6 +3,8 @@ use brig_domain::{
     VerdictId,
 };
 
+use jiff::Timestamp;
+
 use crate::Coordinator;
 
 /// What a Worker recommended to do with the Changes of a Task.
@@ -26,6 +28,9 @@ pub struct Verdict {
     /// Whether a Session of the Worker was listening when it was answered. None when it has no
     /// answer, or one from before this was kept.
     pub was_listening: Option<bool>,
+    /// When a later Move of the Worker dropped the Operator's approval of it. None when it was not
+    /// approved, or no Move dropped the approval.
+    pub approval_dropped_at: Option<Timestamp>,
 }
 
 impl Verdict {
@@ -70,6 +75,11 @@ pub mod tests {
     use crate::waiting::tests::{held, say_stuck, wait};
     use crate::{ChangeError, Clock, Door};
 
+    pub const IN_THE_OPEN_STAGE: [worker::Move; 3] = [
+        worker::Move::Opened,
+        worker::Move::Implement,
+        worker::Move::Plan,
+    ];
     pub const MINUTE: Duration = Duration::from_secs(60);
     const WAITING: (TaskState, Option<Stage>) = (TaskState::WaitingForReview, None);
 
@@ -148,7 +158,7 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn after_a_verdict_to_open_only_the_pull_requests_are_accepted() {
+    async fn after_a_verdict_to_open_the_pull_requests_or_a_revision_are_accepted() {
         let building = Building::of(&["schema", "api"]).await;
         let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
         let schema = building.gets_through("schema", &[("a", "a\n")]).await;
@@ -166,7 +176,7 @@ pub mod tests {
             stage: Some(Stage::Open),
             change: None,
             round: None,
-            accepted_next: vec![Move::Opened],
+            accepted_next: vec![Move::Opened, Move::Implement, Move::Plan],
             is_sent_back: false,
         };
         for _ in 0..2 {
@@ -186,11 +196,9 @@ pub mod tests {
             building.review("schema", &[PASS]).await,
         ];
         for refused in refused {
-            let expected = (RefusalReason::VerdictAccepted, vec![worker::Move::Opened]);
+            let expected = (RefusalReason::VerdictAccepted, IN_THE_OPEN_STAGE.to_vec());
             assert_eq!(out_of_order(refused), expected);
         }
-        let refused = building.implement("api", None, &api).await;
-        assert_eq!(reason(refused), RefusalReason::VerdictAccepted);
         let raise = |level| {
             move |request: &mut worker::DeclareRequest| {
                 request.touches_interface = false;

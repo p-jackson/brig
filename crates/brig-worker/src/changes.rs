@@ -42,6 +42,10 @@ all the same. A Change that is left out is dropped with its results. Every cause
 Operator's review stays, and no later Change can have its key. All the plans for a Task may have 48 \
 Changes between them.
 
+Once the Verdict is to open, or the Operator has approved it, this drops the Verdict and the approval, \
+also when the plan says nothing new. Make it then only when the pull requests cannot be opened \
+without it. After a dropped approval every later Verdict has to be review-first.
+
 ";
 
 pub const DECLARE_HELP: &str = "\

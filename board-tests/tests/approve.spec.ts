@@ -15,6 +15,7 @@ import {
   listens,
   panel,
   postsOf,
+  revises,
   said,
   sealOf,
   shown,
@@ -241,6 +242,41 @@ test("a Session that listens is told what was approved", async ({ home, page }) 
   expect(told).toContain("The Operator approved Task 2\n");
   expect(told).toContain("ready for review, not as drafts");
   expect(told).toContain(covered.replace(" at ", "  "));
+});
+
+test("an open page tells at once that an approval was dropped, and then why it waits again", async ({
+  home,
+  page,
+}) => {
+  const url = await opensTheBox(home, page, 2);
+  const first = (await verdictOf(home, 2)).toString();
+  await approve(page).click();
+  await expect(decided(page)).toContainText(`Approved for Verdict ${first}`);
+  const entry = page.locator(".history li").filter({ hasText: `Approved for Verdict ${first}` });
+  const dropped = "This approval was dropped: the Worker revised the Changes since";
+  await expect(entry).not.toContainText(dropped);
+
+  await revises(home, 2, "shop-2");
+  await expect(decided(page)).toHaveText(
+    `Approved for Verdict ${first}, held by shop-2, on the board. ${dropped}, ` +
+      "so it allows nothing any more.",
+  );
+  await expect(entry).toContainText(dropped);
+  await expect(entry.locator(".covered li").first()).toBeVisible();
+  await expect(panel(page)).not.toContainText("not yet opened");
+  await expect(card(page, 2)).not.toContainText("not yet opened");
+  await expect(page.locator('.column[data-column="opening"] #task-2')).toHaveCount(0);
+
+  const second = (await givesAnotherVerdict(home, 2, "shop-2")).toString();
+  await expect(decided(page)).toHaveCount(0);
+  await expect(card(page, 2)).toContainText("your approval was dropped");
+  await expect(panel(page)).toContainText("Your approval was dropped found by the Coordinator");
+  await openLive(page, at(url, 2));
+  await open(page).click();
+  await approve(page).click();
+  await expect(decided(page)).toContainText(`Approved for Verdict ${second}`);
+  await expect(decided(page)).not.toContainText(dropped);
+  await expect(card(page, 2)).toContainText("Approved, not yet opened");
 });
 
 test("a page left open does not approve a newer Verdict", async ({ home, page }) => {

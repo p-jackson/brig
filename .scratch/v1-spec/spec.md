@@ -543,7 +543,9 @@ After an accepted "open" Verdict or the Operator's approval:
 - **What the `Opened` Move is checked for.** One entry for each Change the Verdict named, each URL in the Task's Repository on `github.com`, each head commit equal to the Verdict's. It is accepted only in the open Stage. It completes the Task and ends the Claim. The Coordinator makes no call to GitHub.
 - **A Task that updates its dependency's pull request** gives that pull request's URL with the new head commit. It may force-push, with a lease, only to the branches its dependencies handed it. This is a rule in the skill.
 - **When opening fails.**
-  - A fix that needs new commits (a pre-push hook, branch protection): an implement Move is accepted in the open Stage. It drops the accepted Verdict and any approval, and the Task goes back through checks to a new Verdict.
+  - A fix that needs new commits (a pre-push hook, branch protection): an implement Move is accepted in the open Stage. It drops the accepted Verdict and any approval, and the Task goes back through checks to a new Verdict. So does a revised split, which is accepted whenever an implement Move is.
+    - The rest is as before the Verdict: a result counts while its Change is as it was, also when the Move changed no commit, and the rounds go on. Only the approval is gone.
+    - An implement Move whose fetch the Coordinator began before the Verdict that stands now is refused, and leaves that Verdict and its approval alone. A call made again, and a plan Move, count from when they reach the Coordinator.
     - Dropping an approval marks the Claim. From then on "an approval was dropped" is a cause the Coordinator states itself, so only "review first" is accepted for that Claim: the new commits are ones the Operator never approved.
     - Dropping an unattended "open" Verdict marks nothing. The new Verdict is judged afresh.
   - A failure commits cannot fix (a workflow file the token may not change, GitHub unreachable): `Stuck`, which leaves the approval standing.
@@ -801,7 +803,7 @@ Every value in [the limits](#75-limits) that is not one of the first five keys i
 - **Every accepted Move** with its time, its values and its Attachment ids. Every `Declare`. Every stuck reason with its time.
 - **For each Change:** its key, base, head, fingerprint and Watched Path matches.
 - **Attachments,** Worker-written and host-written, and the mark beside each Follow-up with the Task that came of it.
-- **Decisions,** each with the Verdict it answers, its door, whether a Session was listening, and for an approval the commits.
+- **Decisions,** each with the Verdict it answers, its door, whether a Session was listening, and for an approval the commits. An approval that a later Move dropped stays, and the history says when it was dropped.
 - **Review worktrees and kept prototype commits.**
 - **Board sessions,** hashed, with their last use.
 - **The record of host-side changes.**

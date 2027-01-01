@@ -141,7 +141,7 @@ mod tests {
     use crate::implementing::tests::{Building, until};
     use crate::moves::tests::{PASS, SAFE};
     use crate::opening::opens;
-    use crate::verdicts::tests::{MINUTE, OPEN, REVIEW_FIRST, says, verdict};
+    use crate::verdicts::tests::{IN_THE_OPEN_STAGE, MINUTE, OPEN, REVIEW_FIRST, says, verdict};
     use crate::waiting::Waited;
     use crate::waiting::tests::{held, say_stuck, wait};
     use crate::workers::tests::begin_and_leave;
@@ -794,7 +794,8 @@ mod tests {
         let coordinator = building.coordinator();
         let claim = building.claim().await;
         assert_eq!(claim.approved, Some(approved(covered.clone())));
-        assert_eq!(claim.progress.accepted_next, [Move::Opened]);
+        let accepted_next = [Move::Opened, Move::Implement, Move::Plan];
+        assert_eq!(claim.progress.accepted_next, accepted_next);
         assert_eq!(claim.causes, [].into());
         assert_eq!(claim.sent_back, None);
 
@@ -827,7 +828,7 @@ mod tests {
             ),
         ] {
             let refused = building.opens(&changes).await;
-            let expected = (reason, vec![worker::Move::Opened]);
+            let expected = (reason, IN_THE_OPEN_STAGE.to_vec());
             assert_eq!(out_of_order(refused), expected);
         }
         assert_eq!(building.standing().await, OPENING);
@@ -899,7 +900,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_approved_task_takes_no_other_move_and_no_other_decision() {
+    async fn an_approved_task_takes_no_check_review_or_other_verdict_and_no_other_decision() {
         let (building, [schema, api]) = Building::waits_with_all_built().await;
         let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
         let given = building.verdict().await.unwrap();
@@ -911,9 +912,7 @@ mod tests {
         assert_eq!(repeated.progress.unwrap().stage, Some(Stage::Open));
         assert_eq!(repeated.approved, building.claim().await.approved);
 
-        let later = building.commits(&[("b", "c\n")]);
         for refused in [
-            building.implement("api", None, &later).await.map(drop),
             building
                 .check("api", &api, ChecksResult::Pass)
                 .await
@@ -922,7 +921,7 @@ mod tests {
             building.recommends(OPEN, changes.clone()).await.map(drop),
             building.recommends(REVIEW_FIRST, changes).await.map(drop),
         ] {
-            let expected = (RefusalReason::VerdictAccepted, vec![worker::Move::Opened]);
+            let expected = (RefusalReason::VerdictAccepted, IN_THE_OPEN_STAGE.to_vec());
             assert_eq!(out_of_order(refused), expected);
         }
         let raise = |request: &mut worker::DeclareRequest| {
@@ -1122,11 +1121,266 @@ mod tests {
         building.recommends(REVIEW_FIRST, changes).await.unwrap();
         building.is_approved().await;
         std::fs::write(here.join("go"), "").unwrap();
-        let expected = (RefusalReason::VerdictAccepted, vec![worker::Move::Opened]);
+        let expected = (RefusalReason::VerdictAccepted, IN_THE_OPEN_STAGE.to_vec());
         assert_eq!(out_of_order(call.await.unwrap()), expected);
         assert_eq!(building.standing().await, OPENING);
         let head = building.shows().await[0].implemented.clone().unwrap().head;
         assert_eq!(head, first);
+    }
+
+    impl Building {
+        async fn dropped_at(&self) -> Vec<bool> {
+            let history = self.coordinator().history(&HistoryFilter::default()).await;
+            let approvals = history.unwrap().into_iter();
+            let approvals = approvals.filter(|it| matches!(it.change, Change::TaskApproved { .. }));
+            approvals.map(|it| it.dropped_at.is_some()).collect()
+        }
+
+        async fn restarted(self) -> Self {
+            Self {
+                served: self.served.restart(async || {}).await,
+                ..self
+            }
+        }
+    }
+
+    fn found_about_the_task<T: std::fmt::Debug>(
+        call: Result<T, WorkerCallError>,
+    ) -> Vec<worker::Cause> {
+        let Err(WorkerCallError::Refused { refusal, .. }) = call else {
+            panic!("{call:?}");
+        };
+        assert_eq!(refusal.reason(), RefusalReason::CauseForReview);
+        assert_eq!(refusal.causes[0].change, None);
+        refusal.causes[0].found_by_coordinator().collect()
+    }
+
+    #[tokio::test]
+    async fn an_implement_move_drops_an_approval_and_asks_for_another() {
+        let (building, [schema, api]) = Building::waits_with_all_built().await;
+        let (worker, task) = (building.worker, building.task);
+        let first = building.verdict().await.unwrap();
+        building.is_approved().await;
+        assert_eq!(building.dropped_at().await, [false]);
+        assert!(!building.claim().await.was_approval_dropped);
+        let mut updates = building.coordinator().updates();
+        let later = building.commits(&[("b", "c\n")]);
+        building.implement("api", None, &later).await.unwrap();
+        assert_eq!(updates.next().await, Some(Update::Task(TaskId(task))));
+        let before = [opens("schema", 7, &schema), opens("api", 8, &api)];
+
+        let building = building.restarted().await;
+        let coordinator = building.coordinator();
+        let refused = building.opens(&before).await;
+        assert_eq!(reason(refused), RefusalReason::MoveOutOfOrder);
+        let next = coordinator.next_task(worker).await.unwrap().unwrap();
+        let claim = next.task.summary.claim.unwrap();
+        assert_eq!(claim.progress.stage, Some(Stage::Checks));
+        assert_eq!((claim.approved, claim.sent_back), (None, None));
+        assert!(claim.was_approval_dropped);
+        let waited = wait(coordinator, worker, task, MINUTE).await;
+        assert_eq!(waited.unwrap(), Waited::NotWaiting);
+        let shown = building.verdict().await.unwrap();
+        assert_eq!(shown.id, first.id);
+        assert!(shown.approval_dropped_at.is_some());
+        assert_eq!(building.dropped_at().await, [true]);
+        let late = approve(coordinator, task, first.id).await;
+        assert!(matches!(
+            late,
+            Err(ChangeError::TaskNotWaitingForReview { .. })
+        ));
+
+        building
+            .check("api", &later, ChecksResult::Pass)
+            .await
+            .unwrap();
+        building.review("api", &[PASS]).await.unwrap();
+        assert_eq!(building.stages().await, [None, None]);
+        let changes = vec![says("schema", Some(&schema)), says("api", Some(&later))];
+        let refused = building.recommends(OPEN, changes.clone()).await;
+        assert_eq!(
+            found_about_the_task(refused),
+            [worker::Cause::ApprovalDropped]
+        );
+        building.recommends(REVIEW_FIRST, changes).await.unwrap();
+        let second = building.verdict().await.unwrap();
+        assert_eq!(second.causes.len(), 1);
+        assert_eq!(second.approval_dropped_at, None);
+        assert_eq!(second.causes[0].causes, [Cause::ApprovalDropped].into());
+        let causes = building.claim().await.causes;
+        assert_eq!(causes, [Cause::ApprovalDropped].into());
+        building.is_approved().await;
+        assert_eq!(building.dropped_at().await, [true, false]);
+        let refused = building.opens(&before).await;
+        assert_eq!(reason(refused), RefusalReason::HeadNotJudged);
+        let now = [opens("schema", 7, &schema), opens("api", 8, &later)];
+        building.opens(&now).await.unwrap();
+        assert_eq!(building.dropped_at().await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn the_mark_of_a_dropped_approval_lasts_as_long_as_its_claim() {
+        let (building, [schema, _]) = Building::waits_with_all_built().await;
+        let (coordinator, task) = (building.coordinator(), building.task);
+        building.is_approved().await;
+        building.plans(&["schema"]).await;
+        let of_schema = vec![says("schema", Some(&schema))];
+        let found = async || {
+            let refused = building.recommends(OPEN, of_schema.clone()).await;
+            found_about_the_task(refused)
+        };
+        let (sent_back, dropped) = (worker::Cause::SentBack, worker::Cause::ApprovalDropped);
+        assert_eq!(found().await, [dropped]);
+        building
+            .recommends(REVIEW_FIRST, of_schema.clone())
+            .await
+            .unwrap();
+        building.is_sent_back().await;
+        assert!(building.claim().await.was_approval_dropped);
+        building.plans(&["schema"]).await;
+        assert_eq!(found().await, [sent_back, dropped]);
+        building
+            .recommends(REVIEW_FIRST, of_schema.clone())
+            .await
+            .unwrap();
+        building.is_approved().await;
+        building.plans(&["schema"]).await;
+        assert_eq!(building.dropped_at().await, [true, true]);
+        assert_eq!(found().await, [sent_back, dropped]);
+
+        release(coordinator, task).await.unwrap();
+        assert_eq!(start(coordinator, building.worker).await, task);
+        assert!(!building.claim().await.was_approval_dropped);
+        building.plans(&["schema"]).await;
+        let head = building.gets_through("schema", &[("d", "d\n")]).await;
+        let changes = vec![says("schema", Some(&head))];
+        building.recommends(OPEN, changes).await.unwrap();
+        assert_eq!(building.dropped_at().await, [true, true]);
+    }
+
+    #[tokio::test]
+    async fn an_approval_that_goes_with_its_claim_was_dropped_by_no_move() {
+        let (building, _) = Building::waits_with_all_built().await;
+        let (coordinator, task) = (building.coordinator(), building.task);
+        building.is_approved().await;
+        release(coordinator, task).await.unwrap();
+        assert_eq!(start(coordinator, building.worker).await, task);
+        building.plans(&["schema"]).await;
+        assert!(!building.claim().await.was_approval_dropped);
+        assert_eq!(building.dropped_at().await, [false]);
+    }
+
+    #[tokio::test]
+    async fn dropping_a_verdict_to_open_marks_nothing() {
+        let building = Building::of(&["schema"]).await;
+        let first = building.gets_through("schema", &[("a", "a\n")]).await;
+        let changes = vec![says("schema", Some(&first))];
+        building.recommends(OPEN, changes).await.unwrap();
+        let second = building.commits(&[("a", "b\n")]);
+        building.implement_first(&second).await.unwrap();
+        let claim = building.claim().await;
+        assert_eq!(claim.progress.stage, Some(Stage::Checks));
+        assert!(!claim.was_approval_dropped);
+        let refused = building.opens(&[opens("schema", 7, &first)]).await;
+        assert_eq!(reason(refused), RefusalReason::MoveOutOfOrder);
+        let passed = building.check("schema", &second, ChecksResult::Pass).await;
+        passed.unwrap();
+        building.review("schema", &[PASS]).await.unwrap();
+        let changes = vec![says("schema", Some(&second))];
+        building.recommends(OPEN, changes).await.unwrap();
+        let opened = building.opens(&[opens("schema", 7, &second)]).await;
+        opened.unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_is_refused_or_changes_no_commit_leaves_an_approval_standing() {
+        let (building, [schema, api]) = Building::waits_with_all_built().await;
+        let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
+        building.is_approved().await;
+        let later = building.commits(&[("b", "c\n")]);
+        let refused = building.implement("api", Some(&later), &later).await;
+        let expected = (
+            RefusalReason::BaseNotTheHeadBelow,
+            IN_THE_OPEN_STAGE.to_vec(),
+        );
+        assert_eq!(out_of_order(refused), expected);
+        let plan = building.attach(AttachmentLabel::Plan).await;
+        let made = building.made("api", None, &later, plan);
+        let refused = coordinator.implement(worker, made).await;
+        assert_eq!(reason(refused), RefusalReason::AttachmentLabel);
+        say_stuck(coordinator, worker, task, "No access")
+            .await
+            .unwrap();
+        coordinator.resume(worker, TaskId(task)).await.unwrap();
+        let claim = building.claim().await;
+        assert!(claim.approved.is_some() && !claim.was_approval_dropped);
+        assert_eq!(building.standing().await, OPENING);
+        let both = [opens("schema", 7, &schema), opens("api", 8, &api)];
+        building.opens(&both).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn of_pull_requests_and_an_implement_move_at_once_one_is_taken() {
+        for later_by in [0, 20, 25, 30, 35, 40, 50, 200] {
+            let (building, [schema, api]) = Building::waits_with_all_built().await;
+            building.is_approved().await;
+            let both = [opens("schema", 7, &schema), opens("api", 8, &api)];
+            let evidence = building.attach(AttachmentLabel::Evidence).await;
+            let made = building.made("api", None, &api, evidence);
+            let clock = Clock::system();
+            let (opened, implemented) = tokio::join!(
+                async {
+                    clock.sleep(Duration::from_millis(later_by)).await;
+                    building.opens(&both).await
+                },
+                building.coordinator().implement(building.worker, made)
+            );
+            assert_ne!(opened.is_ok(), implemented.is_ok());
+            let is_complete = opened.is_ok();
+            println!("after {later_by} ms the pull requests were taken: {is_complete}");
+            assert_eq!(building.dropped_at().await, [!is_complete]);
+            if !is_complete {
+                let claim = building.claim().await;
+                assert!(claim.approved.is_none() && claim.was_approval_dropped);
+                let refused = building.opens(&both).await;
+                assert_eq!(reason(refused), RefusalReason::MoveOutOfOrder);
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_implement_move_that_is_still_fetched_drops_nothing() {
+        for its_caller_leaves in [true, false] {
+            let (building, [schema, api]) = Building::waits_with_all_built().await;
+            building.is_approved().await;
+            let later = building.commits(&[("b", "c\n")]);
+            building.sandbox_runs(
+                "touch \"$HERE/begun\"\n\
+                 until test -e \"$HERE/go\"; do sleep 0.01; done\n\
+                 exec git upload-pack \"$SANDBOX\"",
+            );
+            let evidence = building.attach(AttachmentLabel::Evidence).await;
+            let made = building.made("api", None, &later, evidence);
+            let (coordinator, worker) = (Arc::clone(building.coordinator()), building.worker);
+            let call = tokio::spawn(async move { coordinator.implement(worker, made).await });
+            let here = building.directory.path();
+            until(|| here.join("begun").exists()).await;
+            assert_eq!(building.standing().await, OPENING);
+            assert!(building.claim().await.approved.is_some());
+            let both = [opens("schema", 7, &schema), opens("api", 8, &api)];
+            if its_caller_leaves {
+                call.abort();
+                assert!(call.await.unwrap_err().is_cancelled());
+                std::fs::write(here.join("go"), "").unwrap();
+                assert!(building.claim().await.approved.is_some());
+                building.opens(&both).await.unwrap();
+            } else {
+                building.opens(&both).await.unwrap();
+                std::fs::write(here.join("go"), "").unwrap();
+                assert_eq!(reason(call.await.unwrap()), RefusalReason::NoTaskHeld);
+            }
+            assert_eq!(building.dropped_at().await, [false]);
+        }
     }
 
     #[tokio::test]

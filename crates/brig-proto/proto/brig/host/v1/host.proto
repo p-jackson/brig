@@ -845,6 +845,10 @@ message Verdict {
   // The id of the Attachment with the feedback it was sent back with. Absent when it
   // was not.
   optional int64 feedback_attachment_id = 7;
+  // When a later Move of the Worker dropped the Operator's approval of it, in
+  // milliseconds since the Unix epoch. Absent when it was not approved or the approval
+  // was not dropped by a Move.
+  optional int64 approval_dropped_at_ms = 8;
 }
 
 // What a Verdict says of one Change.
@@ -1259,6 +1263,8 @@ enum Cause {
   CAUSE_NOT_THROUGH = 8;
   // The Coordinator knows that the Task was sent back before under this Claim.
   CAUSE_SENT_BACK = 9;
+  // The Coordinator knows that a Move under this Claim dropped the Operator's approval.
+  CAUSE_APPROVAL_DROPPED = 10;
 }
 
 // What a Worker recommends to do with the Changes of its Task.
@@ -1704,6 +1710,9 @@ message TaskApproved {
   string worker = 3;
   // The commit each Change was approved with, the lowest first.
   repeated ApprovedCommit commits = 4;
+  // When a later Move of the Worker dropped the approval, in milliseconds since the Unix
+  // epoch. Absent when none did. No pull request was opened with the approval then.
+  optional int64 dropped_at_ms = 5;
 }
 
 // The commit a Change was approved with.

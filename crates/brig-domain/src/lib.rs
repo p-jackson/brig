@@ -68,8 +68,8 @@ pub use split::{DroppedChange, revised_by};
 pub use stage::Stage;
 pub use task::{NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState};
 pub use verdict::{
-    Cause, CausesOfChange, ChangeInVerdict, CoveredCommit, CoveredCommits, GivenVerdict,
-    Recommendation,
+    Cause, CausesOfChange, ChangeInVerdict, ClaimMarks, CoveredCommit, CoveredCommits,
+    GivenVerdict, Recommendation,
 };
 pub use waiting::{NewStuckReason, NewWait};
 pub use watched_path::{

@@ -33,7 +33,7 @@ export async function verdictOf(home: Home, task: number): Promise<number> {
   return (await shown(home, task)).verdict.id;
 }
 
-export async function givesAnotherVerdict(home: Home, task: number, worker: string): Promise<number> {
+export async function revises(home: Home, task: number, worker: string): Promise<void> {
   const [change] = (await shown(home, task)).changes;
   if (change === undefined) throw new Error("the Task has no Change");
   const named = ["--task", task.toString()];
@@ -42,6 +42,14 @@ export async function givesAnotherVerdict(home: Home, task: number, worker: stri
   const risk = 'risk = "low"\ninterface = false\n';
   await writeFile(file, `[[change]]\nkey = "${change.key}"\n${risk}`);
   await home.work(worker, "plan", ...named, "--plan", plan.toString(), file);
+}
+
+export async function givesAnotherVerdict(home: Home, task: number, worker: string): Promise<number> {
+  await revises(home, task, worker);
+  const [change] = (await shown(home, task)).changes;
+  if (change === undefined) throw new Error("the Task has no Change");
+  const named = ["--task", task.toString()];
+  const file = join(home.path, "move.toml");
   const reasons = await home.attach(task, "verdict-reasons", "- Look again", worker);
   const said = `recommendation = "review-first"\nreasons = ${reasons.toString()}\n`;
   const of = `[[change]]\nkey = "${change.key}"\ncommit = "${change.head}"\nread = true\n`;

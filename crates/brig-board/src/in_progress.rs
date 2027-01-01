@@ -157,6 +157,7 @@ impl Place {
 fn why_it_waits(causes: &BTreeSet<Cause>) -> String {
     let found = [
         (Cause::SentBack, "you sent it back before"),
+        (Cause::ApprovalDropped, "your approval was dropped"),
         (Cause::WatchedPath, "a Watched Path matched"),
         (Cause::NotThrough, "a Change is not through"),
     ];
@@ -510,6 +511,10 @@ mod tests {
             (
                 &[Cause::NotThrough],
                 "Review first: a Change is not through",
+            ),
+            (
+                &[Cause::WatchedPath, Cause::ApprovalDropped],
+                "Review first: your approval was dropped, a Watched Path matched",
             ),
             (
                 &[Cause::WatchedPath, Cause::SentBack],

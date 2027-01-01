@@ -9,6 +9,7 @@ use crate::{
 
 const MOVES_OF_A_CHANGE: [Move; 3] = [Move::Implement, Move::Checks, Move::SelfReview];
 const MOVES_AFTER_A_SEND_BACK: [Move; 2] = [Move::Implement, Move::Plan];
+const MOVES_IN_THE_OPEN_STAGE: [Move; 3] = [Move::Opened, Move::Implement, Move::Plan];
 
 /// What the last accepted implement Move on a Change left.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,7 +262,7 @@ impl Progress {
                             ..of_the_task(Stage::Implement, &MOVES_AFTER_A_SEND_BACK)
                         },
                         (Some(DecisionKind::Approve), _) | (_, Recommendation::Open) => {
-                            of_the_task(Stage::Open, &[Move::Opened])
+                            of_the_task(Stage::Open, &MOVES_IN_THE_OPEN_STAGE)
                         }
                         (_, Recommendation::ReviewFirst) => Self {
                             stage: None,
@@ -504,8 +505,8 @@ pub mod tests {
             for given in [Recommendation::Open, Recommendation::ReviewFirst] {
                 let last = Some(Move::Verdict);
                 for (answer, expected) in [
-                    (None, false),
-                    (Some(DecisionKind::Approve), false),
+                    (None, given == Recommendation::Open),
+                    (Some(DecisionKind::Approve), true),
                     (Some(DecisionKind::SendBack), true),
                 ] {
                     let verdict = Some(LastVerdict {
@@ -574,14 +575,15 @@ pub mod tests {
     }
 
     #[test]
-    fn after_a_verdict_a_task_takes_its_pull_requests_or_waits_and_takes_no_move() {
+    fn after_a_verdict_a_task_takes_its_pull_requests_or_is_revised_or_waits_and_takes_no_move() {
         use Recommendation::{Open, ReviewFirst};
         let changes = [through("schema"), planned("api")];
         let approved = Some(DecisionKind::Approve);
+        let in_the_open_stage = vec![Move::Opened, Move::Implement, Move::Plan];
         for (recommendation, answer, stage, accepted_next) in [
-            (Open, None, Some(Stage::Open), vec![Move::Opened]),
+            (Open, None, Some(Stage::Open), in_the_open_stage.clone()),
             (ReviewFirst, None, None, vec![]),
-            (ReviewFirst, approved, Some(Stage::Open), vec![Move::Opened]),
+            (ReviewFirst, approved, Some(Stage::Open), in_the_open_stage),
         ] {
             let (kind, last) = (TaskKind::PullRequest, Some(Move::Verdict));
             let verdict = LastVerdict {
