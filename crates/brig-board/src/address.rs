@@ -99,22 +99,16 @@ impl Filter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Open(DecisionKind, VerdictId),
-    Made { of: VerdictId, is_heard: bool },
+    Made(VerdictId),
 }
 
 const MADE: &str = "decided";
-const MADE_UNHEARD: &str = "decided-unheard";
 
 impl Decision {
     fn from_pair(name: &str, value: &str) -> Option<Self> {
         let verdict = VerdictId(value.parse().ok()?);
-        let made = |is_heard| Self::Made {
-            of: verdict,
-            is_heard,
-        };
         match name {
-            MADE => Some(made(true)),
-            MADE_UNHEARD => Some(made(false)),
+            MADE => Some(Self::Made(verdict)),
             _ => Some(Self::Open(name.parse().ok()?, verdict)),
         }
     }
@@ -122,11 +116,7 @@ impl Decision {
     const fn as_pair(self) -> (&'static str, VerdictId) {
         match self {
             Self::Open(kind, verdict) => (kind.as_str(), verdict),
-            Self::Made { of, is_heard: true } => (MADE, of),
-            Self::Made {
-                of,
-                is_heard: false,
-            } => (MADE_UNHEARD, of),
+            Self::Made(of) => (MADE, of),
         }
     }
 }
@@ -215,10 +205,10 @@ impl Address {
         address.at(&open_id(kind))
     }
 
-    pub fn decided(&self, of: VerdictId, is_heard: bool) -> String {
+    pub fn decided(&self, of: VerdictId) -> String {
         let address = Self {
             opened: None,
-            decision: Some(Decision::Made { of, is_heard }),
+            decision: Some(Decision::Made(of)),
             ..self.clone()
         };
         address.at(DECIDED)
@@ -451,12 +441,8 @@ mod tests {
                 "/tasks?filter=ready&task=7&unfolded=1#open-send-back",
             ),
             (
-                address.decided(verdict, true),
+                address.decided(verdict),
                 "/tasks?filter=ready&task=7&decided=12&unfolded=1#decided",
-            ),
-            (
-                address.decided(verdict, false),
-                "/tasks?filter=ready&task=7&decided-unheard=12&unfolded=1#decided",
             ),
             (
                 address.picking(TaskId(8)),
@@ -469,14 +455,8 @@ mod tests {
         ] {
             assert_eq!(link, expected);
         }
-        for is_heard in [true, false] {
-            let made = Decision::Made {
-                of: verdict,
-                is_heard,
-            };
-            let read = Address::from_link(&address.decided(verdict, is_heard));
-            assert_eq!(read.unwrap().decision, Some(made));
-        }
+        let read = Address::from_link(&address.decided(verdict));
+        assert_eq!(read.unwrap().decision, Some(Decision::Made(verdict)));
         for elsewhere in [
             "",
             "/sign-in",
@@ -498,7 +478,7 @@ mod tests {
             "attachment=31",
             "send-back=5",
             "approve=5",
-            "reject=x&decided=&decided-unheard=1.5",
+            "reject=x&decided=&decided=1.5",
             "task=99999999999999999999",
         ] {
             assert_eq!(

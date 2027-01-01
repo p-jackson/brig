@@ -1,4 +1,7 @@
+import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
@@ -13,14 +16,15 @@ import {
   listens,
   panel,
   said,
+  sealOf,
   shown,
   slowly,
   verdictOf,
   wordsOf,
 } from "./verdicts.ts";
 
-const open = (page: Page): Locator => page.getByRole("link", { name: "Approve\u2026" });
-const approve = (page: Page): Locator => page.getByRole("button", { name: "Approve", exact: true });
+const open = (page: Page): Locator => page.getByRole("link", { name: /^Approve\u2026/ });
+const approve = (page: Page): Locator => page.getByRole("button", { name: /^Approve( Not everything passed: .*)?$/ });
 const covers = (page: Page): Locator => page.locator("#decision");
 const decided = (page: Page): Locator => page.locator("#decided");
 const NOT_PASSED = [
@@ -47,6 +51,12 @@ async function opensTheBox(home: Home, page: Page, task: number): Promise<string
   await open(page).click();
   await expect(page.locator(`#approve-${task.toString()}-text`)).toBeFocused();
   return url;
+}
+
+async function expectChoice(page: Page, task: number): Promise<void> {
+  await expect(page).toHaveURL(new RegExp(`/in-progress\\?task=${task.toString()}(#.*)?$`));
+  await expect(open(page)).toBeVisible();
+  await expect(page.locator("form")).toHaveCount(0);
 }
 
 test.use({ scenario: "verdicts" });
@@ -86,7 +96,9 @@ test("what did not pass stands beside the button, in every size", async ({ home,
     const isBeside = async (button: Locator): Promise<void> => {
       expect(await wordsOf(short)).toEqual(NOT_PASSED);
       await expect(button).toBeInViewport({ ratio: 1 });
-      await expect(covers(page).getByText("Not everything passed, as Worker shop-4 reports it:")).toBeInViewport({ ratio: 1 });
+      await expect(button).toContainText("Not everything passed: 3 of 3 Changes");
+      const says = covers(page).getByText("Not everything passed, as Worker shop-4 reports it:");
+      await expect(says).toBeInViewport({ ratio: 1 });
       for (const each of await short.all()) await expect(each).toBeInViewport({ ratio: 1 });
       const over = await panel(page).evaluate((panel) => panel.scrollWidth - panel.clientWidth);
       expect(over).toBe(0);
@@ -96,20 +108,43 @@ test("what did not pass stands beside the button, in every size", async ({ home,
     await expect(approve(page)).toBeVisible();
     await isBeside(approve(page));
   }
-  await expect(approve(page)).toHaveAccessibleDescription(/gift-receipt checks not passed/);
 });
 
-test("a long list of commits does not push away what did not pass", async ({ home, page }) => {
+test("the button itself says that not everything passed, whatever else is off the screen", async ({
+  home,
+  page,
+}) => {
   await opensTheBox(home, page, 4);
-  const height = await covers(page)
-    .locator(".covered")
-    .evaluate((list) => {
-      for (const each of Array.from(list.children)) {
-        for (let copy = 0; copy < 20; copy += 1) list.append(each.cloneNode(true));
+  await expect(covers(page)).toContainText("from exactly these 3 commits, and no others:");
+  for (const size of [...SIZES, { width: 320, height: 200 }, { width: 640, height: 360 }]) {
+    await page.setViewportSize(size);
+    const isThere = await covers(page).evaluate((decision) => {
+      for (const list of decision.querySelectorAll(".covered, .fell-short")) {
+        for (const each of Array.from(list.children)) {
+          for (let copy = 0; copy < 3; copy += 1) list.append(each.cloneNode(true));
+        }
       }
-      return list.scrollHeight > list.clientHeight ? list.clientHeight : Infinity;
+      const button = decision.querySelector("button[data-sends]");
+      const warning = button?.querySelector(".warning");
+      if (!button || !warning) throw new Error("there is no warning in the button");
+      button.scrollIntoView({ block: "end" });
+      const around = button.getBoundingClientRect();
+      const within = warning.getBoundingClientRect();
+      const lists = decision.querySelectorAll(".covered, .fell-short");
+      const isCut = [...lists].some((list) => list.scrollHeight > list.clientHeight + 1);
+      return (
+        !isCut &&
+        within.height > 0 &&
+        within.top >= around.top &&
+        within.bottom <= around.bottom &&
+        within.left >= around.left &&
+        within.right <= around.right &&
+        within.top >= 0 &&
+        within.bottom <= innerHeight
+      );
     });
-  expect(height).toBeLessThanOrEqual(120);
+    expect(isThere, `in ${size.width.toString()}x${size.height.toString()}`).toBe(true);
+  }
 });
 
 test("it is not offered while a Change is unbuilt, by whichever way it is asked for", async ({
@@ -130,17 +165,16 @@ test("it is not offered while a Change is unbuilt, by whichever way it is asked 
   };
   await openLive(page, at(url, 1));
   await isNotOffered();
-  await openLive(page, at(url, 1, `&approve=${verdict}`));
-  await isNotOffered();
-  const answer = await page.evaluate(async (verdict) => {
-    const body = new URLSearchParams({ task: "1", verdict, at: "/tasks" });
+  const body = { task: "1", verdict, seal: "0".repeat(64), at: "/tasks" };
+  const answer = await page.evaluate(async (named) => {
+    const body = new URLSearchParams(named);
     const answer = await fetch("/approve", { method: "POST", body });
     return [answer.status, await answer.text()];
-  }, verdict);
+  }, body);
   expect(answer).toEqual([
     400,
-    `Verdict ${verdict} on Task 1 cannot be approved: its Change \`receipt\` is not built. ` +
-      "Nothing was recorded.",
+    "This box was not opened by a press in this page. Nothing was recorded. Press Back and open " +
+      "it again.",
   ]);
   expect(await decisionsOn(home, 1)).toHaveLength(1);
 });
@@ -201,7 +235,7 @@ test("a Session that listens is told what was approved", async ({ home, page }) 
   const heard = await listens(home, "shop-2", 2);
   const [covered = ""] = await commitsOf(home, 2);
   await approve(page).click();
-  await expect(decided(page)).toContainText("A Session was listening and is told now.");
+  await expect(decided(page)).toContainText("A Session was listening and was told at once.");
   await expect(decided(page)).not.toContainText("brig worker open");
   const told = await heard();
   expect(told).toContain("The Operator approved Task 2\n");
@@ -289,19 +323,21 @@ test("two clicks on the link approve nothing, and two on the button approve once
   await expect(approve(page)).toBeVisible();
   const button = await approve(page).boundingBox();
   if (button === null) throw new Error("the button is not shown");
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
   await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
   await expect(said(page)).toBeEmpty();
   expect(await decisionsOn(home, 2)).toEqual([]);
 
+  const named = { task: "2", verdict, seal: await sealOf(page), at: "/tasks" };
   await approve(page).dblclick();
   await expect(decided(page)).toBeVisible();
-  const again = await page.evaluate(async (verdict) => {
-    const body = new URLSearchParams({ task: "2", verdict, at: "/tasks" });
+  const again = await page.evaluate(async (named) => {
+    const body = new URLSearchParams(named);
     return (await fetch("/approve", { method: "POST", body })).url;
-  }, verdict);
-  expect(again).toContain(`approve=${verdict}`);
+  }, named);
+  expect(again).toContain("/tasks?task=2");
   expect(await decisionsOn(home, 2)).toHaveLength(1);
 });
 
@@ -313,7 +349,9 @@ test("of two tabs the second is told that the first has approved", async ({
   const url = await opensTheBox(home, page, 2);
   const verdict = (await verdictOf(home, 2)).toString();
   const other = await context.newPage();
-  await openLive(other, at(url, 2, `&approve=${verdict}`));
+  await openLive(other, at(url, 2));
+  await open(other).click();
+  await expect(approve(other)).toBeVisible();
   await approve(page).click();
   await expect(decided(page)).toBeVisible();
   await expect(changed(other)).toHaveText(
@@ -379,29 +417,181 @@ test("a lost connection stops the button", async ({ home, page }) => {
   await expect(approve(page)).toBeDisabled();
 });
 
-test("a link that was made elsewhere opens the box, and no key press follows it", async ({
+for (const key of ["Enter", "Space"]) {
+  test(`no address leaves Approve to ${key}`, async ({ home, page }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    const verdict = (await verdictOf(home, 4)).toString();
+    for (const [name, button] of [
+      ["approve", "approve-4-text"],
+      ["approve", "approve-4-text-sends"],
+      ["reject", "reject-4-text-sends"],
+      ["send-back", "send-back-4-text-sends"],
+    ] as const) {
+      await openLive(page, at(url, 4, `&${name}=${verdict}#${button}`));
+      await expectChoice(page, 4);
+      await page.keyboard.press(key);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press(key);
+      await expect(page.getByRole("button", { name: /^(Approve|Reject|Send back)/ })).toHaveCount(0);
+    }
+    expect(await decisionsOn(home, 4)).toEqual([]);
+  });
+
+  test(`a page on another port cannot approve with a held ${key}`, async ({ home, page }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    const verdict = (await verdictOf(home, 4)).toString();
+    const other = createServer((_, answer) => {
+      answer.setHeader("content-type", "text/html");
+      answer.end("<!doctype html><title>Hold the key</title><p>Hold the key</p>");
+    });
+    other.listen(0, "127.0.0.1");
+    await once(other, "listening");
+    const { port } = other.address() as AddressInfo;
+    for (const link of [
+      at(url, 4, `&approve=${verdict}#approve-4-text-sends`),
+      at(url, 4, "#open-approve"),
+      at(url, 4, `&reject=${verdict}#reject-4-text-sends`),
+      at(url, 4, "#open-reject"),
+    ]) {
+      await page.goto(`http://127.0.0.1:${port.toString()}/`);
+      await page.evaluate((link) => {
+        addEventListener("keydown", () => {
+          location.assign(link);
+        });
+      }, link);
+      await page.keyboard.down(key);
+      await page.waitForURL((address) => address.href.startsWith(url));
+      await expectChoice(page, 4);
+      for (let repeat = 0; repeat < 30; repeat += 1) {
+        await page.keyboard.down(key);
+        await page.waitForTimeout(40);
+      }
+      await page.keyboard.up(key);
+      await expectChoice(page, 4);
+    }
+    other.close();
+    expect(await decisionsOn(home, 4)).toEqual([]);
+  });
+
+  test(`${key} held since before the box was there approves nothing`, async ({ home, page }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await openLive(page, at(url, 2));
+    await open(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#approve-2-text")).toBeFocused();
+    await page.keyboard.down(key);
+    await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.down("Tab");
+    await expect(approve(page)).toBeFocused();
+    for (let repeat = 0; repeat < 20; repeat += 1) await page.keyboard.down(key);
+    await page.keyboard.up(key);
+    await page.keyboard.up("Tab");
+    await expect(said(page)).toBeEmpty();
+    expect(await decisionsOn(home, 2)).toEqual([]);
+
+    await page.keyboard.press(key);
+    await expect(decided(page)).toBeVisible();
+    expect(await decisionsOn(home, 2)).toHaveLength(1);
+  });
+}
+
+test("a reload, and the browser's own Back and Forward, leave nothing to approve with", async ({
   home,
   page,
 }) => {
-  const { url } = await home.startCoordinator();
-  await home.signIn(page);
-  const verdict = (await verdictOf(home, 4)).toString();
-  const link = at(url, 4, `&approve=${verdict}`);
-  for (const fragment of ["#approve-4-text", "#approve-4-text-sends"]) {
-    await openLive(page, `${link}${fragment}`);
-    expect(await wordsOf(covers(page).locator(".fell-short li"))).toEqual(NOT_PASSED);
-    if (fragment.endsWith("-text")) {
-      await page.keyboard.press("Enter");
-      await page.keyboard.press("Space");
-    }
-  }
-  expect(await decisionsOn(home, 4)).toEqual([]);
+  const url = await opensTheBox(home, page, 2);
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
+  await page.reload();
+  await expectChoice(page, 2);
+
+  const isInert = async (): Promise<void> => {
+    await expect(page.locator(".unopened")).toBeVisible();
+    await expect(approve(page)).toHaveAttribute("aria-disabled", "true");
+    await page.waitForTimeout(700);
+    await approve(page).click({ force: true });
+    await approve(page).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await expect(said(page)).toBeEmpty();
+    expect(await decisionsOn(home, 2)).toEqual([]);
+  };
+  await openLive(page, at(url, 2));
+  await open(page).click();
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
+  await page.goBack();
+  await expectChoice(page, 2);
+  await page.goForward();
+  await isInert();
+
+  await page.goto("about:blank");
+  await page.goBack();
+  await expectChoice(page, 2);
+
+  await open(page).click();
+  await expect(page.locator(".unopened")).toBeHidden();
+  await approve(page).click();
+  await expect(decided(page)).toBeVisible();
 });
 
-test("an approval needs no script but the browser's own form", async ({ home, page }) => {
-  await page.route(/verdict[^/]*\.js/, (route) => route.abort());
+test("a button that a live update has moved waits before it takes a click", async ({
+  home,
+  page,
+}) => {
   await opensTheBox(home, page, 2);
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
+  const button = await approve(page).boundingBox();
+  if (button === null) throw new Error("the button is not shown");
+  const now = await page.evaluate((top) => {
+    const button = document.querySelector("button[data-sends]");
+    const before = document.createElement("p");
+    before.textContent = "Moved";
+    document.querySelector("#decision")?.before(before);
+    return new Promise<[string | null, boolean]>((resolve) => {
+      setTimeout(() => {
+        const isMoved = button !== null && button.getBoundingClientRect().top > top;
+        resolve([button?.getAttribute("aria-disabled") ?? null, isMoved]);
+      });
+    });
+  }, button.y);
+  expect(now).toEqual(["true", true]);
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
+
+  const moved = await approve(page).boundingBox();
+  if (moved === null) throw new Error("the button is not shown");
+  await page.mouse.move(moved.x + moved.width - 5, moved.y + moved.height / 2);
+  await page.mouse.down();
+  await page.evaluate(() => {
+    const line = document.createElement("span");
+    line.style.paddingLeft = "3px";
+    document.querySelector("button[data-sends]")?.before(line);
+  });
+  await page.waitForTimeout(700);
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
+  await page.mouse.up();
+  await expect(said(page)).toBeEmpty();
+  expect(await decisionsOn(home, 2)).toEqual([]);
+});
+
+test("the page itself cannot press the button, and the notice is not in the address", async ({
+  home,
+  page,
+}) => {
+  const url = await opensTheBox(home, page, 2);
+  await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
+  await page.evaluate(() => {
+    const button = document.querySelector<HTMLButtonElement>("button[data-sends]");
+    button?.click();
+    button?.form?.requestSubmit(button);
+  });
+  await expect(said(page)).toBeEmpty();
+  expect(await decisionsOn(home, 2)).toEqual([]);
   await approve(page).click();
-  await expect(decided(page)).toContainText("Approved for Verdict");
-  expect(await decisionsOn(home, 2)).toHaveLength(1);
+  await expect(decided(page)).toContainText("No Session was listening");
+  const verdict = (await verdictOf(home, 2)).toString();
+  await openLive(page, at(url, 2, `&decided=${verdict}`));
+  await expect(decided(page)).toContainText("No Session was listening");
+  await expect(decided(page)).toContainText("brig worker open shop-2");
 });

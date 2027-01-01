@@ -16,8 +16,9 @@ use super::task_changes::changes_of;
 use super::tasks::{end_as_cancelled, summary};
 use super::verdicts::verdict_on;
 use crate::claims::ClaimEnd;
-use crate::decisions::{AnsweredWorker, SentBack};
+use crate::decisions::{AnsweredWorker, Approved, SentBack};
 use crate::silence::Silence;
+use crate::waiting::Waits;
 use crate::{Change, ChangeError, Door};
 
 struct NewDecision {
@@ -32,11 +33,12 @@ impl Store {
         &self,
         approval: &NewApproval,
         silence: &Silence<'_>,
+        waits: &Waits,
     ) -> Result<AnsweredWorker, ChangeError> {
         let (task, verdict, at) = (approval.task, approval.verdict, silence.now);
         let door = Door::Board;
         let mut transaction = self.begin_change().await?;
-        let answered = waiting_on(&mut transaction, silence, task, verdict).await?;
+        let answered = waiting_on(&mut transaction, silence, waits, task, verdict).await?;
         let changes = changes_of(&mut transaction, task).await?;
         let given = verdict_on(&mut transaction, task, &changes).await?;
         let given = given.ok_or(sqlx::Error::RowNotFound)?;
@@ -51,7 +53,7 @@ impl Store {
             feedback: None,
             reason: None,
         };
-        keep(&mut transaction, verdict, &decision, at, door).await?;
+        keep(&mut transaction, &answered, verdict, &decision, at, door).await?;
         end_being_stuck(&mut transaction, answered.claim, at).await?;
         let change = Change::TaskApproved {
             task_id: task.0,
@@ -68,11 +70,12 @@ impl Store {
         &self,
         sent: &NewSendBack,
         silence: &Silence<'_>,
+        waits: &Waits,
         door: Door,
     ) -> Result<(AnsweredWorker, AttachmentId), ChangeError> {
         let (task, verdict, at) = (sent.task, sent.verdict, silence.now);
         let mut transaction = self.begin_change().await?;
-        let answered = waiting_on(&mut transaction, silence, task, verdict).await?;
+        let answered = waiting_on(&mut transaction, silence, waits, task, verdict).await?;
         let new = NewRow {
             task,
             claim: None,
@@ -88,7 +91,7 @@ impl Store {
             feedback: Some(feedback),
             reason: None,
         };
-        keep(&mut transaction, verdict, &decision, at, door).await?;
+        keep(&mut transaction, &answered, verdict, &decision, at, door).await?;
         end_being_stuck(&mut transaction, answered.claim, at).await?;
         let change = Change::TaskSentBack {
             task_id: task.0,
@@ -105,18 +108,19 @@ impl Store {
         &self,
         rejection: &NewRejection,
         silence: &Silence<'_>,
+        waits: &Waits,
         door: Door,
     ) -> Result<AnsweredWorker, ChangeError> {
         let (task, verdict, at) = (rejection.task, rejection.verdict, silence.now);
         let mut transaction = self.begin_change().await?;
-        let answered = waiting_on(&mut transaction, silence, task, verdict).await?;
+        let answered = waiting_on(&mut transaction, silence, waits, task, verdict).await?;
         let decision = NewDecision {
             kind: DecisionKind::Reject,
             commits: None,
             feedback: None,
             reason: rejection.reason.clone(),
         };
-        keep(&mut transaction, verdict, &decision, at, door).await?;
+        keep(&mut transaction, &answered, verdict, &decision, at, door).await?;
         end_claim(&mut transaction, task, Some(ClaimEnd::Rejected), at).await?;
         end_as_cancelled(&mut transaction, task, rejection.reason.as_deref(), at).await?;
         let change = Change::TaskRejected {
@@ -134,6 +138,7 @@ impl Store {
 async fn waiting_on(
     connection: &mut SqliteConnection,
     silence: &Silence<'_>,
+    waits: &Waits,
     task: TaskId,
     answered: VerdictId,
 ) -> Result<AnsweredWorker, ChangeError> {
@@ -158,12 +163,14 @@ async fn waiting_on(
     Ok(AnsweredWorker {
         claim: waiting.claim_id,
         id: waiting.worker_id,
+        is_listening: waits.is_held(waiting.worker_id),
         name: waiting.worker,
     })
 }
 
 async fn keep(
     connection: &mut SqliteConnection,
+    answered: &AnsweredWorker,
     verdict: VerdictId,
     decision: &NewDecision,
     at: Timestamp,
@@ -173,15 +180,17 @@ async fn keep(
     let feedback = decision.feedback.map(|feedback| feedback.0);
     let commits = decision.commits.as_ref().map(Json);
     query!(
-        "INSERT INTO decisions (verdict_id, kind, door, made_at_ms, commits, feedback_id, reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO decisions (verdict_id, kind, door, made_at_ms, commits, feedback_id, reason,
+             was_listening)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         verdict.0,
         kind,
         door,
         at,
         commits,
         feedback,
-        decision.reason
+        decision.reason,
+        answered.is_listening
     )
     .execute(connection)
     .await?;
@@ -189,6 +198,29 @@ async fn keep(
 }
 
 pub async fn approved(
+    connection: &mut SqliteConnection,
+    claim: i64,
+) -> Result<Option<Approved>, sqlx::Error> {
+    let Some(commits) = approved_commits(connection, claim).await? else {
+        return Ok(None);
+    };
+    let unread = query_scalar!(
+        r#"SELECT attachments.id AS "id!"
+           FROM attachments JOIN claims ON claims.task_id = attachments.task_id
+           WHERE claims.id = ?1 AND attachments.claim_id IS NULL
+               AND attachments.id NOT IN
+                   (SELECT attachment_id FROM attachment_reads
+                    WHERE attachment_reads.claim_id = claims.id)
+           ORDER BY attachments.id"#,
+        claim
+    )
+    .fetch_all(connection)
+    .await?;
+    let unread = unread.into_iter().map(AttachmentId).collect();
+    Ok(Some(Approved { commits, unread }))
+}
+
+pub async fn approved_commits(
     connection: &mut SqliteConnection,
     claim: i64,
 ) -> Result<Option<CoveredCommits>, sqlx::Error> {

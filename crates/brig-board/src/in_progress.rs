@@ -492,7 +492,12 @@ mod tests {
         assert_eq!(shown.column, Column::Implement);
         assert_eq!(shown.place, Some(Place::Words("Sent back")));
         let mut approved = at(Some(Stage::Open), None, None);
-        approved.approved = CoveredCommits::of([]).ok();
+        approved.approved = CoveredCommits::of([])
+            .ok()
+            .map(|commits| brig_coordinator::Approved {
+                commits,
+                unread: Vec::new(),
+            });
         let shown = card(&approved);
         assert_eq!(shown.column, Column::Opening);
         assert_eq!(shown.place, Some(Place::Words("Approved, not yet opened")));

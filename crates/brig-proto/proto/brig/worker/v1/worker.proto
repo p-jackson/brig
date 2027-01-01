@@ -25,7 +25,8 @@ service WorkerService {
   // once when that Task is not waiting for anything. An Attachment the host side
   // wrote on it ends every Wait until GetAttachment has read it under this Claim.
   // Sending the Task back ends it too, and every later Wait until a Move is accepted,
-  // unless the caller has said since that it is stuck and has read the feedback.
+  // unless the caller has said since that it is stuck and has read the feedback. An
+  // approval ends it as an approval, which names the Attachments that were not read.
   // A second Wait on the same Task ends the first. UNAVAILABLE when the
   // Coordinator stops meanwhile.
   rpc Wait(WaitRequest) returns (WaitResponse);
@@ -194,6 +195,10 @@ message Approval {
   // The commit each Change was approved with, the lowest first. Opened takes these and
   // no others.
   repeated ApprovedCommit commits = 1;
+  // The Attachments the host side wrote on the Task that were not read under this Claim,
+  // the oldest first. GetAttachment reads them, and they may say how to open the pull
+  // requests.
+  repeated int64 unread_attachment_ids = 2;
 }
 
 // The commit a Change was approved with.

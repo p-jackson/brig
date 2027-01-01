@@ -281,6 +281,7 @@ pub mod tests {
             }),
             reviews: Vec::new(),
             required_reviews: vec![Reviewer::Code],
+            outcomes: BTreeMap::new(),
         }
     }
 

@@ -118,6 +118,11 @@ pub fn coordinator(cx: &Cx) -> &Arc<Coordinator> {
     context(cx)
 }
 
+pub fn secret_of_the_session(cx: &Cx) -> &str {
+    let Session(secret) = context(cx);
+    secret
+}
+
 pub fn give(cx: &Cx, secret: &str) -> Result<()> {
     let name = cookie_name(cx);
     let cookie =

@@ -4,10 +4,9 @@ use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::view::{View, component, view};
 
-use crate::results::{EXAMINATIONS, Examined, examined, outcome_in_words};
+use crate::results::{Examined, examined, outcome_in_words};
 use crate::verdict::cause_in_words;
 
-pub const FELL_SHORT: &str = "fell-short";
 const DIGITS_OF_A_SHORT_COMMIT: usize = 12;
 
 pub fn short_commit(commit: &str) -> &str {
@@ -41,33 +40,34 @@ impl<'a> Coverage<'a> {
             fell_short: fell_short.collect(),
         })
     }
+
+    pub fn warning(&self) -> Option<String> {
+        let (short, all) = (self.fell_short.len(), self.commits.as_slice().len());
+        let changes = if all == 1 { "Change" } else { "Changes" };
+        (short > 0).then(|| format!("Not everything passed: {short} of {all} {changes}"))
+    }
+
+    fn how_many(&self) -> String {
+        match self.commits.as_slice().len() {
+            1 => "this 1 commit".into(),
+            count => format!("these {count} commits, and no others"),
+        }
+    }
 }
 
 impl<'a> FellShort<'a> {
     fn of(change: &'a TaskChange, stated: Option<&ChangeInVerdict>) -> Option<Self> {
-        let results = EXAMINATIONS.into_iter().filter_map(|examination| {
+        let outcomes = change.outcomes.iter();
+        let short = outcomes.filter(|(_, outcome)| **outcome != Outcome::Passed);
+        let results = short.map(|(&examination, &outcome)| {
             let of = examined(examination);
+            let counted = (Some(outcome), format!("{of} {}", outcome_in_words(outcome)));
             match Examined::of(change, examination) {
-                Examined::NotNeeded
-                | Examined::Done {
-                    outcome: Outcome::Passed,
-                    counts: true,
-                    ..
-                } => None,
-                Examined::NotDone => {
-                    let outcome = Outcome::Missing;
-                    Some((Some(outcome), format!("{of} {}", outcome_in_words(outcome))))
+                Examined::Done { outcome, .. } if counted.0 == Some(Outcome::Missing) => {
+                    let words = outcome_in_words(outcome);
+                    (None, format!("{of} {words}, out of date"))
                 }
-                Examined::Done {
-                    outcome, counts, ..
-                } => {
-                    let words = format!("{of} {}", outcome_in_words(outcome));
-                    Some(if counts {
-                        (Some(outcome), words)
-                    } else {
-                        (None, format!("{words}, out of date"))
-                    })
-                }
+                _ => counted,
             }
         });
         let causes = stated.into_iter().flat_map(|stated| &stated.causes);
@@ -84,7 +84,9 @@ impl<'a> FellShort<'a> {
 pub async fn what_it_covers(cx: &Cx, coverage: &Coverage<'_>) -> Result<impl View> {
     Ok(view! {
         <p>
-            "Approving opens pull requests, ready for review, from exactly these commits:"
+            "Approving opens pull requests, ready for review, from exactly "
+            (coverage.how_many())
+            ":"
         </p>
         <ul class="covered" aria-label="Commits an approval covers">
             for covered in coverage.commits.as_slice() {
@@ -97,7 +99,7 @@ pub async fn what_it_covers(cx: &Cx, coverage: &Coverage<'_>) -> Result<impl Vie
                 </li>
             }
         </ul>
-        <div id=(FELL_SHORT)>
+        <div>
             if coverage.fell_short.is_empty() {
                 <p>
                     "Everything passed, as Worker "
@@ -152,7 +154,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use brig_coordinator::LatestReview;
-    use brig_domain::{Cause, ChecksResult, ReviewResult, Reviewer};
+    use brig_domain::{Cause, Examination, ReviewResult, Reviewer};
 
     use super::*;
     use crate::results::tests::change;
@@ -183,35 +185,74 @@ mod tests {
     }
 
     #[test]
-    fn whatever_is_not_a_pass_that_counts_is_named() {
+    fn the_outcomes_say_what_fell_short_and_an_old_result_is_called_out_of_date() {
+        const CODE: Examination = Examination::Review(Reviewer::Code);
+        const INTERFACE: Examination = Examination::Review(Reviewer::Interface);
         let mut change = change("api", true, false);
-        assert_eq!(words(&change, &[]), ["code not done"]);
-        change.reviews = vec![reviewed(Reviewer::Code, ReviewResult::Pass, true)];
         assert_eq!(words(&change, &[]), [""; 0]);
-        change.checks.as_mut().unwrap().result = ChecksResult::NoneFound;
-        change.reviews = vec![reviewed(Reviewer::Code, ReviewResult::CouldNotRun, true)];
-        assert_eq!(
-            words(&change, &[]),
-            ["checks none found", "code could not run"]
-        );
-        change.checks.as_mut().unwrap().result = ChecksResult::Fail;
-        change.reviews = vec![
-            reviewed(Reviewer::Code, ReviewResult::Pass, false),
-            reviewed(Reviewer::Interface, ReviewResult::Changes, true),
-        ];
-        let expected = [
-            "checks not passed",
-            "code passed, out of date",
-            "interface not passed",
-            "A criterion is not met",
-            "A blocking finding is still open",
-            "All rounds are used",
-        ];
+        change.outcomes = [
+            (Examination::Checks, Outcome::Passed),
+            (CODE, Outcome::Missing),
+        ]
+        .into();
+        assert_eq!(words(&change, &[]), ["code not done"]);
+        change.reviews = vec![reviewed(Reviewer::Code, ReviewResult::Pass, false)];
+        assert_eq!(words(&change, &[]), ["code passed, out of date"]);
+        change
+            .reviews
+            .push(reviewed(Reviewer::Security, ReviewResult::Pass, false));
+        assert_eq!(words(&change, &[]), ["code passed, out of date"]);
+        change.outcomes = [
+            (Examination::Checks, Outcome::NoneFound),
+            (CODE, Outcome::NotPassed),
+            (INTERFACE, Outcome::CouldNotRun),
+        ]
+        .into();
         let causes = [
             Cause::CriterionNotMet,
             Cause::FindingOpen,
             Cause::RoundsExhausted,
         ];
+        let expected = [
+            "checks none found",
+            "code not passed",
+            "interface could not run",
+            "A criterion is not met",
+            "A blocking finding is still open",
+            "All rounds are used",
+        ];
         assert_eq!(words(&change, &causes), expected);
+    }
+
+    #[test]
+    fn the_warning_counts_the_changes_that_fell_short() {
+        let coverage = |short: usize, all: usize| {
+            let keys: Vec<_> = (0..all).map(|number| format!("change-{number}")).collect();
+            let stated = stated([].into());
+            let keys = keys
+                .into_iter()
+                .map(|key| ChangeKey::try_from(key).unwrap());
+            let keys: Vec<_> = keys.collect();
+            let fell_short = (0..short).map(|_| FellShort {
+                change: "api",
+                results: Vec::new(),
+            });
+            Coverage {
+                commits: CoveredCommits::of(keys.iter().map(|key| (key, &stated))).unwrap(),
+                worker: "ada",
+                fell_short: fell_short.collect(),
+            }
+        };
+        assert_eq!(coverage(0, 3).warning(), None);
+        for (short, all, expected) in [
+            (1, 1, "Not everything passed: 1 of 1 Change"),
+            (1, 3, "Not everything passed: 1 of 3 Changes"),
+            (12, 12, "Not everything passed: 12 of 12 Changes"),
+        ] {
+            assert_eq!(coverage(short, all).warning().unwrap(), expected);
+        }
+        assert_eq!(coverage(0, 1).how_many(), "this 1 commit");
+        let twelve = "these 12 commits, and no others";
+        assert_eq!(coverage(0, 12).how_many(), twelve);
     }
 }

@@ -15,6 +15,7 @@ mod in_progress;
 mod page;
 mod panel;
 mod results;
+mod seal;
 mod server;
 mod session;
 mod sign_in;

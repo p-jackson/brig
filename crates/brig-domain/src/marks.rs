@@ -52,17 +52,27 @@ impl Progress {
 }
 
 impl ChangeProgress {
-    fn outcomes(&self) -> Vec<(Examination, Outcome)> {
+    /// What its checks and its reviews came to, as far as they still count. A review it does not
+    /// need is left out, unless it still counts and did not plainly pass.
+    #[must_use]
+    pub fn outcomes(&self) -> BTreeMap<Examination, Outcome> {
         let is_built = self.is_implemented();
         let checks = self.checks.as_ref();
         let checks = checks.filter(|_| is_built && self.are_checks_current());
         let outcome = checks.map_or(Outcome::Missing, |checks| checks.result.into());
-        let mut outcomes = vec![(Examination::Checks, outcome)];
-        for reviewer in self.required_reviews() {
+        let mut outcomes = BTreeMap::from([(Examination::Checks, outcome)]);
+        let required = self.required_reviews();
+        for reviewer in [Reviewer::Code, Reviewer::Security, Reviewer::Interface] {
             let review = self.reviews.get(&reviewer);
             let review = review.filter(|review| is_built && self.is_current(review));
             let outcome = review.map_or(Outcome::Missing, |review| review.result.into());
-            outcomes.push((Examination::Review(reviewer), outcome));
+            let is_shown = match outcome {
+                Outcome::Passed | Outcome::Missing => required.contains(&reviewer),
+                Outcome::NoneFound | Outcome::CouldNotRun | Outcome::NotPassed => true,
+            };
+            if is_shown {
+                outcomes.insert(Examination::Review(reviewer), outcome);
+            }
         }
         outcomes
     }
@@ -162,6 +172,22 @@ mod tests {
             (INTERFACE, CouldNotRun),
         ];
         assert_eq!(marks(Move::SelfReview, &[change]), expected);
+    }
+
+    #[test]
+    fn a_review_that_is_not_needed_is_marked_only_while_it_counts_and_did_not_pass() {
+        let mut change = through("api");
+        reviewed(&mut change, Reviewer::Security, ReviewResult::Pass);
+        let expected = [(Checks, Passed), (CODE, Passed)];
+        assert_eq!(change.outcomes(), expected.into());
+        reviewed(&mut change, Reviewer::Security, ReviewResult::Changes);
+        let failed = [(Checks, Passed), (CODE, Passed), (SECURITY, NotPassed)];
+        assert_eq!(change.outcomes(), failed.into());
+        implemented(&mut change, 'c', "two");
+        checked(&mut change, 'c', ChecksResult::Pass);
+        reviewed(&mut change, Reviewer::Code, ReviewResult::Pass);
+        assert_eq!(change.outcomes(), expected.into());
+        assert_eq!(change.stage(), None);
     }
 
     #[test]

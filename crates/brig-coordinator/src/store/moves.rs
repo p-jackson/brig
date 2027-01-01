@@ -16,7 +16,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
-use super::decisions::{approved, sent_back};
+use super::decisions::{approved, approved_commits, sent_back};
 use super::implementing::{base_of, below_is_not_implemented};
 use super::progress::{answer_in, changes_of_claim, dropped_of_claim, progress_of};
 use super::pull_requests::{self, opened_by, repository_on_github};
@@ -273,7 +273,7 @@ async fn may_open(
     opened: &BTreeMap<ChangeKey, PullRequest>,
 ) -> Result<Result<(), Box<Refusal>>, sqlx::Error> {
     let repository = repository_on_github(connection, held.task).await?;
-    let covered = match approved(connection, held.claim).await? {
+    let covered = match approved_commits(connection, held.claim).await? {
         Some(approved) => Ok(approved),
         None => CoveredCommits::of(&verdict.changes),
     };

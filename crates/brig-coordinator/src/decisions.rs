@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use brig_domain::{AttachmentId, NewApproval, NewRejection, NewSendBack, TaskId, VerdictId};
+use brig_domain::{
+    AttachmentId, CoveredCommits, NewApproval, NewRejection, NewSendBack, TaskId, VerdictId,
+};
 
 use crate::workers::to_its_end;
 use crate::{ChangeError, Coordinator, Door, ReadError, Update};
@@ -12,6 +14,16 @@ pub struct SentBack {
     pub feedback: AttachmentId,
     /// Whether a Move was accepted since.
     pub is_taken_up: bool,
+}
+
+/// What the Operator approved, for the Worker that opens its pull requests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approved {
+    /// The commits the approval covers, the lowest Change first.
+    pub commits: CoveredCommits,
+    /// The Attachments the host side wrote on the Task that its Worker has not read under this
+    /// Claim, the oldest first.
+    pub unread: Vec<AttachmentId>,
 }
 
 /// Whom a Decision was about, and whether they were told at once.
@@ -26,6 +38,7 @@ pub struct Decided {
 pub struct AnsweredWorker {
     pub claim: i64,
     pub id: i64,
+    pub is_listening: bool,
     pub name: String,
 }
 
@@ -43,7 +56,10 @@ impl Coordinator {
         let (coordinator, approval) = (Arc::clone(self), *approval);
         to_its_end(async move {
             let silence = coordinator.silence();
-            let decided = coordinator.store.approve(&approval, &silence).await;
+            let decided = coordinator
+                .store
+                .approve(&approval, &silence, &coordinator.waits);
+            let decided = decided.await;
             Ok(coordinator.tell(decided?, approval.task))
         })
         .await
@@ -60,7 +76,10 @@ impl Coordinator {
         let (coordinator, sent) = (Arc::clone(self), sent.clone());
         to_its_end(async move {
             let silence = coordinator.silence();
-            let decided = coordinator.store.send_back(&sent, &silence, door).await;
+            let store = &coordinator.store;
+            let decided = store
+                .send_back(&sent, &silence, &coordinator.waits, door)
+                .await;
             let (answered, feedback) = decided?;
             Ok((coordinator.tell(answered, sent.task), feedback))
         })
@@ -77,7 +96,10 @@ impl Coordinator {
         let (coordinator, rejection) = (Arc::clone(self), rejection.clone());
         to_its_end(async move {
             let silence = coordinator.silence();
-            let decided = coordinator.store.reject(&rejection, &silence, door).await;
+            let store = &coordinator.store;
+            let decided = store
+                .reject(&rejection, &silence, &coordinator.waits, door)
+                .await;
             let decided = coordinator.tell(decided?, rejection.task);
             coordinator.tidy_up(Some(rejection.task)).await;
             Ok(decided)
@@ -87,13 +109,12 @@ impl Coordinator {
 
     fn tell(&self, answered: AnsweredWorker, task: TaskId) -> Decided {
         self.stop_waiting(Some(answered.id));
-        let is_listening = self.waits.is_held(answered.id);
         self.waits.look_again();
         self.feed.tell(Update::Task(task));
         self.heard.notify_one();
         Decided {
             worker: answered.name,
-            is_listening,
+            is_listening: answered.is_listening,
         }
     }
 }
@@ -152,6 +173,11 @@ mod tests {
     ) -> Result<Decided, ChangeError> {
         let task = TaskId(id);
         coordinator.approve(&NewApproval { task, verdict }).await
+    }
+
+    fn approved(commits: CoveredCommits) -> Approved {
+        let unread = Vec::new();
+        Approved { commits, unread }
     }
 
     fn commits(covered: &[(&str, &str)]) -> CoveredCommits {
@@ -767,7 +793,7 @@ mod tests {
         };
         let coordinator = building.coordinator();
         let claim = building.claim().await;
-        assert_eq!(claim.approved, Some(covered.clone()));
+        assert_eq!(claim.approved, Some(approved(covered.clone())));
         assert_eq!(claim.progress.accepted_next, [Move::Opened]);
         assert_eq!(claim.causes, [].into());
         assert_eq!(claim.sent_back, None);
@@ -847,7 +873,7 @@ mod tests {
         let waiting = (TaskState::WaitingForReview, None);
         assert_eq!(building.standing().await, waiting);
 
-        building.is_sent_back().await;
+        let feedback = building.is_sent_back().await;
         building.plans(&["schema"]).await;
         let head = building.shows().await[0].implemented.clone().unwrap().head;
         let changes = vec![says("schema", Some(&head))];
@@ -863,7 +889,11 @@ mod tests {
         }
         building.is_approved().await;
         let claim = building.claim().await;
-        assert_eq!(claim.approved, Some(commits(&[("schema", &head)])));
+        let told = Approved {
+            commits: commits(&[("schema", &head)]),
+            unread: vec![feedback],
+        };
+        assert_eq!(claim.approved, Some(told));
         assert!(claim.sent_back.unwrap().is_taken_up);
         building.opens(&[opens("schema", 7, &head)]).await.unwrap();
     }
@@ -993,7 +1023,7 @@ mod tests {
         let (worker, task) = (building.worker, building.task);
         let coordinator = Arc::clone(&building.served.coordinator);
         let covered = commits(&[("schema", &schema), ("api", &api)]);
-        let told = Waited::Approved(covered.clone());
+        let told = Waited::Approved(approved(covered.clone()));
         let says_stuck = async || say_stuck(&coordinator, worker, task, "No access").await;
         says_stuck().await.unwrap();
         let waiting = held(&coordinator, worker, task).await;
@@ -1009,19 +1039,65 @@ mod tests {
         let next = coordinator.next_task(worker).await.unwrap().unwrap();
         assert!(!next.is_newly_claimed);
         let claim = next.task.summary.claim.unwrap();
-        assert_eq!(claim.approved, Some(covered.clone()));
+        assert_eq!(claim.approved, Some(approved(covered.clone())));
 
         says_stuck().await.unwrap();
         let short = wait(&coordinator, worker, task, MOMENT).await;
         assert_eq!(short.unwrap(), Waited::NothingYet);
         let claim = building.claim().await;
         assert!(claim.is_stuck);
-        assert_eq!(claim.approved, Some(covered));
+        assert_eq!(claim.approved, Some(approved(covered)));
         let waiting = held(&coordinator, worker, task).await;
         coordinator.resume(worker, TaskId(task)).await.unwrap();
         assert_eq!(waiting.await.unwrap().unwrap(), told);
         let both = [opens("schema", 7, &schema), opens("api", 8, &api)];
         building.opens(&both).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_approval_names_what_its_worker_has_not_read_until_it_has() {
+        let (building, [schema, api]) = Building::waits_with_all_built().await;
+        let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
+        let covered = commits(&[("schema", &schema), ("api", &api)]);
+        let first = guide(coordinator, task, "- Mind the release").await;
+        building.is_approved().await;
+        let second = guide(coordinator, task, "- And the docs").await;
+        let (first, second) = (AttachmentId(first.unwrap()), AttachmentId(second.unwrap()));
+        for unread in [vec![first, second], vec![second], Vec::new()] {
+            let read = unread.first().copied();
+            let commits = covered.clone();
+            let told = Approved { commits, unread };
+            let waited = wait(coordinator, worker, task, MINUTE).await.unwrap();
+            assert_eq!(waited, Waited::Approved(told.clone()));
+            let next = coordinator.next_task(worker).await.unwrap().unwrap();
+            assert_eq!(next.task.summary.claim.unwrap().approved, Some(told));
+            if let Some(read) = read {
+                let read = coordinator.attachment_for_worker(worker, read).await;
+                read.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn whether_a_session_was_listening_is_kept_with_the_decision() {
+        for is_listening in [true, false] {
+            let (building, _) = Building::waits_with_all_built().await;
+            let coordinator = Arc::clone(&building.served.coordinator);
+            let verdict = building.verdict().await.unwrap();
+            assert_eq!(verdict.was_listening, None);
+            let waiting = if is_listening {
+                Some(held(&coordinator, building.worker, building.task).await)
+            } else {
+                None
+            };
+            let decided = approve(&coordinator, building.task, verdict.id).await;
+            assert_eq!(decided.unwrap().is_listening, is_listening);
+            if let Some(waiting) = waiting {
+                waiting.await.unwrap().unwrap();
+            }
+            let verdict = building.verdict().await.unwrap();
+            assert_eq!(verdict.was_listening, Some(is_listening));
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

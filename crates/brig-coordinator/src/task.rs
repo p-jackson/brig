@@ -1,13 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brig_domain::{
-    Cause, ChangeProgress, ChangeValues, ChecksResult, CoveredCommits, Examination, MatchedPath,
-    Outcome, Priority, Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind,
-    TaskState,
+    Cause, ChangeProgress, ChangeValues, ChecksResult, Examination, MatchedPath, Outcome, Priority,
+    Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
 };
 use jiff::Timestamp;
 
-use crate::{Attachment, SentBack, StuckReason, Verdict};
+use crate::{Approved, Attachment, SentBack, StuckReason, Verdict};
 
 /// What came of adding Tasks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,9 +103,9 @@ pub struct Claim {
     pub is_stuck: bool,
     /// The last time the Operator sent the Task back under it, when that ever was.
     pub sent_back: Option<SentBack>,
-    /// The commits the Operator approved it with. None unless its last Move is a Verdict that was
+    /// What the Operator approved. None unless its last Move is a Verdict that was
     /// approved.
-    pub approved: Option<CoveredCommits>,
+    pub approved: Option<Approved>,
 }
 
 /// A Task in full.
@@ -165,6 +164,8 @@ pub struct TaskChange {
     pub reviews: Vec<LatestReview>,
     /// The reviewers a Self-review of it needs.
     pub required_reviews: Vec<Reviewer>,
+    /// What its checks and its reviews came to, by the same rule as the marks of its Claim.
+    pub outcomes: BTreeMap<Examination, Outcome>,
 }
 
 impl TaskChange {
@@ -191,6 +192,7 @@ impl TaskChange {
             checks,
             reviews: reviews.collect(),
             required_reviews: progress.required_reviews(),
+            outcomes: progress.outcomes(),
             stage: progress.stage(),
             key: progress.key.to_string(),
             values: progress.values,

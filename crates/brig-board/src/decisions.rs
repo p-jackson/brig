@@ -9,18 +9,19 @@ use brig_domain::{
 use brig_proto::host::{RejectRequest, SendBackRequest};
 use serde::Deserialize;
 use topcoat::Result;
-use topcoat::context::Cx;
+use topcoat::context::{Cx, try_context};
 use topcoat::router::content::Form;
 use topcoat::router::error::see_other;
 use topcoat::router::response::{IntoResponse, Response};
 use topcoat::router::{StatusCode, route};
-use topcoat::runtime::{PrefetchMode, link_attrs};
+use topcoat::runtime::{PrefetchMode, SignalValues, link_attrs};
 use topcoat::view::{View, component, view};
 
 use crate::address::{Address, DECIDED, Decision, View as BoardView, open_id, words_id};
-use crate::covered::{Coverage, FELL_SHORT, not_offered, what_it_covers};
+use crate::covered::{Coverage, not_offered, what_it_covers};
 use crate::history::entry_of;
 use crate::panel::through;
+use crate::seal::seal_of;
 use crate::session::{coordinator, logged};
 use crate::verdict::command_of_review;
 
@@ -32,7 +33,12 @@ pub async fn only_on_a_verdict_there_is(cx: &Cx, address: &Address) -> Result<()
     let (Some(task), Some(decision)) = (address.picked, address.decision) else {
         return Ok(());
     };
-    let (Decision::Open(_, verdict) | Decision::Made { of: verdict, .. }) = decision;
+    let verdict = match decision {
+        Decision::Open(..) if !is_asked_for_by_a_page_in_use(cx) => {
+            return Err(see_other(address.deciding_nothing()).into());
+        }
+        Decision::Open(_, verdict) | Decision::Made(verdict) => verdict,
+    };
     if logged(coordinator(cx).has_verdict(task, verdict).await)? {
         Ok(())
     } else {
@@ -40,10 +46,15 @@ pub async fn only_on_a_verdict_there_is(cx: &Cx, address: &Address) -> Result<()
     }
 }
 
+fn is_asked_for_by_a_page_in_use(cx: &Cx) -> bool {
+    try_context::<SignalValues>(cx).is_some()
+}
+
 #[derive(Deserialize)]
 struct Approval {
     task: i64,
     verdict: i64,
+    seal: Option<String>,
     at: String,
 }
 
@@ -51,6 +62,7 @@ struct Approval {
 struct Sent {
     task: i64,
     verdict: i64,
+    seal: Option<String>,
     text: String,
     at: String,
 }
@@ -62,10 +74,16 @@ enum NotRecorded {
 
 #[route(POST "/approve")]
 async fn approve(cx: &Cx, Form(sent): Form<Approval>) -> Result<Response> {
-    let Approval { task, verdict, at } = sent;
+    let Approval {
+        task,
+        verdict,
+        seal,
+        at,
+    } = sent;
     let sent = Sent {
         task,
         verdict,
+        seal,
         text: String::new(),
         at,
     };
@@ -87,8 +105,13 @@ async fn answer(cx: &Cx, kind: DecisionKind, sent: Sent) -> Result<Response> {
     let address = Address::from_link(&sent.at);
     let mut address = address.unwrap_or(Address::of(BoardView::InProgress));
     address.picked = Some(task);
+    if sent.seal != Some(seal_of(cx, kind, task, verdict)) {
+        let words = "This box was not opened by a press in this page. Nothing was recorded. \
+                     Press Back and open it again.";
+        return (StatusCode::BAD_REQUEST, words).into_response(cx);
+    }
     match record(coordinator(cx), kind, sent).await {
-        Ok(is_heard) => see_other(address.decided(verdict, is_heard)).into_response(cx),
+        Ok(()) => see_other(address.decided(verdict)).into_response(cx),
         Err(NotRecorded::Malformed(malformed)) => {
             (StatusCode::BAD_REQUEST, in_words(&malformed)).into_response(cx)
         }
@@ -109,7 +132,7 @@ async fn record(
     coordinator: &Arc<Coordinator>,
     kind: DecisionKind,
     sent: Sent,
-) -> Result<bool, NotRecorded> {
+) -> Result<(), NotRecorded> {
     let (id, verdict_id) = (sent.task, sent.verdict);
     let text = sent.text.replace("\r\n", "\n");
     let decided = match kind {
@@ -141,8 +164,7 @@ async fn record(
             coordinator.reject(&rejection, Door::Board).await
         }
     };
-    let decided = decided.map_err(NotRecorded::Refused)?;
-    Ok(decided.is_listening)
+    decided.map(drop).map_err(NotRecorded::Refused)
 }
 
 fn in_words(malformed: &Malformed) -> String {
@@ -229,7 +251,7 @@ impl Shown {
                 return Self::Choice(current);
             }
             let latest = task.verdict.as_ref().map(|verdict| verdict.id);
-            let is_told = |of| matches!(address.decision, Some(Decision::Made { of: told, .. }) if told == of);
+            let is_told = |of| matches!(address.decision, Some(Decision::Made(told)) if told == of);
             let untold = latest.filter(|&latest| !is_told(latest));
             let answer = untold.and_then(|latest| answer_to(history, latest));
             return answer.map_or(Self::None, Self::Answered);
@@ -251,6 +273,10 @@ impl Shown {
             stands,
         }
     }
+}
+
+fn box_name(kind: DecisionKind, task: TaskId, verdict: VerdictId) -> String {
+    format!("{}-{task} for Verdict {verdict}", kind.as_str())
 }
 
 struct Wording {
@@ -292,24 +318,24 @@ pub async fn decided(
 ) -> Result<impl View> {
     let current = task.verdict.as_ref().map(|verdict| verdict.id);
     let made = match address.decision {
-        Some(Decision::Made { of, is_heard }) if current == Some(of) => {
-            let answer = answer_to(history, of);
-            let worker = task.verdict.as_ref().map(|verdict| verdict.worker.as_str());
-            answer.zip(worker).map(|answer| (answer, is_heard))
+        Some(Decision::Made(of)) if current == Some(of) => {
+            answer_to(history, of).zip(task.verdict.as_ref())
         }
         _ => None,
     };
     Ok(view! {
-        if let Some(((answer, worker), is_heard)) = made {
+        if let Some((answer, verdict)) = made {
             <p class="notice" id=(DECIDED) role="status" tabindex="-1">
                 <strong>(answer)</strong>
-                if is_heard {
-                    ". A Session was listening and is told now."
-                } else {
+                if verdict.was_listening == Some(true) {
+                    ". A Session was listening and was told at once."
+                } else if verdict.was_listening == Some(false) {
                     ". No Session was listening: one is told when it next waits or asks for work. \
                      When none is open, "
-                    <code>"brig worker open " (worker)</code>
+                    <code>"brig worker open " (&verdict.worker)</code>
                     " starts one."
+                } else {
+                    "."
                 }
             </p>
         }
@@ -357,6 +383,7 @@ pub async fn decision(
                                 choose(
                                     kind: DecisionKind::Approve,
                                     words: "Approve\u{2026}",
+                                    warning: coverage.as_ref().and_then(|it| it.as_ref().ok()?.warning()),
                                     task: id,
                                     verdict: verdict,
                                     address: address,
@@ -366,6 +393,7 @@ pub async fn decision(
                             choose(
                                 kind: DecisionKind::SendBack,
                                 words: "Send back\u{2026}",
+                                warning: None,
                                 task: id,
                                 verdict: verdict,
                                 address: address,
@@ -374,6 +402,7 @@ pub async fn decision(
                             choose(
                                 kind: DecisionKind::Reject,
                                 words: "Reject\u{2026}",
+                                warning: None,
                                 task: id,
                                 verdict: verdict,
                                 address: address,
@@ -404,15 +433,51 @@ async fn choose(
     cx: &Cx,
     kind: DecisionKind,
     words: &'static str,
+    warning: Option<String>,
     task: TaskId,
     verdict: VerdictId,
     address: &Address,
 ) -> Result<impl View> {
     let link = address.deciding(task, kind, verdict);
     Ok(view! {
-        <a class="button" id=(open_id(kind)) (link_attrs(cx, link, PrefetchMode::Never))>
+        <a
+            class="button"
+            id=(open_id(kind))
+            data-opens=(box_name(kind, task, verdict))
+            (link_attrs(cx, link, PrefetchMode::Never))
+        >
             (words)
+            if let Some(warning) = &warning {
+                " "
+                <span class="warning">(warning)</span>
+            }
         </a>
+    })
+}
+
+#[component]
+async fn sends(
+    cx: &Cx,
+    words: &str,
+    name: &'static str,
+    is_current: bool,
+    short: Option<String>,
+) -> Result<impl View> {
+    Ok(view! {
+        <button
+            id=(format!("{words}-sends"))
+            aria-disabled="true"
+            type="button"
+            if is_current {
+                data-sends=""
+            }
+        >
+            (name)
+            if let Some(short) = &short {
+                " "
+                <span class="warning">(short)</span>
+            }
+        </button>
     })
 }
 
@@ -441,13 +506,15 @@ async fn open(
         _ => None,
     };
     let why = stands.in_words(kind, verdict);
+    let short = coverage.and_then(Coverage::warning);
     Ok(view! {
         <form
             method="post"
             action=(action)
             id=(format!("{}-{task}", kind.as_str()))
-            data-decision=""
+            data-decision=(box_name(kind, task, verdict))
         >
+            <input type="hidden" name="seal" value=(seal_of(cx, kind, task, verdict))>
             <input type="hidden" name="task" value=(task.to_string())>
             <input type="hidden" name="verdict" value=(verdict.to_string())>
             <input type="hidden" name="at" value=(address.at_the_panel())>
@@ -456,6 +523,13 @@ async fn open(
                     <p>(why)</p>
                 }
             </div>
+            if is_current {
+                <p class="unopened" id=(format!("{words}-unopened"))>
+                    "You did not open this box by a press in this page, or you left it with the \
+                     browser's own Back or Forward. Nothing can be sent from it. Press Back \
+                     below and open it again."
+                </p>
+            }
             if let Some(question) = question {
                 <p class="dim">"This answers Verdict " (verdict.to_string()) "."</p>
                 if let Some(warning) = warning {
@@ -480,23 +554,13 @@ async fn open(
                 </div>
             }
             <p class="choice">
-                <button
-                    id=(format!("{words}-sends"))
-                    if coverage.is_some() {
-                        aria-describedby=(FELL_SHORT)
-                    }
-                    if !is_current {
-                        type="button"
-                        aria-disabled="true"
-                    }
-                >
-                    (name)
-                </button>
+                sends(words: &words, name: name, is_current: is_current, short: short)
                 " "
                 if let Some(newer) = newer {
                     <a
                         class="button"
                         id=(format!("{words}-newer"))
+                        data-opens=(box_name(kind, task, newer))
                         (link_attrs(
                             cx,
                             address.deciding(task, kind, newer),
@@ -541,6 +605,18 @@ mod tests {
             let request = self.signed_in(Method::POST, path);
             let request = request.header(header::CONTENT_TYPE, FORM);
             self.send(request, body.to_owned()).await
+        }
+
+        async fn decide(
+            &self,
+            (path, kind): (&str, &str),
+            named: (i64, i64),
+            rest: &str,
+        ) -> Answer {
+            let (task, verdict) = named;
+            let seal = self.seal(kind.parse().unwrap(), task, verdict);
+            let body = format!("task={task}&verdict={verdict}&seal={seal}&{rest}");
+            self.post(path, &body).await
         }
 
         async fn count_of_changes(&self) -> usize {
@@ -608,24 +684,20 @@ mod tests {
     #[tokio::test]
     async fn what_is_not_a_decision_is_refused_in_words() {
         on_pages(async |pages| {
-            let answer = pages
-                .post(SEND_BACK, "task=1&verdict=1&text=%0D%0A+&at=")
-                .await;
+            let [_, back, no] = ROUTES;
+            let answer = pages.decide(back, (1, 1), "text=%0D%0A+&at=").await;
             assert_eq!(answer.status, StatusCode::BAD_REQUEST);
             assert_eq!(answer.body, "Say what should change. Nothing was sent.");
-            let control = pages.post(SEND_BACK, "task=1&verdict=1&text=%1B&at=").await;
+            let control = pages.decide(back, (1, 1), "text=%1B&at=").await;
             assert_eq!(control.status, StatusCode::BAD_REQUEST);
             assert!(control.body.contains("control character"));
             let most = usize::try_from(pages.coordinator.attachment_bytes()).unwrap();
-            let long = format!(
-                "task=1&verdict=1&at=&text={}",
-                "%C3%A9".repeat(most / 2 + 1)
-            );
-            let answer = pages.post(SEND_BACK, &long).await;
+            let long = format!("at=&text={}", "%C3%A9".repeat(most / 2 + 1));
+            let answer = pages.decide(back, (1, 1), &long).await;
             let expected = format!("holds {} bytes and may hold {most}", most + 2);
             assert!(answer.body.contains(&expected), "{}", answer.body);
-            let long = format!("task=1&verdict=1&at=&text={}", "a".repeat(2_001));
-            let answer = pages.post(REJECT, &long).await;
+            let long = format!("at=&text={}", "a".repeat(2_001));
+            let answer = pages.decide(no, (1, 1), &long).await;
             assert_eq!(answer.body, "The reason is too long. Nothing was sent.");
             for body in [
                 "",
@@ -663,13 +735,13 @@ mod tests {
                     ("//brig.example/", "/in-progress?"),
                 ] {
                     let at = at.replace('&', "%26");
-                    let body = format!("task={task}&verdict=7&text=No&at={at}");
-                    let answer = pages.post(path, &body).await;
+                    let rest = format!("text=No&at={at}");
+                    let answer = pages.decide((path, name), (task, 7), &rest).await;
                     assert_eq!(answer.status, StatusCode::SEE_OTHER);
                     let to = format!("{view}task={task}&{name}=7#{name}-{task}-text");
                     assert_eq!(answer.header(header::LOCATION), Some(&*to));
                 }
-                for name in [name, "decided", "decided-unheard"] {
+                for name in [name, "decided"] {
                     let link = format!("/tasks?filter=ready&task={task}&{name}=7");
                     let answer = pages.ask(Method::GET, &link).await;
                     assert_eq!(answer.status, StatusCode::SEE_OTHER);
@@ -680,11 +752,47 @@ mod tests {
                 assert!(!page.contains("id=\"decision\""), "{page}");
                 assert!(!page.contains("brig review"), "{page}");
             }
-            let unknown = pages.post(SEND_BACK, "task=99&verdict=7&text=No&at=").await;
+            let unknown = pages.decide(ROUTES[1], (99, 7), "text=No&at=").await;
             assert_eq!(unknown.status, StatusCode::SEE_OTHER);
             let page = pages.read("/in-progress?task=99").await;
             assert!(page.contains("There is no Task 99."), "{page}");
             assert_eq!(pages.count_of_changes().await, count);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn only_the_seal_of_this_very_box_in_this_session_lets_it_send() {
+        on_pages(async |pages| {
+            pages.create("web").await;
+            let task = pages.add("web", "One", &[]).await;
+            let words = "This box was not opened by a press in this page. Nothing was recorded. \
+                         Press Back and open it again.";
+            for (path, name) in ROUTES {
+                let kind: DecisionKind = name.parse().unwrap();
+                let another = match kind {
+                    DecisionKind::Approve => DecisionKind::Reject,
+                    DecisionKind::SendBack | DecisionKind::Reject => DecisionKind::Approve,
+                };
+                let good = pages.seal(kind, task, 7);
+                let seals = [
+                    String::new(),
+                    format!("seal={}&", pages.seal(another, task, 7)),
+                    format!("seal={}&", pages.seal(kind, task + 1, 7)),
+                    format!("seal={}&", pages.seal(kind, task, 8)),
+                    format!("seal={}&", good.to_uppercase()),
+                    format!("seal={}&", &good[1..]),
+                    "seal=&".into(),
+                ];
+                for seal in seals {
+                    let body = format!("task={task}&verdict=7&text=No&{seal}at=");
+                    let answer = pages.post(path, &body).await;
+                    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{body}");
+                    assert_eq!(answer.body, words);
+                }
+                let answer = pages.decide((path, name), (task, 7), "text=No&at=").await;
+                assert_eq!(answer.status, StatusCode::SEE_OTHER);
+            }
         })
         .await;
     }

@@ -3,8 +3,8 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, CoveredCommits, Malformed, NewAttachment, NewDeclaration, NewMove,
-    NewStuckReason, NewWait, Progress, TaskId,
+    AttachmentId, Malformed, NewAttachment, NewDeclaration, NewMove, NewStuckReason, NewWait,
+    Progress, TaskId,
 };
 use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
@@ -34,8 +34,8 @@ use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
 use crate::workers::to_its_end;
 use crate::{
-    Attachment, Coordinator, Dependency, DroppedTaskChange, OpenedPullRequest, Task, TaskChange,
-    TaskSummary,
+    Approved, Attachment, Coordinator, Dependency, DroppedTaskChange, OpenedPullRequest, Task,
+    TaskChange, TaskSummary,
 };
 
 const LONGEST_MESSAGE: usize = 64 * 1024;
@@ -523,7 +523,7 @@ impl From<Waited> for WaitResponse {
             Waited::NotWaiting => (WaitEnd::NotWaiting, None, None),
             Waited::AttachmentAdded(id) => (WaitEnd::AttachmentAdded, Some(id), None),
             Waited::SentBack(feedback) => (WaitEnd::SentBack, Some(feedback), None),
-            Waited::Approved(commits) => (WaitEnd::Approved, None, Some(commits)),
+            Waited::Approved(approved) => (WaitEnd::Approved, None, Some(approved)),
         };
         Self {
             is_held_by_caller: true,
@@ -535,13 +535,17 @@ impl From<Waited> for WaitResponse {
     }
 }
 
-fn approval(approved: CoveredCommits) -> worker::Approval {
-    let commits = approved.into_iter().map(|covered| worker::ApprovedCommit {
-        change: covered.change.to_string(),
-        commit: covered.commit.to_string(),
-    });
+fn approval(approved: Approved) -> worker::Approval {
+    let commits = approved
+        .commits
+        .into_iter()
+        .map(|covered| worker::ApprovedCommit {
+            change: covered.change.to_string(),
+            commit: covered.commit.to_string(),
+        });
     worker::Approval {
         commits: commits.collect(),
+        unread_attachment_ids: approved.unread.into_iter().map(|id| id.0).collect(),
     }
 }
 

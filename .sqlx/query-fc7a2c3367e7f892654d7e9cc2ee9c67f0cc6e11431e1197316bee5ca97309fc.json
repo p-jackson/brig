@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT attachments.id AS \"id!\"\n           FROM attachments JOIN claims ON claims.task_id = attachments.task_id\n           WHERE claims.id = ?1 AND attachments.claim_id IS NULL\n               AND attachments.id NOT IN\n                   (SELECT attachment_id FROM attachment_reads\n                    WHERE attachment_reads.claim_id = claims.id)\n           ORDER BY attachments.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "attachments",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fc7a2c3367e7f892654d7e9cc2ee9c67f0cc6e11431e1197316bee5ca97309fc"
+}
