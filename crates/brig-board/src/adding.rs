@@ -22,6 +22,7 @@ use crate::seal::seal_of;
 use crate::session::{SignedInUpdates, coordinator, logged};
 
 const BECOMES_YOURS: &str = "Every Worker on the Project may read it as your own words";
+const MOST_LINES: usize = 2_000;
 const PICK_A_KIND: &str = "Pick a Task Kind first. Nothing was added.";
 const PICK_A_PROJECT: &str = "Pick a Project first. Nothing was added.";
 const PICK_A_REPOSITORY: &str = "The Repository that was picked is not registered any more. Pick another, or none. Nothing was \
@@ -51,8 +52,11 @@ impl Sent {
         for (name, text) in [("title", &self.title), ("description", &description)] {
             if let Some((character, line)) = first_hidden(text) {
                 return Err(format!(
-                    "`{name}` has a character that is not drawn, {character}, on line {line}. Take \
-                     it out, or write the Task with `brig task add`. Nothing was added."
+                    "`{name}` has a character that is not drawn, {character}, on line {line}. This \
+                     form takes none, because its text came from a Worker. Take it out. If your \
+                     words need it, as a joined emoji and some languages do, add the Task with \
+                     `brig task add --follow-up {}`. Nothing was added.",
+                    self.follow_up
                 ));
             }
         }
@@ -213,6 +217,56 @@ fn box_name(follow_up: AttachmentId) -> String {
 
 pub fn opener_id(follow_up: AttachmentId) -> String {
     open_id(&form_id(follow_up))
+}
+
+pub fn why_no_form(item: &Item) -> Option<String> {
+    if item.bytes > LONGEST_DESCRIPTION as u64 {
+        return Some(format!(
+            "The text is {} bytes long, and the description of a Task holds at most \
+             {LONGEST_DESCRIPTION}. So it cannot be added as it is, and no form is offered here.",
+            item.bytes
+        ));
+    }
+    let lines = item.lines.filter(|&lines| lines > MOST_LINES)?;
+    Some(format!(
+        "The text has {lines} lines, and the form here takes at most {MOST_LINES}: more would \
+         make the browser hang. So no form is offered here."
+    ))
+}
+
+#[component]
+pub async fn no_form(cx: &Cx, item: &Item, why: &str) -> Result<impl View> {
+    Ok(view! {
+        <div class="no-form" id=(field_id(item.id, "no-form"))>
+            <p>
+                (why)
+                " You can add a Task from it in a terminal, with the description in a file:"
+            </p>
+            <p>
+                <code>
+                    "brig task add --follow-up "
+                    (item.id.to_string())
+                    " --project "
+                    (&item.project)
+                    if let Some(repository) = &item.repository {
+                        " --repo "
+                        (repository)
+                    }
+                    " --kind "
+                    <var>"kind"</var>
+                    " --title "
+                    <var>"title"</var>
+                    " --description-file "
+                    <var>"file"</var>
+                </code>
+            </p>
+            <p>
+                <code>"brig task attachment " (item.id.to_string())</code>
+                " prints the text. What you put in the file counts as your own words, and every \
+                 Worker on the Project may read it."
+            </p>
+        </div>
+    })
 }
 
 #[component]

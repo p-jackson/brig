@@ -13,6 +13,8 @@
   const READY = "Not sent: the button was not ready. It is ready now: press it once.";
   const TOO_QUICK =
     "Not sent: that was one of several quick clicks. Wait a moment, and then press the button once.";
+  const MOVED_UNDER =
+    "Nothing more was done: that was the second of two quick clicks, and another button had moved under it.";
   const NOT_KEPT =
     "The browser cannot keep this text for later: it is lost when this page is reloaded or closed.";
   const BY_HAND =
@@ -277,7 +279,7 @@
       const answer = await fetch(form.action, { method: "POST", body });
       if (answer.redirected) {
         words = isDealtWith
-          ? `Follow-up ${followUp} is dealt with. It is in the list below the others, where you can undo that.`
+          ? `Follow-up ${followUp} is dealt with. Undo that in the list below, or with brig follow-up undo ${followUp}.`
           : `Follow-up ${followUp} is to be dealt with again.`;
       } else {
         words =
@@ -367,18 +369,20 @@
     const now = performance.now();
     const began = pressedAt ?? now;
     const before = clicked;
-    const button = event.target.closest(`${FORM} button[data-sends], ${MARK} button`);
+    const control = event.target.closest("a, button");
+    const button = control?.matches(`${FORM} button[data-sends]`) ? control : null;
     const link = event.target.closest("a[data-opens]");
-    if (event.isTrusted) clicked = { button, at: now, isTaken: false };
-    if (link !== null && event.isTrusted) opened.add(link.dataset.opens);
-    if (button === null) return;
-    const isQuick = event.detail > 1 && (before?.button !== button || now - before.at < APART);
-    if (button.form.matches(MARK)) {
-      if (!isQuick) return;
+    if (event.isTrusted) clicked = { control, at: now, isTaken: false };
+    const isMovedUnder = event.detail > 1 && before?.control !== control;
+    if (isMovedUnder && button === null && control?.closest(".follow-ups")) {
       event.preventDefault();
-      if (before?.button !== button) say(TOO_QUICK);
+      event.stopPropagation();
+      say(MOVED_UNDER);
       return;
     }
+    if (link !== null && event.isTrusted) opened.add(link.dataset.opens);
+    if (button === null) return;
+    const isQuick = event.detail > 1 && (isMovedUnder || now - before.at < APART);
     settle();
     const name = nameOf(button.form);
     const isReady =
@@ -445,13 +449,14 @@
   const copyByHand = (words) => {
     const dialog = document.createElement("dialog");
     dialog.className = "by-hand";
-    const label = document.createElement("label");
-    const box = document.createElement("textarea");
+    const label = document.createElement("p");
+    const box = document.createElement("pre");
     const close = document.createElement("button");
-    box.id = "copied-by-hand";
-    box.readOnly = true;
-    box.value = words;
-    label.htmlFor = box.id;
+    label.id = "copied-by-hand";
+    box.tabIndex = 0;
+    box.textContent = words;
+    box.setAttribute("role", "region");
+    box.setAttribute("aria-labelledby", label.id);
     label.textContent = BY_HAND;
     close.type = "button";
     close.textContent = "Close";
@@ -461,7 +466,7 @@
     document.body.append(dialog);
     dialog.showModal();
     box.focus();
-    box.select();
+    select(box);
     const isCopied = document.execCommand("copy");
     if (isCopied) dialog.close();
     return isCopied;

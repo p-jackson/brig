@@ -688,7 +688,7 @@ button .warning,
 }
 
 .decision :is(textarea, input, select),
-.by-hand textarea {
+.by-hand pre {
   display: block;
   width: 100%;
   padding: 8px 10px;
@@ -773,9 +773,17 @@ button .warning,
   color: inherit;
 }
 
-.by-hand textarea {
+.by-hand pre {
+  box-sizing: border-box;
   height: 50vh;
   margin: 8px 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.no-form p {
+  margin-top: 6px;
 }
 
 .changed p,

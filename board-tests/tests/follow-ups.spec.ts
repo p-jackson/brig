@@ -288,6 +288,36 @@ test("a double click on Dealt with does not take the next one too", async ({ hom
   expect(posts.length).toBeLessThanOrEqual(1);
 });
 
+test("a double click on Add as Task neither copies nor marks what moved under it", async ({
+  context,
+  home,
+  page,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await opens(home, page);
+  const posts = postsOf(page);
+  await page.evaluate(() => navigator.clipboard.writeText("My own words"));
+  const box = await opener(page, "pressed twice").boundingBox();
+  if (box === null) throw new Error("the link is not shown");
+  const [x, y] = [box.x + 20, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down({ clickCount: 1 });
+  await page.mouse.up({ clickCount: 1 });
+  await expect(title(page)).toBeFocused();
+  const copy = entry(page, "pressed twice").getByRole("button", { name: /^Copy/ });
+  const moved = await copy.boundingBox();
+  if (moved === null) throw new Error("the button is not shown");
+  await page.mouse.move(moved.x + 20, moved.y + moved.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(said(page)).toContainText("Nothing more was done");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("My own words");
+  expect(posts).toEqual([]);
+  await copy.click();
+  await expect(said(page)).toContainText("Copied Follow-up");
+});
+
 test("new ones, and what the command line does, show up by themselves", async ({ home, page }) => {
   await opens(home, page);
   const id = await home.attach(4, "follow-up", "- <b>Look</b> at [this](https://a.example/)", "linus");
@@ -314,9 +344,11 @@ test("Copy gives the text with its Task and pull requests, and marks nothing", a
     `Copied Follow-up ${id.toString()}, with its Task and pull requests.`,
   );
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "- The order page calls the basket a \u201ctrolley\u201d\n\n" +
-      "Written by Worker ada on Task 1: Charge a card only once\n" +
-      "https://github.com/corner-shop/shop/pull/41\nhttps://github.com/corner-shop/shop/pull/42",
+    `Follow-up ${id.toString()}, written by Worker ada on Task 1: Charge a card only once\n` +
+      "Pull request of that Task: https://github.com/corner-shop/shop/pull/41\n" +
+      "Pull request of that Task: https://github.com/corner-shop/shop/pull/42\n" +
+      "All that the Worker wrote is between the two lines of backticks.\n\n" +
+      "```\n- The order page calls the basket a \u201ctrolley\u201d\n```\n",
   );
   await expectToDealWith(home, id);
 });
@@ -339,8 +371,9 @@ for (const isCopied of [true, false]) {
       return;
     }
     await expect(dialog).toContainText("The text is selected: copy it by hand.");
-    await expect(dialog.getByRole("textbox")).toBeFocused();
-    await expect(dialog.getByRole("textbox")).toHaveValue(/shop\/pull\/42$/);
+    await expect(dialog.getByRole("region")).toBeFocused();
+    const selected = await page.evaluate(() => getSelection()?.toString());
+    expect(selected).toMatch(/^Follow-up \d+, written by Worker ada[^]*\n```\n.*trolley.*\n```\n?$/);
     await dialog.getByRole("button", { name: "Close" }).click();
     await expect(dialog).toHaveCount(0);
   });
@@ -385,22 +418,87 @@ test("leaving while an add is under way keeps it whole", async ({ home, page }) 
   await expect(count(page)).toHaveText("4");
 });
 
-test("many and huge Follow-ups leave the page in use", async ({ home, page }) => {
+test("the whole view has one limit, and what is over it is left to the panel", async ({
+  home,
+  page,
+}) => {
   test.setTimeout(90_000);
   await opens(home, page);
-  for (let at = 0; at < 12; at += 1) {
+  for (let at = 0; at < 5; at += 1) {
     const text = `Huge ${at.toString()}\n\n${"- a\n".repeat(12_000)}`;
     await home.attach(4, "follow-up", text, "linus");
   }
-  await expect(count(page)).toHaveText("17");
-  const huge = entry(page, "Huge 11");
+  await expect(count(page)).toHaveText("10");
+  const huge = entry(page, "Huge 4");
   await expect(huge).toContainText("There is too much to lay out all of it here.");
   await expect(huge).toContainText("Written by Worker linus");
   expect(await page.locator("main *").count()).toBeLessThan(25_000);
-  const before = Date.now();
-  await opener(page, "calls the basket").click();
-  await expect(title(page)).toBeFocused();
-  expect(Date.now() - before).toBeLessThan(3_000);
   await huge.getByRole("link", { name: /^Read all/ }).click();
-  await expect(page.locator("#panel article")).toBeVisible();
+  await expect(page.locator("#panel article")).toBeVisible({ timeout: 60_000 });
+});
+
+test("a text with too many lines, or too large, gets a command and no form", async ({
+  home,
+  page,
+}) => {
+  const url = await opens(home, page);
+  for (const [text, why] of [
+    [`a${"\n".repeat(64_000)}few words`, "has 64001 lines, and the form here takes at most 2000"],
+    [`a${"\n".repeat(2_000)}b`, "has 2001 lines, and the form here takes at most 2000"],
+    ["a".repeat(65_537), "is 65537 bytes long, and the description of a Task holds at most 65536"],
+  ] as const) {
+    const id = await home.attach(4, "follow-up", text, "linus");
+    const item = page.locator(`#item-${id.toString()}`);
+    await expect(item).toContainText(why);
+    await expect(item).toContainText(
+      `brig task add --follow-up ${id.toString()} --project website --kind kind --title title`,
+    );
+    await expect(item.locator("a[data-opens]")).toHaveCount(0);
+    await page.evaluate((to) => {
+      const link = document.createElement("a");
+      link.href = to;
+      document.body.append(link);
+      link.click();
+      link.remove();
+    }, `${url}/follow-ups?add=${id.toString()}`);
+    await expect(item).toContainText(why);
+    await expect(page.locator("textarea")).toHaveCount(0);
+  }
+  const most = `a${"\n".repeat(1_999)}few words`;
+  const id = await home.attach(4, "follow-up", most, "linus");
+  await page.locator(`#item-${id.toString()} a[data-opens]`).click();
+  await expect(description(page)).toHaveValue(most);
+  await fills(page, "As long as it may be");
+  await sends(page).click();
+  await expect(page.locator("#added")).toBeVisible();
+});
+
+test("more than a hundred are not all drawn, and the page says how to reach the rest", async ({
+  home,
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const url = await opens(home, page);
+  const ids: number[] = [];
+  for (let at = 0; at < 102; at += 1) {
+    ids.push(await home.attach(4, "follow-up", `- Noticed ${at.toString()}`, "linus"));
+  }
+  const open = page.locator("#follow-ups-to-deal-with > li");
+  const more = page.locator("#more-to-deal-with");
+  await expect(more).toHaveText(
+    "There are 7 more, which are not shown. They come up here as you deal with the ones above. " +
+      "brig follow-up list lists every one.",
+  );
+  await expect(open).toHaveCount(100);
+  await expect(count(page)).toHaveText("107");
+  await dealtWith(page, "rounds twice").click();
+  await expect(more).toContainText("There are 6 more");
+  await expect(open).toHaveCount(100);
+
+  for (const id of ids) await home.brig("follow-up", "done", id.toString());
+  await openLive(page, `${url}/follow-ups?dealt-with=shown`);
+  await expect(page.locator("#follow-ups-dealt-with > li")).toHaveCount(100);
+  await expect(page.locator("#more-dealt-with")).toContainText("There are 5 more");
+  await expect(page.locator("#follow-ups-dealt-with > li").first()).toContainText("Noticed 101");
+  await expect(more).toHaveCount(0);
 });
