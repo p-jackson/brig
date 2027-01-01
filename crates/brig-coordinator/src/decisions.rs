@@ -119,7 +119,7 @@ impl Coordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::time::Duration;
 
     use brig_domain::{
@@ -218,17 +218,17 @@ mod tests {
     }
 
     impl Building {
-        async fn current(&self) -> VerdictId {
+        pub async fn current(&self) -> VerdictId {
             self.verdict().await.unwrap().id
         }
 
-        async fn is_sent_back(&self) -> AttachmentId {
+        pub async fn is_sent_back(&self) -> AttachmentId {
             let verdict = self.current().await;
             let sent = send_back(self.coordinator(), self.task, verdict, Door::Socket).await;
             sent.unwrap().1
         }
 
-        async fn is_approved(&self) {
+        pub async fn is_approved(&self) {
             let verdict = self.current().await;
             let approved = approve(self.coordinator(), self.task, verdict).await;
             approved.unwrap();
@@ -1416,12 +1416,13 @@ mod tests {
             titles.collect::<Vec<_>>()
         };
         time.pass(20 * MINUTE);
-        assert_eq!(causes().await, [""; 0]);
+        let review = "Brig: review needed";
+        assert_eq!(causes().await, [review]);
         let said = say_stuck(coordinator, building.worker, building.task, "Well?").await;
         said.unwrap();
-        assert_eq!(causes().await, ["Brig: Worker stuck"]);
+        assert_eq!(causes().await, ["Brig: Worker stuck", review]);
         time.pass(20 * MINUTE);
-        assert_eq!(causes().await, ["Brig: Worker stuck"]);
+        assert_eq!(causes().await, ["Brig: Worker stuck", review]);
         building.is_approved().await;
         assert_eq!(causes().await, [""; 0]);
         time.pass(15 * MINUTE);

@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use brig_domain::{Move, NewMove, Progress};
 
 use crate::claims::WorkerCallError;
 use crate::decisions::Approved;
+use crate::workers::to_its_end;
 use crate::{Coordinator, Update};
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -13,23 +16,36 @@ pub struct Accepted {
 
 impl Coordinator {
     pub(crate) async fn make_move(
-        &self,
+        self: &Arc<Self>,
         worker: i64,
         made: NewMove,
     ) -> Result<Accepted, WorkerCallError> {
-        let accepted = if made.commit_to_keep().is_some() {
+        if made.commit_to_keep().is_some() {
             let report = Box::pin(self.fetch_and_hand_in(worker, &made));
-            self.answer(worker, report).await?
-        } else {
-            let accepted = self.store.make_move(worker, &made, self.clock.now());
-            self.answer(worker, accepted).await?
-        };
+            let accepted = self.answer(worker, report).await?;
+            self.tell_of_a_move(&made).await;
+            return Ok(accepted);
+        }
+        let coordinator = Arc::clone(self);
+        to_its_end(async move {
+            let at = coordinator.clock.now();
+            let accepted = coordinator.store.make_move(worker, &made, at);
+            let accepted = coordinator.answer(worker, accepted).await?;
+            coordinator.tell_of_a_move(&made).await;
+            Ok(accepted)
+        })
+        .await
+    }
+
+    async fn tell_of_a_move(&self, made: &NewMove) {
         self.waits.look_again();
+        if made.kind() == Move::Verdict {
+            self.alerts.look_again();
+        }
         self.feed.tell(Update::Task(made.task));
         if matches!(made.kind(), Move::Plan | Move::Report | Move::Opened) {
             self.tidy_up(Some(made.task)).await;
         }
-        Ok(accepted)
     }
 }
 

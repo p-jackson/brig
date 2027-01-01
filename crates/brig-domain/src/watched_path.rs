@@ -4,16 +4,16 @@ use brig_proto::host::edit_repository_request::WatchedPathEdit as SentEdit;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 
-use crate::Malformed;
+use crate::{Malformed, SensitiveArea};
 
 /// The most Watched Paths of its own a Repository has.
 pub const MOST_WATCHED_PATHS: usize = 200;
 pub const LONGEST_LABEL: usize = 100;
 const LONGEST_PATTERN: usize = 200;
 
-const DEFAULTS: &[(&str, &[&str])] = &[
+const DEFAULTS: &[(SensitiveArea, &[&str])] = &[
     (
-        "CI and release pipeline",
+        SensitiveArea::ReleasePipeline,
         &[
             ".github/workflows/**",
             ".github/actions/**",
@@ -24,7 +24,7 @@ const DEFAULTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Deployment, hosting and infrastructure",
+        SensitiveArea::Deployment,
         &[
             "**/Dockerfile*",
             "**/compose*.y*ml",
@@ -38,7 +38,7 @@ const DEFAULTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Scripts that run unasked",
+        SensitiveArea::UnaskedScripts,
         &[
             ".husky/**",
             ".pre-commit-config.yaml",
@@ -53,11 +53,11 @@ const DEFAULTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "New dependencies and third-party code",
+        SensitiveArea::NewDependencies,
         &[".gitmodules", "LICEN[CS]E*", "COPYING*"],
     ),
     (
-        "Database schema and bulk data changes",
+        SensitiveArea::DatabaseSchema,
         &[
             "**/migrations/**",
             "**/db/migrate/**",
@@ -68,7 +68,7 @@ const DEFAULTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Agent, review and repository rules",
+        SensitiveArea::AgentRules,
         &[
             "**/AGENTS.md",
             "**/CLAUDE.md",
@@ -82,7 +82,7 @@ const DEFAULTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Secrets, cryptography and security controls",
+        SensitiveArea::SecurityControls,
         &["**/.env", "**/.env.*", "**/*.pem", "**/*.key"],
     ),
 ];
@@ -139,7 +139,8 @@ pub struct DefaultWatchedPath {
 impl DefaultWatchedPath {
     /// Every default, by Sensitive Area.
     pub fn all() -> impl Iterator<Item = Self> {
-        DEFAULTS.iter().flat_map(|&(label, patterns)| {
+        DEFAULTS.iter().flat_map(|&(area, patterns)| {
+            let label = area.name();
             patterns.iter().map(move |&pattern| Self { pattern, label })
         })
     }

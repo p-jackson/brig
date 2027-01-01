@@ -1,12 +1,13 @@
-use brig_domain::{Alert, RefusalRowKind};
+use brig_domain::{Alert, CausesOfChange, ChangeValues, NamedCause, RefusalRowKind};
 use jiff::Timestamp;
 use sqlx::query;
+use sqlx::types::Json;
 
 use super::Store;
 use super::moves::undecodable;
 use super::tasks::time_of;
 use crate::StoreError;
-use crate::alerts::{Cause, Episode, Recorded, SILENT, STUCK, TOKEN_CHECK_FAILED};
+use crate::alerts::{Cause, Episode, REVIEW_NEEDED, Recorded, SILENT, STUCK, TOKEN_CHECK_FAILED};
 use crate::silence::Silence;
 
 impl Store {
@@ -19,6 +20,8 @@ impl Store {
             .held_up_workers(silence, silent_after_minutes)
             .await
             .map_err(StoreError::Read)?;
+        let waiting = self.untold_reviews().await;
+        causes.extend(waiting.map_err(StoreError::Read)?);
         let failed = self.failed_token_checks().await;
         causes.extend(failed.map_err(StoreError::Read)?);
         Ok(causes)
@@ -81,6 +84,47 @@ impl Store {
             }
         }
         Ok(causes)
+    }
+
+    async fn untold_reviews(&self) -> Result<Vec<Cause>, sqlx::Error> {
+        query!(
+            r#"SELECT waiting.worker_id, waiting.verdict_id, workers.name, tasks.title,
+                   verdicts.causes AS "causes!: Json<Vec<CausesOfChange>>",
+                   (SELECT json_group_array(json(declared)) FROM changes
+                    WHERE changes.claim_id = waiting.claim_id)
+                       AS "declared!: Json<Vec<ChangeValues>>",
+                   (SELECT json_group_array(DISTINCT label) FROM watched_path_matches
+                    WHERE watched_path_matches.claim_id = waiting.claim_id)
+                       AS "labels!: Json<Vec<String>>",
+                   told.episode AS "told?", told.recorded_at_ms AS "told_at?"
+               FROM claims_waiting_for_review AS waiting
+                   JOIN moves AS verdicts ON verdicts.id = waiting.verdict_id
+                   JOIN workers ON workers.id = waiting.worker_id
+                   JOIN tasks ON tasks.id = waiting.task_id
+                   LEFT JOIN alerts AS told ON told.id =
+                       (SELECT max(id) FROM alerts
+                        WHERE worker_id = waiting.worker_id AND kind = ?1)
+               WHERE told.episode IS NOT waiting.verdict_id
+               ORDER BY waiting.verdict_id"#,
+            REVIEW_NEEDED
+        )
+        .try_map(|row| {
+            let causes = row.causes.0.into_iter().flat_map(|found| found.causes);
+            Ok(Cause {
+                worker: row.worker_id,
+                episode: Episode::ReviewNeeded {
+                    verdict: row.verdict_id,
+                },
+                last: recorded(row.told, row.told_at)?,
+                alert: Alert::ReviewNeeded {
+                    worker: row.name.parse().map_err(undecodable)?,
+                    task_title: row.title,
+                    causes: NamedCause::all_of(causes, &row.declared.0, &row.labels.0),
+                },
+            })
+        })
+        .fetch_all(&self.pool)
+        .await
     }
 
     async fn failed_token_checks(&self) -> Result<Vec<Cause>, sqlx::Error> {

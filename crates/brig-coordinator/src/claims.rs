@@ -351,7 +351,11 @@ pub mod tests {
         }
     }
 
-    pub async fn hand_in_a_report(coordinator: &Coordinator, worker: i64, task: i64) -> [i64; 2] {
+    pub async fn hand_in_a_report(
+        coordinator: &Arc<Coordinator>,
+        worker: i64,
+        task: i64,
+    ) -> [i64; 2] {
         let mut attachments = [0; 2];
         let steps = [
             (Move::Plan, AttachmentLabel::Plan),
