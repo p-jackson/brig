@@ -45,7 +45,7 @@ pub struct KeptCommit {
 
 impl Store {
     pub async fn to_review(&self, task: TaskId) -> Result<ToReview, OpenReviewError> {
-        let mut transaction = self.pool.begin().await.map_err(StoreError::Read)?;
+        let mut transaction = self.reading.begin().await.map_err(StoreError::Read)?;
         let found = query!(
             r#"SELECT tasks.completed_at_ms IS NOT NULL AS "is_complete!: bool",
                    tasks.cancelled_at_ms IS NOT NULL AS "is_cancelled!: bool",
@@ -129,7 +129,7 @@ impl Store {
                 is_over: row.is_over,
             })
         })
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -147,7 +147,7 @@ impl Store {
                 next: next.map_err(undecodable)?,
             })
         })
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -161,6 +161,7 @@ impl Store {
     ) -> Result<i64, StoreError> {
         let (head, at) = (wanted.head.as_str(), at.as_millisecond());
         let stands_at = stands_at.map(CommitId::as_str);
+        let mut change = self.begin_change().await?;
         let begun = query!(
             r#"INSERT INTO review_worktrees (task_id, claim_id, next_head, opened_at_ms)
                    VALUES (?1, ?2, ?3, ?4)
@@ -173,8 +174,9 @@ impl Store {
             at,
             stands_at
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(begun.id)
     }
 
@@ -185,6 +187,7 @@ impl Store {
         at: Timestamp,
     ) -> Result<(), StoreError> {
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         query!(
             "UPDATE review_worktrees
              SET head = next_head, next_head = NULL, claim_id = ?1, opened_at_ms = ?2,
@@ -194,20 +197,23 @@ impl Store {
             at,
             id
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 
     pub async fn record_deleted_worktree(&self, id: i64, at: Timestamp) -> Result<(), StoreError> {
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         query!(
             "UPDATE review_worktrees SET deleted_at_ms = ?1 WHERE id = ?2",
             at,
             id
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 
@@ -269,7 +275,7 @@ impl Store {
             task
         )
         .map(|row| TaskId(row.task_id))
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -308,7 +314,7 @@ impl Store {
                 kept_at: Timestamp::from_millisecond(row.kept_at_ms).map_err(undecodable)?,
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }

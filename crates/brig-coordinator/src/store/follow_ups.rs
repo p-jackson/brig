@@ -11,7 +11,7 @@ use crate::{Attachment, Change, ChangeError, Door, FollowUp, ReadError, Unknown}
 
 impl Store {
     pub async fn follow_ups(&self, filter: &FollowUpFilter) -> Result<Vec<FollowUp>, ReadError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.reading.begin().await?;
         let project = match &filter.project {
             None => None,
             Some(name) => Some(

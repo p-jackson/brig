@@ -1579,8 +1579,9 @@ message ListUsageRequest {
 message ListUsageResponse {
   // The rows, in the order they came in. None when there are no more.
   repeated UsageRow rows = 1;
-  // What was reported and not kept, whatever the row to start after. What was
-  // dropped wholly before or after the times asked for is left out.
+  // What was reported and not kept, whatever the row to start after. Each count is
+  // of all there ever were. Only what came in wholly before the first time asked
+  // for is left out.
   repeated DroppedUsage dropped = 2;
 }
 

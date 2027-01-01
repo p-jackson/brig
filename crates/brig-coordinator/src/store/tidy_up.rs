@@ -23,7 +23,7 @@ impl Store {
                UNION SELECT checkout FROM workers WHERE checkout IS NOT NULL"#
         )
         .map(|row| PathBuf::from(row.path))
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -47,7 +47,7 @@ impl Store {
             task: TaskId(row.task_id),
             checkout: row.checkout.into(),
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }

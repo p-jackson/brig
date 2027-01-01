@@ -1,54 +1,43 @@
-use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::io::{self, ErrorKind};
+use std::time::Duration;
 
 use brig_domain::HistoryFilter;
 use jiff::Timestamp;
 use sqlx::query;
 use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
 use sqlx::types::Json;
-use tokio::sync::OwnedMutexGuard;
+use tokio::time::timeout;
 
 use super::Store;
 use super::tasks::has_task;
 use crate::{Change, Door, HostSideChange, ReadError, Unknown};
 
-pub struct Writing {
-    transaction: SqliteTransaction<'static>,
-    _turn: OwnedMutexGuard<()>,
-}
+const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
-impl Writing {
-    pub async fn commit(self) -> Result<(), sqlx::Error> {
-        self.transaction.commit().await
-    }
-}
-
-impl Deref for Writing {
-    type Target = SqliteConnection;
-
-    fn deref(&self) -> &SqliteConnection {
-        &self.transaction
-    }
-}
-
-impl DerefMut for Writing {
-    fn deref_mut(&mut self) -> &mut SqliteConnection {
-        &mut self.transaction
-    }
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a Clock that is set stands still, and a turn may never come"
+)]
+pub async fn within_the_longest_wait<T>(
+    turn: impl Future<Output = Result<T, sqlx::Error>>,
+) -> Result<T, sqlx::Error> {
+    timeout(LONGEST_WAIT, turn).await.unwrap_or_else(|_| {
+        let error = "waited 5 seconds for a turn to write";
+        Err(io::Error::new(ErrorKind::TimedOut, error).into())
+    })
 }
 
 impl Store {
-    pub(super) async fn begin_change(&self) -> Result<Writing, sqlx::Error> {
-        let turn = Arc::clone(&self.turn_to_write).lock_owned().await;
-        Ok(Writing {
-            transaction: self.pool.begin_with("BEGIN IMMEDIATE").await?,
-            _turn: turn,
+    pub(super) async fn begin_change(&self) -> Result<SqliteTransaction<'static>, sqlx::Error> {
+        let change = within_the_longest_wait(self.writing.begin_with("BEGIN IMMEDIATE")).await;
+        change.inspect_err(|error| {
+            tracing::error!(%error, "a change got no turn to write, so it was not made");
         })
     }
 
     pub async fn history(&self, filter: &HistoryFilter) -> Result<Vec<HostSideChange>, ReadError> {
         if let Some(id) = filter.task
-            && !has_task(&self.pool, id).await?
+            && !has_task(&self.reading, id).await?
         {
             return Err(Unknown::Task(id).into());
         }
@@ -72,7 +61,7 @@ impl Store {
                 dropped_at: row.dropped_at_ms.map(time_of).transpose()?,
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await?;
         Ok(changes)
     }
@@ -106,14 +95,18 @@ pub async fn record_change(
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::pin::pin;
+    use std::pin::{Pin, pin};
     use std::task::{Context, Waker};
 
     use brig_domain::{ChangeInVerdict, CoveredCommits, Priority, RiskLevel};
 
+    use tokio::sync::mpsc;
+    use tokio::task::{JoinSet, yield_now};
+    use tokio::time::{pause, resume};
+
     use super::*;
     use crate::claims::tests::served;
-    use crate::{Clock, Edited, EditedRepository, EditedTask, Paths};
+    use crate::{Clock, Edited, EditedRepository, EditedTask, Paths, StoreError};
 
     const ONE_OF_EACH_KIND: &str = r#"INSERT INTO host_side_changes (at_ms, door, change) VALUES
              (1, 'socket', '{"kind":"project_created","name":"web"}'),
@@ -299,19 +292,95 @@ mod tests {
         }
     }
 
+    fn waits<T>(turn: Pin<&mut impl Future<Output = T>>) -> bool {
+        let mut context = Context::from_waker(Waker::noop());
+        turn.poll(&mut context).is_pending()
+    }
+
     #[tokio::test]
-    async fn who_asked_first_writes_first() {
+    async fn who_asked_first_writes_first_however_the_turn_before_it_ends() {
         let served = served(Clock::system()).await;
         let store = &served.coordinator.store;
-        let writing = store.begin_change().await.unwrap();
-        let mut waits = pin!(store.begin_change());
-        let mut context = Context::from_waker(Waker::noop());
-        assert!(waits.as_mut().poll(&mut context).is_pending());
-        writing.commit().await.unwrap();
-        let mut comes_later = pin!(store.begin_change());
-        assert!(comes_later.as_mut().poll(&mut context).is_pending());
-        waits.await.unwrap().commit().await.unwrap();
-        comes_later.await.unwrap();
+        let holder = store.begin_change().await.unwrap();
+        let mut order = vec![];
+        {
+            let (first, is_next) = mpsc::unbounded_channel();
+            let mut is_next = is_next;
+            let mut turns = JoinSet::new();
+            for turn in 0..6 {
+                let (store, first) = (store.clone(), first.clone());
+                let waiter = turns.spawn(async move {
+                    let change = store.begin_change().await.unwrap();
+                    first.send(turn).unwrap();
+                    match turn {
+                        0 => change.commit().await.unwrap(),
+                        2 => drop(change),
+                        3 => panic!("while it holds the turn"),
+                        _ => change.rollback().await.unwrap(),
+                    }
+                });
+                yield_now().await;
+                if turn == 1 {
+                    waiter.abort();
+                }
+            }
+            drop(first);
+            holder.commit().await.unwrap();
+            while let Some(turn) = is_next.recv().await {
+                order.push(turn);
+            }
+        }
+        assert_eq!(order, [0, 2, 3, 4, 5]);
+        store.begin_change().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_change_begun_inside_another_is_refused_and_the_outer_one_is_made() {
+        let served = served(Clock::system()).await;
+        let store = &served.coordinator.store;
+        let run = store.record_start(Timestamp::UNIX_EPOCH).await.unwrap();
+        let mut outer = store.begin_change().await.unwrap();
+        pause();
+        let inner = store.record_wake(run, Timestamp::UNIX_EPOCH).await;
+        resume();
+        let Err(StoreError::Write(error)) = inner else {
+            panic!("{inner:?}");
+        };
+        assert!(error.to_string().contains("waited 5 seconds"), "{error}");
+        let sql = "UPDATE coordinator_runs SET last_alive_at_ms = 7";
+        sqlx::query(sql).execute(&mut *outer).await.unwrap();
+        outer.commit().await.unwrap();
+        store.record_wake(run, Timestamp::UNIX_EPOCH).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn nothing_can_be_written_without_a_turn() {
+        let served = served(Clock::system()).await;
+        let reading = &served.coordinator.store.reading;
+        for _ in 0..3 {
+            let written = sqlx::query("DELETE FROM projects").execute(reading).await;
+            let error = written.unwrap_err().to_string();
+            assert!(error.contains("readonly"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_waits_when_the_store_closes_is_written_and_what_comes_after_is_refused() {
+        let served = served(Clock::system()).await;
+        let store = &served.coordinator.store;
+        let holder = store.begin_change().await.unwrap();
+        let mut waiting = pin!(store.record_start(Timestamp::UNIX_EPOCH));
+        assert!(waits(waiting.as_mut()));
+        let mut closing = pin!(store.close());
+        assert!(waits(closing.as_mut()));
+        holder.commit().await.unwrap();
+        let ((), written) = tokio::join!(closing, waiting);
+        written.unwrap();
+        let refused = store.record_start(Timestamp::UNIX_EPOCH).await;
+        assert!(matches!(
+            refused,
+            Err(StoreError::Write(sqlx::Error::PoolClosed))
+        ));
     }
 
     #[tokio::test]
@@ -321,7 +390,7 @@ mod tests {
         fs::create_dir(paths.data_directory()).unwrap();
         let store = Store::open(&paths).await.unwrap();
         sqlx::query(ONE_OF_EACH_KIND)
-            .execute(&store.pool)
+            .execute(store.pool())
             .await
             .unwrap();
         let entry = |at, door, change| HostSideChange {

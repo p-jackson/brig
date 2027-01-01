@@ -3,19 +3,18 @@ use std::cmp::Reverse;
 use brig_domain::{RiskLevel, ShownClaim, TaskId, TaskKind, TaskState, WorkStanding};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
-use sqlx::sqlite::SqliteConnection;
+use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
 use sqlx::{query, query_as, query_scalar};
 
 use super::Store;
 use super::attachments::may_read_workers_text;
-use super::changes::Writing;
 use super::tasks::{is_in_project, summaries, task};
 use crate::claims::{ClaimEnd, LostTask, NextTask, Standing, WorkerCallError};
 use crate::silence::{Holder, Silence};
 use crate::{PastClaim, StoreError, Task, TaskSummary};
 
 pub struct Call {
-    pub transaction: Writing,
+    pub transaction: SqliteTransaction<'static>,
     worker: i64,
     pub held: Option<Held>,
     lost: Option<LostTask>,
@@ -152,7 +151,7 @@ impl Store {
         worker: i64,
         silence: &Silence<'_>,
     ) -> Result<(WorkStanding, Option<TaskId>), StoreError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.reading.begin().await?;
         let found = query!(
             r#"SELECT removed_at_ms IS NOT NULL AS "is_removed!: bool",
                    (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
@@ -189,14 +188,14 @@ impl Store {
             task: TaskId(row.task_id),
             quiet_period: row.quiet_periods,
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
 
     pub async fn quiet_period(&self, worker: i64) -> Result<i64, StoreError> {
         query_scalar!("SELECT quiet_periods FROM workers WHERE id = ?1", worker)
-            .fetch_one(&self.pool)
+            .fetch_one(&self.reading)
             .await
             .map_err(StoreError::Read)
     }
@@ -204,7 +203,7 @@ impl Store {
     pub async fn quiet_periods(&self) -> Result<Vec<(i64, i64)>, StoreError> {
         query!("SELECT id, quiet_periods FROM workers")
             .map(|row| (row.id, row.quiet_periods))
-            .fetch_all(&self.pool)
+            .fetch_all(&self.reading)
             .await
             .map_err(StoreError::Read)
     }
@@ -224,7 +223,7 @@ impl Store {
             task.0,
             shown.held_up.silent_since_ms
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.reading)
         .await
         .map_err(StoreError::Read)
     }

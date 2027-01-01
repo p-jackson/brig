@@ -59,7 +59,10 @@ pub fn export(paths: &Paths, days: &Days) -> Result<()> {
         };
         let page = call(paths, async |client| client.list_usage(request).await)?;
         let Some(last) = page.rows.last() else {
-            return page.dropped.iter().try_for_each(warn_of);
+            return page
+                .dropped
+                .iter()
+                .try_for_each(|dropped| warn_of(dropped, days));
         };
         after_id = Some(last.id);
         for row in &page.rows {
@@ -68,13 +71,19 @@ pub fn export(paths: &Paths, days: &Days) -> Result<()> {
     }
 }
 
-fn warn_of(dropped: &DroppedUsage) -> Result<()> {
+fn warn_of(dropped: &DroppedUsage, days: &Days) -> Result<()> {
     let requests = match dropped.count {
         1 => "1 request".to_owned(),
         count => format!("{count} requests"),
     };
+    let of_all_days = if days.since.or(days.until).is_some() {
+        ", counted over every day and not only those asked for"
+    } else {
+        ""
+    };
     warn(&format!(
-        "{requests} of Worker {} could not be kept because of {}, from {} to {}",
+        "in all, {requests} of Worker {} could not be kept because of {}: they came in from {} to \
+         {}{of_all_days}",
         dropped.worker,
         dropped.failed,
         local_time(dropped.first_at_ms)?,

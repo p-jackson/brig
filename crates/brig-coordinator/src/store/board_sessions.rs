@@ -12,14 +12,16 @@ impl Store {
         at: Timestamp,
     ) -> Result<(), StoreError> {
         let (secret, at) = (&secret.as_bytes()[..], at.as_millisecond());
+        let mut change = self.begin_change().await?;
         query!(
             "INSERT INTO board_sessions (secret_hash, started_at_ms, last_used_at_ms)
              VALUES (?1, ?2, ?2)",
             secret,
             at
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 
@@ -32,6 +34,7 @@ impl Store {
         let secret = &secret.as_bytes()[..];
         let too_old = (at - lasts).as_millisecond();
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         let used = query!(
             "UPDATE board_sessions SET last_used_at_ms = max(last_used_at_ms, ?1)
              WHERE secret_hash = ?2 AND ended_at_ms IS NULL AND last_used_at_ms > ?3",
@@ -39,8 +42,9 @@ impl Store {
             secret,
             too_old
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(used.rows_affected() > 0)
     }
 
@@ -60,19 +64,21 @@ impl Store {
             secret,
             too_old
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
 
     pub async fn end_board_sessions(&self, at: Timestamp) -> Result<(), StoreError> {
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         query!(
             "UPDATE board_sessions SET ended_at_ms = ?1 WHERE ended_at_ms IS NULL",
             at
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 }

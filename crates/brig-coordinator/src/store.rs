@@ -26,13 +26,13 @@ mod workers;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use jiff::Timestamp;
 use sqlx::migrate::{Migrate, MigrateError, Migrator};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{SqlitePool, query};
-use tokio::sync::Mutex;
+
+use changes::within_the_longest_wait;
 
 use crate::Paths;
 
@@ -84,8 +84,8 @@ const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
 
 #[derive(Clone)]
 pub struct Store {
-    pool: SqlitePool,
-    turn_to_write: Arc<Mutex<()>>,
+    writing: SqlitePool,
+    reading: SqlitePool,
 }
 
 impl Store {
@@ -101,12 +101,15 @@ impl Store {
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true);
-        let pool = SqlitePool::connect_with(options)
+        let reading = options.clone().pragma("query_only", "ON");
+        let writing = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
             .await
             .map_err(|source| StoreError::Open { path, source })?;
         let store = Self {
-            pool,
-            turn_to_write: Arc::default(),
+            writing,
+            reading: SqlitePool::connect_lazy_with(reading),
         };
         match store.migrate(paths, migrations, is_new).await {
             Ok(()) => Ok(store),
@@ -128,7 +131,7 @@ impl Store {
             path: path.clone(),
             source,
         };
-        let mut connection = self.pool.acquire().await.map_err(|source| {
+        let mut connection = self.writing.acquire().await.map_err(|source| {
             let path = path.clone();
             StoreError::Open { path, source }
         })?;
@@ -158,52 +161,63 @@ impl Store {
             tracing::info!(copy = %copy.display(), "copied the database aside before migrating it");
         }
         drop(connection);
-        migrations.run(&self.pool).await.map_err(could_not_migrate)
+        migrations
+            .run(&self.writing)
+            .await
+            .map_err(could_not_migrate)
     }
 
     pub async fn record_start(&self, at: Timestamp) -> Result<i64, StoreError> {
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         let inserted = query!(
             "INSERT INTO coordinator_runs (started_at_ms, last_alive_at_ms) VALUES (?1, ?1)",
             at
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(inserted.last_insert_rowid())
     }
 
     pub async fn record_alive(&self, run: i64, at: Timestamp) -> Result<(), StoreError> {
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         query!(
             "UPDATE coordinator_runs SET last_alive_at_ms = max(last_alive_at_ms, ?1) WHERE id = ?2",
             at,
             run
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 
     pub async fn record_wake(&self, run: i64, at: Timestamp) -> Result<(), StoreError> {
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         query!(
             "INSERT INTO coordinator_wakes (run_id, woke_at_ms) VALUES (?1, ?2)
              ON CONFLICT DO NOTHING",
             run,
             at
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 
     #[cfg(test)]
     pub fn pool(&self) -> &SqlitePool {
-        &self.pool
+        &self.writing
     }
 
     pub async fn close(&self) {
-        self.pool.close().await;
+        let _ = within_the_longest_wait(self.writing.acquire()).await;
+        self.writing.close().await;
+        self.reading.close().await;
     }
 }
 
@@ -322,12 +336,12 @@ pub mod tests {
         let (_directory, paths) = home();
         let store = Store::open(&paths).await.unwrap();
         let mode: String = query_scalar("PRAGMA journal_mode")
-            .fetch_one(&store.pool)
+            .fetch_one(store.pool())
             .await
             .unwrap();
         assert_eq!(mode, "wal");
         let foreign_keys: bool = query_scalar("PRAGMA foreign_keys")
-            .fetch_one(&store.pool)
+            .fetch_one(store.pool())
             .await
             .unwrap();
         assert!(foreign_keys);
@@ -336,7 +350,7 @@ pub mod tests {
              WHERE schema = 'main' AND type = 'table' AND NOT strict
              AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
         )
-        .fetch_all(&store.pool)
+        .fetch_all(store.pool())
         .await
         .unwrap();
         assert_eq!(not_strict, Vec::<String>::new());
@@ -433,7 +447,7 @@ pub mod tests {
              VALUES (1, 'api', 0, ?1, ?2, ?2, 'one')",
         ] {
             let inserted = sqlx::query(sql).bind(VALUES).bind(HEAD);
-            inserted.execute(&store.pool).await.unwrap();
+            inserted.execute(store.pool()).await.unwrap();
         }
     }
 
@@ -445,7 +459,7 @@ pub mod tests {
         old.close().await;
 
         let store = Store::open(&paths).await.unwrap();
-        let mut connection = store.pool.acquire().await.unwrap();
+        let mut connection = store.pool().acquire().await.unwrap();
         let kind = TaskKind::PullRequest;
         let progress = progress::progress_of(&mut connection, 1, kind).await;
         let progress = progress.unwrap().unwrap();
@@ -491,7 +505,7 @@ pub mod tests {
         let sql = "INSERT INTO changes VALUES (1, 'schema', 1, ?1, ?2, ?2, 'one'),
                                               (1, 'api', 2, ?1, ?2, ?2, 'two'),
                                               (2, 'web', 1, ?1, NULL, NULL, NULL)";
-        let mut connection = old.pool.acquire().await.unwrap();
+        let mut connection = old.pool().acquire().await.unwrap();
         for sql in ["PRAGMA foreign_keys = OFF", sql, "PRAGMA foreign_keys = ON"] {
             let done = sqlx::query(sql).bind(VALUES).bind(START);
             done.execute(&mut *connection).await.unwrap();
@@ -500,7 +514,7 @@ pub mod tests {
         old.close().await;
 
         let store = Store::open(&paths).await.unwrap();
-        let mut connection = store.pool.acquire().await.unwrap();
+        let mut connection = store.pool().acquire().await.unwrap();
         let changes = progress::changes_of_claim(&mut connection, 1).await;
         let changes = changes.unwrap().into_iter();
         let is_due: Vec<_> = changes
@@ -535,7 +549,7 @@ pub mod tests {
             "INSERT INTO move_attachments VALUES (3, 3)",
         ] {
             let done = sqlx::query(sql).bind(&changes);
-            done.execute(&old.pool).await.unwrap();
+            done.execute(old.pool()).await.unwrap();
         }
         old.close().await;
 

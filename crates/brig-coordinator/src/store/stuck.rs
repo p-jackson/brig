@@ -108,7 +108,7 @@ impl Store {
                FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1"#,
             id
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.reading)
         .await?;
         if let Some(end) = claim.lost_as {
             let (id, title) = (TaskId(claim.task_id), claim.title);
@@ -119,7 +119,7 @@ impl Store {
             return Ok(Some(Waited::SentBack(feedback)));
         }
         if !claim.is_waiting {
-            let mut connection = self.pool.acquire().await?;
+            let mut connection = self.reading.acquire().await?;
             let approved = approved(&mut connection, id).await?;
             return Ok(Some(approved.map_or(Waited::NotWaiting, Waited::Approved)));
         }

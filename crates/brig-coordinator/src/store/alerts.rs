@@ -53,7 +53,7 @@ impl Store {
             STUCK,
             SILENT
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await?;
         let mut causes = Vec::new();
         for holder in holders {
@@ -123,7 +123,7 @@ impl Store {
                 },
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
     }
 
@@ -155,13 +155,14 @@ impl Store {
                 },
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
     }
 
     pub async fn record_alert(&self, cause: &Cause, at: Timestamp) -> Result<(), StoreError> {
         let (kind, episode) = cause.episode.kind_and_number();
         let at = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         query!(
             "INSERT INTO alerts (worker_id, kind, episode, recorded_at_ms) VALUES (?1, ?2, ?3, ?4)",
             cause.worker,
@@ -169,8 +170,9 @@ impl Store {
             episode,
             at
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 }

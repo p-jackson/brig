@@ -24,7 +24,7 @@ const CHARACTERS_OF_AN_OPENING: i64 = 1_024;
 
 impl Store {
     pub async fn attachment(&self, id: AttachmentId) -> Result<(Attachment, String), ReadError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.reading.begin().await?;
         let attachment = attachment(&mut transaction, id)
             .await?
             .ok_or(Unknown::Attachment(id))?;
@@ -46,7 +46,7 @@ impl Store {
             after
         )
         .map(|row| (AttachmentId(row.id), row.opening))
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await?;
         Ok(openings.into_iter().collect())
     }
@@ -70,7 +70,7 @@ impl Store {
                WHERE claims.task_id = ?1 ORDER BY moves.id"#,
             task.0
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await?;
         let mut moves: BTreeMap<AttachmentId, HandedIn> = BTreeMap::new();
         let mut latest = BTreeMap::new();

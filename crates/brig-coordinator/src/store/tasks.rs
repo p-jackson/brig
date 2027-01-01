@@ -239,7 +239,7 @@ impl Store {
         filter: &TaskFilter,
         silence: &Silence<'_>,
     ) -> Result<Vec<TaskSummary>, ReadError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.reading.begin().await?;
         let project = match &filter.project {
             None => None,
             Some(name) => Some(
@@ -254,7 +254,7 @@ impl Store {
     }
 
     pub async fn task(&self, id: TaskId, silence: &Silence<'_>) -> Result<Task, ReadError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.reading.begin().await?;
         let task = task(&mut transaction, silence, id).await?;
         Ok(task.ok_or(Unknown::Task(id))?)
     }
@@ -726,7 +726,7 @@ mod tests {
         ] {
             sqlx::query("UPDATE tasks SET completed_at_ms = 1 WHERE id = ?1")
                 .bind(id)
-                .execute(&store.pool)
+                .execute(store.pool())
                 .await
                 .unwrap();
             assert_eq!(states(&store).await, expected);
@@ -822,7 +822,7 @@ mod tests {
         let (_directory, store) = store_with_a_repository().await;
         let old = add_pull_requests(&store, 1, |_| vec![]).await.ids[0];
         sqlx::query("UPDATE tasks SET completed_at_ms = 1")
-            .execute(&store.pool)
+            .execute(store.pool())
             .await
             .unwrap();
         let brig = "brig".parse().unwrap();
@@ -833,7 +833,7 @@ mod tests {
         register_brig(&store).await;
         let new = add_pull_requests(&store, 1, |_| vec![]).await.ids[0];
         let task = [TaskId(add(&store, &[old.0, new.0]).await)];
-        let mut connection = store.pool.acquire().await.unwrap();
+        let mut connection = store.pool().acquire().await.unwrap();
         let dependencies = PullRequestDependencies::read(&mut connection, &task);
         assert_eq!(dependencies.await.unwrap().not_in_line(), []);
     }

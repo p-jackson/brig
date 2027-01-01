@@ -55,7 +55,7 @@ impl Store {
 
     pub async fn projects(&self) -> Result<Vec<Project>, StoreError> {
         query_as!(Project, "SELECT name FROM projects ORDER BY name")
-            .fetch_all(&self.pool)
+            .fetch_all(&self.reading)
             .await
             .map_err(StoreError::Read)
     }

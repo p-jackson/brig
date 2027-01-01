@@ -21,7 +21,7 @@ impl Store {
             verdict.0,
             task.0
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.reading)
         .await
     }
 }
