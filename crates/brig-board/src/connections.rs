@@ -20,6 +20,8 @@ const POLICY: HeaderValue = HeaderValue::from_static(
      connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 );
 
+const OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
+
 #[derive(Clone)]
 pub struct Door {
     router: Router,
@@ -42,6 +44,7 @@ impl Door {
         };
         let headers = response.headers_mut();
         headers.insert(header::CONTENT_SECURITY_POLICY, POLICY);
+        headers.insert(OPENER_POLICY, HeaderValue::from_static("same-origin"));
         response
     }
 

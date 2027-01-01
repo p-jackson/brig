@@ -28,6 +28,9 @@ use crate::verdict::command_of_review;
 const APPROVE: &str = "/approve";
 const SEND_BACK: &str = "/send-back";
 const REJECT: &str = "/reject";
+const NOT_THIS_BOX: &str = "This box was not opened by a press in this page, or you have signed in \
+                            to the board again since. Nothing was recorded. Reload the page and \
+                            open the box again.";
 
 pub async fn only_on_a_verdict_there_is(cx: &Cx, address: &Address) -> Result<()> {
     let (Some(task), Some(decision)) = (address.picked, address.decision) else {
@@ -106,9 +109,7 @@ async fn answer(cx: &Cx, kind: DecisionKind, sent: Sent) -> Result<Response> {
     let mut address = address.unwrap_or(Address::of(BoardView::InProgress));
     address.picked = Some(task);
     if sent.seal != Some(seal_of(cx, kind, task, verdict)) {
-        let words = "This box was not opened by a press in this page. Nothing was recorded. \
-                     Press Back and open it again.";
-        return (StatusCode::BAD_REQUEST, words).into_response(cx);
+        return (StatusCode::CONFLICT, NOT_THIS_BOX).into_response(cx);
     }
     match record(coordinator(cx), kind, sent).await {
         Ok(()) => see_other(address.decided(verdict)).into_response(cx),
@@ -451,6 +452,9 @@ async fn choose(
                 " "
                 <span class="warning">(warning)</span>
             }
+            if kind != DecisionKind::Approve {
+                <span class="kept" hidden="">" What you wrote is kept"</span>
+            }
         </a>
     })
 }
@@ -458,14 +462,12 @@ async fn choose(
 #[component]
 async fn sends(
     cx: &Cx,
-    words: &str,
     name: &'static str,
     is_current: bool,
     short: Option<String>,
 ) -> Result<impl View> {
     Ok(view! {
         <button
-            id=(format!("{words}-sends"))
             aria-disabled="true"
             type="button"
             if is_current {
@@ -554,7 +556,7 @@ async fn open(
                 </div>
             }
             <p class="choice">
-                sends(words: &words, name: name, is_current: is_current, short: short)
+                sends(name: name, is_current: is_current, short: short)
                 " "
                 if let Some(newer) = newer {
                     <a
@@ -766,8 +768,6 @@ mod tests {
         on_pages(async |pages| {
             pages.create("web").await;
             let task = pages.add("web", "One", &[]).await;
-            let words = "This box was not opened by a press in this page. Nothing was recorded. \
-                         Press Back and open it again.";
             for (path, name) in ROUTES {
                 let kind: DecisionKind = name.parse().unwrap();
                 let another = match kind {
@@ -787,8 +787,8 @@ mod tests {
                 for seal in seals {
                     let body = format!("task={task}&verdict=7&text=No&{seal}at=");
                     let answer = pages.post(path, &body).await;
-                    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{body}");
-                    assert_eq!(answer.body, words);
+                    assert_eq!(answer.status, StatusCode::CONFLICT, "{body}");
+                    assert_eq!(answer.body, NOT_THIS_BOX);
                 }
                 let answer = pages.decide((path, name), (task, 7), "text=No&at=").await;
                 assert_eq!(answer.status, StatusCode::SEE_OTHER);

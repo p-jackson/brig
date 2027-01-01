@@ -21,6 +21,7 @@ const COOKIE_SECONDS: u32 = 400 * 24 * 60 * 60;
 const BEFORE_ASKING_AGAIN: Duration = Duration::from_secs(1);
 const ASSETS_PATH: &str = "/_topcoat/assets/";
 const SIGNED_OUT_PATH: &str = "/";
+const ASKED_FROM: &str = "sec-fetch-site";
 
 pub struct SessionLayer;
 
@@ -39,6 +40,9 @@ impl Layer for SessionLayer {
             }
             let no_store = HeaderValue::from_static("no-store");
             response_headers(cx).append(header::CACHE_CONTROL, no_store);
+            if is_asked_for_by_another_site(headers(cx)) {
+                return not_from_elsewhere(cx).await;
+            }
             if path == Some(BOARD_SIGN_IN_PATH) {
                 return next.run(cx, body).await;
             }
@@ -166,6 +170,32 @@ fn shown<'a>(headers: &'a HeaderMap, cookie: &str) -> Option<&'a str> {
         .flat_map(|cookies| cookies.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
         .find_map(|(name, value)| (name == cookie).then_some(value))
+}
+
+fn is_asked_for_by_another_site(headers: &HeaderMap) -> bool {
+    let mut asked_from = headers.get_all(ASKED_FROM).iter();
+    asked_from.any(|from| from != "none" && from != "same-origin")
+}
+
+async fn not_from_elsewhere(cx: &Cx) -> Result<Response> {
+    let page = view! {
+        <!DOCTYPE html>
+        <html lang="en">
+            <head>head_of_every_page()</head>
+            <body>
+                <main id="from-elsewhere">
+                    <h1>"Brig"</h1>
+                    <p>
+                        "Another page led here, and the board does not open from one. To open it, \
+                         run "
+                        <code>"brig board"</code>
+                        " in a terminal on this computer, or type its address."
+                    </p>
+                </main>
+            </body>
+        </html>
+    };
+    (StatusCode::FORBIDDEN, page.single().await?).into_response(cx)
 }
 
 async fn signed_out(cx: &Cx) -> Result<Response> {

@@ -1,6 +1,15 @@
 {
   const FORM = "form[data-decision]";
   const SETTLING = 500;
+  const APART = 500;
+  const CATCHING_UP = 8000;
+  const NOT_OPENED =
+    "Nothing was sent: this box was not opened by a press in this page. Press Back and open it again.";
+  const TOO_EARLY =
+    "Not sent: the button had only just come into its place. It is ready in a moment.";
+  const READY = "Not sent: the button was not ready. It is ready now: press it once.";
+  const TOO_QUICK =
+    "Not sent: that was one of several quick clicks. Wait a moment, and then press the button once.";
   const opened = new Set();
   const drafts = new WeakMap();
   const underWay = new Map();
@@ -8,9 +17,13 @@
   let inPlace = null;
   let pressed = null;
   let pressedAt = null;
+  let isByKey = false;
   let settling = 0;
+  let missed = null;
+  let clicked = null;
 
   const page = () => `${location.pathname}${location.search}`;
+  let here = page();
   let spoken = { on: page(), words: "" };
 
   const kept = {
@@ -31,7 +44,10 @@
     },
   };
 
-  const draftOf = (form) => `written in ${form.id}`;
+  const pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
+
+  const draftIn = (id) => `written in ${id}`;
+  const draftOf = (form) => draftIn(form.id);
   const nameOf = (form) => form.dataset.decision;
   const formOf = (send) => {
     const form = document.querySelector(FORM);
@@ -78,6 +94,11 @@
       const isSending = underWay.has(nameOf(box.form));
       if (box.readOnly !== isSending) box.readOnly = isSending;
     }
+    for (const note of document.querySelectorAll("a[data-opens] .kept")) {
+      const [id] = note.closest("a").dataset.opens.split(" ");
+      const isEmpty = kept.read(draftIn(id)) === "";
+      if (note.hidden !== isEmpty) note.hidden = isEmpty;
+    }
   };
 
   const keep = ({ target }) => {
@@ -104,6 +125,18 @@
     link.remove();
   };
 
+  const catchUp = async (send, seal) => {
+    dispatchEvent(new Event("brig-reconnect"));
+    const until = performance.now() + CATCHING_UP;
+    while (performance.now() < until) {
+      const form = formOf(send);
+      if (form === null) return false;
+      if (form.elements.seal.value !== seal) return true;
+      await pause(50);
+    }
+    return false;
+  };
+
   const outcomeOf = async (send, action, body) => {
     const of = `your Decision on Task ${send.task}`;
     const isKept = send.text === undefined ? "" : " What you wrote is kept.";
@@ -117,6 +150,13 @@
         }
         const why = `Verdict ${send.verdict} does not wait for you any more`;
         return { words: `Y${of.slice(1)} was not recorded: ${why}.${isKept}` };
+      }
+      if (answer.status === 409) {
+        const why = "Nothing was recorded: you signed in to the board again after this page was opened.";
+        const next = (await catchUp(send, body.get("seal")))
+          ? "The page has caught up: press the button once more."
+          : "Reload this page, and then open the box again.";
+        return { words: `${why} ${next}${isKept}` };
       }
       const isWords = answer.headers.get("content-type")?.startsWith("text/plain");
       const words = isWords && answer.status === 400 ? await answer.text() : "";
@@ -166,6 +206,16 @@
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
   };
 
+  const sizes = new ResizeObserver(() => settle());
+  const watched = new WeakSet();
+  const watch = (form) => {
+    for (const element of [form, form.closest("#panel")]) {
+      if (element === null || watched.has(element)) continue;
+      watched.add(element);
+      sizes.observe(element);
+    }
+  };
+
   const settle = () => {
     clearTimeout(settling);
     const button = buttonThatSends();
@@ -174,6 +224,9 @@
       return;
     }
     const name = nameOf(button.form);
+    const isOpened = opened.has(name);
+    button.form.toggleAttribute("data-opened", isOpened);
+    watch(button.form);
     const seen = button.getBoundingClientRect();
     const left = seen.left + scrollX;
     const top = seen.top + scrollY + document.getElementById("panel").scrollTop;
@@ -185,42 +238,81 @@
       Math.abs(inPlace.top - top) < 1;
     const now = performance.now();
     inPlace = { button, name, left, top, since: isThere ? inPlace.since : now };
-    const isOpened = opened.has(name);
     const wait = inPlace.since + SETTLING - now;
-    button.form.toggleAttribute("data-opened", isOpened);
     const isReady = isOpened && wait <= 0;
     write(button, "aria-disabled", String(!isReady));
     write(button, "type", isReady ? "submit" : "button");
     if (isOpened && wait > 0) settling = setTimeout(settle, wait);
+    if (!isReady || missed === null) return;
+    const isAboutThis = missed === name;
+    missed = null;
+    if (isAboutThis) say(READY);
   };
 
+  const isOfAPress = (event) => !(event instanceof KeyboardEvent) || ["Enter", " "].includes(event.key);
+
   const begin = (event) => {
+    if (!isOfAPress(event)) return;
     if (event.repeat && event.target.closest(`${FORM} button, a[data-opens]`) !== null) {
       event.preventDefault();
     }
-    if (!event.repeat) pressedAt = performance.now();
+    if (event.repeat) return;
+    pressedAt = performance.now();
+    isByKey = event instanceof KeyboardEvent;
   };
 
-  const end = () => {
-    setTimeout(() => (pressedAt = null));
+  const end = (event) => {
+    if (isOfAPress(event)) setTimeout(() => (pressedAt = null));
+  };
+
+  const letGo = () => {
+    if (isByKey) pressedAt = null;
   };
 
   const press = (event) => {
-    const began = pressedAt ?? performance.now();
-    const link = event.target.closest("a[data-opens]");
-    if (link !== null && event.isTrusted) opened.add(link.dataset.opens);
+    const now = performance.now();
+    const began = pressedAt ?? now;
+    const before = clicked;
     const button = event.target.closest(`${FORM} button[data-sends]`);
+    const link = event.target.closest("a[data-opens]");
+    if (event.isTrusted) clicked = { button, at: now, isTaken: false };
+    if (link !== null && event.isTrusted) opened.add(link.dataset.opens);
     if (button === null) return;
     settle();
+    const name = nameOf(button.form);
     const isReady =
       button.getAttribute("aria-disabled") === "false" && began >= inPlace.since + SETTLING;
-    if (event.isTrusted && event.detail < 2 && isReady) pressed = button.form;
-    else event.preventDefault();
+    const isQuick = event.detail > 1 && (before?.button !== button || now - before.at < APART);
+    if (event.isTrusted && isReady && !isQuick) {
+      missed = null;
+      clicked.isTaken = true;
+      pressed = button.form;
+      return;
+    }
+    event.preventDefault();
+    if (!event.isTrusted || underWay.has(name)) return;
+    if (isQuick && before?.isTaken) {
+      clicked.isTaken = true;
+      return;
+    }
+    if (!opened.has(name)) say(NOT_OPENED);
+    else if (isReady) say(TOO_QUICK);
+    else {
+      say(TOO_EARLY);
+      missed = name;
+      settle();
+    }
   };
 
   const closeEvery = () => {
     opened.clear();
     settle();
+  };
+
+  const travel = () => {
+    if (page() === here) return;
+    here = page();
+    closeEvery();
   };
 
   const select = (element) => {
@@ -259,15 +351,18 @@
   document.addEventListener("pointercancel", end, { capture: true });
   document.addEventListener("click", press, { capture: true });
   addEventListener("resize", settle);
-  addEventListener("popstate", closeEvery);
+  addEventListener("popstate", travel);
+  addEventListener("blur", letGo);
   addEventListener("pagehide", closeEvery);
   document.addEventListener("click", copy);
   new MutationObserver(() => {
+    here = page();
     restore();
     settle();
     speak();
   }).observe(document, {
-    attributeFilter: ["aria-disabled", "data-decision", "data-opened", "id", "readonly", "type", "value"],
+    attributeFilter: ["aria-disabled", "data-decision", "data-opened", "hidden", "id", "readonly", "type", "value"],
+    characterData: true,
     childList: true,
     subtree: true,
   });

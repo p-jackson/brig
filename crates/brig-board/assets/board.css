@@ -80,11 +80,13 @@ code {
   font: 13px/1.45 ui-monospace, monospace;
 }
 
-#signed-out {
+#signed-out,
+#from-elsewhere {
   padding: 10px 20px;
 }
 
-#signed-out p {
+#signed-out p,
+#from-elsewhere p {
   margin: 6px 0 0;
 }
 
@@ -570,6 +572,10 @@ button .warning,
   font-weight: 600;
 }
 
+.decision .unopened + .covers {
+  margin-top: 8px;
+}
+
 .decision form[data-opened] .unopened {
   display: none;
 }
@@ -586,6 +592,20 @@ button .warning,
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.kept {
+  display: block;
+  font-size: 13px;
+}
+
+.kept[hidden] {
+  display: none;
+}
+
+.decision form[data-opened] button[aria-disabled="true"] {
+  border-style: dashed;
+  cursor: progress;
 }
 
 .decision form button[aria-disabled="false"] {

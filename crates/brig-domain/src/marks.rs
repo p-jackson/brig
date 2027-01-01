@@ -53,7 +53,8 @@ impl Progress {
 
 impl ChangeProgress {
     /// What its checks and its reviews came to, as far as they still count. A review it does not
-    /// need is left out, unless it still counts and did not plainly pass.
+    /// need is left out when it was never done or its last result is a pass, even an old one. One
+    /// that did not pass stays until it is done again, as missing once it no longer counts.
     #[must_use]
     pub fn outcomes(&self) -> BTreeMap<Examination, Outcome> {
         let is_built = self.is_implemented();
@@ -63,14 +64,11 @@ impl ChangeProgress {
         let mut outcomes = BTreeMap::from([(Examination::Checks, outcome)]);
         let required = self.required_reviews();
         for reviewer in [Reviewer::Code, Reviewer::Security, Reviewer::Interface] {
-            let review = self.reviews.get(&reviewer);
-            let review = review.filter(|review| is_built && self.is_current(review));
+            let last = self.reviews.get(&reviewer);
+            let review = last.filter(|review| is_built && self.is_current(review));
             let outcome = review.map_or(Outcome::Missing, |review| review.result.into());
-            let is_shown = match outcome {
-                Outcome::Passed | Outcome::Missing => required.contains(&reviewer),
-                Outcome::NoneFound | Outcome::CouldNotRun | Outcome::NotPassed => true,
-            };
-            if is_shown {
+            let has_passed = last.is_none_or(|last| last.result == ReviewResult::Pass);
+            if required.contains(&reviewer) || !has_passed {
                 outcomes.insert(Examination::Review(reviewer), outcome);
             }
         }
@@ -175,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn a_review_that_is_not_needed_is_marked_only_while_it_counts_and_did_not_pass() {
+    fn a_review_that_is_not_needed_is_marked_until_it_has_passed() {
         let mut change = through("api");
         reviewed(&mut change, Reviewer::Security, ReviewResult::Pass);
         let expected = [(Checks, Passed), (CODE, Passed)];
@@ -186,8 +184,15 @@ mod tests {
         implemented(&mut change, 'c', "two");
         checked(&mut change, 'c', ChecksResult::Pass);
         reviewed(&mut change, Reviewer::Code, ReviewResult::Pass);
-        assert_eq!(change.outcomes(), expected.into());
+        let old = [(Checks, Passed), (CODE, Passed), (SECURITY, Missing)];
+        assert_eq!(change.outcomes(), old.into());
         assert_eq!(change.stage(), None);
+        reviewed(&mut change, Reviewer::Security, ReviewResult::Pass);
+        assert_eq!(change.outcomes(), expected.into());
+        implemented(&mut change, 'd', "three");
+        checked(&mut change, 'd', ChecksResult::Pass);
+        reviewed(&mut change, Reviewer::Code, ReviewResult::Pass);
+        assert_eq!(change.outcomes(), expected.into());
     }
 
     #[test]

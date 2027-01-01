@@ -202,6 +202,10 @@ mod tests {
             .reviews
             .push(reviewed(Reviewer::Security, ReviewResult::Pass, false));
         assert_eq!(words(&change, &[]), ["code passed, out of date"]);
+        let security = Examination::Review(Reviewer::Security);
+        change.reviews = vec![reviewed(Reviewer::Security, ReviewResult::Changes, false)];
+        change.outcomes = [(security, Outcome::Missing)].into();
+        assert_eq!(words(&change, &[]), ["security not passed, out of date"]);
         change.outcomes = [
             (Examination::Checks, Outcome::NoneFound),
             (CODE, Outcome::NotPassed),

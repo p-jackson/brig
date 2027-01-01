@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
@@ -80,6 +83,29 @@ export async function listens(home: Home, worker: string, task: number): Promise
     })
     .toBe("yes");
   return () => heard;
+}
+
+export async function anotherPort(
+  to?: string,
+): Promise<{ readonly url: string; readonly close: () => void }> {
+  const server = createServer((_, answer) => {
+    answer.setHeader("content-type", "text/html");
+    if (to !== undefined) {
+      answer.statusCode = 302;
+      answer.setHeader("location", to);
+    }
+    answer.end("<!doctype html><title>Another page</title><p>Another page</p>");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port.toString()}/`, close: () => server.close() };
+}
+
+export async function expectNotFromElsewhere(page: Page): Promise<void> {
+  await expect(page.locator("body")).toHaveText(
+    /^\s*Brig\s*Another page led here, and the board does not open from one\. To open it, run brig board in a terminal on this computer, or type its address\.\s*$/,
+  );
 }
 
 export const sealOf = (page: Page): Promise<string> =>
