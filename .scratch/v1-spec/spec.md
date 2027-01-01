@@ -908,6 +908,10 @@ Usage is Claude Code's own export of each request's token counts. Brig counts no
 - **Reading it.** `GetTaskUsage` gives a Task's Usage by Stage, for each Claim there was: a line for each Stage that ended with its Change, over all its rounds, also when no request was made in it. Then the two buckets a Task can have, and one total.
   - Under Self-review each skill has a line of its own, except `brig-work`. Everything else is in a line "the rest", so that these add up to the Self-review. At most 20 are named, and as many models for a line. When that would be more than 10,000 names in the whole answer, each line names fewer, so that the answer stays within a message whatever names Workers used. What is not named is counted, and every sum stays exact.
   - Sums are of whole millionths of a US dollar and are shown with all six decimals, so that the lines add up to the total as they are shown.
+  - **The board and `brig usage show` say the same things in the same words,** from one place, about what the figures are, what is not counted and when the Coordinator was down. The board also puts commas in the numbers.
+- **Following it.** The board follows one Task's Usage apart from the feed, because what a Worker sends would otherwise make every open page read again. Usage that comes in tells only the pages with a panel open on a Task that Worker held when its requests began, and a change to the Task tells them too. With no such page nothing is worked out.
+  - All pages on one Task share one reading. The next begins a second after the last at the earliest, or ten times as long as the last one took if that is longer, so a flood is joined together and a Task with very much Usage is read less often.
+  - A page that is being opened waits a quarter of a second for the figures at most. After that it is sent with the figures read last, or with words that they are being added up.
 - **`ListUsage`** is paged by 1,000 rows and takes the last row's id to give the next page.
 - **Gaps.** Every refused export, and everything sent while the Coordinator is down, is lost for good, and nothing in the Session shows it. The Usage section names any stretch inside a Stage when the Coordinator was down, from its own record of when it was running.
   - For each Stage and Change it says how many times the Coordinator was down, from the last time it is known to have been up before the first to its start after the last.
@@ -1241,7 +1245,7 @@ The last column says what the Lead's skills allow: freely, only on the Operator'
 - **`watched-path`** is its own noun. `list` shows the defaults, each on or off for that Repository, and the Repository's own patterns with their labels. `remove` takes away a pattern the Repository added; `off` and `on` act on a default, named by its pattern text.
 - **`brig review`** is the Operator's alone. It prints the path and each Change's key, base and head.
 - **`brig board`** prints no link and cannot work over SSH or on a machine with no browser.
-- **`brig usage show`** prints a Task's Usage by Stage. It gives a Worker's id when two Workers of one name held the Task, and says that what a Worker sent once it no longer held the Task, such as its closing answer, is not counted. **`brig usage export`** writes CSV to stdout, every row with Project, Task, Repository, Stage, Change, round, `brig-worker` version and kit hash already worked out, and pages through `ListUsage` itself.
+- **`brig usage show`** prints a Task's Usage by Stage. It gives a Worker's id when two Workers of one name held the Task, and says that what a Worker sent once it no longer held the Task, such as its closing answer, is not counted, and neither are the Lead's and the Operator's own sessions. **`brig usage export`** writes CSV to stdout, every row with Project, Task, Repository, Stage, Change, round, `brig-worker` version and kit hash already worked out, and pages through `ListUsage` itself.
   - These columns come last, in this order. What is not known is empty. A bucket stands in the Stage's column as `waiting-for-operator`, `no-move-followed` or `no-task-held`, and a report Task's second Stage as `report`.
   - The Repository is the one the Worker was made for, also for a Task that names none and with no Task held. The version and the hash are those of the Claim, and with no Task held the Worker's.
   - The round is the Move's, so only checks and Self-review have one.
@@ -1448,6 +1452,8 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
   - Each row gives the number of requests, the four token counts, the list-price estimate, and the model and effort that ran. Under Self-review there is a line for each review by name, taken from the skill name.
   - It updates as rows arrive. A Task in progress that has no row yet says so. It names any stretch when the Coordinator was down.
   - It says in words that the figures are the Worker's own, that the estimate is not a charge, and that the Lead's and the Operator's own sessions are not counted.
+  - It comes last in the panel and is a live region of its own, so figures that come in move nothing above them and draw nothing else again. In a narrow panel the table scrolls sideways inside itself.
+  - Names a Worker chose are set apart as code, so none can pass for a line of Brig's such as "the rest".
   - No figure goes on a card or in the All Tasks list, and there is no view across Tasks in v1.
 
 ### Acting on a Task

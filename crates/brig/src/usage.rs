@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_coordinator::Paths;
-use brig_domain::UsagePlace;
+use brig_domain::{UsagePlace, in_dollars};
 use brig_proto::host::{DroppedUsage, ListUsageRequest, UsageRow};
 use clap::Args;
 use jiff::Timestamp;
@@ -14,7 +14,6 @@ use crate::history;
 use crate::output::{local_time, warn};
 use crate::task::UNKNOWN;
 
-const MICROS_IN_ONE: u64 = 1_000_000;
 const COLUMNS: [&str; 26] = [
     "worker",
     "worker_id",
@@ -115,10 +114,6 @@ fn warn_of(dropped: &DroppedUsage, filter: &Filter) -> Result<()> {
         local_time(dropped.last_at_ms)?
     ));
     Ok(())
-}
-
-pub fn in_dollars(micros: u64) -> String {
-    format!("{}.{:06}", micros / MICROS_IN_ONE, micros % MICROS_IN_ONE)
 }
 
 fn line(row: &UsageRow) -> Result<String> {

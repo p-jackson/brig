@@ -1,6 +1,9 @@
+use std::io::{self, Write};
+use std::path::Path;
 use std::time::Duration;
+use std::{env, process};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use brig_coordinator::{Clock, Coordinator, Paths};
 use brig_domain::{Usage, UsageRow};
 use brig_proto::otlp::any_value::Value;
@@ -9,8 +12,10 @@ use brig_proto::otlp::{
     ResourceLogs, ScopeLogs,
 };
 use jiff::Timestamp;
+use tokio::time::sleep;
 
-use crate::scenario::{build_while_it_runs, live_worker};
+use crate::scenario::{LiveWorker, build_while_it_runs, live_worker};
+use crate::worker::CallingWorker;
 
 pub const NEVER_KEPT: [(&str, &str); 7] = [
     ("user.email", "operator@never-kept.example"),
@@ -55,6 +60,36 @@ pub async fn add_usage(coordinator: &Coordinator, worker: i64, rows: Vec<UsageRo
         ..Usage::default()
     };
     Ok(coordinator.add_usage(worker, &usage, arrived_at).await?)
+}
+
+pub async fn stand_in_for_claude_codes_exports() -> Result<()> {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let [access, exports, rows, pause_ms, model, skills @ ..] = arguments.as_slice() else {
+        bail!("usage: usage-stand-in <access> <exports> <rows> <pause in ms> <model> [<skill>...]");
+    };
+    let (exports, rows): (u32, u32) = (exports.parse()?, rows.parse()?);
+    let pause = Duration::from_millis(pause_ms.parse()?);
+    let worker = LiveWorker::with_access(Path::new(access))?;
+    let mut worker = CallingWorker::connect(&worker).await?;
+    for export in 0..exports {
+        let at = Timestamp::now();
+        let sent = (0..rows).map(|row| {
+            let id = format!("req_{}_{export}_{row}", process::id());
+            let number = (export * rows + row).to_string();
+            let skill = skills.get(row as usize % skills.len().max(1));
+            UsageRow {
+                model: model.replace("{}", &number),
+                skill_name: skill.map(|skill| skill.replace("{}", &number)),
+                duration_ms: 0,
+                ..request(&id, at)
+            }
+        });
+        let sent: Vec<_> = sent.collect();
+        worker.exports_usage(export_of(&sent)).await?;
+        writeln!(io::stdout(), "sent in {:?}", Timestamp::now() - at)?;
+        sleep(pause).await;
+    }
+    Ok(())
 }
 
 #[must_use]

@@ -1015,6 +1015,88 @@ button .warning,
   color: var(--ink);
 }
 
+#missed-usage {
+  margin: 8px 0 0;
+}
+
+.used {
+  container-type: inline-size;
+  margin-top: 6px;
+}
+
+.usage {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.usage :is(th, td) {
+  padding: 6px 0 0 8px;
+  text-align: right;
+  vertical-align: top;
+}
+
+.usage thead th {
+  color: var(--dim);
+  font-weight: 400;
+  overflow-wrap: normal;
+  vertical-align: bottom;
+}
+
+.usage td {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usage tr > :first-child {
+  position: sticky;
+  left: 0;
+  padding-left: 0;
+  background: var(--card);
+  text-align: left;
+}
+
+.usage :is(thead, tbody, tfoot) th:first-child:not(.claim) {
+  min-width: 88px;
+  max-width: 150px;
+  overflow-wrap: anywhere;
+}
+
+.usage :is(thead, tbody) > :last-child > * {
+  padding-bottom: 8px;
+}
+
+.usage :is(tbody, tfoot) {
+  border-top: 1px solid var(--line);
+}
+
+.usage :is(.claim, .models td) {
+  position: static;
+}
+
+.usage :is(.claim, .models td) p {
+  position: sticky;
+  left: 0;
+  width: fit-content;
+  max-width: 100cqi;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.usage .within th {
+  padding-left: 12px;
+  font-weight: 400;
+}
+
+.usage .models td {
+  padding-top: 0;
+  color: var(--dim);
+}
+
+.usage .within + .models p {
+  padding-left: 12px;
+}
+
 #attachments .marks {
   grid-column: 2 / -1;
   font-size: 13px;
@@ -1271,6 +1353,12 @@ button .warning,
   .board header {
     grid-template-areas: "views counts" "status status";
     grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 901px) {
+  .board aside {
+    scrollbar-gutter: stable;
   }
 }
 

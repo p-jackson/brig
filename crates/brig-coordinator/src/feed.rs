@@ -4,6 +4,8 @@ use brig_domain::TaskId;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::usage_updates::FollowedUsage;
+
 const KEPT_FOR_A_SLOW_READER: usize = 64;
 
 /// Something the Coordinator shows that is no longer what it was.
@@ -57,19 +59,28 @@ impl Updates {
 }
 
 #[derive(Clone)]
-pub struct Feed(broadcast::Sender<Update>);
+pub struct Feed {
+    updates: broadcast::Sender<Update>,
+    pub usage: FollowedUsage,
+}
 
 impl Feed {
     pub fn new() -> Self {
-        Self(broadcast::channel(KEPT_FOR_A_SLOW_READER).0)
+        Self {
+            updates: broadcast::channel(KEPT_FOR_A_SLOW_READER).0,
+            usage: FollowedUsage::default(),
+        }
     }
 
     pub fn follow(&self) -> Updates {
-        Updates(self.0.subscribe())
+        Updates(self.updates.subscribe())
     }
 
     pub fn tell(&self, update: Update) {
-        let _ = self.0.send(update);
+        if let Update::Task(task) = update {
+            self.usage.may_have_changed(task);
+        }
+        let _ = self.updates.send(update);
     }
 }
 

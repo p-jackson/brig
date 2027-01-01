@@ -60,11 +60,20 @@ export class Coordinator {
   }
 }
 
+export interface Spent {
+  readonly exports?: number;
+  readonly rows?: number;
+  readonly pause?: number;
+  readonly model?: string;
+  readonly skills?: readonly string[];
+}
+
 export interface Home {
   readonly path: string;
   readonly brig: (...args: string[]) => Promise<string>;
   readonly work: (worker: string, ...args: string[]) => Promise<string>;
   readonly attach: (task: number, label: string, text: string, worker?: string) => Promise<number>;
+  readonly spend: (worker: string, spent?: Spent) => Promise<string>;
   readonly openBoard: () => Promise<string>;
   readonly signIn: (page: Page) => Promise<void>;
   readonly keepBoardOn: (url: string) => Promise<void>;
@@ -106,6 +115,13 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       if (id === undefined) throw new Error(`nothing was attached:\n${stdout}`);
       return Number(id);
     };
+    const spend = async (worker: string, spent: Spent = {}) => {
+      const { exports = 1, rows = 1, pause = 0, model = "claude-sonnet-5-6", skills = [] } = spent;
+      const access = join(path, "access", `${worker}.json`);
+      const numbers = [exports, rows, pause].map((number) => number.toString());
+      const args = [access, ...numbers, model, ...skills];
+      return (await run(join(PROGRAMS, "usage-stand-in"), args, { env: { PATH } })).stdout;
+    };
     const openBoard = async () => {
       expect(await brig("board")).toBe("opened\n");
       const opened = await readFile(join(path, "opened"), "utf8");
@@ -123,6 +139,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       brig,
       work,
       attach,
+      spend,
       openBoard,
       signIn: async (page) => {
         const link = await openBoard();

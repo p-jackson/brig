@@ -166,6 +166,7 @@ async fn until_it_stops(
     coordinator.free_worker_name(first.id).await?;
 
     let again = live_worker(coordinator, "ada", Some(repository)).await?;
+    again.leaves_its_access(paths)?;
     let mut ada = AtWork::begin(ada.time, &again, ada.requests).await?;
     ada.calls.takes_a_task().await?;
     ada.asks(Some("brig-work")).await?;

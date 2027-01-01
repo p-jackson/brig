@@ -33,6 +33,7 @@ mod task;
 mod text;
 mod ticket;
 mod usage;
+mod usage_in_words;
 mod verdict;
 mod waiting;
 mod watched_path;
@@ -86,6 +87,10 @@ pub use task::{
 };
 pub use ticket::{LinearWorkspace, NotALinearWorkspace, NotATicket, Ticket};
 pub use usage::{Usage, UsageFilter, UsageRow};
+pub use usage_in_words::{
+    claim_in_words, in_dollars, missed_usage_in_words, model_in_words, no_usage_in_words,
+    rest_in_words, usage_line_in_words, usage_notes, usage_place_in_words,
+};
 pub use verdict::{
     Cause, CausesOfChange, ChangeInVerdict, ClaimMarks, CoveredCommit, CoveredCommits,
     GivenVerdict, Recommendation,
