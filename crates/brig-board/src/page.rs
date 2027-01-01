@@ -43,8 +43,8 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
             <head>
                 head_of_every_page()
                 <script src=(LOST_CONNECTION)></script>
-                <script src=(FOCUS_SCRIPT)></script>
                 <script src=(PANEL_SCRIPT)></script>
+                <script src=(FOCUS_SCRIPT)></script>
                 <script src=(VERDICT_SCRIPT)></script>
                 script()
             </head>

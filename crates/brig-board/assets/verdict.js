@@ -357,7 +357,7 @@
     });
   };
 
-  const settleOne = (kind) => {
+  const settleOne = (kind, isDrawn) => {
     const button = document.querySelector(`${kind} button[data-sends]`);
     const before = places.get(kind);
     if (button === null) {
@@ -375,7 +375,10 @@
     const size = `${scroller.scrollHeight} ${scroller.clientHeight}`;
     const now = performance.now();
     if (before !== undefined && before.size !== size) expectAThrow();
-    const isThrown = isResized && before !== undefined && Math.abs(before.seenAt - seenAt) >= 1;
+    const isThrown =
+      (isDrawn || isResized) &&
+      before !== undefined &&
+      Math.abs(before.seenAt - seenAt) >= 1;
     const isThere =
       before !== undefined &&
       before.button === button &&
@@ -397,9 +400,9 @@
     return isOpened && wait > 0 ? wait : Infinity;
   };
 
-  const settle = () => {
+  const settle = ({ isDrawn = false } = {}) => {
     clearTimeout(settling);
-    const wait = Math.min(...[FORM, SEEN].map(settleOne));
+    const wait = Math.min(...[FORM, SEEN].map((kind) => settleOne(kind, isDrawn)));
     if (wait < Infinity) settling = setTimeout(settle, wait);
   };
 
@@ -580,7 +583,7 @@
   new MutationObserver(() => {
     here = page();
     restore();
-    settle();
+    settle({ isDrawn: true });
     speak();
   }).observe(document, {
     attributeFilter: ["aria-disabled", "data-box", "data-seen", "data-opened", "hidden", "id", "readonly", "selected", "type", "value"],

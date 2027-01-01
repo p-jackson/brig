@@ -442,8 +442,8 @@ pub mod tests {
                 scripts[0].contains("lost-connection.js\"></script>"),
                 "{page}"
             );
-            assert!(scripts[1].contains("focus.js\"></script>"), "{page}");
-            assert!(scripts[2].contains("panel.js\"></script>"), "{page}");
+            assert!(scripts[1].contains("panel.js\"></script>"), "{page}");
+            assert!(scripts[2].contains("focus.js\"></script>"), "{page}");
             assert!(scripts[3].contains("verdict.js\"></script>"), "{page}");
             assert!(scripts[4].contains("type=\"module\""), "{page}");
             assert!(scripts[4].contains("src="), "{page}");
