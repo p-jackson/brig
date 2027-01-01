@@ -1,0 +1,1 @@
+ALTER TABLE workers ADD COLUMN quiet_periods INTEGER NOT NULL DEFAULT 0;

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.worker_id, workers.name, workers.last_check_in_at_ms,\n                   tasks.title AS task_title,\n                   (SELECT min(stuck_reasons.id) FROM stuck_reasons\n                    WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"stuck: i64\",\n                   claims.id IN (SELECT claim_id FROM claims_waiting_for_review)\n                       AS \"waits_for_review!: bool\",\n                   told_stuck.episode AS \"told_stuck?\", told_stuck.recorded_at_ms AS \"told_stuck_at?\",\n                   told_silent.episode AS \"told_silent?\",\n                   told_silent.recorded_at_ms AS \"told_silent_at?\"\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n                   JOIN tasks ON tasks.id = claims.task_id\n                   LEFT JOIN alerts AS told_stuck ON told_stuck.id =\n                       (SELECT max(id) FROM alerts WHERE worker_id = claims.worker_id AND kind = ?1)\n                   LEFT JOIN alerts AS told_silent ON told_silent.id =\n                       (SELECT max(id) FROM alerts WHERE worker_id = claims.worker_id AND kind = ?2)\n               WHERE claims.ended_at_ms IS NULL ORDER BY claims.id",
+  "query": "SELECT claims.worker_id, workers.name, workers.quiet_periods,\n                   tasks.title AS task_title,\n                   (SELECT min(stuck_reasons.id) FROM stuck_reasons\n                    WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"stuck: i64\",\n                   claims.id IN (SELECT claim_id FROM claims_waiting_for_review)\n                       AS \"waits_for_review!: bool\",\n                   told_stuck.episode AS \"told_stuck?\", told_stuck.recorded_at_ms AS \"told_stuck_at?\",\n                   told_silent.episode AS \"told_silent?\",\n                   told_silent.recorded_at_ms AS \"told_silent_at?\"\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n                   JOIN tasks ON tasks.id = claims.task_id\n                   LEFT JOIN alerts AS told_stuck ON told_stuck.id =\n                       (SELECT max(id) FROM alerts WHERE worker_id = claims.worker_id AND kind = ?1)\n                   LEFT JOIN alerts AS told_silent ON told_silent.id =\n                       (SELECT max(id) FROM alerts WHERE worker_id = claims.worker_id AND kind = ?2)\n               WHERE claims.ended_at_ms IS NULL ORDER BY claims.id",
   "describe": {
     "columns": [
       {
@@ -26,13 +26,13 @@
         }
       },
       {
-        "name": "last_check_in_at_ms",
+        "name": "quiet_periods",
         "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "workers",
-            "name": "last_check_in_at_ms"
+            "name": "quiet_periods"
           }
         }
       },
@@ -110,7 +110,7 @@
     "nullable": [
       false,
       false,
-      true,
+      false,
       false,
       true,
       true,
@@ -120,5 +120,5 @@
       true
     ]
   },
-  "hash": "ab73c291daa7eaddefbdf83596666c182ae8b1ea6feae20e01d9ca530cfb97b3"
+  "hash": "cfedc7ba8e3fabd76cd001f22b129130c489bd6e7a622884c60547edc3175a50"
 }

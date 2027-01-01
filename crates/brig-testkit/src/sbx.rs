@@ -13,7 +13,7 @@ use std::{env, iter, path, process, thread};
 use anyhow::{Context, Result, bail};
 use tempfile::TempDir;
 
-use crate::program::built_program;
+use crate::program::{built_program, path_with_no_desktop};
 
 const PROGRAM: &str = "sbx-stand-in";
 const SBX: &str = "sbx";
@@ -60,9 +60,7 @@ impl SbxStandIn {
         for name in [SBX, HERDR] {
             symlink(&program, bin.join(name))?;
         }
-        let inherited = env::var_os("PATH");
-        let path =
-            env::join_paths(iter::once(bin).chain(inherited.iter().flat_map(env::split_paths)))?;
+        let path = path_with_no_desktop(Some(&bin));
         Ok(Self { directory, path })
     }
 

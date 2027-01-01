@@ -60,7 +60,7 @@ impl Coordinator {
                 .store
                 .approve(&approval, &silence, &coordinator.waits);
             let decided = decided.await;
-            Ok(coordinator.tell(decided?, approval.task))
+            Ok(coordinator.tell(decided?, approval.task).await)
         })
         .await
     }
@@ -81,7 +81,7 @@ impl Coordinator {
                 .send_back(&sent, &silence, &coordinator.waits, door)
                 .await;
             let (answered, feedback) = decided?;
-            Ok((coordinator.tell(answered, sent.task), feedback))
+            Ok((coordinator.tell(answered, sent.task).await, feedback))
         })
         .await
     }
@@ -100,18 +100,17 @@ impl Coordinator {
             let decided = store
                 .reject(&rejection, &silence, &coordinator.waits, door)
                 .await;
-            let decided = coordinator.tell(decided?, rejection.task);
+            let decided = coordinator.tell(decided?, rejection.task).await;
             coordinator.tidy_up(Some(rejection.task)).await;
             Ok(decided)
         })
         .await
     }
 
-    fn tell(&self, answered: AnsweredWorker, task: TaskId) -> Decided {
-        self.stop_waiting(Some(answered.id));
+    async fn tell(&self, answered: AnsweredWorker, task: TaskId) -> Decided {
+        self.stop_waiting(Some(answered.id)).await;
         self.waits.look_again();
         self.feed.tell(Update::Task(task));
-        self.heard.notify_one();
         Decided {
             worker: answered.name,
             is_listening: answered.is_listening,
@@ -1427,5 +1426,57 @@ mod tests {
         assert_eq!(causes().await, [""; 0]);
         time.pass(15 * MINUTE);
         assert_eq!(causes().await, ["Brig: Worker silent"]);
+    }
+
+    #[tokio::test]
+    async fn a_look_between_an_answer_and_what_follows_it_tells_no_silence_and_loses_none() {
+        for is_approved in [true, false] {
+            let (time, clock) = Clock::set_at(jiff::Timestamp::constant(1_000_000, 0));
+            let building = Building::waits(clock).await;
+            if is_approved {
+                building.is_sent_back().await;
+                building.plans(&["schema"]).await;
+                let head = building.shows().await[0].implemented.clone().unwrap().head;
+                let changes = vec![says("schema", Some(&head))];
+                building.recommends(REVIEW_FIRST, changes).await.unwrap();
+            }
+            let coordinator = building.coordinator();
+            let silences = async || {
+                let silence = coordinator.silence();
+                let causes = coordinator.store.causes_for_an_alert(&silence, 15).await;
+                let episodes = causes.unwrap().into_iter().map(|cause| cause.episode);
+                episodes.collect::<Vec<_>>()
+            };
+            time.pass(120 * MINUTE);
+            let (task, verdict) = (TaskId(building.task), building.current().await);
+            let silence = coordinator.silence();
+            assert!(silence.is_silent(building.worker));
+            let (store, waits) = (&coordinator.store, &coordinator.waits);
+            let answered = if is_approved {
+                let approval = NewApproval { task, verdict };
+                store.approve(&approval, &silence, waits).await.unwrap()
+            } else {
+                let request = SendBackRequest {
+                    id: building.task,
+                    verdict_id: verdict.0,
+                    text: "- Name it".into(),
+                };
+                let sent = NewSendBack::checked(request, 1_024).unwrap();
+                let sent = store.send_back(&sent, &silence, waits, Door::Socket);
+                sent.await.unwrap().0
+            };
+            assert_eq!(silences().await, []);
+            coordinator.tell(answered, task).await;
+            time.pass(14 * MINUTE);
+            assert_eq!(silences().await, []);
+            time.pass(MINUTE);
+            let first = silences().await;
+            assert_eq!(first.len(), 1);
+            coordinator.check_in(building.worker).await.unwrap();
+            time.pass(15 * MINUTE);
+            let second = silences().await;
+            assert_eq!(second.len(), 1);
+            assert_ne!(first, second);
+        }
     }
 }

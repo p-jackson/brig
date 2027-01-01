@@ -94,6 +94,8 @@ impl Coordinator {
             opened,
             open_ports: Mutex::default(),
         };
+        let quiet_periods = coordinator.store.quiet_periods().await?;
+        coordinator.listening.know(quiet_periods);
         let workers = coordinator.store.workers().await?;
         for worker in workers.into_iter().filter(|worker| !worker.is_removed) {
             let (name, port) = (worker.name.clone(), worker.port);
@@ -182,7 +184,7 @@ impl Coordinator {
     pub async fn cancel_task(&self, cancel: &TaskAndReason, door: Door) -> Result<(), ChangeError> {
         let silence = self.silence();
         let waited = self.store.cancel_task(cancel, &silence, door).await?;
-        self.stop_waiting(waited);
+        self.stop_waiting(waited).await;
         self.waits.look_again();
         self.feed.tell(Update::Task(cancel.task));
         self.tidy_up(Some(cancel.task)).await;
@@ -223,7 +225,7 @@ impl Coordinator {
     }
 
     async fn tell_released(&self, waited: Option<i64>, task: TaskId) {
-        self.stop_waiting(waited);
+        self.stop_waiting(waited).await;
         self.waits.look_again();
         self.feed.tell(Update::Task(task));
         self.tidy_up(Some(task)).await;
@@ -324,7 +326,7 @@ impl Coordinator {
     }
 
     pub(crate) async fn record_wakes(&self, run: i64) {
-        self.listening.look(&self.clock);
+        self.listening.look();
         while let Some(woke_at) = self.listening.first_unrecorded_wake() {
             if let Err(error) = self.store.record_wake(run, woke_at).await {
                 let error: &dyn Error = &error;

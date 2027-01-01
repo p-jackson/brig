@@ -30,7 +30,7 @@ impl Store {
         silent_after_minutes: u32,
     ) -> Result<Vec<Cause>, sqlx::Error> {
         let holders = query!(
-            r#"SELECT claims.worker_id, workers.name, workers.last_check_in_at_ms,
+            r#"SELECT claims.worker_id, workers.name, workers.quiet_periods,
                    tasks.title AS task_title,
                    (SELECT min(stuck_reasons.id) FROM stuck_reasons
                     WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
@@ -66,12 +66,11 @@ impl Store {
                     },
                 });
             }
-            let is_silent = !holder.waits_for_review && silence.is_silent(holder.worker_id);
-            let last_check_in = time_of(holder.last_check_in_at_ms)?;
-            if let Some(last_check_in) = last_check_in.filter(|_| is_silent) {
+            let quiet_period = holder.quiet_periods;
+            if !holder.waits_for_review && silence.is_silent_in(holder.worker_id, quiet_period) {
                 causes.push(Cause {
                     worker: holder.worker_id,
-                    episode: Episode::Silent { last_check_in },
+                    episode: Episode::Silent { quiet_period },
                     last: recorded(holder.told_silent, holder.told_silent_at)?,
                     alert: Alert::WorkerSilent {
                         worker: worker()?,

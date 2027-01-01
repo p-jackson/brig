@@ -17,7 +17,6 @@ pub const TOKEN_CHECK_FAILED: &str = "token-check-failed";
 
 const LIMIT: SignedDuration = SignedDuration::from_mins(10);
 const LIMIT_OF_TOKEN_CHECKS: SignedDuration = SignedDuration::from_hours(1);
-const MAY_COUNT_AS_HEARD_ANY_MOMENT: SignedDuration = SignedDuration::from_mins(1);
 const BETWEEN_ALERTS: Duration = Duration::from_secs(1);
 const TIME_OF_A_COMMAND: Duration = Duration::from_secs(10);
 const TIME_FOR_THE_LAST_ONE: Duration = Duration::from_secs(1);
@@ -67,7 +66,7 @@ pub struct Cause {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Episode {
     Stuck { first_reason: i64 },
-    Silent { last_check_in: Timestamp },
+    Silent { quiet_period: i64 },
     TokenCheckFailed { count: i64, last_at: Timestamp },
 }
 
@@ -108,7 +107,7 @@ impl Episode {
     pub fn kind_and_number(self) -> (&'static str, i64) {
         match self {
             Self::Stuck { first_reason } => (STUCK, first_reason),
-            Self::Silent { last_check_in } => (SILENT, last_check_in.as_millisecond()),
+            Self::Silent { quiet_period } => (SILENT, quiet_period),
             Self::TokenCheckFailed { count, .. } => (TOKEN_CHECK_FAILED, count),
         }
     }
@@ -125,6 +124,7 @@ impl Cause {
         let left_of = |limit, at| time_left(told_at, limit, at);
         match self.episode {
             Episode::TokenCheckFailed { last_at, .. } => {
+                let last_at = last_at.min(now);
                 let is_out_of_date = now.duration_since(last_at) >= LIMIT_OF_TOKEN_CHECKS;
                 let is_limited = [now, last_at]
                     .into_iter()
@@ -134,11 +134,6 @@ impl Cause {
                 } else {
                     Due::Now
                 }
-            }
-            Episode::Silent { last_check_in }
-                if time_left(Some(last_check_in), MAY_COUNT_AS_HEARD_ANY_MOMENT, now).is_some() =>
-            {
-                Due::In(LONGEST_BETWEEN_LOOKS)
             }
             Episode::Stuck { .. } | Episode::Silent { .. } => {
                 left_of(LIMIT, now).map_or(Due::Now, Due::In)
@@ -242,7 +237,8 @@ impl Coordinator {
         alert: &Alert,
         mut turn: Turn,
     ) -> Result<(), CommandError> {
-        let values = [("{title}", alert.title()), ("{body}", &alert.body())];
+        let body = alert.body_for(command.program());
+        let values = [("{title}", alert.title()), ("{body}", &body)];
         let sent = run_filled_in(command, &values, TIME_OF_A_COMMAND, &self.clock).await;
         *self.alerts.last_result() = Some(sent.as_ref().copied().map_err(ToString::to_string));
         *turn = Some(self.clock.now());
@@ -279,7 +275,7 @@ mod tests {
     use crate::refusals::{Detail, Recorder};
     use crate::server::tests::Served;
     use crate::waiting::tests::say_stuck;
-    use crate::{ClockHands, Config, Door};
+    use crate::{ClockHands, Config, Door, Update};
 
     const SECOND: Duration = Duration::from_secs(1);
     const MINUTE: Duration = Duration::from_secs(60);
@@ -338,11 +334,14 @@ mod tests {
         async fn look(&self) -> Option<Duration> {
             let coordinator = self.coordinator();
             let last_ended_at = *coordinator.alerts.last_ended_at.lock().await;
-            if last_ended_at == Some(self.clock.now()) {
-                self.time.pass(SECOND);
-            }
+            let is_just_after_one = last_ended_at >= Some(self.clock.now());
             let command = coordinator.config.alert_command.as_ref().unwrap();
-            coordinator.send_the_next_alert(command).await.unwrap()
+            let (looked, ()) = tokio::join!(coordinator.send_the_next_alert(command), async {
+                if is_just_after_one {
+                    self.time.pass(SECOND);
+                }
+            });
+            looked.unwrap()
         }
 
         async fn new_ones(&mut self) -> Vec<String> {
@@ -529,17 +528,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_check_in_that_is_stored_and_not_yet_heard_is_no_silence() {
+    async fn a_check_in_whose_caller_went_away_once_it_was_stored_counts_as_heard() {
         let mut told = Told::new().await;
         let (ada, _) = told.holder("ada").await;
         let coordinator = Arc::clone(told.coordinator());
-        told.time.pass(20 * MINUTE);
-        let now = coordinator.clock.now();
-        coordinator.store.check_in(ada, now).await.unwrap();
-        assert!(coordinator.silence().is_silent(ada));
+        for quiet in [20 * MINUTE, 15 * MINUTE] {
+            told.time.pass(quiet);
+            let now = coordinator.clock.now();
+            coordinator.store.check_in(ada, now).await.unwrap();
+            assert!(coordinator.silence().is_silent(ada));
+            assert_eq!(told.new_ones().await, [""; 0]);
+            assert!(!coordinator.silence().is_silent(ada));
+            told.time.pass(14 * MINUTE);
+            assert_eq!(told.new_ones().await, [""; 0]);
+            told.time.pass(MINUTE);
+            assert_eq!(told.new_ones().await, [SILENT_ADA]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_cut_off_while_it_says_that_it_is_stuck_was_heard() {
+        let mut told = Told::new().await;
+        let (ada, task) = told.holder("ada").await;
+        let coordinator = Arc::clone(told.coordinator());
+        let mut updates = coordinator.updates();
+        told.time.pass(14 * MINUTE);
+        tokio::select! {
+            biased;
+            _ = say_stuck(&coordinator, ada, task, "Which key?") => panic!("it was not cut off"),
+            () = async {} => {}
+        }
+        assert_eq!(updates.next().await, Some(Update::Task(TaskId(task))));
+        assert_eq!(told.new_ones().await, [STUCK_ADA]);
+        told.time.pass(14 * MINUTE);
         assert_eq!(told.new_ones().await, [""; 0]);
-        coordinator.check_in(ada).await.unwrap();
-        told.time.pass(15 * MINUTE);
+        told.time.pass(MINUTE);
         assert_eq!(told.new_ones().await, [SILENT_ADA]);
     }
 
@@ -843,32 +866,23 @@ mod tests {
         let watching = Watching::of(told);
         let coordinator = watching.told.coordinator();
         for patience in 0..CALLERS {
+            let before = watching.told.sent().len();
             let goes_away = async {
                 for _ in 0..patience {
                     yield_now().await;
                 }
             };
-            let before = watching.told.sent().len();
             tokio::select! {
+                biased;
                 said = say_stuck(coordinator, ada, task, "One") => said.unwrap(),
                 () = goes_away => {}
             }
-            let is_kept = soon(async || {
-                let task = coordinator.task(TaskId(task)).await.unwrap();
-                let is_stuck = task.summary.claim.unwrap().is_stuck;
-                (is_stuck || patience == 0).then_some(is_stuck)
-            })
-            .await;
-            if is_kept {
-                soon(async || watching.has_ended(before).then_some(())).await;
-            }
+            soon(async || watching.has_ended(before).then_some(())).await;
             coordinator.resume(ada, TaskId(task)).await.unwrap();
             watching.told.time.pass(11 * MINUTE);
             coordinator.check_in(ada).await.unwrap();
         }
-        let sent = watching.told.sent();
-        assert!(sent.len() >= CALLERS - 1);
-        assert!(sent.iter().all(|alert| alert == STUCK_ADA));
+        assert_eq!(watching.told.sent(), [STUCK_ADA; CALLERS]);
     }
 
     #[test]
@@ -883,12 +897,45 @@ mod tests {
         let stuck = Episode::Stuck { first_reason: 2 };
         assert_eq!(cause(stuck, 1, later).due(BEGIN), Due::Now);
         assert_eq!(cause(stuck, 2, later).due(BEGIN), Due::Never);
-        let failed = Episode::TokenCheckFailed {
-            count: 2,
-            last_at: BEGIN,
-        };
+        let (count, last_at) = (2, later);
+        let failed = Episode::TokenCheckFailed { count, last_at };
         assert_eq!(cause(failed, 1, later).due(BEGIN), Due::Now);
         assert_eq!(cause(failed, 2, later).due(BEGIN), Due::Never);
+    }
+
+    #[tokio::test]
+    async fn failed_token_checks_are_told_as_ever_after_the_clock_was_set_back() {
+        let mut told = Told::new().await;
+        let ada = registered(told.coordinator(), "ada").await;
+        told.fails_the_token_check(ada);
+        assert_eq!(told.new_ones().await, [TOKEN_ADA]);
+        told.time.correct(BEGIN - 300 * MINUTE);
+        assert_eq!(told.new_ones().await, [""; 0]);
+        for _ in 0..3 {
+            told.fails_the_token_check(ada);
+            assert_eq!(told.new_ones().await, [TOKEN_ADA]);
+            told.time.pass(30 * MINUTE);
+            assert_eq!(told.new_ones().await, [""; 0]);
+            told.time.pass(30 * MINUTE);
+        }
+    }
+
+    #[tokio::test]
+    async fn what_begins_while_nothing_else_is_due_is_told_at_once() {
+        let told = Told::new().await;
+        let (ada, _) = told.holder("ada").await;
+        let watching = Watching::of(told);
+        let (told, real_time) = (&watching.told, Clock::system());
+        let to_settle = Duration::from_millis(50);
+        real_time.sleep(to_settle).await;
+        told.fails_the_token_check(ada);
+        told.coordinator().write_refusals().await.unwrap();
+        watching.until(&[TOKEN_ADA]).await;
+        told.time.pass(SECOND);
+        told.time.pass(14 * MINUTE + 29 * SECOND);
+        real_time.sleep(to_settle).await;
+        told.time.pass(30 * SECOND);
+        watching.until(&[TOKEN_ADA, SILENT_ADA]).await;
     }
 
     #[tokio::test]

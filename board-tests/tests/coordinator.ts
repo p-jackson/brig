@@ -2,13 +2,15 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
 import { expect, type Locator, type Page, test as base } from "@playwright/test";
 
 const PROGRAMS = join(import.meta.dirname, "../../target/debug");
+const NO_DESKTOP = join(import.meta.dirname, "../../crates/brig-testkit/no-desktop");
+const PATH = [NO_DESKTOP, process.env["PATH"] ?? "/usr/bin:/bin"].join(delimiter);
 const run = promisify(execFile);
 const configOf = (home: string) => join(home, "config.toml");
 
@@ -23,7 +25,7 @@ export class Coordinator {
       throw new Error("this Coordinator would raise notifications on the desktop");
     }
     const process = spawn(join(PROGRAMS, program), args, {
-      env: { BRIG_HOME: home },
+      env: { BRIG_HOME: home, PATH },
       stdio: ["pipe", "ignore", "pipe"],
     });
     const url = await new Promise<string>((resolve, reject) => {
@@ -89,7 +91,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       return coordinator;
     };
     const brig = async (...args: string[]) =>
-      (await run(join(PROGRAMS, "brig"), args, { env: { BRIG_HOME: path } })).stdout;
+      (await run(join(PROGRAMS, "brig"), args, { env: { BRIG_HOME: path, PATH } })).stdout;
     const work = async (worker: string, ...args: string[]) => {
       const access = await readFile(join(path, "access", `${worker}.json`), "utf8");
       const env = { ...(JSON.parse(access) as NodeJS.ProcessEnv), HOME: path };

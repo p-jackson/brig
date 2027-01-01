@@ -56,6 +56,10 @@ impl CommandLine {
         }
     }
 
+    pub(crate) fn program(&self) -> &str {
+        &self.program
+    }
+
     fn start(
         &self,
         arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,

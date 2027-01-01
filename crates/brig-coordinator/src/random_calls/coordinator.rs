@@ -445,7 +445,7 @@ impl Driven {
         let only = |allowed: &[&str]| columns.iter().all(|column| allowed.contains(column));
         let id = self.callers[worker].worker.to_string();
         if *table == "workers" {
-            return !is_new && row["id"] == id && only(&["last_check_in_at_ms"]);
+            return !is_new && row["id"] == id && only(&["last_check_in_at_ms", "quiet_periods"]);
         }
         let Some(claim) = world.workers[worker].claim else {
             return false;
