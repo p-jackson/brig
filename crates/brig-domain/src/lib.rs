@@ -39,7 +39,7 @@ mod words;
 mod worker;
 mod worker_token;
 
-pub use alert::{Alert, NamedCause};
+pub use alert::{Alert, NamedCause, ShownLabel};
 pub use attachment::{AttachmentId, AttachmentLabel, FollowUpFilter, NewAttachment, NewGuidance};
 pub use batch::{NewTasks, TaskKey};
 pub use board_secret::{BoardSecret, BoardSecretHash};

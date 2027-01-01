@@ -2,11 +2,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use brig_domain::{AttachmentLabel, NewRejection, TaskId};
-use brig_proto::host::RejectRequest;
+use brig_proto::host::{EditTaskRequest, Priority, RejectRequest, TaskKind};
 use brig_proto::worker::{self, ChecksResult, DeclareRequest};
 
 use crate::alerts::tests::{Host, Told, Watching};
-use crate::claims::tests::{cancel, hand_in_a_report, release};
+use crate::claims::tests::{add_in, cancel, hand_in_a_report, release, start};
 use crate::implementing::tests::Building;
 use crate::moves::tests::{PASS, SAFE};
 use crate::server::tests::Served;
@@ -128,6 +128,46 @@ async fn sent_back_and_waiting_again_is_told_again_with_the_causes_there_are_the
     assert_eq!(told.new_ones().await, [expected]);
     told.time.pass(60 * MINUTE);
     assert_eq!(told.new_ones().await, [""; 0]);
+}
+
+#[tokio::test]
+async fn two_tasks_of_one_worker_share_the_limit() {
+    for still_waits in [true, false] {
+        let (mut told, _) = waiting().await;
+        assert_eq!(told.new_ones().await, [NOT_THROUGH]);
+        let coordinator = Arc::clone(told.coordinator());
+        cancel(&coordinator, told.host.task).await.unwrap();
+        let other = add_in(
+            &coordinator,
+            "brig",
+            TaskKind::PullRequest,
+            Priority::Normal,
+        )
+        .await;
+        let edit = EditTaskRequest {
+            id: other,
+            title: Some("Paint".into()),
+            ..Default::default()
+        };
+        let edit = edit.try_into().unwrap();
+        coordinator.edit_task(&edit, Door::Socket).await.unwrap();
+        assert_eq!(start(&coordinator, told.host.worker).await, other);
+        told.host.task = other;
+        told.host.plans(&["schema"]).await;
+        let head = told.host.builds_schema().await;
+        told.host.waits_for(&[("schema", &head)]).await;
+        told.time.pass(9 * MINUTE);
+        assert_eq!(told.new_ones().await, [""; 0]);
+        if !still_waits {
+            cancel(&coordinator, other).await.unwrap();
+        }
+        told.time.pass(MINUTE);
+        let of_the_other = "Brig: review needed: ada · Paint · a Change is not through";
+        let expected = still_waits.then_some(of_the_other);
+        assert_eq!(told.new_ones().await, Vec::from_iter(expected));
+        told.time.pass(60 * MINUTE);
+        assert_eq!(told.new_ones().await, [""; 0]);
+    }
 }
 
 #[tokio::test]
