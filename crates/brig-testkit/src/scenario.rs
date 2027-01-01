@@ -1,12 +1,12 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use brig_coordinator::{Clock, Coordinator, Door, Paths, run, with_coordinator};
 use brig_domain::{NewWorker, RepositoryName};
 use brig_proto::host::{AddRepositoryRequest, AddTasksRequest, NewTask, TaskKind};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 
@@ -45,6 +45,21 @@ impl LiveWorker {
         let file = directory.join(format!("{}.json", self.name));
         fs::write(file, access.to_string())?;
         Ok(())
+    }
+
+    pub fn with_access(file: &Path) -> Result<Self> {
+        let access: Value = serde_json::from_slice(&fs::read(file)?)?;
+        let given = |name: &str| access.get(name)?.as_str();
+        let url = given("BRIG_COORDINATOR_URL").and_then(|url| url.rsplit_once(':'));
+        let (_, port) = url.context("the access names no port")?;
+        Ok(Self {
+            id: 0,
+            name: given("SANDBOX_NAME").context("it names no Worker")?.into(),
+            token: given("BRIG_WORKER_TOKEN")
+                .context("it has no token")?
+                .into(),
+            port: port.parse()?,
+        })
     }
 }
 
@@ -144,8 +159,8 @@ fn free_workers(paths: &Paths) -> Result<()> {
 
 fn held_task(paths: &Paths) -> Result<()> {
     build(paths, async |coordinator| {
-        worker_holding_a_task(coordinator).await?;
-        Ok(())
+        let worker = worker_holding_a_task(coordinator).await?;
+        worker.leaves_its_access(paths)
     })
 }
 

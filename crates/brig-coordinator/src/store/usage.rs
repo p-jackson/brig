@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
-use brig_domain::{Usage, UsageRow};
+use brig_domain::{TaskId, Usage, UsageRow};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
@@ -49,6 +49,27 @@ impl Store {
             );
         }
         added
+    }
+
+    pub async fn tasks_held_within(
+        &self,
+        worker: i64,
+        first: Timestamp,
+        last: Timestamp,
+    ) -> Result<Vec<TaskId>, StoreError> {
+        let (first, last) = (first.as_millisecond(), last.as_millisecond());
+        let tasks = query_scalar!(
+            "SELECT DISTINCT task_id FROM claims
+             WHERE worker_id = ?1 AND claimed_at_ms <= ?3
+                 AND (ended_at_ms IS NULL OR ended_at_ms > ?2)",
+            worker,
+            first,
+            last
+        )
+        .fetch_all(&self.reading)
+        .await
+        .map_err(StoreError::Read)?;
+        Ok(tasks.into_iter().map(TaskId).collect())
     }
 
     async fn add_rows(

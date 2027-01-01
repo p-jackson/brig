@@ -46,6 +46,7 @@ Total                             20     40    1430      400000       600000  2.
 
 These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
 Not counted: what a Worker sent once it no longer held the Task, such as its closing answer
+Not counted: the Lead's and the Operator's own sessions
 The Coordinator was down between 2026-12-29 01:10:00 and 2026-12-29 01:31:00, in implement api of Worker ada (id 2)
 Usage may be missing from then, and from some time after each start, until Claude Code reached the Coordinator again
 
@@ -72,6 +73,7 @@ Total                              2      4     223       40000        60000  0.
 
 These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
 Not counted: what a Worker sent once it no longer held the Task, such as its closing answer
+Not counted: the Lead's and the Operator's own sessions
 
 "#]])
         .stderr_eq("");
@@ -100,6 +102,7 @@ Total                              3      6     366       60000        90000  0.
 
 These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
 Not counted: what a Worker sent once it no longer held the Task, such as its closing answer
+Not counted: the Lead's and the Operator's own sessions
 
 "#]])
         .stderr_eq("");
@@ -126,6 +129,7 @@ Worker ada, from 2026-12-29 02:16:00 and still at it
 Total                              2      4     251       40000        60000  0.240131  claude-sonnet-5-6 medium
 
 These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
+Not counted: the Lead's and the Operator's own sessions
 The Coordinator was down between 2026-12-29 02:20:00 and [..], in no Move followed of Worker ada
 Usage may be missing from then, and from some time after each start, until Claude Code reached the Coordinator again
 

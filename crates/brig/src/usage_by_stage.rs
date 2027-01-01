@@ -2,14 +2,16 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_coordinator::Paths;
-use brig_domain::UsagePlace;
+use brig_domain::{
+    UsagePlace, claim_in_words, in_dollars, missed_usage_in_words, model_in_words,
+    no_usage_in_words, rest_in_words, usage_line_in_words, usage_notes,
+};
 use brig_proto::host::{self, GetTaskUsageRequest, GetTaskUsageResponse};
 use serde::Serialize;
 
 use crate::client::call;
 use crate::output::{local_time, print_json};
 use crate::task::UNKNOWN;
-use crate::usage::in_dollars;
 
 const HEADS: [&str; 8] = [
     "",
@@ -100,110 +102,52 @@ struct Down {
 pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
     let request = GetTaskUsageRequest { id };
     let usage = call(paths, async |client| client.get_task_usage(request).await)?;
-    let report = Report::new(id, usage);
     if json {
-        return print_json(&report);
+        return print_json(&Report::new(id, usage));
     }
-    report.write(&mut io::stdout().lock())
+    write(&usage, &mut io::stdout().lock())
 }
 
-impl Report {
-    fn new(task_id: i64, usage: GetTaskUsageResponse) -> Self {
-        Self {
-            task_id,
-            claims: usage.claims.into_iter().map(Claim::from).collect(),
-            total: usage.total.unwrap_or_default().into(),
+fn write(usage: &GetTaskUsageResponse, out: &mut impl Write) -> Result<()> {
+    if let Some(words) = no_usage_in_words(usage) {
+        writeln!(out, "{words}")?;
+    } else {
+        write_table(usage, out)?;
+        writeln!(out)?;
+        for note in usage_notes(usage) {
+            writeln!(out, "{note}")?;
         }
     }
+    for line in missed_usage_in_words(usage, local_time)? {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
 
-    fn write(&self, out: &mut impl Write) -> Result<()> {
-        if self.claims.is_empty() {
-            writeln!(out, "No Worker has held this Task, so it has no Usage")?;
-            return Ok(());
-        }
-        if self.total.requests == 0 {
-            writeln!(out, "No Usage has come in for this Task")?;
-        } else {
-            self.write_table(out)?;
-        }
-        for claim in &self.claims {
-            for down in &claim.coordinator_down {
-                let times = match down.times {
-                    1 => String::new(),
-                    times => format!(" {times} times"),
-                };
-                writeln!(
-                    out,
-                    "The Coordinator was down{times} between {} and {}, in {} of Worker {}",
-                    local_time(down.from_ms)?,
-                    local_time(down.until_ms)?,
-                    in_words(down.stage, down.change.as_deref()),
-                    self.name_of(claim)
-                )?;
-            }
-        }
-        if self
-            .claims
-            .iter()
-            .any(|claim| !claim.coordinator_down.is_empty())
-        {
-            writeln!(
-                out,
-                "Usage may be missing from then, and from some time after each start, until Claude \
-                 Code reached the Coordinator again"
-            )?;
-        }
-        Ok(())
+fn write_table(usage: &GetTaskUsageResponse, out: &mut impl Write) -> Result<()> {
+    let mut tables = Vec::with_capacity(usage.claims.len());
+    for claim in &usage.claims {
+        tables.push((claim_in_words(usage, claim, local_time)?, rows_of(claim)));
     }
-
-    fn name_of(&self, claim: &Claim) -> String {
-        let Claim {
-            worker, worker_id, ..
-        } = claim;
-        let is_another = |other: &Claim| other.worker == *worker && other.worker_id != *worker_id;
-        if self.claims.iter().any(is_another) {
-            return format!("{worker} (id {worker_id})");
+    let heads = HEADS.map(str::to_owned);
+    let total = row("Total".into(), usage.total.as_ref());
+    let rows = tables.iter().flat_map(|(_, rows)| rows);
+    let rows = rows.chain([&heads, &total]);
+    let widths = rows.fold([0; HEADS.len()], |mut widest, row| {
+        for (widest, cell) in widest.iter_mut().zip(row) {
+            *widest = cell.len().max(*widest);
         }
-        worker.clone()
+        widest
+    });
+    writeln!(out, "{}", aligned(&heads, &widths))?;
+    for (heading, rows) in &tables {
+        writeln!(out, "{heading}")?;
+        for row in rows {
+            writeln!(out, "{}", aligned(row, &widths))?;
+        }
     }
-
-    fn write_table(&self, out: &mut impl Write) -> Result<()> {
-        let mut tables = Vec::with_capacity(self.claims.len());
-        for claim in &self.claims {
-            tables.push((claim.heading(&self.name_of(claim))?, claim.rows()));
-        }
-        let heads = HEADS.map(str::to_owned);
-        let total = self.total.row("Total".into());
-        let rows = tables.iter().flat_map(|(_, rows)| rows);
-        let rows = rows.chain([&heads, &total]);
-        let widths = rows.fold([0; HEADS.len()], |mut widest, row| {
-            for (widest, cell) in widest.iter_mut().zip(row) {
-                *widest = cell.len().max(*widest);
-            }
-            widest
-        });
-        writeln!(out, "{}", aligned(&heads, &widths))?;
-        for (heading, rows) in &tables {
-            writeln!(out, "{heading}")?;
-            for row in rows {
-                writeln!(out, "{}", aligned(row, &widths))?;
-            }
-        }
-        writeln!(out, "{}", aligned(&total, &widths))?;
-        writeln!(
-            out,
-            "\nThese are the Workers' own figures. The estimate is in US dollars at list price and \
-             is not a charge"
-        )?;
-        if self.claims.iter().any(|claim| claim.ended_at_ms.is_some()) {
-            writeln!(
-                out,
-                "Not counted: what a Worker sent once it no longer held the Task, such as its closing \
-                 answer"
-            )?;
-        }
-        Ok(())
-    }
+    writeln!(out, "{}", aligned(&total, &widths))?;
+    Ok(())
 }
 
 fn aligned(row: &[String; HEADS.len()], widths: &[usize; HEADS.len()]) -> String {
@@ -217,68 +161,52 @@ fn aligned(row: &[String; HEADS.len()], widths: &[usize; HEADS.len()]) -> String
     line.trim_end().to_owned()
 }
 
-fn in_words(stage: &str, change: Option<&str>) -> String {
-    let stage = match stage {
-        "waiting-for-operator" => "waiting for the Operator",
-        "no-move-followed" => "no Move followed",
-        stage => stage,
-    };
-    change.map_or_else(|| stage.to_owned(), |change| format!("{stage} {change}"))
-}
-
-impl Claim {
-    fn heading(&self, name: &str) -> Result<String> {
-        let claimed_at = local_time(self.claimed_at_ms)?;
-        let until = match self.ended_at_ms {
-            None => "and still at it".to_owned(),
-            Some(ended_at) => format!("to {}", local_time(ended_at)?),
-        };
-        Ok(format!("Worker {name}, from {claimed_at} {until}"))
-    }
-
-    fn rows(&self) -> Vec<[String; HEADS.len()]> {
-        let mut rows = Vec::new();
-        for line in &self.lines {
-            let name = in_words(line.stage, line.change.as_deref());
-            rows.push(line.spent.row(format!("  {name}")));
-            let Some(reviews) = &line.reviews else {
-                continue;
-            };
-            for Review { skill_name, spent } in &reviews.by_skill {
-                rows.push(spent.row(format!("    {skill_name}")));
-            }
-            let more = match reviews.more_reviews {
-                0 => String::new(),
-                1 => ", with 1 more review".to_owned(),
-                more => format!(", with {more} more reviews"),
-            };
-            rows.push(reviews.rest.row(format!("    the rest{more}")));
+fn rows_of(claim: &host::UsageOfClaim) -> Vec<[String; HEADS.len()]> {
+    let mut rows = Vec::new();
+    for line in &claim.lines {
+        let name = usage_line_in_words(line.place(), line.change.as_deref());
+        rows.push(row(format!("  {name}"), line.spent.as_ref()));
+        for review in &line.reviews {
+            rows.push(row(
+                format!("    {}", review.skill_name),
+                review.spent.as_ref(),
+            ));
         }
-        rows
+        if let Some(rest) = &line.rest {
+            let name = rest_in_words(line.more_reviews);
+            rows.push(row(format!("    {name}"), Some(rest)));
+        }
     }
+    rows
 }
 
-impl Spent {
-    fn row(&self, name: String) -> [String; HEADS.len()] {
-        let models = self.models.iter().map(|model| match &model.effort {
-            None => model.model.clone(),
-            Some(effort) => format!("{} {effort}", model.model),
-        });
-        let models = models.collect::<Vec<_>>().join(", ");
-        let models = match self.more_models {
-            0 => models,
-            more => format!("{models} and {more} more"),
-        };
-        [
-            name,
-            self.requests.to_string(),
-            self.input_tokens.to_string(),
-            self.output_tokens.to_string(),
-            self.cache_read_tokens.to_string(),
-            self.cache_write_tokens.to_string(),
-            in_dollars(self.estimate_usd_micros),
-            models,
-        ]
+fn row(name: String, spent: Option<&host::UsageSpent>) -> [String; HEADS.len()] {
+    let spent = spent.cloned().unwrap_or_default();
+    let models = spent.models.iter().map(model_in_words);
+    let models = models.collect::<Vec<_>>().join(", ");
+    let models = match spent.more_models {
+        0 => models,
+        more => format!("{models} and {more} more"),
+    };
+    [
+        name,
+        spent.requests.to_string(),
+        spent.input_tokens.to_string(),
+        spent.output_tokens.to_string(),
+        spent.cache_read_tokens.to_string(),
+        spent.cache_write_tokens.to_string(),
+        in_dollars(spent.estimate_usd_micros),
+        models,
+    ]
+}
+
+impl Report {
+    fn new(task_id: i64, usage: GetTaskUsageResponse) -> Self {
+        Self {
+            task_id,
+            claims: usage.claims.into_iter().map(Claim::from).collect(),
+            total: usage.total.unwrap_or_default().into(),
+        }
     }
 }
 

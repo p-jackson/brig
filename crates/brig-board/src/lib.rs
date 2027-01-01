@@ -30,6 +30,7 @@ mod status;
 mod stuck;
 mod tree;
 mod troubles;
+mod usage;
 mod verdict;
 mod workers;
 

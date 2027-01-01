@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT task_id FROM claims\n             WHERE worker_id = ?1 AND claimed_at_ms <= ?3\n                 AND (ended_at_ms IS NULL OR ended_at_ms > ?2)",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9962646e32228c36dd36b65e2bccb6d5249b307b3073a2c5996731fdd768feee"
+}

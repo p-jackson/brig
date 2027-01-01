@@ -475,12 +475,14 @@ async fn related(
 
 #[component]
 pub async fn time(cx: &Cx, at: Timestamp) -> Result<impl View> {
-    let here = at.to_zoned_datetime(TimeZone::system());
     Ok(view! {
-        <time datetime=(at.to_string())>
-            (here.strftime("%Y-%m-%d %H:%M:%S").to_string())
-        </time>
+        <time datetime=(at.to_string())>(in_local_time(at))</time>
     })
+}
+
+pub fn in_local_time(at: Timestamp) -> String {
+    let here = at.to_zoned_datetime(TimeZone::system());
+    here.strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 pub const fn through(door: Door) -> &'static str {

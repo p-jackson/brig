@@ -10,6 +10,7 @@ use crate::follow_ups::how_many_to_deal_with;
 use crate::panel::panel;
 use crate::refusals::how_many_to_be_seen;
 use crate::status::status;
+use crate::usage::usage;
 
 pub const STYLE: Asset = asset!("assets/board.css");
 pub const LOST_CONNECTION: Asset = asset!("assets/lost-connection.js");
@@ -31,6 +32,7 @@ pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
 pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl Markup> {
     let shown = address.view;
     let counted = address.clone();
+    let used_for = address.picked.filter(|_| address.opened.is_none());
     let in_the_panel = address.picked.map(|task| match address.opened {
         Some(attachment) => format!("{task}/{attachment}"),
         None => task.to_string(),
@@ -88,6 +90,9 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                     }
                 >
                     panel(address: address)
+                    if let Some(task) = used_for {
+                        usage(task: task)
+                    }
                 </aside>
                 <p id="said" role="status"></p>
             </body>

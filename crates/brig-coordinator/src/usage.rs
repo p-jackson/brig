@@ -103,7 +103,8 @@ pub struct DroppedUsage {
 
 impl Coordinator {
     /// Keeps what a Worker reported at `arrived_at`. A request it reported before is not kept again.
-    /// Nothing else changes: this is no check-in and nobody is told.
+    /// Nothing else changes: this is no check-in, and only who follows the Usage of a Task it is
+    /// about is told, which is not through [`updates`](Self::updates).
     pub async fn add_usage(
         &self,
         worker: i64,
@@ -111,12 +112,32 @@ impl Coordinator {
         arrived_at: Timestamp,
     ) -> Result<(), StoreError> {
         let most = self.config.usage_rows_per_hour;
-        let first_to_fail = self
-            .store
-            .add_usage(worker, usage, arrived_at, most)
-            .await?;
-        for failed in first_to_fail {
+        let added = self.store.add_usage(worker, usage, arrived_at, most).await;
+        if let Err(error) = self.tell_of_usage(worker, usage).await {
+            let error: &dyn Error = &error;
+            tracing::warn!(
+                error,
+                worker,
+                "could not tell the board of a Worker's Usage"
+            );
+        }
+        for failed in added? {
             tracing::warn!(worker, failed, "began to drop some of a Worker's Usage");
+        }
+        Ok(())
+    }
+
+    async fn tell_of_usage(&self, worker: i64, usage: &Usage) -> Result<(), StoreError> {
+        let began = || usage.rows.iter().map(UsageRow::began_at);
+        let Some((first, last)) = began().min().zip(began().max()) else {
+            return Ok(());
+        };
+        let followed = &self.feed.usage;
+        if followed.is_empty() {
+            return Ok(());
+        }
+        for task in self.store.tasks_held_within(worker, first, last).await? {
+            followed.may_have_changed(task);
         }
         Ok(())
     }

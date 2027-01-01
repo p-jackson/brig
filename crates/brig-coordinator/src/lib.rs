@@ -50,6 +50,7 @@ mod store;
 mod task;
 mod tidy_up;
 mod usage;
+mod usage_updates;
 mod verdicts;
 mod waiting;
 mod worker_port;
@@ -94,6 +95,7 @@ pub use task::{
     TaskChange, TaskSummary,
 };
 pub use usage::{DroppedUsage, RecordedUsage, TaskUsage, UsageUnderClaim};
+pub use usage_updates::TaskUsageUpdates;
 pub use verdicts::Verdict;
 pub use waiting::{StuckEnd, StuckReason};
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

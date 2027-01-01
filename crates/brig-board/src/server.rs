@@ -378,6 +378,7 @@ pub mod tests {
             ("all-tasks", 6),
             ("follow-ups", 7),
             ("refusals", 2),
+            ("usage-by-stage", 1),
         ] {
             let home = tempfile::tempdir().unwrap();
             build_scenario(scenario, &Paths::under(home.path())).unwrap();
