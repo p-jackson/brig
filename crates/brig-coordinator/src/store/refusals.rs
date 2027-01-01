@@ -69,7 +69,7 @@ impl Store {
                 field: row.field,
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }

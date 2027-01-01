@@ -75,7 +75,8 @@ impl Coordinator {
     }
 
     /// What was reported and not taken, by the id of the Worker and then by what failed. A filter
-    /// leaves out what was dropped wholly before or after its times.
+    /// leaves out what came in wholly before its `since`, and nothing else: a request can come in
+    /// after the time it was made at, and each count is of all there ever were.
     pub async fn dropped_usage(
         &self,
         filter: &UsageFilter,
@@ -135,6 +136,7 @@ fn failed(error: StoreError) -> Status {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{self, File};
     use std::time::Duration;
 
     use brig_domain::{RefusalRowKind, TaskFilter, WorkerRemoval};
@@ -414,7 +416,7 @@ mod tests {
         assert_eq!(dropped(None, None).await, expected);
         assert_eq!(dropped(Some(NOW), Some(NOW + MINUTE)).await, expected);
         assert_eq!(dropped(Some(NOW + MINUTE), None).await, expected[..1]);
-        assert_eq!(dropped(None, Some(NOW)).await, []);
+        assert_eq!(dropped(None, Some(NOW)).await, expected);
         assert_eq!(served.coordinator.refusals().await.unwrap(), []);
     }
 
@@ -528,7 +530,16 @@ mod tests {
         let cut_off = "CREATE TRIGGER cut_off BEFORE INSERT ON usage_rows
             WHEN NEW.request_id = '250' BEGIN SELECT raise(ABORT, 'cut off'); END";
         execute(coordinator, cut_off).await;
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("log");
+        let logged = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(File::create(&log).unwrap());
+        let logs = tracing::subscriber::set_default(logged.finish());
         let refused = send(&ada, sent()).await.unwrap_err();
+        drop(logs);
+        let log = fs::read_to_string(log).unwrap();
+        assert!(log.contains("lost=100 not_counted=11"), "{log}");
         assert_eq!(refused.code(), Code::Internal);
         assert!(!ids(&served).await.is_empty(), "some were kept before it");
         assert_eq!(dropped(&served).await, []);

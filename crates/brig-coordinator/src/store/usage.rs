@@ -33,14 +33,38 @@ impl Store {
         if !over.is_empty() {
             dropped.insert(OVER_THE_HOURS_ROWS, over.len() as u64);
         }
-        for rows in new.chunks(ROWS_OF_A_CHANGE) {
-            let mut transaction = self.begin_change().await?;
-            for row in rows {
-                add_row(&mut transaction, worker, row, arrived_at).await?;
+        let mut kept = 0;
+        let added = async {
+            for rows in new.chunks(ROWS_OF_A_CHANGE) {
+                self.add_rows(worker, rows, arrived_at).await?;
+                kept += rows.len();
             }
-            transaction.commit().await?;
+            self.count_dropped(worker, &dropped, arrived_at).await
+        };
+        let added = added.await;
+        if added.is_err() {
+            tracing::error!(
+                worker,
+                lost = new.len() - kept,
+                not_counted = dropped.values().sum::<u64>(),
+                "a Worker's export was cut off: some of its requests are in no row and no count"
+            );
         }
-        self.count_dropped(worker, &dropped, arrived_at).await
+        added
+    }
+
+    async fn add_rows(
+        &self,
+        worker: i64,
+        rows: &[&UsageRow],
+        arrived_at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.begin_change().await?;
+        for row in rows {
+            add_row(&mut transaction, worker, row, arrived_at).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
     }
 
     async fn count_dropped(
@@ -91,7 +115,7 @@ impl Store {
             worker,
             ids
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)?;
         let mut known: HashSet<_> = kept.iter().map(String::as_str).collect();
@@ -111,7 +135,7 @@ impl Store {
             an_hour_ago,
             now
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -163,7 +187,7 @@ impl Store {
                 },
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -173,14 +197,12 @@ impl Store {
         filter: &UsageFilter,
     ) -> Result<Vec<DroppedUsage>, StoreError> {
         let since = filter.since.map(Timestamp::as_millisecond);
-        let until = filter.until.map(Timestamp::as_millisecond);
         query!(
             "SELECT worker_id, workers.name AS worker, failed, count, first_at_ms, last_at_ms
              FROM dropped_usage JOIN workers ON workers.id = worker_id
-             WHERE (?1 IS NULL OR last_at_ms >= ?1) AND (?2 IS NULL OR first_at_ms < ?2)
+             WHERE ?1 IS NULL OR last_at_ms >= ?1
              ORDER BY worker_id, failed",
-            since,
-            until
+            since
         )
         .try_map(|row| {
             Ok(DroppedUsage {
@@ -192,7 +214,7 @@ impl Store {
                 last_at: time(row.last_at_ms)?,
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }

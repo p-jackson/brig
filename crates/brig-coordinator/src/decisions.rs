@@ -507,6 +507,26 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn an_approval_that_waits_when_the_coordinator_stops_is_recorded() {
+        let (building, _) = Building::waits_with_all_built().await;
+        let (coordinator, task) = (Arc::clone(building.coordinator()), building.task);
+        let verdict = building.current().await;
+        let pool = coordinator.store.pool().clone();
+        let holds_up_every_write = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        begin_and_leave(&mut Box::pin(async {
+            drop(approve(&coordinator, task, verdict).await);
+        }))
+        .await;
+        let later = tokio::spawn(async move {
+            Clock::system().sleep(Duration::from_millis(200)).await;
+            holds_up_every_write.rollback().await.unwrap();
+        });
+        let building = building.restarted().await;
+        assert!(later.is_finished(), "it stopped only after that write");
+        assert_eq!(building.standing().await, OPENING);
+    }
+
+    #[tokio::test]
     async fn the_feed_hears_of_a_decision_whose_caller_stopped_waiting() {
         for decides in DecisionKind::WORDS {
             let decides = decides.parse::<DecisionKind>().unwrap();

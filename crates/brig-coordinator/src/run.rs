@@ -47,7 +47,7 @@ pub enum RunError {
 /// Runs the Coordinator until `stop` completes. `board` serves the board on its port.
 ///
 /// Calls in flight then get 5 seconds to finish, and every connection still open after that is
-/// dropped.
+/// dropped. The changes that wait for their turn to be written get at most 5 seconds more.
 pub async fn run<B: Future<Output = ()>>(
     paths: &Paths,
     clock: Clock,
@@ -147,7 +147,10 @@ mod tests {
     use tokio::task::{JoinHandle, yield_now};
 
     use super::*;
+    use crate::server::tests::new_worker;
     use crate::store::tests::{runs, wakes};
+    use crate::workers::tests::begin_and_leave;
+    use crate::{Door, WorkerStanding};
 
     const MINUTE: Duration = Duration::from_secs(60);
     const CONFIG: &str = "board_port = \"os\"\nalert_command = []";
@@ -163,10 +166,8 @@ mod tests {
             let clock = clock.clone();
             let paths = paths.clone();
             let coordinator = tokio::spawn(async move {
-                run(&paths, clock, |_, _, stop| stop, async {
-                    let _ = stopped.await;
-                })
-                .await
+                let stopped = async { drop(stopped.await) };
+                Box::pin(run(&paths, clock, |_, _, stop| stop, stopped)).await
             });
             Self { stop, coordinator }
         }
@@ -212,6 +213,45 @@ mod tests {
         second.until(&paths, &started_again).await;
         second.stop().await;
         assert_eq!(runs(&paths).await, started_again);
+    }
+
+    #[tokio::test]
+    async fn a_change_that_waits_when_the_coordinator_stops_is_made_first() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::under(directory.path());
+        let config = format!("{CONFIG}\nworker_ports = \"os\"");
+        fs::write(paths.config_file(), config).unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let (running, is_running) = oneshot::channel();
+        let board = |coordinator: Arc<Coordinator>, _, stop| {
+            drop(running.send(coordinator));
+            stop
+        };
+        let stopped = async { drop(stopped.await) };
+        let act = async {
+            let coordinator = is_running.await.unwrap();
+            let registered = coordinator.register_worker(new_worker("ada"), Door::Socket);
+            let registered = registered.await.unwrap();
+            let pool = coordinator.store.pool().clone();
+            let holds_up_every_write = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+            begin_and_leave(&mut Box::pin(async {
+                drop(
+                    coordinator
+                        .confirm_worker(&registered.name, Door::Socket)
+                        .await,
+                );
+            }))
+            .await;
+            stop.send(()).unwrap();
+            Clock::system().sleep(Duration::from_millis(200)).await;
+            holds_up_every_write.rollback().await.unwrap();
+        };
+        let (ran, ()) = tokio::join!(run(&paths, Clock::system(), board, stopped), act);
+        ran.unwrap();
+        let workers = with_coordinator(&paths, Clock::system(), async |coordinator| {
+            coordinator.workers().await.unwrap()
+        });
+        assert_eq!(workers.await.unwrap()[0].standing, WorkerStanding::Live);
     }
 
     #[tokio::test]

@@ -160,14 +160,16 @@ impl Store {
 
     pub async fn free_worker_name(&self, id: i64, at: Timestamp) -> Result<(), ChangeError> {
         let at_ms = at.as_millisecond();
+        let mut change = self.begin_change().await?;
         let freed = query!(
             "UPDATE workers SET name_freed_at_ms = coalesce(name_freed_at_ms, ?1)
              WHERE id = ?2 AND removed_at_ms IS NOT NULL",
             at_ms,
             id
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         if freed.rows_affected() == 0 {
             return Err(Unknown::RemovedWorker(id).into());
         }
@@ -175,7 +177,7 @@ impl Store {
     }
 
     pub async fn worker_to_open(&self, name: &WorkerName) -> Result<i64, HoldPaneError> {
-        let mut connection = self.pool.acquire().await?;
+        let mut connection = self.reading.acquire().await?;
         let worker = standing(&mut connection, name).await?;
         let worker = worker.ok_or_else(|| Unknown::Worker(name.clone()))?;
         if worker.is_confirmed || worker.is_removed {
@@ -191,7 +193,7 @@ impl Store {
             r#"SELECT port AS "port: u16" FROM workers WHERE name = ?1 ORDER BY id DESC LIMIT 1"#,
             name
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -235,7 +237,7 @@ impl Store {
                 idle_since: time(free_since_ms)?,
             })
         })
-        .fetch_all(&self.pool)
+        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }
@@ -286,7 +288,7 @@ impl Store {
                WHERE id = ?1"#,
             worker
         )
-        .fetch_one(&self.pool)
+        .fetch_one(&self.reading)
         .await
         .map_err(StoreError::Read)
     }

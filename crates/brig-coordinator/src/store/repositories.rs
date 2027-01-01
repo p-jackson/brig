@@ -160,7 +160,7 @@ impl Store {
     }
 
     pub async fn repositories(&self) -> Result<Vec<Repository>, StoreError> {
-        repositories(&self.pool).await.map_err(StoreError::Read)
+        repositories(&self.reading).await.map_err(StoreError::Read)
     }
 }
 

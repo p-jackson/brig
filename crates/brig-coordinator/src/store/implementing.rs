@@ -54,13 +54,15 @@ impl Store {
 
     pub async fn count_fetched(&self, claim: i64, bytes: u64) -> Result<(), WorkerCallError> {
         let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+        let mut change = self.begin_change().await?;
         query!(
             "UPDATE claims SET fetched_bytes = fetched_bytes + ?1, has_fetched = 1 WHERE id = ?2",
             bytes,
             claim
         )
-        .execute(&self.pool)
+        .execute(&mut *change)
         .await?;
+        change.commit().await?;
         Ok(())
     }
 

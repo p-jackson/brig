@@ -161,11 +161,21 @@ fn what_was_dropped_is_told_beside_the_csv_and_logged_once() {
     let output = output.get_output();
     assert_eq!(String::from_utf8_lossy(&output.stdout).lines().count(), 1);
     let told = String::from_utf8_lossy(&output.stderr);
-    let expected = "warning: 3 requests of Worker brig-1 could not be kept because of model, from ";
+    let expected = "warning: in all, 3 requests of Worker brig-1 could not be kept because of model: they came in from ";
     assert!(told.starts_with(expected), "{told}");
     assert_eq!(told.lines().count(), 1);
-    let earlier = exported(&home, &["--until", "2020-01-01"]).unwrap();
-    assert_eq!(ids(&earlier), [""; 0]);
+    assert!(!told.contains("days"), "{told}");
+    for (arguments, is_told) in [
+        (["--until", "2020-01-01"], true),
+        (["--since", "2020-01-01"], true),
+        (["--since", "9999-01-01"], false),
+    ] {
+        let output = home.brig(["usage", "export"]).args(arguments).assert();
+        let told = String::from_utf8_lossy(&output.code(0).get_output().stderr).into_owned();
+        let ending = ", counted over every day and not only those asked for\n";
+        assert_eq!(told.ends_with(ending), is_told, "{arguments:?}: {told}");
+        assert_eq!(told.is_empty(), !is_told);
+    }
     let log = coordinator.log().unwrap();
     assert_eq!(log.matches("began to drop").count(), 1, "{log}");
 }
