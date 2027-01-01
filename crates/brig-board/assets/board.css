@@ -782,6 +782,10 @@ button .warning,
   white-space: pre-wrap;
 }
 
+.follow-ups + .hint {
+  margin-top: 10px;
+}
+
 .no-form p {
   margin-top: 6px;
 }
