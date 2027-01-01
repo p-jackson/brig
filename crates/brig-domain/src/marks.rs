@@ -94,7 +94,7 @@ mod tests {
 
     use super::*;
     use crate::progress::tests::{checked, implemented, planned, reviewed, through};
-    use crate::{LastVerdict, Move, Recommendation, RiskLevel, TaskKind};
+    use crate::{DecisionKind, LastVerdict, Move, Recommendation, RiskLevel, TaskKind};
     use Examination::{Checks, Review};
     use Outcome::{CouldNotRun, Missing, NoneFound, NotPassed, Passed};
 
@@ -109,12 +109,12 @@ mod tests {
 
     fn after_a_verdict(
         recommendation: Recommendation,
-        is_sent_back: bool,
+        answer: Option<DecisionKind>,
         changes: &[ChangeProgress],
     ) -> Vec<(Examination, Outcome)> {
         let verdict = LastVerdict {
             recommendation,
-            is_sent_back,
+            answer,
         };
         let last = Some(Move::Verdict);
         let progress = Progress::of(TaskKind::PullRequest, last, Some(verdict), changes);
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_waiting_task_is_marked_for_every_change_and_the_worst_wins() {
-        let waiting = |changes: &[_]| after_a_verdict(Recommendation::ReviewFirst, false, changes);
+        let waiting = |changes: &[_]| after_a_verdict(Recommendation::ReviewFirst, None, changes);
         let all_passed = [(Checks, Passed), (CODE, Passed)];
         assert_eq!(waiting(&[through("api"), through("web")]), all_passed);
 
@@ -212,7 +212,7 @@ mod tests {
             reviewed(&mut change, Reviewer::Interface, interface);
             change
         };
-        let of = |changes: &[_]| after_a_verdict(Recommendation::ReviewFirst, false, changes);
+        let of = |changes: &[_]| after_a_verdict(Recommendation::ReviewFirst, None, changes);
         let good = looked_at(ChecksResult::Pass, ReviewResult::Pass);
         let not_done = looked_at(ChecksResult::NoneFound, ReviewResult::CouldNotRun);
         let bad = looked_at(ChecksResult::Fail, ReviewResult::Changes);
@@ -237,10 +237,12 @@ mod tests {
     fn a_task_that_opens_is_marked_for_every_change_and_one_sent_back_for_none() {
         let changes = [through("api"), through("web")];
         let expected = [(Checks, Passed), (CODE, Passed)];
-        let opening = after_a_verdict(Recommendation::Open, false, &changes);
+        let opening = after_a_verdict(Recommendation::Open, None, &changes);
         assert_eq!(opening, expected);
-        let sent_back = after_a_verdict(Recommendation::ReviewFirst, true, &changes);
-        assert_eq!(sent_back, []);
+        let answered =
+            |answer| after_a_verdict(Recommendation::ReviewFirst, Some(answer), &changes);
+        assert_eq!(answered(DecisionKind::Approve), expected);
+        assert_eq!(answered(DecisionKind::SendBack), []);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use brig_domain::{NewGuidance, NewSendBack, TaskFilter};
+use brig_domain::{NewApproval, NewGuidance, NewSendBack, TaskFilter, TaskId, VerdictId};
 use brig_proto::host::{
     self, AddGuidanceRequest, AddTasksRequest, CancelTaskRequest, RejectRequest,
     ReleaseTaskRequest, SendBackRequest,
@@ -15,9 +15,9 @@ use brig_proto::worker::attachment_service_server::AttachmentService;
 use brig_proto::worker::next_task_response::Answer as Next;
 use brig_proto::worker::worker_service_server::WorkerService;
 use brig_proto::worker::{
-    self, AddAttachmentResponse, CheckInResponse, Dependency, GetAttachmentResponse,
-    GetTaskResponse, ListProjectTasksResponse, LostTask, NextTaskResponse, RefusalReason, Stage,
-    TaskSummary, WaitEnd, WaitResponse,
+    self, AddAttachmentResponse, Approval, ApprovedCommit, CheckInResponse, Dependency,
+    GetAttachmentResponse, GetTaskResponse, ListProjectTasksResponse, LostTask, NextTaskResponse,
+    RefusalReason, Stage, TaskSummary, WaitEnd, WaitResponse,
 };
 use jiff::Timestamp;
 use proptest_state_machine::StateMachineTest;
@@ -316,6 +316,13 @@ impl Driven {
         let verdict_id = verdict_id.map_or(1, |verdict| verdict.id);
         let reason = Some(secret_words(id));
         match does {
+            HostSide::Approves => {
+                let approval = NewApproval {
+                    task: TaskId(id),
+                    verdict: VerdictId(verdict_id),
+                };
+                coordinator.approve(&approval).await.map(drop)
+            }
             HostSide::Guides => {
                 let guidance = NewGuidance::checked(AddGuidanceRequest { id, text }, 1_024);
                 let guidance = guidance.unwrap();
@@ -802,9 +809,24 @@ fn check_next(world: &World, next: NextTaskResponse) {
     assert_eq!(held.is_stuck, claim.is_stuck());
     let feedback = held.sent_back.map(|it| it.feedback_attachment_id);
     assert_eq!(feedback, claim.sent_back.as_ref().map(|it| it.feedback));
+    assert_eq!(held.approval, approval_of(claim));
     let dependencies = held.dependencies.iter();
     let ids: Vec<_> = dependencies.map(|it| check_dependency(world, it)).collect();
     assert_eq!(ids, summary.depends_on);
+}
+
+fn approval_of(claim: &Claim) -> Option<Approval> {
+    let commits = claim.approved()?.iter();
+    let commits = commits.map(|(change, commit)| ApprovedCommit {
+        change: change.clone(),
+        commit: commit.clone(),
+    });
+    let mut commits: Vec<_> = commits.collect();
+    commits.sort_by_key(|approved| {
+        let mut changes = claim.changes.iter();
+        changes.position(|change| change.key == approved.change)
+    });
+    Some(Approval { commits })
 }
 
 fn check_wait(world: &World, worker: usize, ends: &[WaitEnds], ended: Result<Answer, Status>) {
@@ -816,6 +838,12 @@ fn check_wait(world: &World, worker: usize, ends: &[WaitEnds], ended: Result<Ans
                 let end = End::Lost(lost.end());
                 assert_eq!((claim.task, claim.end), (lost.id, Some(end)));
             }
+            if answer.end() == WaitEnd::Approved {
+                let claim = world.latest_claim(worker).unwrap();
+                assert_eq!(answer.approval, approval_of(claim));
+            } else {
+                assert_eq!(answer.approval, None);
+            }
             let id = answer.attachment_id.unwrap_or_default();
             match answer.end() {
                 WaitEnd::Unspecified => WaitEnds::Lost,
@@ -823,6 +851,7 @@ fn check_wait(world: &World, worker: usize, ends: &[WaitEnds], ended: Result<Ans
                 WaitEnd::NotWaiting => WaitEnds::NotWaiting,
                 WaitEnd::AttachmentAdded => WaitEnds::Attachment(id),
                 WaitEnd::SentBack => WaitEnds::SentBack(id),
+                WaitEnd::Approved => WaitEnds::Approved,
             }
         }
         Ok(answer) => panic!("{answer:?}"),

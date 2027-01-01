@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brig_domain::{
-    Cause, ChangeProgress, ChangeValues, ChecksResult, Examination, MatchedPath, Outcome, Priority,
-    Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
+    Cause, ChangeProgress, ChangeValues, ChecksResult, CoveredCommits, Examination, MatchedPath,
+    Outcome, Priority, Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind,
+    TaskState,
 };
 use jiff::Timestamp;
 
@@ -103,6 +104,9 @@ pub struct Claim {
     pub is_stuck: bool,
     /// The last time the Operator sent the Task back under it, when that ever was.
     pub sent_back: Option<SentBack>,
+    /// The commits the Operator approved it with. None unless its last Move is a Verdict that was
+    /// approved.
+    pub approved: Option<CoveredCommits>,
 }
 
 /// A Task in full.

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use brig_proto::Mark;
-use brig_proto::worker::{OpenedChange, OpenedRequest, PullRequest};
+use brig_proto::worker::{Approval, OpenedChange, OpenedRequest, PullRequest};
 use serde::Deserialize;
 
 use crate::changes::read_toml;
@@ -20,7 +20,9 @@ The file is TOML and holds a table for each Change the Verdict named, once its p
   head = \"...\"              the commit that branch ends at, in full, which has to be the one the
                             Verdict named
 
-It is accepted after a Verdict to open and at no other time. A Change that went into a pull request \
+It is accepted after a Verdict to open, or one that the Operator approved, and at no other time. \
+After a Verdict to open the pull requests are drafts. After an approval they are ready for review. \
+A Change that went into a pull request \
 that was open already names that one, with the new commit. The Coordinator does not ask GitHub about \
 any of them: it hands them to whoever works on what depends on this Task.";
 
@@ -63,6 +65,18 @@ pub async fn make(task_id: i64, file: &Path) -> Result<()> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "accepted")?;
     print_complete(&mut stdout, task_id)?;
+    Ok(())
+}
+
+pub fn print_approval(out: &mut impl Write, approval: &Approval) -> io::Result<()> {
+    writeln!(
+        out,
+        "Approved by the Operator: open the pull requests ready for review, not as drafts, from \
+         exactly these commits, and then report them with `brig-worker opened`"
+    )?;
+    for approved in &approval.commits {
+        writeln!(out, "  {}  {}", approved.change, approved.commit)?;
+    }
     Ok(())
 }
 

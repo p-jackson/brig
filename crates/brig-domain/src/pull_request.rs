@@ -8,7 +8,7 @@ use crate::change::CHANGES_OF_A_PLAN;
 use crate::repository::is_on_github;
 use crate::task::check_count;
 use crate::ticket::is_number;
-use crate::{ChangeKey, CommitId, GitHubRepository, GivenVerdict, Malformed};
+use crate::{ChangeKey, CommitId, CoveredCommits, GitHubRepository, Malformed};
 
 pub const LONGEST_PULL_REQUEST_URL: usize = 300;
 pub const LONGEST_BRANCH_NAME: usize = 200;
@@ -187,30 +187,34 @@ pub fn opened_changes(
     Ok(opened)
 }
 
-impl GivenVerdict {
-    /// Whether these are the pull requests of the Changes it names, in this Repository and with the
-    /// commits it covers.
+impl CoveredCommits {
+    /// Whether these are the pull requests of its Changes, in this Repository and with its
+    /// commits.
     pub fn allows(
         &self,
         opened: &BTreeMap<ChangeKey, PullRequest>,
         repository: &GitHubRepository,
     ) -> Result<(), Box<Refusal>> {
-        if let Some(unknown) = opened.keys().find(|key| !self.changes.contains_key(*key)) {
+        let is_covered = |key: &&ChangeKey| {
+            let mut covered = self.as_slice().iter();
+            covered.any(|covered| covered.change == **key)
+        };
+        if let Some(unknown) = opened.keys().find(|key| !is_covered(key)) {
             let refusal = Refusal::from(RefusalReason::NoSuchChange).naming("change");
             return Err(refusal.of_change(unknown.as_str()).into());
         }
-        for (key, judged) in &self.changes {
+        for covered in self.as_slice() {
             let refused = |reason, field| {
                 let refusal = Refusal::from(reason).naming(field);
-                Err(refusal.of_change(key.as_str()).into())
+                Err(refusal.of_change(covered.change.as_str()).into())
             };
-            let Some(pull_request) = opened.get(key) else {
+            let Some(pull_request) = opened.get(&covered.change) else {
                 return refused(RefusalReason::ChangeNotOpened, "changes");
             };
             if !pull_request.url.is_in(repository) {
                 return refused(RefusalReason::PullRequestElsewhere, "url");
             }
-            if judged.commit.as_ref() != Some(&pull_request.head) {
+            if covered.commit != pull_request.head {
                 return refused(RefusalReason::HeadNotJudged, "head");
             }
         }
@@ -221,7 +225,7 @@ impl GivenVerdict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ChangeInVerdict, Recommendation};
+    use crate::ChangeInVerdict;
 
     const URL: &str = "https://github.com/ada/brig/pull/7";
 
@@ -417,15 +421,17 @@ mod tests {
             causes: [].into(),
         };
         let key = |key: &str| ChangeKey::try_from(key.to_owned()).unwrap();
-        let mut verdict = GivenVerdict {
-            recommendation: Recommendation::Open,
-            changes: [(key("schema"), judged("a")), (key("api"), judged("b"))].into(),
+        let mut changes = [(key("schema"), judged("a")), (key("api"), judged("b"))];
+        let covered = |changes: &[(ChangeKey, ChangeInVerdict)]| {
+            let covered = CoveredCommits::of(changes.iter().map(|(key, said)| (key, said)));
+            covered.map_err(ToString::to_string)
         };
+        let verdict = covered(&changes).unwrap();
         let repository = GitHubRepository {
             owner: "Ada".into(),
             name: "brig".into(),
         };
-        let allows = |verdict: &GivenVerdict, sent: &[worker::OpenedChange]| {
+        let allows = |verdict: &CoveredCommits, sent: &[worker::OpenedChange]| {
             let opened = opened_changes(sent.to_vec()).unwrap();
             let refusal = verdict.allows(&opened, &repository).err()?;
             Some((refusal.reason(), refusal.change?))
@@ -455,10 +461,7 @@ mod tests {
         ] {
             assert_eq!(allows(&verdict, &sent), Some((reason, change.into())));
         }
-        if let Some(judged) = verdict.changes.get_mut(&key("api")) {
-            judged.commit = None;
-        }
-        let expected = (RefusalReason::HeadNotJudged, "api".into());
-        assert_eq!(allows(&verdict, &[schema, api]), Some(expected));
+        changes[1].1.commit = None;
+        assert_eq!(covered(&changes), Err("api".into()));
     }
 }

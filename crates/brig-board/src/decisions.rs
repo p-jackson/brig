@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
-use brig_coordinator::{Change, ChangeError, Coordinator, Door, HostSideChange, Task, Unknown};
+use brig_coordinator::{
+    Change, ChangeError, Coordinator, Door, HostSideChange, Task, Unknown, Verdict,
+};
 use brig_domain::{
-    DecisionKind, Malformed, NewRejection, NewSendBack, TaskId, TaskState, VerdictId,
+    DecisionKind, Malformed, NewApproval, NewRejection, NewSendBack, TaskId, TaskState, VerdictId,
 };
 use brig_proto::host::{RejectRequest, SendBackRequest};
 use serde::Deserialize;
@@ -16,11 +18,13 @@ use topcoat::runtime::{PrefetchMode, link_attrs};
 use topcoat::view::{View, component, view};
 
 use crate::address::{Address, DECIDED, Decision, View as BoardView, open_id, words_id};
+use crate::covered::{Coverage, FELL_SHORT, not_offered, what_it_covers};
 use crate::history::entry_of;
 use crate::panel::through;
 use crate::session::{coordinator, logged};
 use crate::verdict::command_of_review;
 
+const APPROVE: &str = "/approve";
 const SEND_BACK: &str = "/send-back";
 const REJECT: &str = "/reject";
 
@@ -37,6 +41,13 @@ pub async fn only_on_a_verdict_there_is(cx: &Cx, address: &Address) -> Result<()
 }
 
 #[derive(Deserialize)]
+struct Approval {
+    task: i64,
+    verdict: i64,
+    at: String,
+}
+
+#[derive(Deserialize)]
 struct Sent {
     task: i64,
     verdict: i64,
@@ -47,6 +58,18 @@ struct Sent {
 enum NotRecorded {
     Malformed(Malformed),
     Refused(ChangeError),
+}
+
+#[route(POST "/approve")]
+async fn approve(cx: &Cx, Form(sent): Form<Approval>) -> Result<Response> {
+    let Approval { task, verdict, at } = sent;
+    let sent = Sent {
+        task,
+        verdict,
+        text: String::new(),
+        at,
+    };
+    answer(cx, DecisionKind::Approve, sent).await
 }
 
 #[route(POST "/send-back")]
@@ -69,6 +92,10 @@ async fn answer(cx: &Cx, kind: DecisionKind, sent: Sent) -> Result<Response> {
         Err(NotRecorded::Malformed(malformed)) => {
             (StatusCode::BAD_REQUEST, in_words(&malformed)).into_response(cx)
         }
+        Err(NotRecorded::Refused(error @ ChangeError::NotBuilt { .. })) => {
+            let words = format!("{error}. Nothing was recorded.");
+            (StatusCode::BAD_REQUEST, words).into_response(cx)
+        }
         Err(NotRecorded::Refused(
             ChangeError::TaskNotWaitingForReview { .. }
             | ChangeError::NotTheCurrentVerdict { .. }
@@ -86,6 +113,13 @@ async fn record(
     let (id, verdict_id) = (sent.task, sent.verdict);
     let text = sent.text.replace("\r\n", "\n");
     let decided = match kind {
+        DecisionKind::Approve => {
+            let approval = NewApproval {
+                task: TaskId(id),
+                verdict: VerdictId(verdict_id),
+            };
+            coordinator.approve(&approval).await
+        }
         DecisionKind::SendBack => {
             let request = SendBackRequest {
                 id,
@@ -145,7 +179,9 @@ fn answer_to(history: &[HostSideChange], verdict: VerdictId) -> Option<String> {
     let entry = history.find(|entry| {
         matches!(
             entry.change,
-            Change::TaskSentBack { verdict_id, .. } | Change::TaskRejected { verdict_id, .. }
+            Change::TaskApproved { verdict_id, .. }
+                | Change::TaskSentBack { verdict_id, .. }
+                | Change::TaskRejected { verdict_id, .. }
                 if verdict_id == verdict.0
         )
     })?;
@@ -154,31 +190,31 @@ fn answer_to(history: &[HostSideChange], verdict: VerdictId) -> Option<String> {
 }
 
 impl Stands {
-    fn in_words(self, verdict: VerdictId) -> Option<String> {
+    fn in_words(self, kind: DecisionKind, verdict: VerdictId) -> Option<String> {
+        let (nothing, not_part) = match kind {
+            DecisionKind::Approve => ("Nothing was approved.", ""),
+            DecisionKind::SendBack | DecisionKind::Reject => (
+                "Nothing of what is written here was sent.",
+                " What is written here is not part of that answer unless you sent it.",
+            ),
+        };
         match self {
             Stands::Current => None,
             Stands::Newer(newer, answer) => {
                 let sent = answer.map_or_else(
-                    || "Nothing of what is written here was sent.".to_owned(),
-                    |answer| {
-                        format!(
-                            "{answer}. What is written here is not part of that answer unless you \
-                         sent it."
-                        )
-                    },
+                    || nothing.to_owned(),
+                    |answer| format!("{answer}.{not_part}"),
                 );
                 Some(format!(
                     "Verdict {newer} has come since you opened this box for Verdict {verdict}. {sent} \
-                 Read Verdict {newer} before you answer it."
+                     Read Verdict {newer} before you answer it."
                 ))
             }
             Stands::Answered(answer) => Some(format!(
-                "Verdict {verdict} has its answer already: {answer}. What is written here is not part \
-             of that answer unless you sent it."
+                "Verdict {verdict} has its answer already: {answer}.{not_part}"
             )),
             Stands::NotWaiting(standing) => Some(format!(
-                "This Task does not wait for you any more. Its state is now: {standing}. Nothing of \
-             what is written here was sent."
+                "This Task does not wait for you any more. Its state is now: {standing}. {nothing}"
             )),
         }
     }
@@ -198,6 +234,10 @@ impl Shown {
             let answer = untold.and_then(|latest| answer_to(history, latest));
             return answer.map_or(Self::None, Self::Answered);
         };
+        let cannot = |latest: &Verdict| kind == DecisionKind::Approve && latest.commits().is_err();
+        if current == Some(verdict) && task.verdict.as_ref().is_some_and(cannot) {
+            return Self::Choice(verdict);
+        }
         let answer = answer_to(history, verdict);
         let stands = match (current, answer) {
             (Some(current), _) if current == verdict => Stands::Current,
@@ -216,22 +256,28 @@ impl Shown {
 struct Wording {
     action: &'static str,
     name: &'static str,
-    question: &'static str,
+    question: Option<&'static str>,
     warning: Option<&'static str>,
 }
 
 const fn wording(kind: DecisionKind) -> Wording {
     match kind {
+        DecisionKind::Approve => Wording {
+            action: APPROVE,
+            name: "Approve",
+            question: None,
+            warning: None,
+        },
         DecisionKind::SendBack => Wording {
             action: SEND_BACK,
             name: "Send back",
-            question: "What should change?",
+            question: Some("What should change?"),
             warning: None,
         },
         DecisionKind::Reject => Wording {
             action: REJECT,
             name: "Reject the Task",
-            question: "Why? You may leave this empty.",
+            question: Some("Why? You may leave this empty."),
             warning: Some("The Task is cancelled for good and its Worker is told to stop."),
         },
     }
@@ -283,6 +329,15 @@ pub async fn decision(
     let is_ended = task.summary.ended_at.is_some();
     let has_a_command = task.verdict.is_some() && !is_ended;
     let is_empty = matches!(shown, Shown::None) && !has_a_command;
+    let is_about_the_current = match &shown {
+        Shown::Choice(_) => true,
+        Shown::Open { kind, stands, .. } => {
+            *kind == DecisionKind::Approve && matches!(stands, Stands::Current)
+        }
+        Shown::None | Shown::Answered(_) => false,
+    };
+    let verdict = task.verdict.as_ref().filter(|_| is_about_the_current);
+    let coverage = verdict.map(|verdict| Coverage::of(task, verdict));
     Ok(view! {
         if !is_empty {
             <section class="decision" id="decision" aria-label="Your Decision">
@@ -292,7 +347,22 @@ pub async fn decision(
                         <p id="answered" tabindex="-1">(answer) "."</p>
                     },
                     Shown::Choice(verdict) => {
+                        match &coverage {
+                            Some(Ok(coverage)) => what_it_covers(coverage: coverage),
+                            Some(Err(change)) => not_offered(change: change),
+                            None => {},
+                        }
                         <p class="choice">
+                            if matches!(coverage, Some(Ok(_))) {
+                                choose(
+                                    kind: DecisionKind::Approve,
+                                    words: "Approve\u{2026}",
+                                    task: id,
+                                    verdict: verdict,
+                                    address: address,
+                                )
+                                " "
+                            }
                             choose(
                                 kind: DecisionKind::SendBack,
                                 words: "Send back\u{2026}",
@@ -316,6 +386,7 @@ pub async fn decision(
                             task: id,
                             verdict: verdict,
                             stands: stands,
+                            coverage: coverage.as_ref().and_then(|coverage| coverage.as_ref().ok()),
                             address: address,
                         )
                     },
@@ -352,6 +423,7 @@ async fn open(
     task: TaskId,
     verdict: VerdictId,
     stands: Stands,
+    coverage: Option<&Coverage<'_>>,
     address: &Address,
 ) -> Result<impl View> {
     let Wording {
@@ -368,7 +440,7 @@ async fn open(
         Stands::Newer(newer, _) => Some(*newer),
         _ => None,
     };
-    let why = stands.in_words(verdict);
+    let why = stands.in_words(kind, verdict);
     Ok(view! {
         <form
             method="post"
@@ -384,23 +456,35 @@ async fn open(
                     <p>(why)</p>
                 }
             </div>
-            <p class="dim">"This answers Verdict " (verdict.to_string()) "."</p>
-            if let Some(warning) = warning {
-                <p>(warning)</p>
-            }
-            <label for=(&words)>(question)</label>
-            <textarea
-                id=(&words)
-                name="text"
-                rows="6"
-                aria-describedby=(&changed)
-                if is_needed {
-                    required=""
+            if let Some(question) = question {
+                <p class="dim">"This answers Verdict " (verdict.to_string()) "."</p>
+                if let Some(warning) = warning {
+                    <p>(warning)</p>
                 }
-            ></textarea>
+                <label for=(&words)>(question)</label>
+                <textarea
+                    id=(&words)
+                    name="text"
+                    rows="6"
+                    aria-describedby=(&changed)
+                    if is_needed {
+                        required=""
+                    }
+                ></textarea>
+            } else {
+                <div class="covers" id=(&words) tabindex="-1">
+                    <p class="dim">"This answers Verdict " (verdict.to_string()) "."</p>
+                    if let Some(coverage) = coverage {
+                        what_it_covers(coverage: coverage)
+                    }
+                </div>
+            }
             <p class="choice">
                 <button
                     id=(format!("{words}-sends"))
+                    if coverage.is_some() {
+                        aria-describedby=(FELL_SHORT)
+                    }
                     if !is_current {
                         type="button"
                         aria-disabled="true"
@@ -445,7 +529,12 @@ mod tests {
     use crate::server::tests::{Answer, Pages, on_pages};
 
     const FORM: &str = "application/x-www-form-urlencoded";
-    const ROUTES: [(&str, &str); 2] = [(SEND_BACK, "send-back"), (REJECT, "reject")];
+    const WITHOUT_TEXT: &str = "task=1&verdict=1&at=";
+    const ROUTES: [(&str, &str); 3] = [
+        (APPROVE, "approve"),
+        (SEND_BACK, "send-back"),
+        (REJECT, "reject"),
+    ];
 
     impl Pages {
         async fn post(&self, path: &str, body: &str) -> Answer {
@@ -542,12 +631,16 @@ mod tests {
                 "",
                 "task=1&text=No&at=",
                 "verdict=1&text=No&at=",
-                "task=1&verdict=1&at=",
+                WITHOUT_TEXT,
                 "task=1&verdict=1&text=No",
+                "task=1&task=1&verdict=1&text=No&at=",
                 "task=one&verdict=1&text=No&at=",
                 "task=1&verdict=&text=No&at=",
             ] {
                 for (path, _) in ROUTES {
+                    if path == APPROVE && body == WITHOUT_TEXT {
+                        continue;
+                    }
                     let answer = pages.post(path, body).await;
                     assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{body}");
                 }

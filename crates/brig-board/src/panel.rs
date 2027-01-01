@@ -11,6 +11,7 @@ use crate::address::{Address, View as BoardView, counts_id, filter_id, fold_id, 
 use crate::all_tasks::changes_a_task;
 use crate::attachments::{Document, Listed, Texts, document, list_of_attachments, no_attachment};
 use crate::changes::table_of_changes;
+use crate::covered::short_commit;
 use crate::decisions::{decided, decision};
 use crate::history::entry_of;
 use crate::results::Moves;
@@ -276,6 +277,19 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
                     <li>
                         <p class="dim">time(at: *at) " " (through(*door))</p>
                         <p class="written">(&entry.words)</p>
+                        if !entry.commits.is_empty() {
+                            <ul class="covered" aria-label="Commits it covers">
+                                for covered in &entry.commits {
+                                    <li>
+                                        <code>(covered.change.as_str())</code>
+                                        " at "
+                                        <code title=(covered.commit.as_str())>
+                                            (short_commit(covered.commit.as_str()))
+                                        </code>
+                                    </li>
+                                }
+                            </ul>
+                        }
                         if !entry.edits.is_empty() {
                             <dl>
                                 for edit in &entry.edits {

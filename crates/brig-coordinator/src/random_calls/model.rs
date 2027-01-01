@@ -58,6 +58,7 @@ pub enum Document {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostSide {
+    Approves,
     SendsBack,
     Rejects,
     Releases,
@@ -167,6 +168,8 @@ struct Values {
 pub struct Verdict {
     pub id: i64,
     pub is_to_open: bool,
+    pub is_approved: bool,
+    is_all_built: bool,
     pub commits: Vec<(String, String)>,
 }
 
@@ -212,6 +215,7 @@ pub enum WaitEnds {
     NotWaiting,
     Attachment(i64),
     SentBack(i64),
+    Approved,
     Lost,
 }
 
@@ -396,6 +400,16 @@ impl Claim {
 
     pub fn is_to_open(&self) -> bool {
         self.verdict.as_ref().is_some_and(|it| it.is_to_open)
+    }
+
+    pub fn approved(&self) -> Option<&[(String, String)]> {
+        let verdict = self.verdict.as_ref().filter(|it| it.is_approved);
+        verdict.map(|it| &it.commits[..])
+    }
+
+    pub fn may_be_approved(&self) -> bool {
+        let verdict = self.verdict.as_ref();
+        self.waits_for_review() && verdict.is_some_and(|it| it.is_all_built)
     }
 
     pub fn is_to_revise(&self) -> bool {
@@ -961,7 +975,12 @@ impl World {
         }
         let is_to_revise = claim.is_to_revise();
         if !claim.is_stuck() && !claim.waits_for_review() && !is_to_revise {
-            return vec![WaitEnds::NotWaiting];
+            let is_approved = claim.approved().is_some();
+            return vec![if is_approved {
+                WaitEnds::Approved
+            } else {
+                WaitEnds::NotWaiting
+            }];
         }
         let sent_back = claim.sent_back.iter().filter(|it| {
             let has_answered = claim.is_stuck() && claim.read.contains(&it.feedback);
@@ -1445,6 +1464,8 @@ impl World {
         self.claims[index].verdict = Some(Verdict {
             id: self.moves + 1,
             is_to_open,
+            is_approved: false,
+            is_all_built: given.changes.iter().all(|said| said.commit.is_some()),
             commits: commits.collect(),
         });
         self.reach(if is_to_open {
@@ -1498,6 +1519,7 @@ impl World {
     fn opens(&mut self, worker: usize, index: usize, opened: &OpenedRequest) {
         let claim = &self.claims[index];
         let task = claim.task;
+        let is_approved = claim.approved().is_some();
         let in_order = claim.changes.iter().map(|change| {
             let mut opened = opened.changes.iter();
             let opened = opened.find(|it| it.change == change.key).unwrap();
@@ -1513,6 +1535,9 @@ impl World {
         self.complete(index);
         self.task_mut(task).pull_requests = pull_requests;
         self.reach("a Task completed with pull requests");
+        if is_approved {
+            self.reach("approved pull requests");
+        }
     }
 
     fn reports(&mut self, index: usize, report: &ReportRequest) {
@@ -1545,6 +1570,22 @@ impl World {
         let has_ended = task.is_complete || task.is_cancelled;
         let waiting = index.filter(|&index| self.claims[index].waits_for_review());
         match does {
+            HostSide::Approves => {
+                let claim = &mut self.claims[waiting?];
+                claim.may_be_approved().then_some(())?;
+                let verdict = claim.verdict.as_mut()?;
+                (verdict.is_to_open, verdict.is_approved) = (true, true);
+                claim.stuck = None;
+                let (is_through, was_sent_back) =
+                    (claim.first_due().is_none(), claim.sent_back.is_some());
+                self.reach("an approval");
+                if !is_through {
+                    self.reach("an approval of a Change that is not through");
+                }
+                if was_sent_back {
+                    self.reach("an approval after a send-back");
+                }
+            }
             HostSide::Guides => {
                 (!has_ended).then_some(())?;
                 self.write(id, AttachmentLabel::Guidance);

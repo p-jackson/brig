@@ -1,22 +1,16 @@
 use brig_coordinator::{ChangeSize, Task, TaskChange};
-use brig_domain::{AttachmentId, ChangeInVerdict, Examination, Outcome, Reviewer, TaskState};
+use brig_domain::{AttachmentId, ChangeInVerdict, Examination, Outcome, TaskState};
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, link_attrs};
 use topcoat::view::{View, component, view};
 
 use crate::address::{Address, PANEL};
-use crate::results::{Moves, outcome_in_words, still_counts};
+use crate::covered::short_commit;
+use crate::results::{EXAMINATIONS, Examined, Moves, outcome_in_words};
 use crate::verdict::list_of_files;
 
-const EXAMINATIONS: [Examination; 4] = [
-    Examination::Checks,
-    Examination::Review(Reviewer::Code),
-    Examination::Review(Reviewer::Security),
-    Examination::Review(Reviewer::Interface),
-];
 const COLUMNS: usize = 2 + EXAMINATIONS.len();
-const DIGITS_OF_A_SHORT_COMMIT: usize = 12;
 
 struct LatestResult {
     outcome: Outcome,
@@ -33,24 +27,14 @@ enum Cell {
 
 impl Cell {
     fn of(change: &TaskChange, examination: Examination, moves: &Moves) -> Self {
-        let (latest, is_needed) = match examination {
-            Examination::Checks => {
-                let checks = change.checks;
-                (checks.map(|it| (it.result.into(), it.round)), true)
-            }
-            Examination::Review(reviewer) => {
-                let mut reviews = change.reviews.iter();
-                let review = reviews.find(|review| review.reviewer == reviewer);
-                let is_needed = change.required_reviews.contains(&reviewer);
-                (review.map(|it| (it.result.into(), it.round)), is_needed)
-            }
-        };
-        let Some((outcome, round)) = latest else {
-            return if is_needed {
-                Self::NotDone
-            } else {
-                Self::NotNeeded
-            };
+        let (outcome, round, counts) = match Examined::of(change, examination) {
+            Examined::NotNeeded => return Self::NotNeeded,
+            Examined::NotDone => return Self::NotDone,
+            Examined::Done {
+                outcome,
+                round,
+                counts,
+            } => (outcome, round, counts),
         };
         let mut handed_in = moves.iter();
         let attachment = handed_in.find(|(_, handed_in)| {
@@ -61,7 +45,7 @@ impl Cell {
         Self::Done(LatestResult {
             outcome,
             round,
-            counts: still_counts(change, examination),
+            counts,
             attachment: attachment.map(|(id, _)| *id),
         })
     }
@@ -172,7 +156,7 @@ async fn row_of(
                         <p>
                             "Commit "
                             <code title=(&built.head)>
-                                (built.head.get(..DIGITS_OF_A_SHORT_COMMIT).unwrap_or(&built.head))
+                                (short_commit(&built.head))
                             </code>
                             ", "
                             if let Some(size) = built.size {

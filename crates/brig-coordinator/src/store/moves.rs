@@ -3,9 +3,9 @@ use std::error::Error;
 
 use brig_domain::{
     AttachmentId, BranchName, BuiltChange, CausesOfChange, ChangeInVerdict, ChangeKey,
-    ChangeProgress, CheckedChange, CommitId, DroppedChange, GivenReview, GivenVerdict, LastVerdict,
-    Move, MoveValues, NewMove, PlannedChange, Progress, ReportedWork, ReviewedChange, Reviewer,
-    TaskId, TaskKind, revised_by,
+    ChangeProgress, CheckedChange, CommitId, CoveredCommits, DecisionKind, DroppedChange,
+    GivenReview, GivenVerdict, LastVerdict, Move, MoveValues, NewMove, PlannedChange, Progress,
+    PullRequest, ReportedWork, ReviewedChange, Reviewer, TaskId, TaskKind, revised_by,
 };
 use brig_proto::worker::{self, Refusal, RefusalReason};
 use jiff::Timestamp;
@@ -16,9 +16,9 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::attachments::readable_attachment;
 use super::claims::{Held, end_claim, holding};
-use super::decisions::sent_back;
+use super::decisions::{approved, sent_back};
 use super::implementing::{base_of, below_is_not_implemented};
-use super::progress::{changes_of_claim, dropped_of_claim, progress_of};
+use super::progress::{answer_in, changes_of_claim, dropped_of_claim, progress_of};
 use super::pull_requests::{self, opened_by, repository_on_github};
 use super::reports::keep_commit;
 use super::stuck::end_being_stuck;
@@ -75,7 +75,8 @@ impl Store {
             end_being_stuck(&mut call.transaction, held.claim, at).await?;
             accepted_next = allowed.accepted_next;
         }
-        let accepted = accepted(&mut call.transaction, held, made).await?;
+        let answer = last.filter(|_| is_repeated).and_then(|last| last.answer);
+        let accepted = accepted(&mut call.transaction, held, made, answer).await?;
         if accepted.progress.is_none() {
             complete(&mut call.transaction, made.task, at).await?;
         }
@@ -92,16 +93,20 @@ impl Store {
 
 pub struct LastMove {
     pub made: NewMove,
-    is_sent_back: bool,
+    answer: Option<DecisionKind>,
 }
 
 impl LastMove {
     pub fn is_repeated_by(&self, made: &NewMove) -> bool {
-        !self.is_sent_back && made.repeats(&self.made)
+        !self.is_sent_back() && made.repeats(&self.made)
     }
 
     pub fn verdict(&self) -> Option<&GivenVerdict> {
-        self.made.verdict().filter(|_| !self.is_sent_back)
+        self.made.verdict().filter(|_| !self.is_sent_back())
+    }
+
+    fn is_sent_back(&self) -> bool {
+        self.answer == Some(DecisionKind::SendBack)
     }
 
     fn as_verdict(&self) -> Option<LastVerdict> {
@@ -109,7 +114,7 @@ impl LastMove {
             .recommendation()
             .map(|recommendation| LastVerdict {
                 recommendation,
-                is_sent_back: self.is_sent_back,
+                answer: self.answer,
             })
     }
 }
@@ -118,6 +123,7 @@ async fn accepted(
     connection: &mut SqliteConnection,
     held: &Held,
     made: &NewMove,
+    answer: Option<DecisionKind>,
 ) -> Result<Accepted, sqlx::Error> {
     let changes = changes_of_claim(connection, held.claim).await?;
     Ok(Accepted {
@@ -126,11 +132,12 @@ async fn accepted(
             Some(made.kind()),
             made.recommendation().map(|recommendation| LastVerdict {
                 recommendation,
-                is_sent_back: false,
+                answer,
             }),
             &changes,
         ),
         round: about(&changes, made).and_then(ChangeProgress::round),
+        approved: approved(connection, held.claim).await?,
     })
 }
 
@@ -235,9 +242,8 @@ pub async fn check(
     let grounds = match (refused, &made.values, verdict) {
         (Some(reason), _, _) => Err(Refusal::from(reason).into()),
         (None, MoveValues::Opened(opened), Some(verdict)) => {
-            let repository = repository_on_github(connection, held.task).await;
-            let repository = repository.map_err(|error| refused_about_the_task(error.into()))?;
-            let allowed = verdict.allows(opened, &repository);
+            let allowed = may_open(connection, held, verdict, opened).await;
+            let allowed = allowed.map_err(|error| refused_about_the_task(error.into()))?;
             allowed.map(|()| Grounds::default())
         }
         (None, _, _) => for_its_values(held, &changes, &dropped, sent_back.is_some(), made),
@@ -258,6 +264,26 @@ pub async fn check(
         causes,
         planned,
     })
+}
+
+async fn may_open(
+    connection: &mut SqliteConnection,
+    held: &Held,
+    verdict: &GivenVerdict,
+    opened: &BTreeMap<ChangeKey, PullRequest>,
+) -> Result<Result<(), Box<Refusal>>, sqlx::Error> {
+    let repository = repository_on_github(connection, held.task).await?;
+    let covered = match approved(connection, held.claim).await? {
+        Some(approved) => Ok(approved),
+        None => CoveredCommits::of(&verdict.changes),
+    };
+    Ok(covered.map_or_else(
+        |not_built| {
+            let refusal = Refusal::from(RefusalReason::ChangeNotImplemented);
+            Err(refusal.of_change(not_built.as_str()).into())
+        },
+        |covered| covered.allows(opened, &repository),
+    ))
 }
 
 pub fn after_a_send_back(feedback: AttachmentId) -> Refusal {
@@ -342,8 +368,7 @@ pub async fn last_move(
                planned_changes AS "planned_changes: Json<Vec<PlannedChange>>",
                (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)
                    AS "attachment: i64",
-               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')
-                   AS "is_sent_back!: bool"
+               (SELECT decisions.kind FROM decisions WHERE verdict_id = moves.id) AS answer
            FROM moves
            WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)
                AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL
@@ -421,7 +446,7 @@ pub async fn last_move(
             values,
             attachment,
         },
-        is_sent_back: row.is_sent_back,
+        answer: answer_in(row.answer.as_deref())?,
     }))
 }
 

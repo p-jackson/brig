@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::changes::read_toml;
 use crate::client::{Coordinator, still_held};
+use crate::opened::print_approval;
 use crate::tasks::{print_accepted_next, print_stage, words};
 
 pub const VERDICT_HELP: &str = "\
@@ -116,6 +117,9 @@ pub async fn make(task_id: i64, file: &Path) -> Result<()> {
     match stage {
         Some(stage) => print_stage(&mut stdout, stage, None, None)?,
         None => print_waiting(&mut stdout, task_id)?,
+    }
+    if let Some(approval) = &answer.approval {
+        print_approval(&mut stdout, approval)?;
     }
     print_accepted_next(&mut stdout, &accepted_next)?;
     Ok(())

@@ -9,7 +9,7 @@ use brig_proto::host::{
     self, DefaultWatchedPathSwitchedOff, DefaultWatchedPathSwitchedOn, Door, FollowUpMarked,
     FollowUpUnmarked, GetHistoryRequest, GetHistoryResponse, GuidanceAdded, HostSideChange,
     LeftoverDeleted, ProjectCreated, ProjectRenamed, RepositoryAdded, RepositoryEdited, TaskAdded,
-    TaskCancelled, TaskEdited, TaskRejected, TaskReleased, TaskSentBack, TextEdit,
+    TaskApproved, TaskCancelled, TaskEdited, TaskRejected, TaskReleased, TaskSentBack, TextEdit,
     WatchedPathAdded, WatchedPathRemoved, WorkerConfirmed, WorkerRemoved,
 };
 use jiff::civil::Date;
@@ -73,6 +73,12 @@ enum Change {
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    TaskApproved {
+        task_id: i64,
+        verdict_id: i64,
+        worker: String,
+        commits: Vec<ApprovedCommit>,
+    },
     TaskSentBack {
         task_id: i64,
         verdict_id: i64,
@@ -134,6 +140,12 @@ enum Change {
         task_id: i64,
     },
     Unknown,
+}
+
+#[derive(Serialize)]
+struct ApprovedCommit {
+    change: String,
+    commit: String,
 }
 
 #[derive(Serialize)]
@@ -336,6 +348,17 @@ impl From<Option<host_side_change::Change>> for Change {
                 worker,
                 reason,
             },
+            Some(Sent::TaskApproved(TaskApproved {
+                task_id,
+                verdict_id,
+                worker,
+                commits,
+            })) => Self::TaskApproved {
+                task_id,
+                verdict_id,
+                worker,
+                commits: commits.into_iter().map(Into::into).collect(),
+            },
             Some(Sent::TaskSentBack(TaskSentBack {
                 task_id,
                 verdict_id,
@@ -390,6 +413,21 @@ impl From<Option<host_side_change::Change>> for Change {
             },
             None => Self::Unknown,
         }
+    }
+}
+
+impl From<host::ApprovedCommit> for ApprovedCommit {
+    fn from(approved: host::ApprovedCommit) -> Self {
+        Self {
+            change: approved.change,
+            commit: approved.commit,
+        }
+    }
+}
+
+impl fmt::Display for ApprovedCommit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} at {}", self.change, self.commit)
     }
 }
 
@@ -604,6 +642,19 @@ impl fmt::Display for Change {
             } => {
                 write!(formatter, "released Task {task_id} from {worker}")?;
                 write_reason(formatter, reason.as_deref())
+            }
+            Self::TaskApproved {
+                task_id,
+                verdict_id,
+                worker,
+                commits,
+            } => {
+                let commits: Vec<_> = commits.iter().map(ToString::to_string).collect();
+                write!(
+                    formatter,
+                    "approved Task {task_id}, held by {worker}, for Verdict {verdict_id}: {}",
+                    commits.join(", ")
+                )
             }
             Self::TaskSentBack {
                 task_id,

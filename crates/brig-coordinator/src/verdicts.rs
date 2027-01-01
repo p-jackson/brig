@@ -1,5 +1,6 @@
 use brig_domain::{
-    AttachmentId, CausesOfChange, ChangeInVerdict, ChangeKey, Recommendation, VerdictId,
+    AttachmentId, CausesOfChange, ChangeInVerdict, ChangeKey, CoveredCommits, Recommendation,
+    VerdictId,
 };
 
 use crate::Coordinator;
@@ -22,6 +23,14 @@ pub struct Verdict {
     pub reasons: AttachmentId,
     /// The Attachment with the feedback it was sent back with, when it was.
     pub feedback: Option<AttachmentId>,
+}
+
+impl Verdict {
+    /// The commits it covers, the lowest Change first, which approving it approves. Gives the
+    /// lowest Change that has none when there is one, and then it cannot be approved.
+    pub fn commits(&self) -> Result<CoveredCommits, &ChangeKey> {
+        CoveredCommits::of(self.changes.iter().map(|(key, stated)| (key, stated)))
+    }
 }
 
 impl Coordinator {

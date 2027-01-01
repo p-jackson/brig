@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT kind, recommendation,\n               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')\n                   AS \"is_sent_back!: bool\"\n           FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1",
+  "query": "SELECT kind, recommendation,\n               (SELECT decisions.kind FROM decisions WHERE verdict_id = moves.id) AS answer\n           FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -26,10 +26,15 @@
         }
       },
       {
-        "name": "is_sent_back!: bool",
+        "name": "answer",
         "ordinal": 2,
-        "type_info": "Integer",
-        "origin": "Expression"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "kind"
+          }
+        }
       }
     ],
     "parameters": {
@@ -41,5 +46,5 @@
       true
     ]
   },
-  "hash": "339938ca7b325fa7c0a8d4c2e7a38ea5a1c3ea72d45982b89f06ca94f4896d10"
+  "hash": "465e8135c80a0447b862b9bed0cf36fd3b5da609f3299dcd506c073fc933eb6e"
 }

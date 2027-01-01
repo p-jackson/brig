@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use brig_domain::{
-    ChangeProgress, ChangeValues, ChecksRound, CommitId, DroppedChange, Examination, LastVerdict,
-    Move, Outcome, Progress, RecordedCommits, Review, Reviewer, TaskKind,
+    ChangeProgress, ChangeValues, ChecksRound, CommitId, DecisionKind, DroppedChange, Examination,
+    LastVerdict, Move, Outcome, Progress, RecordedCommits, Review, Reviewer, TaskKind,
 };
 use sqlx::query;
 use sqlx::sqlite::SqliteConnection;
@@ -26,8 +26,7 @@ pub async fn marked_progress_of(
 ) -> Result<Option<(Progress, BTreeMap<Examination, Outcome>)>, sqlx::Error> {
     let last = query!(
         r#"SELECT kind, recommendation,
-               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')
-                   AS "is_sent_back!: bool"
+               (SELECT decisions.kind FROM decisions WHERE verdict_id = moves.id) AS answer
            FROM moves WHERE claim_id = ?1 ORDER BY id DESC LIMIT 1"#,
         claim
     )
@@ -39,7 +38,7 @@ pub async fn marked_progress_of(
         if let Some(recommendation) = last.recommendation {
             verdict = Some(LastVerdict {
                 recommendation: recommendation.parse().map_err(undecodable)?,
-                is_sent_back: last.is_sent_back,
+                answer: answer_in(last.answer.as_deref())?,
             });
         }
     }
@@ -49,6 +48,11 @@ pub async fn marked_progress_of(
         let marks = progress.marks(&changes);
         (progress, marks)
     }))
+}
+
+pub fn answer_in(stored: Option<&str>) -> Result<Option<DecisionKind>, sqlx::Error> {
+    let answer = stored.map(|kind| kind.parse().map_err(undecodable));
+    answer.transpose()
 }
 
 pub async fn changes_of_claim(
@@ -133,7 +137,8 @@ async fn last_checks(
         r#"SELECT change_key AS "change!", head AS "commit!", checks_result AS "result!",
                round AS "round!: u32",
                EXISTS (SELECT 1 FROM decisions JOIN moves AS verdicts ON verdicts.id = verdict_id
-                       WHERE verdicts.claim_id = ?1 AND verdict_id > moves.id)
+                       WHERE verdicts.claim_id = ?1 AND verdict_id > moves.id
+                           AND decisions.kind = 'send-back')
                    AS "is_before_send_back!: bool"
            FROM moves WHERE id IN
                (SELECT max(id) FROM moves WHERE claim_id = ?1 AND kind = ?2 GROUP BY change_key)"#,
@@ -184,4 +189,37 @@ async fn last_reviews(
         last.entry(row.change).or_default().insert(reviewer, review);
     }
     Ok(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use brig_domain::{NewApproval, TaskId};
+    use brig_proto::worker::ChecksResult;
+
+    use super::*;
+    use crate::implementing::tests::Building;
+    use crate::verdicts::tests::{REVIEW_FIRST, says};
+
+    #[tokio::test]
+    async fn an_approval_does_not_start_the_rounds_again() {
+        let building = Building::of(&["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        for _ in 0..2 {
+            let failed = building.check("schema", &head, ChecksResult::Fail).await;
+            failed.unwrap();
+        }
+        let changes = vec![says("schema", Some(&head))];
+        building.recommends(REVIEW_FIRST, changes).await.unwrap();
+        let approval = NewApproval {
+            task: TaskId(building.task),
+            verdict: building.verdict().await.unwrap().id,
+        };
+        let approved = building.coordinator().approve(&approval).await;
+        approved.unwrap();
+        let pool = building.coordinator().store.pool();
+        let mut connection = pool.acquire().await.unwrap();
+        let changes = changes_of_claim(&mut connection, 1).await.unwrap();
+        assert_eq!(changes[0].round(), Some(2));
+    }
 }

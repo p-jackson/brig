@@ -21,6 +21,8 @@ impl fmt::Display for VerdictId {
 /// What the Operator answered to a Verdict that asked for a review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecisionKind {
+    /// Open the pull requests of the Changes as they are.
+    Approve,
     /// Revise the Changes and give another Verdict.
     SendBack,
     /// Stop, which cancels the Task.
@@ -28,9 +30,19 @@ pub enum DecisionKind {
 }
 
 words!(only DecisionKind {
+    Approve = "approve",
     SendBack = "send-back",
     Reject = "reject",
 });
+
+/// A Task to approve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewApproval {
+    /// The Task.
+    pub task: TaskId,
+    /// The Verdict it answers.
+    pub verdict: VerdictId,
+}
 
 /// A Task to send back. Only the checked conversion makes one.
 #[derive(Debug, Clone, PartialEq, Eq)]

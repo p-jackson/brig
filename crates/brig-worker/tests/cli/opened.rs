@@ -8,7 +8,7 @@ use crate::implement::Builder;
 use crate::verdict::verdict_to_open;
 
 impl Builder {
-    fn opens(&self, text: &str) -> Result<OutputAssert> {
+    pub fn opens(&self, text: &str) -> Result<OutputAssert> {
         let file = self.agent.home.path().join("opened.toml");
         fs::write(&file, text)?;
         let file = file.display().to_string();
@@ -16,7 +16,7 @@ impl Builder {
     }
 }
 
-fn pull_request(change: &str, number: u32, head: &str) -> String {
+pub fn pull_request(change: &str, number: u32, head: &str) -> String {
     format!(
         "[[change]]\nkey = \"{change}\"\nurl = \"https://github.com/p-jackson/brig/pull/{number}\"\n\
          branch = \"eng-1/{change}\"\nhead = \"{head}\"\n"

@@ -30,6 +30,7 @@ pub use version::{
     clippy::default_trait_access,
     clippy::doc_markdown,
     clippy::must_use_candidate,
+    clippy::struct_excessive_bools,
     clippy::too_many_lines,
     reason = "tonic generates this code"
 )]

@@ -63,6 +63,10 @@ fn progress_in_words(claim: &Claim) -> String {
         progress.stage.map(|stage| stage_in_words(stage).to_owned()),
         round,
         progress.is_sent_back.then(|| "sent back".to_owned()),
+        claim
+            .approved
+            .is_some()
+            .then(|| "approved, not yet opened".to_owned()),
         claim.is_worker_silent.then(|| "Worker silent".to_owned()),
     ]
     .into_iter()
@@ -138,6 +142,7 @@ pub mod tests {
             is_worker_silent: false,
             is_stuck: false,
             sent_back: None,
+            approved: None,
         }
     }
 

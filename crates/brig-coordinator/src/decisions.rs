@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use brig_domain::{AttachmentId, NewRejection, NewSendBack, TaskId, VerdictId};
+use brig_domain::{AttachmentId, NewApproval, NewRejection, NewSendBack, TaskId, VerdictId};
 
 use crate::workers::to_its_end;
 use crate::{ChangeError, Coordinator, Door, ReadError, Update};
@@ -33,6 +33,20 @@ impl Coordinator {
     /// Whether a Task was ever given this Verdict, under any Claim.
     pub async fn has_verdict(&self, task: TaskId, verdict: VerdictId) -> Result<bool, ReadError> {
         Ok(self.store.has_verdict(task, verdict).await?)
+    }
+
+    /// Approves a Task, whose Worker then opens the pull requests of its Changes from the commits
+    /// its Verdict covers, and records it as done at the board, which is the only door that may
+    /// call this. Refused when a Change that the Verdict names has no commit. Once begun this runs
+    /// to its end, also when the caller stops waiting for it.
+    pub async fn approve(self: &Arc<Self>, approval: &NewApproval) -> Result<Decided, ChangeError> {
+        let (coordinator, approval) = (Arc::clone(self), *approval);
+        to_its_end(async move {
+            let silence = coordinator.silence();
+            let decided = coordinator.store.approve(&approval, &silence).await;
+            Ok(coordinator.tell(decided?, approval.task))
+        })
+        .await
     }
 
     /// Sends a Task back with feedback for the Worker that holds it, and records it. Gives the
@@ -89,8 +103,8 @@ mod tests {
     use std::time::Duration;
 
     use brig_domain::{
-        AttachmentLabel, Cause, Examination, HistoryFilter, Move, Outcome, Reviewer, Stage,
-        TaskState, VerdictId,
+        AttachmentLabel, Cause, ChangeInVerdict, ChangeKey, CoveredCommits, DecisionKind,
+        Examination, HistoryFilter, Move, Outcome, Reviewer, Stage, TaskState, VerdictId,
     };
     use brig_proto::host::{Priority, RejectRequest, SendBackRequest};
     use brig_proto::worker::{self, ChecksResult, RefusalReason};
@@ -98,13 +112,14 @@ mod tests {
     use super::*;
     use crate::attachments::tests::guide;
     use crate::claims::tests::{
-        add, cancel, everything_that_names_a_task, live, lost, lost_task, reason, release,
-        standing, start,
+        add, cancel, everything_that_names_a_task, live, lost, lost_task, out_of_order, reason,
+        release, standing, start,
     };
     use crate::claims::{ClaimEnd, Standing, WorkerCallError};
     use crate::declarations::tests::declare;
     use crate::implementing::tests::{Building, until};
     use crate::moves::tests::{PASS, SAFE};
+    use crate::opening::opens;
     use crate::verdicts::tests::{MINUTE, OPEN, REVIEW_FIRST, says, verdict};
     use crate::waiting::Waited;
     use crate::waiting::tests::{held, say_stuck, wait};
@@ -112,6 +127,7 @@ mod tests {
     use crate::{Change, Clock, ReadError, Unknown};
 
     const MOMENT: Duration = Duration::from_millis(1);
+    const OPENING: (TaskState, Option<Stage>) = (TaskState::Claimed, Some(Stage::Open));
     const SENT_BACK: (TaskState, Option<Stage>) = (TaskState::Claimed, Some(Stage::Implement));
 
     async fn send_back(
@@ -127,6 +143,29 @@ mod tests {
         };
         let sent = NewSendBack::checked(request, 1_024).unwrap();
         coordinator.send_back(&sent, door).await
+    }
+
+    async fn approve(
+        coordinator: &Arc<Coordinator>,
+        id: i64,
+        verdict: VerdictId,
+    ) -> Result<Decided, ChangeError> {
+        let task = TaskId(id);
+        coordinator.approve(&NewApproval { task, verdict }).await
+    }
+
+    fn commits(covered: &[(&str, &str)]) -> CoveredCommits {
+        let covered = covered.iter().map(|&(change, commit)| {
+            let stated = ChangeInVerdict {
+                commit: Some(commit.parse().unwrap()),
+                should_be_read: false,
+                files: Vec::new(),
+                causes: [].into(),
+            };
+            (ChangeKey::try_from(change.to_owned()).unwrap(), stated)
+        });
+        let covered: Vec<_> = covered.collect();
+        CoveredCommits::of(covered.iter().map(|(change, stated)| (change, stated))).unwrap()
     }
 
     async fn reject(
@@ -162,6 +201,22 @@ mod tests {
             let verdict = self.current().await;
             let sent = send_back(self.coordinator(), self.task, verdict, Door::Socket).await;
             sent.unwrap().1
+        }
+
+        async fn is_approved(&self) {
+            let verdict = self.current().await;
+            let approved = approve(self.coordinator(), self.task, verdict).await;
+            approved.unwrap();
+        }
+
+        async fn waits_with_all_built() -> (Self, [String; 2]) {
+            let building = Self::of(&["schema", "api"]).await;
+            let schema = building.gets_through("schema", &[("a", "a\n")]).await;
+            let api = building.commits(&[("b", "b\n")]);
+            building.implement("api", None, &api).await.unwrap();
+            let changes = vec![says("schema", Some(&schema)), says("api", Some(&api))];
+            building.recommends(REVIEW_FIRST, changes).await.unwrap();
+            (building, [schema, api])
         }
 
         async fn claim(&self) -> crate::Claim {
@@ -428,24 +483,29 @@ mod tests {
 
     #[tokio::test]
     async fn the_feed_hears_of_a_decision_whose_caller_stopped_waiting() {
-        for is_sent_back in [true, false] {
-            let building = Building::waits(Clock::system()).await;
+        for decides in DecisionKind::WORDS {
+            let decides = decides.parse::<DecisionKind>().unwrap();
+            let (building, _) = Building::waits_with_all_built().await;
             let (coordinator, task) = (building.coordinator(), building.task);
             let verdict = building.current().await;
             let mut updates = coordinator.updates();
             begin_and_leave(&mut Box::pin(async {
-                if is_sent_back {
-                    let _ = send_back(coordinator, task, verdict, Door::Board).await;
-                } else {
-                    let _ = reject(coordinator, task, verdict, Door::Board).await;
+                match decides {
+                    DecisionKind::Approve => drop(approve(coordinator, task, verdict).await),
+                    DecisionKind::SendBack => {
+                        drop(send_back(coordinator, task, verdict, Door::Board).await);
+                    }
+                    DecisionKind::Reject => {
+                        drop(reject(coordinator, task, verdict, Door::Board).await);
+                    }
                 }
             }))
             .await;
             while updates.next().await != Some(Update::Task(TaskId(task))) {}
-            let expected = if is_sent_back {
-                SENT_BACK
-            } else {
-                (TaskState::Cancelled, None)
+            let expected = match decides {
+                DecisionKind::Approve => OPENING,
+                DecisionKind::SendBack => SENT_BACK,
+                DecisionKind::Reject => (TaskState::Cancelled, None),
             };
             assert_eq!(standing(coordinator, task).await, expected);
         }
@@ -458,6 +518,9 @@ mod tests {
         let head = building.gets_through("schema", &[("a", "a\n")]).await;
         let is_refused = async |expected| {
             let decisions = [
+                approve(coordinator, building.task, VerdictId(1))
+                    .await
+                    .map(drop),
                 send_back(coordinator, building.task, VerdictId(1), Door::Board)
                     .await
                     .map(drop),
@@ -477,6 +540,8 @@ mod tests {
         building.recommends(OPEN, changes).await.unwrap();
         let to_open = building.current().await;
         let refused = send_back(coordinator, building.task, to_open, Door::Board).await;
+        assert!(refused.is_err());
+        let refused = approve(coordinator, building.task, to_open).await;
         assert!(refused.is_err());
         is_refused(TaskState::Claimed).await;
         release(coordinator, building.task).await.unwrap();
@@ -678,5 +743,330 @@ mod tests {
         let refused = building.recommends(REVIEW_FIRST, vec![says("schema", None)]);
         let expected = RefusalReason::MoveOutOfOrder;
         assert_eq!(reason(refused.await), expected);
+    }
+
+    #[tokio::test]
+    async fn an_approval_covers_the_commits_of_its_verdict_and_opens_no_other() {
+        let (building, [schema, api]) = Building::waits_with_all_built().await;
+        let (coordinator, task_id) = (building.coordinator(), building.task);
+        assert_eq!(building.claim().await.approved, None);
+        let given = building.verdict().await.unwrap();
+        let covered = commits(&[("schema", &schema), ("api", &api)]);
+        assert_eq!(given.commits(), Ok(covered.clone()));
+        let decided = approve(coordinator, task_id, given.id).await.unwrap();
+        let expected = Decided {
+            worker: "ada".into(),
+            is_listening: false,
+        };
+        assert_eq!(decided, expected);
+        assert_eq!(building.standing().await, OPENING);
+
+        let building = Building {
+            served: building.served.restart(async || {}).await,
+            ..building
+        };
+        let coordinator = building.coordinator();
+        let claim = building.claim().await;
+        assert_eq!(claim.approved, Some(covered.clone()));
+        assert_eq!(claim.progress.accepted_next, [Move::Opened]);
+        assert_eq!(claim.causes, [].into());
+        assert_eq!(claim.sent_back, None);
+
+        let kept = sqlx::query_as::<_, (i64, String, String, String, Option<i64>)>(
+            "SELECT verdict_id, kind, door, commits, feedback_id FROM decisions",
+        );
+        let kept = kept.fetch_all(coordinator.store.pool()).await.unwrap();
+        let as_json = format!(
+            r#"[{{"change":"schema","commit":"{schema}"}},{{"change":"api","commit":"{api}"}}]"#
+        );
+        let board = "board".to_owned();
+        let expected = (given.id.0, "approve".to_owned(), board, as_json, None);
+        assert_eq!(kept, [expected]);
+        let history = coordinator.history(&HistoryFilter::default()).await;
+        let last = history.unwrap().pop().unwrap();
+        let approved = Change::TaskApproved {
+            task_id,
+            verdict_id: given.id.0,
+            worker: "ada".into(),
+            commits: covered,
+        };
+        assert_eq!((last.door, last.change), (Door::Board, approved));
+
+        let of_schema = opens("schema", 7, &schema);
+        for (changes, reason) in [
+            (vec![of_schema.clone()], RefusalReason::ChangeNotOpened),
+            (
+                vec![of_schema.clone(), opens("api", 8, &schema)],
+                RefusalReason::HeadNotJudged,
+            ),
+        ] {
+            let refused = building.opens(&changes).await;
+            let expected = (reason, vec![worker::Move::Opened]);
+            assert_eq!(out_of_order(refused), expected);
+        }
+        assert_eq!(building.standing().await, OPENING);
+        let both = [of_schema, opens("api", 8, &api)];
+        building.opens(&both).await.unwrap();
+        let complete = (TaskState::Complete, None);
+        assert_eq!(standing(coordinator, building.task).await, complete);
+    }
+
+    #[tokio::test]
+    async fn the_database_keeps_no_approval_from_another_door_or_without_its_commits() {
+        let (building, _) = Building::waits_with_all_built().await;
+        let verdict = building.current().await.0;
+        for values in [
+            "'approve', 'socket', 1, '[]'",
+            "'approve', 'board', 1, NULL",
+            "'reject', 'board', 1, '[]'",
+        ] {
+            let insert = format!(
+                "INSERT INTO decisions (verdict_id, kind, door, made_at_ms, commits)
+                 VALUES ({verdict}, {values})"
+            );
+            let refused = sqlx::query(sqlx::AssertSqlSafe(insert))
+                .execute(building.coordinator().store.pool())
+                .await;
+            assert!(refused.unwrap_err().to_string().contains("CHECK"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verdict_with_an_unbuilt_change_is_not_approved_until_that_one_is_dropped() {
+        let building = Building::waits(Clock::system()).await;
+        let (coordinator, task) = (building.coordinator(), building.task);
+        let first = building.current().await;
+        let refused = approve(coordinator, task, first).await;
+        let Err(ChangeError::NotBuilt {
+            verdict, change, ..
+        }) = refused
+        else {
+            panic!("{refused:?}");
+        };
+        assert_eq!((verdict, change.as_str()), (first, "api"));
+        let waiting = (TaskState::WaitingForReview, None);
+        assert_eq!(building.standing().await, waiting);
+
+        building.is_sent_back().await;
+        building.plans(&["schema"]).await;
+        let head = building.shows().await[0].implemented.clone().unwrap().head;
+        let changes = vec![says("schema", Some(&head))];
+        building.recommends(REVIEW_FIRST, changes).await.unwrap();
+        for older in [
+            approve(coordinator, task, first).await.map(drop),
+            approve(coordinator, task, VerdictId(99)).await.map(drop),
+        ] {
+            assert!(matches!(
+                older,
+                Err(ChangeError::NotTheCurrentVerdict { .. })
+            ));
+        }
+        building.is_approved().await;
+        let claim = building.claim().await;
+        assert_eq!(claim.approved, Some(commits(&[("schema", &head)])));
+        assert!(claim.sent_back.unwrap().is_taken_up);
+        building.opens(&[opens("schema", 7, &head)]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_approved_task_takes_no_other_move_and_no_other_decision() {
+        let (building, [schema, api]) = Building::waits_with_all_built().await;
+        let (coordinator, worker, task) = (building.coordinator(), building.worker, building.task);
+        let given = building.verdict().await.unwrap();
+        let changes = vec![says("schema", Some(&schema)), says("api", Some(&api))];
+        building.is_approved().await;
+
+        let again = verdict(task, REVIEW_FIRST, changes.clone(), given.reasons.0);
+        let repeated = coordinator.make_move(worker, again).await.unwrap();
+        assert_eq!(repeated.progress.unwrap().stage, Some(Stage::Open));
+        assert_eq!(repeated.approved, building.claim().await.approved);
+
+        let later = building.commits(&[("b", "c\n")]);
+        for refused in [
+            building.implement("api", None, &later).await.map(drop),
+            building
+                .check("api", &api, ChecksResult::Pass)
+                .await
+                .map(drop),
+            building.review("schema", &[PASS]).await.map(drop),
+            building.recommends(OPEN, changes.clone()).await.map(drop),
+            building.recommends(REVIEW_FIRST, changes).await.map(drop),
+        ] {
+            let expected = (RefusalReason::VerdictAccepted, vec![worker::Move::Opened]);
+            assert_eq!(out_of_order(refused), expected);
+        }
+        let raise = |request: &mut worker::DeclareRequest| {
+            request.touches_interface = false;
+            request.risk_level = Some(worker::RiskLevel::High.into());
+        };
+        let declared = declare(coordinator, worker, task, "api", raise).await;
+        assert_eq!(reason(declared), RefusalReason::VerdictAccepted);
+        for refused in [
+            approve(coordinator, task, given.id).await.map(drop),
+            send_back(coordinator, task, given.id, Door::Socket)
+                .await
+                .map(drop),
+            reject(coordinator, task, given.id, Door::Socket)
+                .await
+                .map(drop),
+        ] {
+            assert!(matches!(
+                refused,
+                Err(ChangeError::TaskNotWaitingForReview { .. })
+            ));
+        }
+        assert_eq!(building.standing().await, OPENING);
+        let count = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM decisions");
+        let count = count.fetch_one(coordinator.store.pool()).await.unwrap();
+        assert_eq!(count, 1);
+        let both = [opens("schema", 7, &schema), opens("api", 8, &api)];
+        building.opens(&both).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_was_decided_first_stands_when_an_approval_comes_after_it() {
+        for is_rejected in [false, true] {
+            let (building, _) = Building::waits_with_all_built().await;
+            let (coordinator, task) = (building.coordinator(), building.task);
+            let verdict = building.current().await;
+            let expected = if is_rejected {
+                let rejected = reject(coordinator, task, verdict, Door::Socket).await;
+                rejected.unwrap();
+                (TaskState::Cancelled, None)
+            } else {
+                building.is_sent_back().await;
+                SENT_BACK
+            };
+            let late = approve(coordinator, task, verdict).await;
+            assert!(matches!(
+                late,
+                Err(ChangeError::TaskNotWaitingForReview { .. })
+            ));
+            assert_eq!(standing(coordinator, task).await, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn one_of_two_approvals_sent_at_once_is_taken() {
+        let (building, _) = Building::waits_with_all_built().await;
+        let (coordinator, task) = (building.coordinator(), building.task);
+        let verdict = building.current().await;
+        let (first, second) = tokio::join!(
+            approve(coordinator, task, verdict),
+            approve(coordinator, task, verdict)
+        );
+        assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1);
+        assert_eq!(building.standing().await, OPENING);
+    }
+
+    #[tokio::test]
+    async fn an_approval_goes_with_a_claim_that_is_released_or_cancelled() {
+        for is_released in [true, false] {
+            let (building, [schema, api]) = Building::waits_with_all_built().await;
+            let task = building.task;
+            let coordinator = &building.served.coordinator;
+            building.is_approved().await;
+            let end = if is_released {
+                release(coordinator, task).await.unwrap();
+                ClaimEnd::Released
+            } else {
+                cancel(coordinator, task).await.unwrap();
+                ClaimEnd::Cancelled
+            };
+            let both = [opens("schema", 7, &schema), opens("api", 8, &api)];
+            let told = lost(building.opens(&both).await);
+            assert_eq!(told, lost_task(task, end));
+            if is_released {
+                assert_eq!(start(coordinator, building.worker).await, task);
+                let claim = building.claim().await;
+                assert_eq!(claim.approved, None);
+                assert_eq!(claim.progress.stage, Some(Stage::Plan));
+                let refused = building.opens(&both).await;
+                assert_eq!(reason(refused), RefusalReason::MoveOutOfOrder);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_approval_answers_a_wait_and_every_session_after_it() {
+        let (building, [schema, api]) = Building::waits_with_all_built().await;
+        let (worker, task) = (building.worker, building.task);
+        let coordinator = Arc::clone(&building.served.coordinator);
+        let covered = commits(&[("schema", &schema), ("api", &api)]);
+        let told = Waited::Approved(covered.clone());
+        let says_stuck = async || say_stuck(&coordinator, worker, task, "No access").await;
+        says_stuck().await.unwrap();
+        let waiting = held(&coordinator, worker, task).await;
+        let verdict = building.current().await;
+        let decided = approve(&coordinator, task, verdict).await.unwrap();
+        assert!(decided.is_listening);
+        assert_eq!(waiting.await.unwrap().unwrap(), told);
+        assert!(!building.claim().await.is_stuck);
+        for _ in 0..2 {
+            let again = wait(&coordinator, worker, task, MINUTE).await;
+            assert_eq!(again.unwrap(), told);
+        }
+        let next = coordinator.next_task(worker).await.unwrap().unwrap();
+        assert!(!next.is_newly_claimed);
+        let claim = next.task.summary.claim.unwrap();
+        assert_eq!(claim.approved, Some(covered.clone()));
+
+        says_stuck().await.unwrap();
+        let short = wait(&coordinator, worker, task, MOMENT).await;
+        assert_eq!(short.unwrap(), Waited::NothingYet);
+        let claim = building.claim().await;
+        assert!(claim.is_stuck);
+        assert_eq!(claim.approved, Some(covered));
+        let waiting = held(&coordinator, worker, task).await;
+        coordinator.resume(worker, TaskId(task)).await.unwrap();
+        assert_eq!(waiting.await.unwrap().unwrap(), told);
+        let both = [opens("schema", 7, &schema), opens("api", 8, &api)];
+        building.opens(&both).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_implement_move_begun_before_an_approval_leaves_it_as_it_is() {
+        let building = Building::of(&["schema"]).await;
+        let first = building.commits(&[("a", "a\n")]);
+        building.implement_first(&first).await.unwrap();
+        let second = building.commits(&[("a", "b\n")]);
+        building.sandbox_runs(
+            "touch \"$HERE/begun\"\n\
+             until test -e \"$HERE/go\"; do sleep 0.01; done\n\
+             exec git upload-pack \"$SANDBOX\"",
+        );
+        let evidence = building.attach(AttachmentLabel::Evidence).await;
+        let late = building.made("schema", Some(&building.start), &second, evidence);
+        let worker = building.worker;
+        let coordinator = Arc::clone(&building.served.coordinator);
+        let call = tokio::spawn(async move { coordinator.implement(worker, late).await });
+        let here = building.directory.path();
+        until(|| here.join("begun").exists()).await;
+        let changes = vec![says("schema", Some(&first))];
+        building.recommends(REVIEW_FIRST, changes).await.unwrap();
+        building.is_approved().await;
+        std::fs::write(here.join("go"), "").unwrap();
+        let expected = (RefusalReason::VerdictAccepted, vec![worker::Move::Opened]);
+        assert_eq!(out_of_order(call.await.unwrap()), expected);
+        assert_eq!(building.standing().await, OPENING);
+        let head = building.shows().await[0].implemented.clone().unwrap().head;
+        assert_eq!(head, first);
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_silent_counted_from_when_its_task_was_approved() {
+        let (time, clock) = Clock::set_at(jiff::Timestamp::UNIX_EPOCH);
+        let building = Building::waits(clock).await;
+        building.is_sent_back().await;
+        building.plans(&["schema"]).await;
+        let head = building.shows().await[0].implemented.clone().unwrap().head;
+        let changes = vec![says("schema", Some(&head))];
+        building.recommends(REVIEW_FIRST, changes).await.unwrap();
+        time.pass(20 * MINUTE);
+        building.is_approved().await;
+        time.pass(14 * MINUTE);
+        assert!(!building.claim().await.is_worker_silent);
+        time.pass(MINUTE);
+        assert!(building.claim().await.is_worker_silent);
     }
 }

@@ -8,6 +8,7 @@ mod attachments;
 mod changes;
 mod connections;
 mod counts;
+mod covered;
 mod decisions;
 mod history;
 mod in_progress;

@@ -217,20 +217,29 @@ mod tests {
     }
 
     #[test]
-    fn no_call_of_the_host_side_approves() {
+    fn no_call_of_either_half_approves_and_no_request_speaks_of_it() {
         let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/descriptors.bin"));
         let set = FileDescriptorSet::decode(&bytes[..]).unwrap();
-        let host = set
-            .file
-            .iter()
-            .filter(|file| file.package() == HOST_PACKAGE);
-        let methods = host
-            .flat_map(|file| &file.service)
-            .flat_map(|it| &it.method);
+        let services = set.file.iter().flat_map(|file| &file.service);
+        let methods = services.flat_map(|it| &it.method);
         let names: Vec<_> = methods.map(MethodDescriptorProto::name).collect();
-        assert!(names.contains(&"SendBack") && names.contains(&"Reject"));
+        assert!(names.contains(&"SendBack") && names.contains(&"Verdict"));
         let approves = |name: &&str| name.to_ascii_lowercase().contains("approv");
         assert_eq!(names.into_iter().find(approves), None);
+        let mut messages = BTreeMap::new();
+        for file in &set.file {
+            let scope = format!(".{}", file.package());
+            for message in &file.message_type {
+                collect_messages(&scope, message, &mut messages);
+            }
+        }
+        assert!(messages.keys().any(|name| approves(&&**name)));
+        for request in requests(&set.file, &messages, &[HOST_PACKAGE, WORKER_PACKAGE]) {
+            assert!(!approves(&&*request), "{request}");
+            let fields = messages[&request].field.iter();
+            let mut names = fields.map(FieldDescriptorProto::name);
+            assert_eq!(names.find(approves), None, "{request}");
+        }
     }
 
     #[test]

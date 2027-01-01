@@ -554,6 +554,24 @@ button:hover,
   margin-top: 8px;
 }
 
+.decision .covered,
+.decision .fell-short {
+  margin: 4px 0 8px;
+}
+
+.decision .covered {
+  max-height: 120px;
+  overflow: auto;
+}
+
+.warning {
+  color: var(--bad);
+}
+
+.covers:focus-visible {
+  outline-offset: 4px;
+}
+
 .decision .choice:first-child {
   margin-top: 0;
 }
@@ -580,6 +598,7 @@ button:hover,
 }
 
 .decision textarea,
+.decision .covers,
 .decision .button,
 #decided {
   scroll-margin-top: min(340px, 50vh);

@@ -6,6 +6,13 @@ use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::view::{View, component, view};
 
+pub const EXAMINATIONS: [Examination; 4] = [
+    Examination::Checks,
+    Examination::Review(Reviewer::Code),
+    Examination::Review(Reviewer::Security),
+    Examination::Review(Reviewer::Interface),
+];
+
 pub type Moves = BTreeMap<AttachmentId, HandedIn>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +113,42 @@ pub fn still_counts(change: &TaskChange, examination: Examination) -> bool {
         }
 }
 
+pub enum Examined {
+    NotNeeded,
+    NotDone,
+    Done {
+        outcome: Outcome,
+        round: u32,
+        counts: bool,
+    },
+}
+
+impl Examined {
+    pub fn of(change: &TaskChange, examination: Examination) -> Self {
+        let (latest, is_needed) = match examination {
+            Examination::Checks => {
+                let checks = change.checks;
+                (checks.map(|it| (it.result.into(), it.round)), true)
+            }
+            Examination::Review(reviewer) => {
+                let mut reviews = change.reviews.iter();
+                let review = reviews.find(|review| review.reviewer == reviewer);
+                let is_needed = change.required_reviews.contains(&reviewer);
+                (review.map(|it| (it.result.into(), it.round)), is_needed)
+            }
+        };
+        match latest {
+            Some((outcome, round)) => Self::Done {
+                outcome,
+                round,
+                counts: still_counts(change, examination),
+            },
+            None if is_needed => Self::NotDone,
+            None => Self::NotNeeded,
+        }
+    }
+}
+
 pub fn change_of<'a>(attachment: &'a Attachment, moves: &'a Moves) -> Option<&'a str> {
     let handed_in = moves.get(&attachment.id);
     let named = handed_in.and_then(|handed_in| handed_in.change.as_deref());
@@ -202,7 +245,7 @@ pub async fn marks(cx: &Cx, results: &Results) -> Result<impl View> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use brig_coordinator::{HandedInResult, ImplementedChange, LatestChecks, LatestReview};
     use brig_domain::{
         AttachmentLabel, ChangeValues, ChecksResult, ReviewResult, RiskLevel, Stage, TaskId,
@@ -212,7 +255,7 @@ mod tests {
     use super::*;
     use crate::standing::tests::{claim, task};
 
-    fn change(key: &str, is_current: bool, is_due_again: bool) -> TaskChange {
+    pub fn change(key: &str, is_current: bool, is_due_again: bool) -> TaskChange {
         TaskChange {
             worker: "ada".into(),
             key: key.into(),
