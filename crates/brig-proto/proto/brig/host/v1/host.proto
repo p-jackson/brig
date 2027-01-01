@@ -1579,6 +1579,27 @@ message ListUsageRequest {
 message ListUsageResponse {
   // The rows, in the order they came in. None when there are no more.
   repeated UsageRow rows = 1;
+  // What was reported and not kept, whatever the row to start after. What was
+  // dropped wholly before or after the times asked for is left out.
+  repeated DroppedUsage dropped = 2;
+}
+
+// Requests that one Worker reported and the Coordinator did not keep, for one
+// reason.
+message DroppedUsage {
+  // The id of the Worker.
+  int64 worker_id = 1;
+  // The name of the Worker.
+  string worker = 2;
+  // The field that failed, as Claude Code calls it, or `usage_rows_per_hour`
+  // when the Worker had as many rows in the hour as it may.
+  string failed = 3;
+  // How many there were.
+  uint64 count = 4;
+  // When the first came in, in milliseconds since the Unix epoch.
+  int64 first_at_ms = 5;
+  // When the last came in, in milliseconds since the Unix epoch.
+  int64 last_at_ms = 6;
 }
 
 // One request to the model, as the Worker's Claude Code reported it. Every text

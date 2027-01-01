@@ -1,16 +1,49 @@
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+
 use brig_domain::HistoryFilter;
 use jiff::Timestamp;
 use sqlx::query;
 use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
 use sqlx::types::Json;
+use tokio::sync::OwnedMutexGuard;
 
 use super::Store;
 use super::tasks::has_task;
 use crate::{Change, Door, HostSideChange, ReadError, Unknown};
 
+pub struct Writing {
+    transaction: SqliteTransaction<'static>,
+    _turn: OwnedMutexGuard<()>,
+}
+
+impl Writing {
+    pub async fn commit(self) -> Result<(), sqlx::Error> {
+        self.transaction.commit().await
+    }
+}
+
+impl Deref for Writing {
+    type Target = SqliteConnection;
+
+    fn deref(&self) -> &SqliteConnection {
+        &self.transaction
+    }
+}
+
+impl DerefMut for Writing {
+    fn deref_mut(&mut self) -> &mut SqliteConnection {
+        &mut self.transaction
+    }
+}
+
 impl Store {
-    pub(super) async fn begin_change(&self) -> Result<SqliteTransaction<'static>, sqlx::Error> {
-        self.pool.begin_with("BEGIN IMMEDIATE").await
+    pub(super) async fn begin_change(&self) -> Result<Writing, sqlx::Error> {
+        let turn = Arc::clone(&self.turn_to_write).lock_owned().await;
+        Ok(Writing {
+            transaction: self.pool.begin_with("BEGIN IMMEDIATE").await?,
+            _turn: turn,
+        })
     }
 
     pub async fn history(&self, filter: &HistoryFilter) -> Result<Vec<HostSideChange>, ReadError> {
@@ -73,11 +106,14 @@ pub async fn record_change(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::pin::pin;
+    use std::task::{Context, Waker};
 
     use brig_domain::{ChangeInVerdict, CoveredCommits, Priority, RiskLevel};
 
     use super::*;
-    use crate::{Edited, EditedRepository, EditedTask, Paths};
+    use crate::claims::tests::served;
+    use crate::{Clock, Edited, EditedRepository, EditedTask, Paths};
 
     const ONE_OF_EACH_KIND: &str = r#"INSERT INTO host_side_changes (at_ms, door, change) VALUES
              (1, 'socket', '{"kind":"project_created","name":"web"}'),
@@ -261,6 +297,21 @@ mod tests {
             }),
             repository: None,
         }
+    }
+
+    #[tokio::test]
+    async fn who_asked_first_writes_first() {
+        let served = served(Clock::system()).await;
+        let store = &served.coordinator.store;
+        let writing = store.begin_change().await.unwrap();
+        let mut waits = pin!(store.begin_change());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(waits.as_mut().poll(&mut context).is_pending());
+        writing.commit().await.unwrap();
+        let mut comes_later = pin!(store.begin_change());
+        assert!(comes_later.as_mut().poll(&mut context).is_pending());
+        waits.await.unwrap().commit().await.unwrap();
+        comes_later.await.unwrap();
     }
 
     #[tokio::test]

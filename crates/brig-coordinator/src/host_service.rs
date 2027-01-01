@@ -42,8 +42,8 @@ use crate::gate::{Check, Gate, check_grpc};
 use crate::server::hold;
 use crate::{
     AddedTasks, AlertCommandStanding, Attachment, Change, ChangeError, CheckRepositoryError, Claim,
-    Coordinator, DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, Edited,
-    EditedRepository, EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover,
+    Coordinator, DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, DroppedUsage,
+    Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover,
     OpenBoardError, OpenReviewError, OpenedPullRequest, PaneStanding, Project, ReadError,
     RecordedUsage, RefusalRow, RegisterWorkerError, RemovedWorker, Report, Repository, StuckReason,
     Task, TaskChange, TaskSummary, Unknown, Verdict, Worker, WorkerStanding,
@@ -467,8 +467,11 @@ impl HostService for Host {
     ) -> Result<Response<ListUsageResponse>, Status> {
         let filter: UsageFilter = checked(request)?;
         let rows = self.coordinator.usage(&filter).await.map_err(failed)?;
+        let dropped = self.coordinator.dropped_usage(&filter).await;
+        let dropped = dropped.map_err(failed)?;
         Ok(Response::new(ListUsageResponse {
             rows: rows.into_iter().map(Into::into).collect(),
+            dropped: dropped.into_iter().map(Into::into).collect(),
         }))
     }
 
@@ -934,6 +937,19 @@ impl From<FollowUp> for host::FollowUp {
             worker: follow_up.worker,
             is_dealt_with: follow_up.is_dealt_with,
             became_task_id: follow_up.became.map(|task| task.0),
+        }
+    }
+}
+
+impl From<DroppedUsage> for host::DroppedUsage {
+    fn from(dropped: DroppedUsage) -> Self {
+        Self {
+            worker_id: dropped.worker_id,
+            worker: dropped.worker,
+            failed: dropped.failed,
+            count: dropped.count,
+            first_at_ms: dropped.first_at.as_millisecond(),
+            last_at_ms: dropped.last_at.as_millisecond(),
         }
     }
 }

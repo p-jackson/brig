@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT confirmed_at_ms IS NOT NULL AS \"is_confirmed!: bool\" FROM workers\n               WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "is_confirmed!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1a317b74d390390e4857c2087758c8742d18dc0e902fa8ff0ec2522233740ce9"
+}
