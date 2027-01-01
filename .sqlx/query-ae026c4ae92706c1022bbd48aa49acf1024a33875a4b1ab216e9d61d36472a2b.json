@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT started_at_ms,\n               max(last_alive_at_ms, coalesce((SELECT max(woke_at_ms) FROM coordinator_wakes\n                                               WHERE run_id = coordinator_runs.id), 0))\n                   AS \"last_alive_at_ms!: i64\"\n           FROM coordinator_runs ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "started_at_ms",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "coordinator_runs",
+            "name": "started_at_ms"
+          }
+        }
+      },
+      {
+        "name": "last_alive_at_ms!: i64",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "ae026c4ae92706c1022bbd48aa49acf1024a33875a4b1ab216e9d61d36472a2b"
+}

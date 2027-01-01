@@ -29,6 +29,7 @@ mod status;
 mod task;
 mod terminal;
 mod usage;
+mod usage_by_stage;
 mod verdict;
 mod watched_path;
 mod worker;
@@ -297,7 +298,14 @@ enum TaskCommand {
 #[derive(Subcommand)]
 enum UsageCommand {
     #[command(about = "Write every request to the model to stdout, as CSV")]
-    Export(usage::Days),
+    Export(usage::Filter),
+    #[command(about = "Show what a Task's requests to the model add up to, by Stage")]
+    Show {
+        #[arg(help = "The id of the Task")]
+        task: i64,
+        #[command(flatten)]
+        output: Output,
+    },
 }
 
 #[derive(Subcommand)]
@@ -433,7 +441,10 @@ fn run(command: Command) -> Result<()> {
             TaskCommand::Attachment { id, output } => attachment::show(&paths, id, output.json),
             TaskCommand::History { id, output } => history::show_task(&paths, id, output.json),
         },
-        Command::Usage(UsageCommand::Export(days)) => usage::export(&paths, &days),
+        Command::Usage(UsageCommand::Export(filter)) => usage::export(&paths, &filter),
+        Command::Usage(UsageCommand::Show { task, output }) => {
+            usage_by_stage::show(&paths, task, output.json)
+        }
         Command::WatchedPath(command) => match command {
             WatchedPathCommand::Add { path, label } => watched_path::add(&paths, path, label),
             WatchedPathCommand::Remove(path) => watched_path::remove(&paths, path),

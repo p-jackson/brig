@@ -2,6 +2,7 @@
 
 mod alert;
 mod attachment;
+mod attribution;
 mod batch;
 mod board_secret;
 mod change;
@@ -42,6 +43,10 @@ mod worker_token;
 
 pub use alert::{Alert, NamedCause, ShownLabel};
 pub use attachment::{AttachmentId, AttachmentLabel, FollowUpFilter, NewAttachment, NewGuidance};
+pub use attribution::{
+    AcceptedMove, ClaimInTime, ClaimsOfWorker, CoordinatorRun, Downtime, MissedUsage,
+    ModelAndEffort, ReviewsInUsage, Spent, SpentOn, UsageLine, UsageOfClaim, UsagePlace,
+};
 pub use batch::{NewTasks, TaskKey};
 pub use board_secret::{BoardSecret, BoardSecretHash};
 pub use change::{

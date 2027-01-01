@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS claim_id, usage_rows.worker_id, requested_at_ms, model, effort,\n                   skill_name, input_tokens AS \"input_tokens: u32\",\n                   output_tokens AS \"output_tokens: u32\",\n                   cache_read_tokens AS \"cache_read_tokens: u32\",\n                   cache_write_tokens AS \"cache_write_tokens: u32\",\n                   estimate_usd_micros AS \"estimate_usd_micros: u32\"\n               FROM claims CROSS JOIN usage_rows ON usage_rows.worker_id = claims.worker_id\n                   AND requested_at_ms > claimed_at_ms\n                   AND requested_at_ms <= coalesce(ended_at_ms, 9223372036854775807)\n               WHERE claims.task_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "claim_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "worker_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "requested_at_ms",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "requested_at_ms"
+          }
+        }
+      },
+      {
+        "name": "model",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "name": "effort",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "effort"
+          }
+        }
+      },
+      {
+        "name": "skill_name",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "skill_name"
+          }
+        }
+      },
+      {
+        "name": "input_tokens: u32",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "input_tokens"
+          }
+        }
+      },
+      {
+        "name": "output_tokens: u32",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "output_tokens"
+          }
+        }
+      },
+      {
+        "name": "cache_read_tokens: u32",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "cache_read_tokens"
+          }
+        }
+      },
+      {
+        "name": "cache_write_tokens: u32",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "cache_write_tokens"
+          }
+        }
+      },
+      {
+        "name": "estimate_usd_micros: u32",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "estimate_usd_micros"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4c9a541fb669c24a6ebec820be5b84168cbc67e92f142028ed2bbe4f305df633"
+}

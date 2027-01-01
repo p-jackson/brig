@@ -15,7 +15,7 @@ pub const LONGEST_DESCRIPTION: usize = 64 * 1024;
 const MOST_DEPENDENCIES: usize = 50;
 
 /// The number of a Task, which no other Task has in any Project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(pub i64);
 
 impl fmt::Display for TaskId {

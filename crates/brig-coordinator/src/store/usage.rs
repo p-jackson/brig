@@ -1,18 +1,16 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
-use brig_domain::{Usage, UsageFilter, UsageRow};
+use brig_domain::{Usage, UsageRow};
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
 use sqlx::{query, query_scalar};
 
 use super::Store;
-use super::refusals::time;
-use crate::{DroppedUsage, RecordedUsage, StoreError};
+use crate::StoreError;
 
 const HOUR: Duration = Duration::from_hours(1);
-const ROWS_OF_A_PAGE: i64 = 1_000;
 const ROWS_OF_A_CHANGE: usize = 100;
 const OVER_THE_HOURS_ROWS: &str = "usage_rows_per_hour";
 
@@ -136,85 +134,6 @@ impl Store {
             now
         )
         .fetch_one(&self.reading)
-        .await
-        .map_err(StoreError::Read)
-    }
-
-    pub async fn usage(&self, filter: &UsageFilter) -> Result<Vec<RecordedUsage>, StoreError> {
-        let after = filter.after.unwrap_or(0);
-        let since = filter.since.map(Timestamp::as_millisecond);
-        let until = filter.until.map(Timestamp::as_millisecond);
-        query!(
-            r#"SELECT usage_rows.id, worker_id, workers.name AS worker, requested_at_ms,
-                   arrived_at_ms, session_id, request_id, model, effort, speed, source, skill_name,
-                   agent_name, input_tokens AS "input_tokens: u32",
-                   output_tokens AS "output_tokens: u32",
-                   cache_read_tokens AS "cache_read_tokens: u32",
-                   cache_write_tokens AS "cache_write_tokens: u32", duration_ms AS "duration_ms: u32",
-                   estimate_usd_micros AS "estimate_usd_micros: u32"
-               FROM usage_rows JOIN workers ON workers.id = worker_id
-               WHERE usage_rows.id > ?1
-                   AND (?2 IS NULL OR requested_at_ms >= ?2)
-                   AND (?3 IS NULL OR requested_at_ms < ?3)
-               ORDER BY usage_rows.id LIMIT ?4"#,
-            after,
-            since,
-            until,
-            ROWS_OF_A_PAGE
-        )
-        .try_map(|row| {
-            Ok(RecordedUsage {
-                id: row.id,
-                worker_id: row.worker_id,
-                worker: row.worker,
-                arrived_at: time(row.arrived_at_ms)?,
-                row: UsageRow {
-                    requested_at: time(row.requested_at_ms)?,
-                    session_id: row.session_id,
-                    request_id: row.request_id,
-                    model: row.model,
-                    effort: row.effort,
-                    speed: row.speed,
-                    source: row.source,
-                    skill_name: row.skill_name,
-                    agent_name: row.agent_name,
-                    input_tokens: row.input_tokens,
-                    output_tokens: row.output_tokens,
-                    cache_read_tokens: row.cache_read_tokens,
-                    cache_write_tokens: row.cache_write_tokens,
-                    duration_ms: row.duration_ms,
-                    estimate_usd_micros: row.estimate_usd_micros,
-                },
-            })
-        })
-        .fetch_all(&self.reading)
-        .await
-        .map_err(StoreError::Read)
-    }
-
-    pub async fn dropped_usage(
-        &self,
-        filter: &UsageFilter,
-    ) -> Result<Vec<DroppedUsage>, StoreError> {
-        let since = filter.since.map(Timestamp::as_millisecond);
-        query!(
-            "SELECT worker_id, workers.name AS worker, failed, count, first_at_ms, last_at_ms
-             FROM dropped_usage JOIN workers ON workers.id = worker_id
-             WHERE ?1 IS NULL OR last_at_ms >= ?1
-             ORDER BY worker_id, failed",
-            since
-        )
-        .try_map(|row| {
-            Ok(DroppedUsage {
-                worker_id: row.worker_id,
-                worker: row.worker,
-                failed: row.failed,
-                count: row.count.unsigned_abs(),
-                first_at: time(row.first_at_ms)?,
-                last_at: time(row.last_at_ms)?,
-            })
-        })
-        .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)
     }

@@ -145,9 +145,13 @@ service HostService {
   // Lists what the Coordinator refused each Worker, folded to one row for each
   // Worker and kind.
   rpc ListRefusals(ListRefusalsRequest) returns (ListRefusalsResponse);
+  // Reads what a Task's requests to the model add up to, by Stage and Change.
+  // NOT_FOUND when there is no such Task.
+  rpc GetTaskUsage(GetTaskUsageRequest) returns (GetTaskUsageResponse);
   // Lists what Claude Code said of each request to the model, in the order it
   // came in and at most 1,000 rows at a time. The id of the last row asks for
   // the next ones, and a row that comes in meanwhile is after all of them.
+  // NOT_FOUND when it is asked for a Project or a Task there is not.
   rpc ListUsage(ListUsageRequest) returns (ListUsageResponse);
   // Sends the Operator a sample Alert and waits for the Alert command to end.
   // FAILED_PRECONDITION when Alerts are off and when the command did not work, with
@@ -1573,6 +1577,12 @@ message ListUsageRequest {
   // Leaves out the requests made at this time or later, in milliseconds since
   // the Unix epoch. Absent, nothing is left out.
   optional int64 until_ms = 3;
+  // Leaves out the requests made for no Task of the Project with this name.
+  // Absent, nothing is left out.
+  optional string project = 4;
+  // Leaves out the requests made for no Task or for another than the one with this
+  // id. Absent, nothing is left out.
+  optional int64 task_id = 5;
 }
 
 // The next rows.
@@ -1581,7 +1591,7 @@ message ListUsageResponse {
   repeated UsageRow rows = 1;
   // What was reported and not kept, whatever the row to start after. Each count is
   // of all there ever were. Only what came in wholly before the first time asked
-  // for is left out.
+  // for is left out, and what Workers sent that never held a Task asked for.
   repeated DroppedUsage dropped = 2;
 }
 
@@ -1647,6 +1657,161 @@ message UsageRow {
   // What it would have cost at list price, in millionths of a US dollar. It is
   // an estimate and not a charge.
   uint32 estimate_usd_micros = 19;
+  // The name of the Project of the Task. Absent when the Worker held no Task.
+  optional string project = 20;
+  // The id of the Task the Worker held at the time of the request. Absent when it
+  // held none.
+  optional int64 task_id = 21;
+  // The name of the Repository the Worker was made for. Absent when it was made
+  // for none.
+  optional string repository = 22;
+  // What the request went on, worked out from the Moves there are now.
+  UsagePlace place = 23;
+  // The key of the Change that the Move that ended the Stage was about. Absent when
+  // it was about the whole Task, and for a bucket.
+  optional string change = 24;
+  // The round that Move counted in. Absent when it counted in none.
+  optional uint32 round = 25;
+  // The version of `brig-worker` the Worker had when it was given the Task, or has
+  // when it held none.
+  string brig_worker_version = 26;
+  // The hash of the `brig-worker` kit it had then.
+  string kit_hash = 27;
+}
+
+// What a request to the model went on: the Stage whose Move next follows it under
+// the same Claim, or one of three buckets.
+enum UsagePlace {
+  // No place. Never sent.
+  USAGE_PLACE_UNSPECIFIED = 0;
+  // Planning.
+  USAGE_PLACE_PLAN = 1;
+  // Building a Change.
+  USAGE_PLACE_IMPLEMENT = 2;
+  // Running the repository's checks on a Change.
+  USAGE_PLACE_CHECKS = 3;
+  // Reviewing a Change.
+  USAGE_PLACE_SELF_REVIEW = 4;
+  // Recommending what to do with the Changes.
+  USAGE_PLACE_VERDICT = 5;
+  // Opening the pull requests.
+  USAGE_PLACE_OPEN = 6;
+  // Everything between a report Task's plan and its report.
+  USAGE_PLACE_REPORT = 7;
+  // Between a Verdict to review first and the Operator's Decision.
+  USAGE_PLACE_WAITING_FOR_OPERATOR = 8;
+  // After the last Move of the Claim.
+  USAGE_PLACE_NO_MOVE_FOLLOWED = 9;
+  // The Worker held no Task.
+  USAGE_PLACE_NO_TASK_HELD = 10;
+}
+
+// Which Task's Usage to read.
+message GetTaskUsageRequest {
+  // The id of the Task.
+  int64 id = 1;
+}
+
+// A Task's Usage.
+message GetTaskUsageResponse {
+  // That of each Claim there was on the Task, oldest first.
+  repeated UsageOfClaim claims = 1;
+  // What all their lines add up to.
+  UsageSpent total = 2;
+}
+
+// What a Worker used while it held a Task.
+message UsageOfClaim {
+  // The id of the Worker. Names are used again, and ids never are.
+  int64 worker_id = 1;
+  // The name of the Worker.
+  string worker = 2;
+  // The version of `brig-worker` the Worker had when it was given the Task.
+  string brig_worker_version = 3;
+  // The hash of the `brig-worker` kit it had then.
+  string kit_hash = 4;
+  // When it was given the Task, in milliseconds since the Unix epoch.
+  int64 claimed_at_ms = 5;
+  // When the Claim ended, in milliseconds since the Unix epoch. Absent while the
+  // Worker holds the Task.
+  optional int64 ended_at_ms = 6;
+  // One line for each Stage that ended, with its Change, and then one for each of
+  // the two buckets a Task can have. A line can be of no request.
+  repeated UsageLine lines = 7;
+  // The times under this Claim when the Coordinator was down, oldest first.
+  repeated MissedUsage missed = 8;
+}
+
+// The Usage of a Stage on one Change over all its rounds, or of a bucket.
+message UsageLine {
+  // The Stage or the bucket.
+  UsagePlace place = 1;
+  // The key of the Change. Absent for a Stage about the whole Task and for a
+  // bucket.
+  optional string change = 2;
+  // What it adds up to.
+  UsageSpent spent = 3;
+  // Only for a Self-review: what each review took, by the name of its skill. At
+  // most 20, those of the most requests. None when no request named one.
+  repeated UsageOfReview reviews = 4;
+  // What the rest of the Self-review took, so that it and the reviews add up to the
+  // line. Present when there are reviews.
+  UsageSpent rest = 5;
+  // How many more reviews there were. What they took is in the rest.
+  uint64 more_reviews = 6;
+}
+
+// What one review took.
+message UsageOfReview {
+  // The name of its skill: at most 64 letters, digits and - _ . : / [ ].
+  string skill_name = 1;
+  // What it adds up to.
+  UsageSpent spent = 2;
+}
+
+// What some requests to the model add up to.
+message UsageSpent {
+  // How many there were.
+  uint64 requests = 1;
+  // The input tokens that no cache held.
+  uint64 input_tokens = 2;
+  // The output tokens.
+  uint64 output_tokens = 3;
+  // The input tokens read from the cache.
+  uint64 cache_read_tokens = 4;
+  // The input tokens written to the cache.
+  uint64 cache_write_tokens = 5;
+  // What they would have cost at list price, in millionths of a US dollar. It is an
+  // estimate and not a charge.
+  uint64 estimate_usd_micros = 6;
+  // The models that ran, those of the most requests first. At most 20.
+  repeated UsageOfModel models = 7;
+  // How many more there were.
+  uint64 more_models = 8;
+}
+
+// A model that ran at an effort level.
+message UsageOfModel {
+  // The model: at most 64 letters, digits and - _ . : / [ ].
+  string model = 1;
+  // The effort level, of the same characters. Absent when the requests had none.
+  optional string effort = 2;
+  // How many requests it answered.
+  uint64 requests = 3;
+}
+
+// A time when the Coordinator was down for all of it or a part, so that Usage may
+// be missing.
+message MissedUsage {
+  // The last time before it that the Coordinator is known to have been up, in
+  // milliseconds since the Unix epoch.
+  int64 from_ms = 1;
+  // When the Coordinator started again, in milliseconds since the Unix epoch.
+  int64 until_ms = 2;
+  // What the Usage would have gone on.
+  UsagePlace place = 3;
+  // The key of the Change. Absent when there is none.
+  optional string change = 4;
 }
 
 // A kind of Refusal, or of trouble with a connection to a Worker's port.

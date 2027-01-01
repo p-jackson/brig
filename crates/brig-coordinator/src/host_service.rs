@@ -18,13 +18,14 @@ use brig_proto::host::{
     EndBoardSessionsRequest, EndBoardSessionsResponse, FreeWorkerNameRequest,
     FreeWorkerNameResponse, GetAttachmentRequest, GetAttachmentResponse, GetHistoryRequest,
     GetHistoryResponse, GetStatusRequest, GetStatusResponse, GetTaskRequest, GetTaskResponse,
-    HoldPaneRequest, HoldPaneResponse, ListFollowUpsRequest, ListFollowUpsResponse,
-    ListLeftoversRequest, ListLeftoversResponse, ListProjectsRequest, ListProjectsResponse,
-    ListRefusalsRequest, ListRefusalsResponse, ListRepositoriesRequest, ListRepositoriesResponse,
-    ListTasksRequest, ListTasksResponse, ListUsageRequest, ListUsageResponse, ListWorkersRequest,
-    ListWorkersResponse, MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest,
-    OpenBoardResponse, OpenReviewRequest, OpenReviewResponse, RegisterWorkerRequest,
-    RegisterWorkerResponse, RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
+    GetTaskUsageRequest, GetTaskUsageResponse, HoldPaneRequest, HoldPaneResponse,
+    ListFollowUpsRequest, ListFollowUpsResponse, ListLeftoversRequest, ListLeftoversResponse,
+    ListProjectsRequest, ListProjectsResponse, ListRefusalsRequest, ListRefusalsResponse,
+    ListRepositoriesRequest, ListRepositoriesResponse, ListTasksRequest, ListTasksResponse,
+    ListUsageRequest, ListUsageResponse, ListWorkersRequest, ListWorkersResponse,
+    MarkFollowUpRequest, MarkFollowUpResponse, OpenBoardRequest, OpenBoardResponse,
+    OpenReviewRequest, OpenReviewResponse, RegisterWorkerRequest, RegisterWorkerResponse,
+    RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
     RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse,
     RenameProjectRequest, RenameProjectResponse, SendBackRequest, SendBackResponse,
     TestAlertRequest, TestAlertResponse, WorkerConfirmed, WorkerRegistered, host_side_change,
@@ -46,7 +47,8 @@ use crate::{
     Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover,
     OpenBoardError, OpenReviewError, OpenedPullRequest, PaneStanding, Project, ReadError,
     RecordedUsage, RefusalRow, RegisterWorkerError, RemovedWorker, Report, Repository, StuckReason,
-    Task, TaskChange, TaskSummary, Unknown, Verdict, Worker, WorkerStanding,
+    Task, TaskChange, TaskSummary, TaskUsage, Unknown, UsageUnderClaim, Verdict, Worker,
+    WorkerStanding,
 };
 
 pub struct Host {
@@ -461,12 +463,21 @@ impl HostService for Host {
         }))
     }
 
+    async fn get_task_usage(
+        &self,
+        request: Request<GetTaskUsageRequest>,
+    ) -> Result<Response<GetTaskUsageResponse>, Status> {
+        let task = TaskId(request.into_inner().id);
+        let usage = self.coordinator.task_usage(task).await.map_err(unread)?;
+        Ok(Response::new(usage.into()))
+    }
+
     async fn list_usage(
         &self,
         request: Request<ListUsageRequest>,
     ) -> Result<Response<ListUsageResponse>, Status> {
         let filter: UsageFilter = checked(request)?;
-        let rows = self.coordinator.usage(&filter).await.map_err(failed)?;
+        let rows = self.coordinator.usage(&filter).await.map_err(unread)?;
         let dropped = self.coordinator.dropped_usage(&filter).await;
         let dropped = dropped.map_err(failed)?;
         Ok(Response::new(ListUsageResponse {
@@ -977,6 +988,40 @@ impl From<RecordedUsage> for host::UsageRow {
             cache_write_tokens: row.cache_write_tokens,
             duration_ms: row.duration_ms,
             estimate_usd_micros: row.estimate_usd_micros,
+            project: recorded.project,
+            task_id: recorded.task.map(|task| task.0),
+            repository: recorded.repository,
+            place: host::UsagePlace::from(recorded.spent_on.place).into(),
+            change: recorded.spent_on.change.map(|key| key.to_string()),
+            round: recorded.spent_on.round,
+            brig_worker_version: recorded.brig_worker_version,
+            kit_hash: recorded.kit_hash,
+        }
+    }
+}
+
+impl From<TaskUsage> for GetTaskUsageResponse {
+    fn from(usage: TaskUsage) -> Self {
+        let total = (&usage.total()).into();
+        Self {
+            claims: usage.claims.into_iter().map(Into::into).collect(),
+            total: Some(total),
+        }
+    }
+}
+
+impl From<UsageUnderClaim> for host::UsageOfClaim {
+    fn from(of_claim: UsageUnderClaim) -> Self {
+        let claim = of_claim.usage.claim();
+        Self {
+            worker_id: of_claim.worker_id,
+            worker: of_claim.worker,
+            brig_worker_version: of_claim.brig_worker_version,
+            kit_hash: of_claim.kit_hash,
+            claimed_at_ms: claim.claimed_at.as_millisecond(),
+            ended_at_ms: claim.ended_at.map(Timestamp::as_millisecond),
+            lines: of_claim.usage.lines().iter().map(Into::into).collect(),
+            missed: of_claim.missed.into_iter().map(Into::into).collect(),
         }
     }
 }

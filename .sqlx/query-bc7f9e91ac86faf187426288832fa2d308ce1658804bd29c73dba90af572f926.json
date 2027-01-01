@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS \"id!\", task_id, worker_id, claimed_at_ms, ended_at_ms,\n               projects.name AS project, workers.name AS worker, claims.brig_worker_version,\n               claims.kit_hash\n           FROM claims JOIN tasks ON tasks.id = task_id\n               JOIN projects ON projects.id = tasks.project_id\n               JOIN workers ON workers.id = worker_id\n           WHERE claims.id IN (SELECT value FROM json_each(?1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "worker_id",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "claimed_at_ms",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "claimed_at_ms"
+          }
+        }
+      },
+      {
+        "name": "ended_at_ms",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "ended_at_ms"
+          }
+        }
+      },
+      {
+        "name": "project",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "brig_worker_version",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "brig_worker_version"
+          }
+        }
+      },
+      {
+        "name": "kit_hash",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "kit_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bc7f9e91ac86faf187426288832fa2d308ce1658804bd29c73dba90af572f926"
+}

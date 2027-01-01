@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claim_id, moves.kind, change_key, round AS \"round: u32\", accepted_at_ms,\n               recommendation, made_at_ms AS \"decided_at_ms?\"\n           FROM moves LEFT JOIN decisions ON verdict_id = moves.id\n           WHERE claim_id IN (SELECT value FROM json_each(?1))\n           ORDER BY moves.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "claim_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "claim_id"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "change_key",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "change_key"
+          }
+        }
+      },
+      {
+        "name": "round: u32",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "round"
+          }
+        }
+      },
+      {
+        "name": "accepted_at_ms",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "accepted_at_ms"
+          }
+        }
+      },
+      {
+        "name": "recommendation",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "recommendation"
+          }
+        }
+      },
+      {
+        "name": "decided_at_ms?",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "made_at_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "c74386f8073d5ff43ccc2616a8845b435ffaaf6c5032453befee7ea5eb79461c"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT usage_rows.id, worker_id, workers.name AS worker, requested_at_ms,\n                   arrived_at_ms, session_id, request_id, model, effort, speed, source, skill_name,\n                   agent_name, input_tokens AS \"input_tokens: u32\",\n                   output_tokens AS \"output_tokens: u32\",\n                   cache_read_tokens AS \"cache_read_tokens: u32\",\n                   cache_write_tokens AS \"cache_write_tokens: u32\", duration_ms AS \"duration_ms: u32\",\n                   estimate_usd_micros AS \"estimate_usd_micros: u32\"\n               FROM usage_rows JOIN workers ON workers.id = worker_id\n               WHERE usage_rows.id > ?1\n                   AND (?2 IS NULL OR requested_at_ms >= ?2)\n                   AND (?3 IS NULL OR requested_at_ms < ?3)\n               ORDER BY usage_rows.id LIMIT ?4",
+  "query": "SELECT usage_rows.id, worker_id, workers.name AS worker,\n               repositories.name AS \"repository?\", brig_worker_version, kit_hash, requested_at_ms,\n               arrived_at_ms, session_id, request_id, model, effort, speed, source, skill_name,\n               agent_name, input_tokens AS \"input_tokens: u32\",\n               output_tokens AS \"output_tokens: u32\",\n               cache_read_tokens AS \"cache_read_tokens: u32\",\n               cache_write_tokens AS \"cache_write_tokens: u32\", duration_ms AS \"duration_ms: u32\",\n               estimate_usd_micros AS \"estimate_usd_micros: u32\"\n           FROM usage_rows JOIN workers ON workers.id = worker_id\n               LEFT JOIN repositories ON repositories.id = workers.repository_id\n           WHERE usage_rows.id IN (SELECT value FROM json_each(?1))\n           ORDER BY usage_rows.id",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,41 @@
         }
       },
       {
-        "name": "requested_at_ms",
+        "name": "repository?",
         "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repositories",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "brig_worker_version",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "brig_worker_version"
+          }
+        }
+      },
+      {
+        "name": "kit_hash",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "kit_hash"
+          }
+        }
+      },
+      {
+        "name": "requested_at_ms",
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,7 +82,7 @@
       },
       {
         "name": "arrived_at_ms",
-        "ordinal": 4,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +93,7 @@
       },
       {
         "name": "session_id",
-        "ordinal": 5,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +104,7 @@
       },
       {
         "name": "request_id",
-        "ordinal": 6,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +115,7 @@
       },
       {
         "name": "model",
-        "ordinal": 7,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +126,7 @@
       },
       {
         "name": "effort",
-        "ordinal": 8,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +137,7 @@
       },
       {
         "name": "speed",
-        "ordinal": 9,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +148,7 @@
       },
       {
         "name": "source",
-        "ordinal": 10,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +159,7 @@
       },
       {
         "name": "skill_name",
-        "ordinal": 11,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +170,7 @@
       },
       {
         "name": "agent_name",
-        "ordinal": 12,
+        "ordinal": 15,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +181,7 @@
       },
       {
         "name": "input_tokens: u32",
-        "ordinal": 13,
+        "ordinal": 16,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +192,7 @@
       },
       {
         "name": "output_tokens: u32",
-        "ordinal": 14,
+        "ordinal": 17,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -170,7 +203,7 @@
       },
       {
         "name": "cache_read_tokens: u32",
-        "ordinal": 15,
+        "ordinal": 18,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -181,7 +214,7 @@
       },
       {
         "name": "cache_write_tokens: u32",
-        "ordinal": 16,
+        "ordinal": 19,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -192,7 +225,7 @@
       },
       {
         "name": "duration_ms: u32",
-        "ordinal": 17,
+        "ordinal": 20,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -203,7 +236,7 @@
       },
       {
         "name": "estimate_usd_micros: u32",
-        "ordinal": 18,
+        "ordinal": 21,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -214,10 +247,13 @@
       }
     ],
     "parameters": {
-      "Right": 4
+      "Right": 1
     },
     "nullable": [
       false,
+      false,
+      false,
+      true,
       false,
       false,
       false,
@@ -238,5 +274,5 @@
       false
     ]
   },
-  "hash": "9bfdaddeab615d12e7a88894c21d54b4d04bdb667a8af85fa57a9d949978e6d0"
+  "hash": "070af94fcfa3151deb7793f8e43a4ea064af3d87d044e865e1cc1a53fef6eb68"
 }

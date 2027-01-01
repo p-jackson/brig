@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT worker_id, workers.name AS worker, failed, count, first_at_ms, last_at_ms\n             FROM dropped_usage JOIN workers ON workers.id = worker_id\n             WHERE ?1 IS NULL OR last_at_ms >= ?1\n             ORDER BY worker_id, failed",
+  "query": "SELECT worker_id, workers.name AS worker, failed, count, first_at_ms, last_at_ms\n             FROM dropped_usage JOIN workers ON workers.id = worker_id\n             WHERE (?1 IS NULL OR last_at_ms >= ?1)\n                 AND (?2 IS NULL AND ?3 IS NULL OR worker_id IN\n                     (SELECT claims.worker_id FROM claims\n                          JOIN tasks ON tasks.id = claims.task_id\n                          JOIN projects ON projects.id = tasks.project_id\n                      WHERE (?2 IS NULL OR projects.name = ?2) AND (?3 IS NULL OR tasks.id = ?3)))\n             ORDER BY worker_id, failed",
   "describe": {
     "columns": [
       {
@@ -71,7 +71,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 3
     },
     "nullable": [
       false,
@@ -82,5 +82,5 @@
       false
     ]
   },
-  "hash": "b5638a2127e430799f76453f627f12b0e17b146158557247ceee694dbbaaa517"
+  "hash": "436cc09507c606ab1399e6dbb4ad2e247360c16accb96bdc98f537a53553c586"
 }

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT usage_rows.id AS \"id!\", usage_rows.worker_id, requested_at_ms\n               FROM claims CROSS JOIN usage_rows ON usage_rows.worker_id = claims.worker_id\n                   AND requested_at_ms > claimed_at_ms\n                   AND requested_at_ms <= coalesce(ended_at_ms, 9223372036854775807)\n               WHERE claims.task_id = ?1 AND usage_rows.id > ?2\n                   AND requested_at_ms >= ?3 AND requested_at_ms < ?4\n               ORDER BY usage_rows.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "worker_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "requested_at_ms",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "requested_at_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "00360797113c18e09149538d0cbf7f1822d0107f562a650418afb972cfcfc1b1"
+}

@@ -6,7 +6,7 @@ use brig_proto::host::ListUsageRequest;
 use brig_proto::{Given, NotAnExport, RequestEvent, UnreadExport};
 use jiff::Timestamp;
 
-use crate::Malformed;
+use crate::{Malformed, ProjectName, TaskId};
 
 const LONGEST_LABEL: usize = 64;
 const TOKENS: RangeInclusive<u32> = 0..=100_000_000;
@@ -152,6 +152,10 @@ pub struct UsageFilter {
     pub since: Option<Timestamp>,
     /// Leaves out the requests made at this time or later.
     pub until: Option<Timestamp>,
+    /// Only the requests made for the Tasks of this Project.
+    pub project: Option<ProjectName>,
+    /// Only the requests made for this Task.
+    pub task: Option<TaskId>,
 }
 
 impl TryFrom<ListUsageRequest> for UsageFilter {
@@ -164,10 +168,16 @@ impl TryFrom<ListUsageRequest> for UsageFilter {
                 .transpose()
                 .map_err(|_| Malformed::Time { field })
         };
+        let project = request
+            .project
+            .map(|name| ProjectName::from_field("project", &name))
+            .transpose()?;
         Ok(Self {
             after: request.after_id,
             since: time("since_ms", request.since_ms)?,
             until: time("until_ms", request.until_ms)?,
+            project,
+            task: request.task_id.map(TaskId),
         })
     }
 }
@@ -420,16 +430,20 @@ mod tests {
     }
 
     #[test]
-    fn the_times_of_a_filter_must_be_ones_there_are() {
+    fn a_filter_takes_a_name_and_times_there_are() {
         let request = |since_ms, until_ms| ListUsageRequest {
             after_id: Some(3),
             since_ms,
             until_ms,
+            project: Some("web".into()),
+            task_id: Some(4),
         };
         let filter = UsageFilter {
             after: Some(3),
             since: Some(Timestamp::constant(1, 0)),
             until: None,
+            project: Some("web".parse().unwrap()),
+            task: Some(TaskId(4)),
         };
         assert_eq!(
             UsageFilter::try_from(request(Some(1_000), None)),
@@ -442,5 +456,17 @@ mod tests {
             let refused = UsageFilter::try_from(request(since_ms, until_ms));
             assert_eq!(refused, Err(Malformed::Time { field }));
         }
+        let refused = UsageFilter::try_from(ListUsageRequest {
+            project: Some("Not a name".into()),
+            ..request(None, None)
+        });
+        let refused = refused.unwrap_err();
+        assert!(matches!(
+            refused,
+            Malformed::Name {
+                field: "project",
+                ..
+            }
+        ));
     }
 }

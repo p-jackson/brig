@@ -3,6 +3,7 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use brig_coordinator::Paths;
+use brig_domain::UsagePlace;
 use brig_proto::host::{DroppedUsage, ListUsageRequest, UsageRow};
 use clap::Args;
 use jiff::Timestamp;
@@ -11,9 +12,10 @@ use jiff::civil::Date;
 use crate::client::call;
 use crate::history;
 use crate::output::{local_time, warn};
+use crate::task::UNKNOWN;
 
-const MICROS_IN_ONE: u32 = 1_000_000;
-const COLUMNS: [&str; 18] = [
+const MICROS_IN_ONE: u64 = 1_000_000;
+const COLUMNS: [&str; 26] = [
     "worker",
     "worker_id",
     "requested_at",
@@ -32,10 +34,23 @@ const COLUMNS: [&str; 18] = [
     "cache_write_tokens",
     "duration_ms",
     "list_price_estimate_usd",
+    "project",
+    "task",
+    "repository",
+    "stage",
+    "change",
+    "round",
+    "brig_worker_version",
+    "kit_hash",
 ];
 
 #[derive(Args)]
-pub struct Days {
+pub struct Filter {
+    #[arg(long, value_name = "NAME")]
+    #[arg(help = "Only the requests made for the Tasks of this Project")]
+    project: Option<String>,
+    #[arg(long, value_name = "ID", help = "Only the requests made for this Task")]
+    task: Option<i64>,
     #[arg(long, value_name = "DATE", value_parser = history::parse_date)]
     #[arg(help = "Start from the requests of this day, such as 2026-12-29")]
     since: Option<Date>,
@@ -44,46 +59,56 @@ pub struct Days {
     until: Option<Date>,
 }
 
-pub fn export(paths: &Paths, days: &Days) -> Result<()> {
-    let day_after = days.until.and_then(|date| date.tomorrow().ok());
-    let since_ms = days.since.map(history::midnight_ms).transpose()?;
-    let until_ms = day_after.map(history::midnight_ms).transpose()?;
-    let mut stdout = io::stdout().lock();
-    writeln!(stdout, "{}", COLUMNS.join(","))?;
-    let mut after_id = None;
-    loop {
-        let request = ListUsageRequest {
-            after_id,
-            since_ms,
-            until_ms,
-        };
-        let page = call(paths, async |client| client.list_usage(request).await)?;
-        let Some(last) = page.rows.last() else {
-            return page
-                .dropped
-                .iter()
-                .try_for_each(|dropped| warn_of(dropped, days));
-        };
-        after_id = Some(last.id);
-        for row in &page.rows {
-            writeln!(stdout, "{}", line(row)?)?;
-        }
+impl Filter {
+    const fn leaves_something_out(&self) -> bool {
+        self.project.is_some()
+            || self.task.is_some()
+            || self.since.is_some()
+            || self.until.is_some()
     }
 }
 
-fn warn_of(dropped: &DroppedUsage, days: &Days) -> Result<()> {
+pub fn export(paths: &Paths, filter: &Filter) -> Result<()> {
+    let day_after = filter.until.and_then(|date| date.tomorrow().ok());
+    let mut request = ListUsageRequest {
+        after_id: None,
+        since_ms: filter.since.map(history::midnight_ms).transpose()?,
+        until_ms: day_after.map(history::midnight_ms).transpose()?,
+        project: filter.project.clone(),
+        task_id: filter.task,
+    };
+    let next = |request: &ListUsageRequest| {
+        call(paths, async |client| {
+            client.list_usage(request.clone()).await
+        })
+    };
+    let mut page = next(&request)?;
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{}", COLUMNS.join(","))?;
+    while let Some(last) = page.rows.last() {
+        request.after_id = Some(last.id);
+        for row in &page.rows {
+            writeln!(stdout, "{}", line(row)?)?;
+        }
+        page = next(&request)?;
+    }
+    let mut dropped = page.dropped.iter();
+    dropped.try_for_each(|dropped| warn_of(dropped, filter))
+}
+
+fn warn_of(dropped: &DroppedUsage, filter: &Filter) -> Result<()> {
     let requests = match dropped.count {
         1 => "1 request".to_owned(),
         count => format!("{count} requests"),
     };
-    let of_all_days = if days.since.or(days.until).is_some() {
-        ", counted over every day and not only those asked for"
+    let of_everything = if filter.leaves_something_out() {
+        ", counted over all it ever sent and not only what was asked for"
     } else {
         ""
     };
     warn(&format!(
         "in all, {requests} of Worker {} could not be kept because of {}: they came in from {} to \
-         {}{of_all_days}",
+         {}{of_everything}",
         dropped.worker,
         dropped.failed,
         local_time(dropped.first_at_ms)?,
@@ -92,8 +117,12 @@ fn warn_of(dropped: &DroppedUsage, days: &Days) -> Result<()> {
     Ok(())
 }
 
+pub fn in_dollars(micros: u64) -> String {
+    format!("{}.{:06}", micros / MICROS_IN_ONE, micros % MICROS_IN_ONE)
+}
+
 fn line(row: &UsageRow) -> Result<String> {
-    let estimate = row.estimate_usd_micros;
+    let place = UsagePlace::from_wire(row.place());
     let cells = [
         row.worker.clone(),
         row.worker_id.to_string(),
@@ -112,11 +141,16 @@ fn line(row: &UsageRow) -> Result<String> {
         row.cache_read_tokens.to_string(),
         row.cache_write_tokens.to_string(),
         row.duration_ms.to_string(),
-        format!(
-            "{}.{:06}",
-            estimate / MICROS_IN_ONE,
-            estimate % MICROS_IN_ONE
-        ),
+        in_dollars(row.estimate_usd_micros.into()),
+        row.project.clone().unwrap_or_default(),
+        row.task_id.map_or_else(String::new, |id| id.to_string()),
+        row.repository.clone().unwrap_or_default(),
+        place.map_or(UNKNOWN, UsagePlace::as_str).to_owned(),
+        row.change.clone().unwrap_or_default(),
+        row.round
+            .map_or_else(String::new, |round| round.to_string()),
+        row.brig_worker_version.clone(),
+        row.kit_hash.clone(),
     ];
     let cells: Vec<_> = cells.iter().map(|text| cell(text)).collect();
     Ok(cells.join(","))

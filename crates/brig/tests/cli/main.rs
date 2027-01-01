@@ -17,6 +17,7 @@ mod status;
 mod task;
 mod task_repository;
 mod usage;
+mod usage_by_stage;
 mod watched_path;
 mod worker;
 mod worker_loop;

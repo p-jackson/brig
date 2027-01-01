@@ -133,7 +133,7 @@ async fn run_on<B: Future<Output = ()>>(
         () = tidy_up => Ok(()),
     };
     coordinator.let_the_last_alert_go().await;
-    coordinator.record_wakes(run).await;
+    coordinator.record_stop(run).await;
     Ok(served?)
 }
 
@@ -279,6 +279,19 @@ mod tests {
         second.until_woken(&paths, &woken).await;
         second.stop().await;
         assert_eq!(wakes(&paths).await, woken);
+    }
+
+    #[tokio::test]
+    async fn a_stop_says_when_it_was() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = Paths::under(directory.path());
+        fs::write(paths.config_file(), CONFIG).unwrap();
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let running = Running::start(&paths, &clock);
+        running.until(&paths, &[(0, 0)]).await;
+        time.pass(Duration::from_secs(30));
+        running.stop().await;
+        assert_eq!(runs(&paths).await, [(0, 30_000)]);
     }
 
     #[tokio::test]
