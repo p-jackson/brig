@@ -170,6 +170,30 @@ test.describe("a Task with Usage in every Stage", () => {
     await expect(stage).toBeInViewport({ ratio: 1 });
   });
 
+  test("the edge is shaded while there is more to the right, be it one pixel", async ({
+    home,
+    page,
+  }) => {
+    await opens(home, page, 1);
+    const table = page.locator("#usage-table");
+    const isShaded = (): Promise<boolean> =>
+      table.evaluate((table) => getComputedStyle(table).backgroundImage !== "none");
+    const left = (): Promise<number> =>
+      table.evaluate((table) => table.scrollWidth - table.clientWidth);
+    expect(await left()).toBe(0);
+    expect(await isShaded()).toBe(false);
+    await table.evaluate((table) => {
+      const widest = table.querySelector("table");
+      if (widest !== null) widest.style.width = `${(table.clientWidth + 1).toString()}px`;
+    });
+    expect(await left()).toBe(1);
+    await expect.poll(isShaded).toBe(true);
+    await table.evaluate((table) => {
+      table.scrollLeft = 1;
+    });
+    await expect.poll(isShaded).toBe(false);
+  });
+
   test("more names than are shown are counted", async ({ home, page }) => {
     await opens(home, page, 4);
     await home.spend("ada", { rows: 30, model: "model-{}" });
@@ -311,7 +335,6 @@ test.describe("a Task that waits for the Operator", () => {
   test("what is being written, selected and read stays as it is", async ({ home, page }) => {
     await opens(home, page, 2);
     await home.spend("shop-2", { rows: 3 });
-    await expect(panel(page)).toContainText("shop-2, no pane");
     await page.setViewportSize({ width: 700, height: 500 });
     await page.getByRole("link", { name: /^Send back\u2026/ }).click();
     const text = page.getByRole("textbox");
@@ -333,7 +356,7 @@ test.describe("a Task that waits for the Operator", () => {
 
     const stands = (): Promise<unknown> =>
       page.evaluate(() => ({
-        panel: document.getElementById("panel")?.scrollTop,
+        top: Math.round(document.getElementById("usage-table")?.getBoundingClientRect().top ?? 0),
         table: document.getElementById("usage-table")?.scrollLeft,
         words: getSelection()?.toString(),
         focused: document.activeElement?.id,

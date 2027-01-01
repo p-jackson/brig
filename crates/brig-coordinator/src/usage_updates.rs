@@ -52,10 +52,12 @@ impl Reading {
 }
 
 fn rest_after(took: Duration, failures: u32) -> Duration {
-    let for_the_time = SHORTEST_REST.max(took * RESTS_FOR_TIMES_THE_READING);
-    let doubled = 2_u32.saturating_pow(failures.saturating_sub(1));
-    let for_the_failures = SHORTEST_REST.saturating_mul(doubled);
-    for_the_time.max(for_the_failures.min(LONGEST_REST_AFTER_A_FAILURE))
+    if failures == 0 {
+        return SHORTEST_REST.max(took * RESTS_FOR_TIMES_THE_READING);
+    }
+    let doubled = 2_u32.saturating_pow(failures - 1);
+    let rest = SHORTEST_REST.saturating_mul(doubled);
+    rest.min(LONGEST_REST_AFTER_A_FAILURE)
 }
 
 impl FollowedUsage {
@@ -158,8 +160,8 @@ impl LastTaskUsage {
 /// reader that shows it for as long as it changes. Everyone who follows the same Task shares what was
 /// read, and nothing is read while nobody asks. After each reading the Coordinator rests from that
 /// Task for a second, or for ten times as long as the reading took if that is longer, and nobody who
-/// asks cuts that short. A reading that fails is tried again in the same way, after twice as long
-/// each time and a minute at most.
+/// asks cuts that short. After one that failed it rests for a second, then twice as long each time,
+/// and a minute at most, however long the reading took.
 pub struct TaskUsageUpdates {
     coordinator: Arc<Coordinator>,
     task: TaskId,
@@ -383,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rest_grows_with_the_reading_and_with_each_failure() {
+    fn the_rest_grows_with_the_reading_or_with_each_failure_up_to_a_minute() {
         for (took_ms, failures, rest_ms) in [
             (0, 0, 1_000),
             (100, 0, 1_000),
@@ -394,8 +396,9 @@ mod tests {
             (0, 6, 32_000),
             (0, 7, 60_000),
             (0, u32::MAX, 60_000),
-            (500, 2, 5_000),
-            (9_000, 7, 90_000),
+            (30_000, 1, 1_000),
+            (30_000, 2, 2_000),
+            (30_000, 7, 60_000),
         ] {
             let rest = rest_after(Duration::from_millis(took_ms), failures);
             assert_eq!(rest, Duration::from_millis(rest_ms));

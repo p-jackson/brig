@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, type Home, openLive, test } from "./coordinator.ts";
-import { at, decisionsOn, listens, panel, said } from "./verdicts.ts";
+import { at, card, decisionsOn, listens, panel, said } from "./verdicts.ts";
 
 test.use({
   scenario: "verdicts",
@@ -40,7 +40,7 @@ const fills = (home: Home, rows: number): void => {
      SELECT worker_id, requested_at_ms, arrived_at_ms, session_id, 'filled_' || n, model, effort,
        speed, source, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, duration_ms,
        estimate_usd_micros
-     FROM numbers, (SELECT * FROM usage_rows LIMIT 1)`,
+     FROM numbers, (SELECT * FROM usage_rows ORDER BY id DESC LIMIT 1)`,
   );
 };
 
@@ -117,48 +117,69 @@ test("figures that cannot be read take nothing else with them, and come back", a
   expect(await decisionsOn(home, 2)).toHaveLength(1);
 });
 
-for (const [width, height] of [
-  [1280, 1700],
-  [1280, 900],
-  [900, 1700],
-  [640, 1200],
-  [320, 900],
+for (const [width, height, scrolled, before] of [
+  [1280, 1700, 250, "nothing"],
+  [1280, 1700, 250, "a Task of the same height"],
+  [1280, 2200, 100, "the focus in the table"],
+  [1280, 900, 250, "nothing"],
+  [900, 1700, 250, "nothing"],
+  [640, 1200, 250, "nothing"],
+  [320, 900, 250, "nothing"],
 ] as const) {
-  const size = `${width.toString()}x${height.toString()}`;
+  const size = `${width.toString()}x${height.toString()} after ${before}`;
   test(`a restart and a slow reading leave a ready button where it is at ${size}`, async ({
     home,
     page,
   }) => {
     const first = await home.startCoordinator();
-      await home.spend("shop-2", { rows: 1 });
+    for (const worker of ["shop-3", "shop-2"]) {
+      await home.spend(worker, { rows: 1 });
       fills(home, 60_000);
-      await page.setViewportSize({ width, height });
-      await home.signIn(page);
-      await openLive(page, at(first.url, 2));
+    }
+    await page.setViewportSize({ width, height });
+    await home.signIn(page);
+    if (before === "a Task of the same height") {
+      const kept = await page.context().newPage();
+      await openLive(kept, at(first.url, 2));
+      await expect(requests(kept)).toHaveText("60,001", { timeout: 15_000 });
+      await page.bringToFront();
+      await openLive(page, at(first.url, 3));
       await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
-      await opener(page).click();
-      await isReady(page);
-      const box = await panel(page).evaluate((panel) => {
-        panel.scrollTop = 250;
-        return panel.scrollTop;
+      const other = await section(page).boundingBox();
+      await card(page, 2).click();
+      await expect(section(page)).toHaveAttribute("data-usage-of", "2");
+      await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
+      expect((await section(page).boundingBox())?.height).toBe(other?.height);
+    } else await openLive(page, at(first.url, 2));
+    await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
+    await opener(page).click();
+    await isReady(page);
+    if (before === "the focus in the table") {
+      await page.locator("#usage-table").evaluate((table) => {
+        table.focus({ preventScroll: true });
       });
-      expect(box).toBe(250);
-      await isReady(page);
-      const frames = await watchesEveryFrame(page);
-      const heights = await section(page).boundingBox();
-      await first.kill();
-      await expect(page.locator("#lost-connection")).toBeVisible();
-      await home.keepBoardOn(first.url);
-      await home.startCoordinator();
-      await expect(section(page)).toContainText(ADDING_UP, { timeout: 20_000 });
-      expect((await section(page).boundingBox())?.height).toBeCloseTo(heights?.height ?? 0, 0);
-      expect(await panel(page).evaluate((panel) => panel.scrollTop)).toBe(250);
-      await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
-      await expect(section(page)).not.toContainText(ADDING_UP);
-      await expect(section(page)).not.toHaveAttribute("style", /min-height/);
-      await isReady(page);
-      expect(await panel(page).evaluate((panel) => panel.scrollTop)).toBe(250);
-      expect(movedWhileReady(await frames())).toEqual([]);
+    }
+    const scrollTop = (): Promise<number> => panel(page).evaluate((panel) => panel.scrollTop);
+    await panel(page).evaluate((panel, scrolled) => {
+      panel.scrollTop = scrolled;
+    }, scrolled);
+    expect(await scrollTop()).toBe(scrolled);
+    await isReady(page);
+    const frames = await watchesEveryFrame(page);
+    const whole = await section(page).boundingBox();
+    await first.kill();
+    await expect(page.locator("#lost-connection")).toBeVisible();
+    await home.keepBoardOn(first.url);
+    await home.startCoordinator();
+    await expect(section(page)).toContainText(ADDING_UP, { timeout: 20_000 });
+    expect((await section(page).boundingBox())?.height).toBeCloseTo(whole?.height ?? 0, 0);
+    expect(await scrollTop()).toBe(scrolled);
+    await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
+    await expect(section(page)).not.toContainText(ADDING_UP);
+    await expect(section(page)).not.toHaveAttribute("style", /min-height/);
+    await isReady(page);
+    expect(await scrollTop()).toBe(scrolled);
+    expect(movedWhileReady(await frames())).toEqual([]);
   });
 }
 
@@ -231,4 +252,65 @@ test("a button thrown about in the window as the page changes its size has to st
   await expect(said(page)).toContainText("Not sent: the button");
   expect(await decisionsOn(home, 2)).toEqual([]);
   await isReady(page);
+});
+
+test("a ready button has to stand still again when the page puts it elsewhere and keeps its size", async ({
+  home,
+  page,
+}) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await page.setViewportSize({ width: 1280, height: 2_400 });
+  await openLive(page, at(url, 2));
+  await opener(page).click();
+  await isReady(page);
+  const [moved, isStopped] = await page.evaluate(async () => {
+    const panel = document.getElementById("panel");
+    const button = document.querySelector("button[data-sends]");
+    if (panel === null || button === null) throw new Error("the box is not open");
+    const block = document.createElement("div");
+    const end = panel.lastElementChild?.getBoundingClientRect().bottom ?? 0;
+    const spare = panel.getBoundingClientRect().bottom - end;
+    if (spare < 200) throw new Error("the panel is too long for this window");
+    block.style.height = `${(spare + 100).toString()}px`;
+    panel.append(block);
+    const frame = (): Promise<unknown> => new Promise(requestAnimationFrame);
+    await frame();
+    panel.scrollTop = 100;
+    for (let count = 0; count < 60; count += 1) await frame();
+    if (button.getAttribute("aria-disabled") !== "false") throw new Error("it is not ready");
+    const before = button.getBoundingClientRect().top;
+    block.remove();
+    panel.getBoundingClientRect();
+    panel.append(block);
+    const moved = button.getBoundingClientRect().top - before;
+    await Promise.resolve();
+    return [moved, button.getAttribute("aria-disabled") === "true"];
+  });
+  expect(moved).toBeGreaterThan(50);
+  expect(isStopped).toBe(true);
+});
+
+test("a ready button that a taller window moves has to stand still again", async ({
+  home,
+  page,
+}) => {
+  const { url } = await home.startCoordinator();
+  await home.signIn(page);
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await openLive(page, at(url, 2));
+  await opener(page).click();
+  await isReady(page);
+  await panel(page).evaluate((panel) => {
+    panel.scrollTop = panel.scrollHeight;
+  });
+  await isReady(page);
+  await page.waitForTimeout(100);
+  const before = await button(page).boundingBox();
+  const frames = await watchesEveryFrame(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect.poll(async () => (await button(page).boundingBox())?.y).not.toBe(before?.y);
+  await expect.poll(async () => (await frames()).some(({ isReady }) => !isReady)).toBe(true);
+  await isReady(page);
+  expect(movedWhileReady(await frames())).toEqual([]);
 });

@@ -17,7 +17,12 @@
       watched = used;
     }
     if (used === null) return;
-    const isHeld = used.dataset.waits !== undefined && used.dataset.usageOf === of;
+    const isWaiting = used.dataset.waits !== undefined;
+    if (!isWaiting && used.dataset.usageOf !== of) {
+      of = used.dataset.usageOf;
+      height = used.getBoundingClientRect().height;
+    }
+    const isHeld = isWaiting && used.dataset.usageOf === of;
     const least = isHeld ? `${height}px` : "";
     if (used.style.minHeight !== least) used.style.minHeight = least;
   }).observe(document, {

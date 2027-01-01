@@ -1029,6 +1029,30 @@ button .warning,
       16px 100% no-repeat scroll;
 }
 
+@keyframes more-to-the-right {
+  from,
+  99% {
+    background: linear-gradient(
+        to left,
+        color-mix(in srgb, currentColor 22%, transparent),
+        transparent
+      )
+      right / 16px 100% no-repeat;
+  }
+
+  to {
+    background: none;
+  }
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .used {
+    background: none;
+    animation: more-to-the-right linear;
+    animation-timeline: scroll(self inline);
+  }
+}
+
 .usage {
   width: 100%;
   border-collapse: collapse;
