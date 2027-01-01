@@ -1379,6 +1379,7 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - Asking for a page or for a live region is a use of the session. A live region that stays open is not.
 - Without a session every address answers with a page that says to run `brig board`, assets and the sign-in page aside. An open board goes to that page as soon as its session ends.
 - The board checks the `Host` and `Origin` headers and has no route that changes anything on a GET. It answers only at its own address, `127.0.0.1` and the port, and not at `localhost`.
+- **No other page leads to the board.** When the browser says that another site or another port asked for a page (`Sec-Fetch-Site`), the answer is a page that says to run `brig board` or to type the address. An address that was typed, a bookmark and a link from a terminal all work. So a page on another port cannot open the board in a window of its own and place two clicks on it.
 - The cookie's name has the board's port in it, so two Coordinators on one machine keep separate sessions. The browser keeps the cookie for longer than the session lasts, and the Coordinator alone decides when a session has ended.
 - **Two limits on who can take a session.** A browser sends cookies to every port of `127.0.0.1`, so another web server the Operator opens at that address is sent the board's cookie. And the link is an argument of `browser_command`, so a process of the same user can read it from the process list in the moment before the browser redeems it.
 
@@ -1392,6 +1393,7 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - **A card** shows the title, the Change and round, which checks and reviews passed, its Worker, its Ticket identifier, why it waits, and which Tasks it holds up. For a waiting or approved Task the review marks cover every Change, and one that did not pass wins. A silent Worker is marked on the card.
   - A mark counts for as long as its result does. While the Stage is about one Change, only that one is marked, and a check or review with no result that counts has no mark. Where the marks cover every Change, one that is missing on any of them shows as not done. There are none straight after a send-back.
   - A card never says that something passed when it did not run. Checks that were "none found" and an interface review that "could not run" get a Change through, and the card shows each in those words with a sign of its own. Where the marks cover every Change, the least reassuring result shows: not passed, then not done, could not run, none found, passed.
+  - A review that a Change does not need is marked only when its last result is not a pass. It stays, as not done once it no longer counts, until that review is done again. What stands beside an approval follows the same rule.
   - Why it waits names what the Coordinator found: a send-back before, a Watched Path that matched, a Change that is not through. What only its Worker said or declared is one fixed phrase, and the panel names it.
   - A Change's key is the one thing on a card that a Worker wrote.
 - Each Project says how many of its Tasks are ready, blocked and complete, which leads to the list. A Project with nothing in progress says so and has no kanban.
@@ -1423,6 +1425,8 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 
 - **Approve, send back, reject,** for a Verdict. Approve names the commits it covers, and names what did not pass beside the button. Send back has a text box.
   - **Only a press in a page in use opens a box.** An address, a reload and the browser's own Back or Forward never leave a Decision one press or one click away, and the Coordinator takes a Decision only with the seal it put in the box that was opened. So a box needs the board's script.
+  - **A box sends only a press that began once its button had stood still for half a second.** One that came sooner, or as the second click of a double click, is not taken, and the page says so. An update that leaves the button in its place changes nothing.
+  - **A box belongs to the sign-in it was opened under.** When the browser has signed in again, the page connects anew, keeps what was written and asks for one more press.
 - **Approving a Task whose Worker has no Session listening** says so at that moment and shows `brig worker open <worker>`.
 - **No guidance from the board.** The Operator answers a stuck Worker in its pane, or through `brig task guide`.
 - **Release,** for a stuck or silent Worker, after a warning that unpushed work is lost. It has an optional box for a reason.

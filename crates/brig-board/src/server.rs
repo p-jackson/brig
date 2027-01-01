@@ -169,6 +169,8 @@ pub mod tests {
             };
             let policy = answer.header(header::CONTENT_SECURITY_POLICY);
             assert_eq!(policy, Some(POLICY));
+            let opener = HeaderName::from_static("cross-origin-opener-policy");
+            assert_eq!(answer.header(opener), Some("same-origin"));
             answer
         }
 
@@ -384,6 +386,33 @@ pub mod tests {
                 let request = pages.signed_in(method, path).header(name, value);
                 let answer = pages.send(request, Body::empty()).await;
                 assert_eq!(answer.status, expected, "{name}");
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn no_page_opens_from_another_site_or_another_port() {
+        on_pages(async |pages| {
+            let paths = ["/", "/in-progress", "/tasks?task=1", "/sign-in", "/nowhere"];
+            for path in paths {
+                for from in ["same-site", "cross-site", "anything"] {
+                    let request = pages.signed_in(Method::GET, path);
+                    let request = request.header("sec-fetch-site", from);
+                    let answer = pages.send(request, Body::empty()).await;
+                    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path} {from}");
+                    assert!(answer.body.contains("Another page led here"), "{path}");
+                    assert!(answer.body.contains("<code>brig board</code>"), "{path}");
+                    assert!(!answer.body.contains("<script"), "{path}");
+                    assert_eq!(answer.header(header::SET_COOKIE), None);
+                }
+                let expected = pages.ask(Method::GET, path).await.status;
+                for from in ["none", "same-origin"] {
+                    let request = pages.signed_in(Method::GET, path);
+                    let request = request.header("sec-fetch-site", from);
+                    let answer = pages.send(request, Body::empty()).await;
+                    assert_eq!(answer.status, expected, "{path} {from}");
+                }
             }
         })
         .await;

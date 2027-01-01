@@ -1,17 +1,16 @@
-import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, type Home, openLive, test } from "./coordinator.ts";
 import {
+  anotherPort,
   at,
   card,
   changed,
   decisionsOn,
+  expectNotFromElsewhere,
   givesAnotherVerdict,
   listens,
   panel,
@@ -172,9 +171,9 @@ test("it is not offered while a Change is unbuilt, by whichever way it is asked 
     return [answer.status, await answer.text()];
   }, body);
   expect(answer).toEqual([
-    400,
-    "This box was not opened by a press in this page. Nothing was recorded. Press Back and open " +
-      "it again.",
+    409,
+    "This box was not opened by a press in this page, or you have signed in to the board again " +
+      "since. Nothing was recorded. Reload the page and open the box again.",
   ]);
   expect(await decisionsOn(home, 1)).toHaveLength(1);
 });
@@ -327,7 +326,7 @@ test("two clicks on the link approve nothing, and two on the button approve once
   await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
-  await expect(said(page)).toBeEmpty();
+  await expect(said(page)).toContainText("that was one of several quick clicks");
   expect(await decisionsOn(home, 2)).toEqual([]);
 
   const named = { task: "2", verdict, seal: await sealOf(page), at: "/tasks" };
@@ -442,20 +441,21 @@ for (const key of ["Enter", "Space"]) {
     const { url } = await home.startCoordinator();
     await home.signIn(page);
     const verdict = (await verdictOf(home, 4)).toString();
-    const other = createServer((_, answer) => {
-      answer.setHeader("content-type", "text/html");
-      answer.end("<!doctype html><title>Hold the key</title><p>Hold the key</p>");
-    });
-    other.listen(0, "127.0.0.1");
-    await once(other, "listening");
-    const { port } = other.address() as AddressInfo;
+    const other = await anotherPort();
+    const holds = async (): Promise<void> => {
+      for (let repeat = 0; repeat < 30; repeat += 1) {
+        await page.keyboard.down(key);
+        await page.waitForTimeout(40);
+      }
+      await page.keyboard.up(key);
+    };
     for (const link of [
       at(url, 4, `&approve=${verdict}#approve-4-text-sends`),
       at(url, 4, "#open-approve"),
       at(url, 4, `&reject=${verdict}#reject-4-text-sends`),
       at(url, 4, "#open-reject"),
     ]) {
-      await page.goto(`http://127.0.0.1:${port.toString()}/`);
+      await page.goto(other.url);
       await page.evaluate((link) => {
         addEventListener("keydown", () => {
           location.assign(link);
@@ -463,12 +463,15 @@ for (const key of ["Enter", "Space"]) {
       }, link);
       await page.keyboard.down(key);
       await page.waitForURL((address) => address.href.startsWith(url));
+      await expectNotFromElsewhere(page);
+      await holds();
+      await expectNotFromElsewhere(page);
+
+      await page.goto("about:blank");
+      await page.keyboard.down(key);
+      await page.goto(link);
       await expectChoice(page, 4);
-      for (let repeat = 0; repeat < 30; repeat += 1) {
-        await page.keyboard.down(key);
-        await page.waitForTimeout(40);
-      }
-      await page.keyboard.up(key);
+      await holds();
       await expectChoice(page, 4);
     }
     other.close();
@@ -515,7 +518,10 @@ test("a reload, and the browser's own Back and Forward, leave nothing to approve
     await approve(page).focus();
     await page.keyboard.press("Enter");
     await page.keyboard.press("Space");
-    await expect(said(page)).toBeEmpty();
+    await expect(said(page)).toHaveText(
+      "Nothing was sent: this box was not opened by a press in this page. Press Back and open it " +
+        "again.",
+    );
     expect(await decisionsOn(home, 2)).toEqual([]);
   };
   await openLive(page, at(url, 2));
@@ -571,7 +577,9 @@ test("a button that a live update has moved waits before it takes a click", asyn
   await page.waitForTimeout(700);
   await expect(approve(page)).toHaveAttribute("aria-disabled", "false");
   await page.mouse.up();
-  await expect(said(page)).toBeEmpty();
+  await expect(said(page)).toHaveText(
+    "Not sent: the button was not ready. It is ready now: press it once.",
+  );
   expect(await decisionsOn(home, 2)).toEqual([]);
 });
 
