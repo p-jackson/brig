@@ -32,7 +32,12 @@ async fn all_tasks(cx: &Cx) -> Result<impl View> {
 const fn changes_a_task(update: Update) -> bool {
     match update {
         Update::Task(_) | Update::Project | Update::Silence | Update::Status => true,
-        Update::Workers | Update::Panes | Update::Repositories | Update::BoardSessions => false,
+        Update::Workers
+        | Update::Panes
+        | Update::Repositories
+        | Update::BoardSessions
+        | Update::Refusals
+        | Update::Leftovers => false,
     }
 }
 

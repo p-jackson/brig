@@ -54,6 +54,8 @@ pub struct Leftover {
     pub id: i64,
     /// The Task it is of.
     pub task: TaskId,
+    /// The title of that Task.
+    pub title: String,
     /// When it was kept.
     pub kept_at: Timestamp,
     /// Where it is. For a commit this is the registered checkout that holds it.
@@ -250,6 +252,7 @@ impl Coordinator {
             let alone = coordinator.reviewing.alone(task).await;
             let review = coordinator.lay_out(task).await;
             drop(alone);
+            coordinator.feed.tell(Update::Leftovers);
             coordinator.tidy_up_worktrees(Some(task)).await;
             let review = review?;
             coordinator.store.to_review(task).await?;
@@ -270,6 +273,7 @@ impl Coordinator {
                 Leftover {
                     id: leftover.id,
                     task: leftover.task,
+                    title: leftover.title,
                     kept_at: leftover.kept_at,
                     path,
                     commit,
@@ -437,7 +441,7 @@ impl Coordinator {
                 leftover
             } else {
                 let at = self.clock.now();
-                self.store.keep_as_leftover(before.id, at).await?
+                self.keep_as_leftover(before.id, at).await?
             };
             return Err(OpenReviewError::CheckoutGone {
                 path: path.into(),
@@ -653,10 +657,19 @@ impl Coordinator {
         let at = self.clock.now();
         if is_gone {
             self.store.record_deleted_worktree(over.id, at).await?;
+            if over.leftover.is_some() {
+                self.feed.tell(Update::Leftovers);
+            }
         } else if over.leftover.is_none() {
-            self.store.keep_as_leftover(over.id, at).await?;
+            self.keep_as_leftover(over.id, at).await?;
         }
         Ok(())
+    }
+
+    async fn keep_as_leftover(&self, worktree: i64, at: Timestamp) -> Result<i64, StoreError> {
+        let leftover = self.store.keep_as_leftover(worktree, at).await?;
+        self.feed.tell(Update::Leftovers);
+        Ok(leftover)
     }
 }
 

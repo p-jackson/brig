@@ -33,6 +33,7 @@ pub struct StoredWorktree {
 pub struct StoredLeftover {
     pub id: i64,
     pub task: TaskId,
+    pub title: String,
     pub kept_at: Timestamp,
     pub commit: Option<KeptCommit>,
 }
@@ -276,16 +277,19 @@ impl Store {
     pub async fn leftovers(&self) -> Result<Vec<StoredLeftover>, StoreError> {
         query!(
             r#"SELECT leftovers.id AS "id!", review_worktrees.task_id AS "task_id!",
-                   kept_at_ms AS "kept_at_ms!", NULL AS "commit?: String",
+                   tasks.title AS "title!", kept_at_ms AS "kept_at_ms!", NULL AS "commit?: String",
                    NULL AS "checkout?: String"
                FROM leftovers JOIN review_worktrees ON leftover_id = leftovers.id
+                   JOIN tasks ON tasks.id = review_worktrees.task_id
                WHERE deleted_at_ms IS NULL
                UNION ALL
-               SELECT leftovers.id, claims.task_id, kept_at_ms, moves.head, workers.checkout
+               SELECT leftovers.id, claims.task_id, tasks.title, kept_at_ms, moves.head,
+                   workers.checkout
                FROM leftovers JOIN kept_commits ON leftover_id = leftovers.id
                    JOIN moves ON moves.id = kept_commits.move_id
                    JOIN claims ON claims.id = moves.claim_id
                    JOIN workers ON workers.id = claims.worker_id
+                   JOIN tasks ON tasks.id = claims.task_id
                WHERE deleted_at_ms IS NULL
                ORDER BY 1"#
         )
@@ -300,6 +304,7 @@ impl Store {
                 commit: commit.transpose()?,
                 id: row.id,
                 task: TaskId(row.task_id),
+                title: row.title,
                 kept_at: Timestamp::from_millisecond(row.kept_at_ms).map_err(undecodable)?,
             })
         })

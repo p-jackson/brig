@@ -29,7 +29,7 @@ const MOST_BYTES_OF_ONE: u64 = 64 * 1024;
 const MOST_BYTES: u64 = 512 * 1024;
 const MOST_ELEMENTS: usize = 20_000;
 const MOST_LINES: usize = 50_000;
-const MOST_DRAWN: usize = 100;
+pub const MOST_DRAWN: usize = 100;
 
 #[page("/follow-ups")]
 async fn every_follow_up(cx: &Cx) -> Result<impl View> {
@@ -396,7 +396,7 @@ async fn list(cx: &Cx, address: Address) -> Result<impl View> {
     })
 }
 
-fn more_than(all: usize, drawn: &[Item]) -> Option<String> {
+pub fn more_than<T>(all: usize, drawn: &[T]) -> Option<String> {
     match all.saturating_sub(drawn.len()) {
         0 => None,
         1 => Some("There is 1 more, which is not shown.".into()),

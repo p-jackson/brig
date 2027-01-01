@@ -16,15 +16,21 @@ use tonic::{Code, Status};
 
 use crate::alerts::Alerts;
 use crate::store::Store;
-use crate::{Coordinator, StoreError};
+use crate::workers::to_its_end;
+use crate::{Coordinator, StoreError, Update};
 
 const BETWEEN_WRITES: Duration = Duration::from_secs(1);
 
 /// The Refusals of one kind that one Worker was given. Nothing in it is a Worker's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusalRow {
-    /// The name of the Worker, known from the port that was called.
+    /// The id of the Worker, known from the port that was called. Names are used again, and ids
+    /// never are.
+    pub worker_id: i64,
+    /// The name of the Worker.
     pub worker: String,
+    /// Whether the Worker was removed since.
+    pub is_removed: bool,
     /// The kind.
     pub kind: RefusalRowKind,
     /// How many there were.
@@ -43,6 +49,26 @@ pub struct RefusalRow {
     pub task: Option<TaskId>,
     /// The field of the request that failed in the last one, when one did.
     pub field: Option<String>,
+}
+
+impl RefusalRow {
+    /// Whether the row counts among those the Operator still has to look at: it is of the boundary
+    /// group and holds a Refusal the Operator has not seen.
+    #[must_use]
+    pub fn is_to_be_seen(&self) -> bool {
+        self.kind.group() == RefusalGroup::Boundary && !self.is_seen
+    }
+}
+
+/// What the Operator was shown of one row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownRefusals {
+    /// The id of the Worker.
+    pub worker_id: i64,
+    /// The kind.
+    pub kind: RefusalRowKind,
+    /// How many Refusals the row held then.
+    pub count: u64,
 }
 
 pub type Unwritten = BTreeMap<(i64, RefusalRowKind), Folded>;
@@ -136,19 +162,40 @@ impl Coordinator {
     /// Every Refusal there was, by the Worker's name and then in the order of the kinds.
     pub async fn refusals(&self) -> Result<Vec<RefusalRow>, StoreError> {
         self.write_refusals().await?;
+        self.written_refusals().await
+    }
+
+    /// The same rows without what was refused in the last second, which is not written yet. For a
+    /// reader that follows [`Update::Refusals`], so that reading writes nothing.
+    pub async fn written_refusals(&self) -> Result<Vec<RefusalRow>, StoreError> {
         let mut rows = self.store.refusals().await?;
-        rows.sort_by(|a, b| (&a.worker, a.kind).cmp(&(&b.worker, b.kind)));
+        rows.sort_by(|a, b| {
+            let (of_a, of_b) = ((&a.worker, a.worker_id), (&b.worker, b.worker_id));
+            (of_a, a.kind).cmp(&(of_b, b.kind))
+        });
         Ok(rows)
     }
 
-    /// How many rows of the boundary group hold a Refusal the Operator has not seen.
+    /// How many rows the Operator still has to look at.
     pub async fn unseen_refusals(&self) -> Result<usize, StoreError> {
-        self.write_refusals().await?;
-        let kinds = self.store.kinds_of_rows_not_seen().await?;
-        Ok(kinds
-            .into_iter()
-            .filter(|kind| kind.group() == RefusalGroup::Boundary)
-            .count())
+        let rows = self.refusals().await?;
+        Ok(rows.iter().filter(|row| row.is_to_be_seen()).count())
+    }
+
+    /// Marks as seen what the Operator was shown, and nothing that was refused since. Only the board
+    /// calls this. Once begun this runs to its end, also when the caller stops waiting for it.
+    pub async fn mark_refusals_seen(
+        self: &Arc<Self>,
+        shown: Vec<ShownRefusals>,
+    ) -> Result<(), StoreError> {
+        let coordinator = Arc::clone(self);
+        to_its_end(async move {
+            if coordinator.store.mark_refusals_seen(&shown).await? {
+                coordinator.feed.tell(Update::Refusals);
+            }
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn write_refusals(&self) -> Result<(), StoreError> {
@@ -171,6 +218,7 @@ impl Coordinator {
         loop {
             self.refusals.added.notified().await;
             self.write_refusals_or_log().await;
+            self.feed.tell(Update::Refusals);
             self.clock.sleep(BETWEEN_WRITES).await;
         }
     }
@@ -238,6 +286,7 @@ impl Recorder {
 
 #[cfg(test)]
 pub mod tests {
+    use brig_domain::WorkerRemoval;
     use sqlx::query_scalar;
     use tokio::task::yield_now;
 
@@ -294,7 +343,13 @@ pub mod tests {
         ada.record(malformed, last);
 
         let row = |worker: &str, kind, count, last_at| RefusalRow {
+            worker_id: if worker == "ada" {
+                ada.worker
+            } else {
+                grace.worker
+            },
             worker: worker.into(),
+            is_removed: false,
             kind,
             count,
             first_at: Timestamp::constant(1, 0),
@@ -431,5 +486,108 @@ pub mod tests {
             (not_seen[0].worker.as_str(), not_seen[0].count),
             ("grace", 2)
         );
+    }
+
+    async fn shown(coordinator: &Coordinator) -> Vec<ShownRefusals> {
+        let rows = coordinator.written_refusals().await.unwrap();
+        let shown = rows.iter().map(|row| ShownRefusals {
+            worker_id: row.worker_id,
+            kind: row.kind,
+            count: row.count,
+        });
+        shown.collect()
+    }
+
+    #[tokio::test]
+    async fn only_what_was_shown_is_marked_however_soon_another_one_comes() {
+        let clock = Clock::set_at(Timestamp::constant(1, 0)).1;
+        let served = Served::new(clock).await;
+        let coordinator = &served.coordinator;
+        let ada = recorder(&served, "ada").await;
+        let (rate, size) = (RefusalRowKind::Rate, RefusalRowKind::Size);
+        ada.record(rate, Detail::default());
+        coordinator.write_refusals().await.unwrap();
+        let before = shown(coordinator).await;
+        ada.record(rate, Detail::default());
+        ada.record(size, Detail::default());
+        assert_eq!(shown(coordinator).await, before, "they are folded");
+        let mark = coordinator.mark_refusals_seen(before.clone());
+        mark.await.unwrap();
+        assert_eq!(coordinator.unseen_refusals().await.unwrap(), 2);
+
+        let all = shown(coordinator).await;
+        let mark = coordinator.mark_refusals_seen(all);
+        mark.await.unwrap();
+        assert_eq!(coordinator.unseen_refusals().await.unwrap(), 0);
+        let late = coordinator.mark_refusals_seen(before);
+        late.await.unwrap();
+        assert_eq!(coordinator.unseen_refusals().await.unwrap(), 0);
+        ada.record(rate, Detail::default());
+        assert_eq!(coordinator.unseen_refusals().await.unwrap(), 1);
+
+        let more_than_there_are = ShownRefusals {
+            worker_id: ada.worker,
+            kind: rate,
+            count: u64::MAX,
+        };
+        let mark = coordinator.mark_refusals_seen(vec![more_than_there_are]);
+        mark.await.unwrap();
+        ada.record(rate, Detail::default());
+        assert_eq!(coordinator.unseen_refusals().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_removed_worker_keeps_its_rows_apart_from_one_of_the_same_name() {
+        let served = Served::new(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let first = recorder(&served, "ada").await;
+        first.record(RefusalRowKind::Rate, Detail::default());
+        let removal = WorkerRemoval {
+            name: "ada".parse().unwrap(),
+            id: None,
+            is_forced: false,
+        };
+        let removed = coordinator.remove_worker(removal, Door::Socket);
+        removed.await.unwrap();
+        coordinator.free_worker_name(first.worker).await.unwrap();
+        let second = recorder(&served, "ada").await;
+        second.record(RefusalRowKind::Identity, Detail::default());
+        second.record(RefusalRowKind::Rate, Detail::default());
+        let rows = coordinator.refusals().await.unwrap();
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|row| (row.worker_id, row.is_removed, row.kind))
+            .collect();
+        let expected = [
+            (first.worker, true, RefusalRowKind::Rate),
+            (second.worker, false, RefusalRowKind::Identity),
+            (second.worker, false, RefusalRowKind::Rate),
+        ];
+        assert_eq!(rows, expected);
+        assert_eq!(coordinator.unseen_refusals().await.unwrap(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_flood_is_told_at_most_once_a_second() {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let served = Served::new(clock).await;
+        let coordinator = &served.coordinator;
+        let ada = recorder(&served, "ada").await;
+        let mut updates = coordinator.updates();
+        ada.record(RefusalRowKind::Rate, Detail::default());
+        while updates.next().await != Some(Update::Refusals) {}
+        for _ in 0..1_000 {
+            ada.record(RefusalRowKind::Rate, Detail::default());
+            coordinator.refusals().await.unwrap();
+        }
+        let quiet = async { while updates.next().await != Some(Update::Refusals) {} };
+        let real_time = Clock::system();
+        tokio::select! {
+            () = quiet => panic!("it was told again within the second"),
+            () = real_time.sleep(Duration::from_millis(50)) => {}
+        }
+        time.pass(BETWEEN_WRITES);
+        while updates.next().await != Some(Update::Refusals) {}
+        assert_eq!(counts(coordinator).await, [(RefusalRowKind::Rate, 1_001)]);
     }
 }

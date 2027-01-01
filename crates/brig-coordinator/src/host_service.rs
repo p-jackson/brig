@@ -1907,9 +1907,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_socket_has_no_call_that_approves() {
+    async fn the_socket_has_no_call_that_approves_or_marks_refusals_seen() {
         let served = Served::new(Clock::system()).await;
-        for name in ["Approve", "ApproveTask", "TaskApproved"] {
+        for name in [
+            "Approve",
+            "ApproveTask",
+            "TaskApproved",
+            "MarkRefusals",
+            "MarkRefusalsSeen",
+        ] {
             let path = format!("/brig.host.v1.HostService/{name}");
             let mut client = Grpc::new(served.host_channel().await);
             client.ready().await.unwrap();

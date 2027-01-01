@@ -5,7 +5,7 @@ use sqlx::query;
 
 use super::Store;
 use crate::refusals::Unwritten;
-use crate::{RefusalRow, StoreError};
+use crate::{RefusalRow, ShownRefusals, StoreError};
 
 impl Store {
     pub async fn add_refusals(&self, refusals: &Unwritten) -> Result<(), StoreError> {
@@ -46,14 +46,16 @@ impl Store {
 
     pub async fn refusals(&self) -> Result<Vec<RefusalRow>, StoreError> {
         query!(
-            "SELECT workers.name AS worker, kind, count, seen_count, first_at_ms, last_at_ms,
-                 call, reason, task_id, field
-             FROM refusals JOIN workers ON workers.id = refusals.worker_id
-             ORDER BY workers.name"
+            r#"SELECT worker_id, workers.name AS worker,
+                   workers.removed_at_ms IS NOT NULL AS "is_removed!: bool", kind, count, seen_count,
+                   first_at_ms, last_at_ms, call, reason, task_id, field
+               FROM refusals JOIN workers ON workers.id = refusals.worker_id"#
         )
         .try_map(|row| {
             Ok(RefusalRow {
+                worker_id: row.worker_id,
                 worker: row.worker,
+                is_removed: row.is_removed,
                 kind: kind(&row.kind)?,
                 count: row.count.unsigned_abs(),
                 first_at: time(row.first_at_ms)?,
@@ -72,12 +74,25 @@ impl Store {
         .map_err(StoreError::Read)
     }
 
-    pub async fn kinds_of_rows_not_seen(&self) -> Result<Vec<RefusalRowKind>, StoreError> {
-        query!("SELECT kind FROM refusals WHERE seen_count < count")
-            .try_map(|row| kind(&row.kind))
-            .fetch_all(&self.pool)
-            .await
-            .map_err(StoreError::Read)
+    pub async fn mark_refusals_seen(&self, shown: &[ShownRefusals]) -> Result<bool, StoreError> {
+        let mut transaction = self.begin_change().await?;
+        let mut is_changed = false;
+        for shown in shown {
+            let kind = shown.kind.as_str();
+            let count = i64::try_from(shown.count).unwrap_or(i64::MAX);
+            let marked = query!(
+                "UPDATE refusals SET seen_count = min(count, ?3)
+                 WHERE worker_id = ?1 AND kind = ?2 AND seen_count < min(count, ?3)",
+                shown.worker_id,
+                kind,
+                count
+            )
+            .execute(&mut *transaction)
+            .await?;
+            is_changed |= marked.rows_affected() > 0;
+        }
+        transaction.commit().await?;
+        Ok(is_changed)
     }
 }
 
