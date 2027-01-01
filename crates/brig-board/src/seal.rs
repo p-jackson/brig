@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use brig_domain::{DecisionKind, TaskId, VerdictId};
+use brig_domain::TaskId;
 use sha2::{Digest, Sha256};
 use topcoat::context::{Cx, context};
 
@@ -16,8 +16,8 @@ impl Seals {
         Ok(Self(secret))
     }
 
-    pub fn of(&self, session: &str, kind: DecisionKind, task: TaskId, of: VerdictId) -> String {
-        let sealed = format!("{session} {} {task} {of}", kind.as_str());
+    pub fn of(&self, session: &str, act: &str, task: TaskId, of: i64) -> String {
+        let sealed = format!("{session} {act} {task} {of}");
         let seal = Sha256::new().chain_update(self.0).chain_update(sealed);
         let mut digits = String::new();
         for byte in seal.finalize() {
@@ -27,7 +27,7 @@ impl Seals {
     }
 }
 
-pub fn seal_of(cx: &Cx, kind: DecisionKind, task: TaskId, verdict: VerdictId) -> String {
+pub fn seal_of(cx: &Cx, act: &str, task: TaskId, of: i64) -> String {
     let seals: &Seals = context(cx);
-    seals.of(secret_of_the_session(cx), kind, task, verdict)
+    seals.of(secret_of_the_session(cx), act, task, of)
 }

@@ -1,5 +1,5 @@
 {
-  const FORM = "form[data-decision]";
+  const FORM = "form[data-box]";
   const SETTLING = 500;
   const APART = 500;
   const CATCHING_UP = 8000;
@@ -48,7 +48,7 @@
 
   const draftIn = (id) => `written in ${id}`;
   const draftOf = (form) => draftIn(form.id);
-  const nameOf = (form) => form.dataset.decision;
+  const nameOf = (form) => form.dataset.box;
   const formOf = (send) => {
     const form = document.querySelector(FORM);
     return form !== null && nameOf(form) === send.name ? form : null;
@@ -137,19 +137,39 @@
     return false;
   };
 
+  const wordingOf = (send) =>
+    send.isRelease
+      ? {
+          of: `the release of Task ${send.task}`,
+          done: "released",
+          recorded: `Task ${send.task} is released.`,
+          refused:
+            `Task ${send.task} was not released: it does not stand any more as it did when you ` +
+            "opened this box.",
+          again: "If it can still be released, press again: a Claim is released only once.",
+        }
+      : {
+          of: `your Decision on Task ${send.task}`,
+          done: "decided",
+          recorded: `Your Decision on Task ${send.task} is recorded.`,
+          refused:
+            `Your Decision on Task ${send.task} was not recorded: Verdict ${send.verdict} does ` +
+            "not wait for you any more.",
+          again:
+            "While it still waits for you, send it again: a Verdict takes one Decision only.",
+        };
+
   const outcomeOf = async (send, action, body) => {
-    const of = `your Decision on Task ${send.task}`;
+    const { of, done, recorded, refused, again } = wordingOf(send);
     const isKept = send.text === undefined ? "" : " What you wrote is kept.";
     try {
       const answer = await fetch(action, { method: "POST", body });
       if (answer.redirected) {
         const to = new URL(answer.url);
-        const names = to.searchParams;
-        if (names.has("decided")) {
-          return { words: `Y${of.slice(1)} is recorded.`, to: `${to.pathname}${to.search}#decided` };
+        if (to.searchParams.has(done)) {
+          return { words: recorded, to: `${to.pathname}${to.search}#${done}` };
         }
-        const why = `Verdict ${send.verdict} does not wait for you any more`;
-        return { words: `Y${of.slice(1)} was not recorded: ${why}.${isKept}` };
+        return { words: `${refused}${isKept}` };
       }
       if (answer.status === 409) {
         const why = "Nothing was recorded: you signed in to the board again after this page was opened.";
@@ -165,8 +185,7 @@
       return {
         words:
           `The answer was lost, so it is not known whether ${of} was recorded.${isKept} Once the ` +
-          "Coordinator answers, this page says how the Task stands. While it still waits for you, " +
-          "send it again: a Verdict takes one Decision only.",
+          `Coordinator answers, this page says how the Task stands. ${again}`,
       };
     }
   };
@@ -177,13 +196,14 @@
     event.preventDefault();
     if (pressed !== form) return;
     pressed = null;
-    const { task, verdict, text } = form.elements;
+    const { task, verdict, claim, text } = form.elements;
     const send = {
       name: nameOf(form),
       form: form.id,
       draft: draftOf(form),
       task: task.value,
-      verdict: verdict.value,
+      verdict: verdict?.value,
+      isRelease: claim !== undefined,
       text: text?.value,
     };
     if (underWay.has(send.name)) return;
@@ -361,7 +381,7 @@
     settle();
     speak();
   }).observe(document, {
-    attributeFilter: ["aria-disabled", "data-decision", "data-opened", "hidden", "id", "readonly", "type", "value"],
+    attributeFilter: ["aria-disabled", "data-box", "data-opened", "hidden", "id", "readonly", "type", "value"],
     characterData: true,
     childList: true,
     subtree: true,

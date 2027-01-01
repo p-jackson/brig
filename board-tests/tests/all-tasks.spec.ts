@@ -106,13 +106,17 @@ test.describe("with Tasks in every state", () => {
           "Written by a Worker",
         ]);
       }
+      const heldUp = page.locator("#held-up");
+      if (await heldUp.isVisible()) await expect(heldUp).toContainText("Worker shop-2 wrote at");
       const decision = page.locator("#decision");
       if (await decision.locator(".covered").isVisible()) {
         await expect(decision).toContainText("as Worker shop-1 reports it");
       }
       const rest = await page.evaluate(() => {
         const copy = document.documentElement.cloneNode(true) as HTMLElement;
-        const marked = copy.querySelectorAll("#attachments, table.changes, .causes, #decision");
+        const marked = copy.querySelectorAll(
+          "#attachments, table.changes, .causes, #decision, #held-up .said",
+        );
         for (const part of marked) part.remove();
         return copy.outerHTML;
       });

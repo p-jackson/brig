@@ -23,6 +23,16 @@ impl fmt::Display for TaskId {
     }
 }
 
+/// The number of a Claim, which no other Claim has on any Task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimId(pub i64);
+
+impl fmt::Display for ClaimId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 /// What a Task is expected to produce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskKind {

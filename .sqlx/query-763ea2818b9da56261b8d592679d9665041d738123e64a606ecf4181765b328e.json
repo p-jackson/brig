@@ -1,0 +1,81 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT stuck_reasons.claim_id, workers.name AS worker, stuck_reasons.text,\n               stuck_reasons.said_at_ms, stuck_reasons.ended_at_ms,\n               claims.start_confirmed_at_ms IS NULL\n                   OR stuck_reasons.said_at_ms < claims.start_confirmed_at_ms\n                   AS \"is_before_start!: bool\"\n           FROM stuck_reasons JOIN claims ON claims.id = stuck_reasons.claim_id\n               JOIN workers ON workers.id = claims.worker_id\n           WHERE claims.task_id = ?1 ORDER BY stuck_reasons.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "claim_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "stuck_reasons",
+            "name": "claim_id"
+          }
+        }
+      },
+      {
+        "name": "worker",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stuck_reasons",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "said_at_ms",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "stuck_reasons",
+            "name": "said_at_ms"
+          }
+        }
+      },
+      {
+        "name": "ended_at_ms",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "stuck_reasons",
+            "name": "ended_at_ms"
+          }
+        }
+      },
+      {
+        "name": "is_before_start!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "763ea2818b9da56261b8d592679d9665041d738123e64a606ecf4181765b328e"
+}

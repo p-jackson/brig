@@ -317,9 +317,10 @@ test.describe("with Tasks that folded away and a stuck Worker", () => {
     await expect(research).toContainText("0 ready, 2 blocked, 2 complete");
     const shop = page.locator(".project", { hasText: "shop" });
     await expect(shop).toContainText("1 ready, 2 blocked, 0 complete");
-    await expect(column(page, 8)).toHaveAttribute("data-column", "plan");
+    await expect(column(page, 8)).toHaveAttribute("data-column", "waiting");
     await expect(page.locator(".card")).toHaveCount(4);
     await expect(counts(page)).toContainText("2 waiting for you");
+    await expect(page.locator("[data-column=waiting] .card")).toHaveCount(2);
     await page.getByRole("link", { name: "2 waiting for you" }).click();
     await expect(page.locator(".row")).toHaveCount(2);
   });

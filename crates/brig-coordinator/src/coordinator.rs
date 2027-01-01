@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use brig_domain::{
-    HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskAndReason, TaskEdit, TaskFilter,
-    TaskId,
+    ClaimId, HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskAndReason, TaskEdit,
+    TaskFilter, TaskId,
 };
 use jiff::Timestamp;
 use tokio::sync::Notify;
@@ -24,9 +24,10 @@ use crate::silence::Listening;
 use crate::store::Store;
 use crate::waiting::Waits;
 use crate::worker_port::{OpenPort, WorkerPort};
+use crate::workers::to_its_end;
 use crate::{
-    AddedTasks, COMMIT, ChangeError, Clock, Config, Door, HostSideChange, Paths, Project,
-    ReadError, Status, StoreError, Task, TaskSummary, Update, Updates, VERSION,
+    AddedTasks, COMMIT, ChangeError, Clock, Config, Door, HostSideChange, PastClaim, Paths,
+    Project, ReadError, Status, StoreError, Task, TaskSummary, Update, Updates, VERSION,
 };
 
 const BETWEEN_SIGNS_OF_LIFE: Duration = Duration::from_secs(60);
@@ -63,20 +64,21 @@ impl Coordinator {
         board_address: SocketAddr,
     ) -> Result<(Self, UnboundedReceiver<OpenPort>), StoreError> {
         let (opened, to_serve) = unbounded_channel();
+        let feed = Feed::new();
         let coordinator = Self {
             started_at: clock.now(),
             listening: Listening::start(&clock),
             heard: Notify::new(),
             worktrees_to_tidy: Notify::new(),
             waits: Waits::new(),
-            panes: Panes::new(),
+            panes: Panes::new(feed.clone()),
             store,
             clock,
             config,
             refusals: Arc::default(),
             board_address,
             board_links: BoardLinks::default(),
-            feed: Feed::new(),
+            feed,
             fetches: Fetches::default(),
             reviewing: Reviewing::default(),
             review_worktrees: paths.review_worktrees(),
@@ -184,11 +186,45 @@ impl Coordinator {
     ) -> Result<(), ChangeError> {
         let silence = self.silence();
         let waited = self.store.release_task(release, &silence, door).await?;
+        self.tell_released(waited, release.task).await;
+        Ok(())
+    }
+
+    /// Releases a Task for the Operator at the board: ends the Claim that the page showed, and
+    /// records it. Refused when another Claim is the current one, and when its Worker is neither
+    /// stuck nor silent. Once begun this runs to its end, also when the caller stops waiting for
+    /// it.
+    pub async fn release_claim(
+        self: &Arc<Self>,
+        release: &TaskAndReason,
+        claim: ClaimId,
+    ) -> Result<(), ChangeError> {
+        let (coordinator, release) = (Arc::clone(self), release.clone());
+        to_its_end(async move {
+            let silence = coordinator.silence();
+            let released = coordinator.store.release_claim(&release, claim, &silence);
+            coordinator
+                .tell_released(released.await?, release.task)
+                .await;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn tell_released(&self, waited: Option<i64>, task: TaskId) {
         self.stop_waiting(waited);
         self.waits.look_again();
-        self.feed.tell(Update::Task(release.task));
-        self.tidy_up(Some(release.task)).await;
-        Ok(())
+        self.feed.tell(Update::Task(task));
+        self.tidy_up(Some(task)).await;
+    }
+
+    /// A Claim there is or was on a Task. None when the Task never had it.
+    pub async fn claim(
+        &self,
+        task: TaskId,
+        claim: ClaimId,
+    ) -> Result<Option<PastClaim>, ReadError> {
+        Ok(self.store.claim(task, claim).await?)
     }
 
     /// The Tasks a filter leaves, oldest first.

@@ -14,6 +14,7 @@ mod history;
 mod in_progress;
 mod page;
 mod panel;
+mod release;
 mod results;
 mod seal;
 mod server;
@@ -21,7 +22,9 @@ mod session;
 mod sign_in;
 mod standing;
 mod status;
+mod stuck;
 mod tree;
 mod verdict;
+mod workers;
 
 pub use server::Board;

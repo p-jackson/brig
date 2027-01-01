@@ -79,7 +79,7 @@ pub mod tests {
     use std::{env, fs};
 
     use brig_coordinator::{COMMIT, Clock, ClockHands, Paths, VERSION, with_coordinator};
-    use brig_domain::{DecisionKind, TaskId, VerdictId};
+    use brig_domain::TaskId;
     use hyper::http::request::Builder;
     use jiff::Timestamp;
     use topcoat::Result;
@@ -174,9 +174,8 @@ pub mod tests {
             answer
         }
 
-        pub fn seal(&self, kind: DecisionKind, task: i64, verdict: i64) -> String {
-            let (task, verdict) = (TaskId(task), VerdictId(verdict));
-            self.seals.of(&self.session, kind, task, verdict)
+        pub fn seal(&self, act: &str, task: i64, of: i64) -> String {
+            self.seals.of(&self.session, act, TaskId(task), of)
         }
 
         pub async fn ask(&self, method: Method, path: &str) -> Answer {

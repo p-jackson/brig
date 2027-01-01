@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brig_domain::{
-    Cause, ChangeProgress, ChangeValues, ChecksResult, Examination, MatchedPath, Outcome, Priority,
-    Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
+    Cause, ChangeProgress, ChangeValues, ChecksResult, ClaimId, Examination, MatchedPath, Outcome,
+    Priority, Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
 };
 use jiff::Timestamp;
 
-use crate::{Approved, Attachment, SentBack, StuckReason, Verdict};
+use crate::{Approved, Attachment, ClaimEnd, SentBack, StuckReason, Verdict};
 
 /// What came of adding Tasks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +87,8 @@ pub struct OpenedPullRequest {
 /// A Worker's hold on a Task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
+    /// Its number.
+    pub id: ClaimId,
     /// The Worker's name.
     pub worker: String,
     /// Where it stands: its Stage and what the Coordinator accepts next.
@@ -109,6 +111,16 @@ pub struct Claim {
     /// Whether a Move under it dropped an approval. From then on only a Verdict that asks for the
     /// Operator's review is accepted.
     pub was_approval_dropped: bool,
+}
+
+/// A Claim as it is kept, also after it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastClaim {
+    /// The name of the Worker it belongs to.
+    pub worker: String,
+    /// How the host side ended it, when it did. None while it is held, and when the Worker
+    /// completed the Task.
+    pub lost_as: Option<ClaimEnd>,
 }
 
 /// A Task in full.

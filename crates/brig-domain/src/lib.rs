@@ -9,6 +9,7 @@ mod decision;
 mod duration;
 mod edit;
 mod hex;
+mod hidden;
 mod history;
 mod malformed;
 mod markdown;
@@ -46,6 +47,7 @@ pub use commit::{CommitId, NotACommitId};
 pub use decision::{DecisionKind, NewApproval, NewRejection, NewSendBack, VerdictId};
 pub use duration::in_words;
 pub use edit::{NewValue, TaskEdit, TaskFields};
+pub use hidden::with_hidden_shown;
 pub use history::HistoryFilter;
 pub use malformed::Malformed;
 pub use markdown::{RenderedMarkdown, summary_line, unformatted};
@@ -66,7 +68,9 @@ pub use repository::{GitHubRepository, NewRepository, RepositoryEdit, Repository
 pub use review::{ChecksResult, GivenReview, ReviewResult, Reviewer};
 pub use split::{DroppedChange, revised_by};
 pub use stage::Stage;
-pub use task::{NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState};
+pub use task::{
+    ClaimId, NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState,
+};
 pub use verdict::{
     Cause, CausesOfChange, ChangeInVerdict, ClaimMarks, CoveredCommit, CoveredCommits,
     GivenVerdict, Recommendation,

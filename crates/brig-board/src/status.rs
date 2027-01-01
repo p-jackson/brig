@@ -49,7 +49,7 @@ pub async fn status(cx: &Cx) -> Result<impl View> {
     })
 }
 
-fn whole_minutes(uptime: Duration) -> String {
+pub fn whole_minutes(uptime: Duration) -> String {
     match uptime.as_secs() / MINUTE {
         0 => "less than a minute".into(),
         minutes => in_words(Duration::from_secs(minutes * MINUTE)),

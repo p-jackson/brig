@@ -128,6 +128,7 @@ async fn run_on<B: Future<Output = ()>>(
         result = serve(Arc::clone(&coordinator), socket, worker_ports, board, stop) => result,
         never = coordinator.record_signs_of_life(run) => never,
         never = coordinator.watch_for_silence() => never,
+        never = coordinator.tell_when_panes_are_known() => never,
         () = tidy_up => Ok(()),
     };
     coordinator.record_wakes(run).await;

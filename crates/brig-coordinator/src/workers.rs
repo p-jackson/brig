@@ -45,6 +45,8 @@ pub struct Worker {
     pub standing: WorkerStanding,
     /// When the Coordinator last accepted a call from it. None when it never has.
     pub last_check_in_at: Option<Timestamp>,
+    /// How long ago that was.
+    pub quiet_for: Option<Duration>,
     /// Whether one of its Sessions is listening, because a `Wait` is held for the Worker.
     pub is_listening: bool,
     /// Whether a pane is open on it, because a `HoldPane` is held for the Worker.
@@ -243,6 +245,10 @@ impl Coordinator {
     pub async fn workers(&self) -> Result<Vec<Worker>, StoreError> {
         let workers = self.store.workers().await?;
         let silence = self.silence();
+        let since = |at| {
+            let time = silence.now.duration_since(at);
+            time.try_into().unwrap_or_default()
+        };
         Ok(workers
             .into_iter()
             .map(|worker| Worker {
@@ -252,10 +258,8 @@ impl Coordinator {
                 is_silent: worker.held_task.is_some()
                     && !worker.waits_for_review
                     && silence.is_silent(worker.id),
-                idle_for: worker.idle_since.map(|since| {
-                    let idle = silence.now.duration_since(since);
-                    idle.try_into().unwrap_or_default()
-                }),
+                idle_for: worker.idle_since.map(since),
+                quiet_for: worker.last_check_in_at.map(since),
                 task: worker.held_task,
                 port: worker.port,
                 name: worker.name,
@@ -381,6 +385,7 @@ pub mod tests {
             kits: Some(vec!["org/one:1".into()]),
             standing: WorkerStanding::Live,
             last_check_in_at: None,
+            quiet_for: None,
             is_listening: false,
             pane: PaneStanding::NoPane,
             port: first.port,
