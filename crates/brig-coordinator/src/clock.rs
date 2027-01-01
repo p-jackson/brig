@@ -31,7 +31,7 @@ pub struct Moment {
 }
 
 impl Moment {
-    fn passed(self) -> Duration {
+    pub fn passed(self) -> Duration {
         self.awake + self.asleep
     }
 }

@@ -1,23 +1,24 @@
-use std::sync::Arc;
 use std::time::Duration;
 
-use brig_coordinator::{ReadError, TaskUsageUpdates};
+use brig_coordinator::{LastTaskUsage, TaskUsageUpdates};
 use brig_domain::{
     TaskId, claim_in_words, in_dollars, missed_usage_in_words, model_in_words, no_usage_in_words,
     rest_in_words, usage_notes, usage_place_in_words,
 };
 use brig_proto::host::{GetTaskUsageResponse, UsageLine, UsageOfClaim, UsageSpent};
 use jiff::Timestamp;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::runtime::connected;
 use topcoat::view::{View, component, emit, live, view};
 
 use crate::panel::in_local_time;
-use crate::session::{BEFORE_ASKING_AGAIN, SignedInUpdates, coordinator, logged};
+use crate::session::{SignedInUpdates, coordinator};
 
 const MOST_THE_PAGE_WAITS: Duration = Duration::from_millis(250);
+const NOT_READ: &str = "The Usage of this Task could not be read. This page tries again by itself, and nothing else depends on it.";
+const MAY_BE_OLD: &str = "The Usage could not be read just now, so these figures may be old. This page tries again by itself.";
 const NUMBERS: [&str; 6] = [
     "Requests",
     "Input",
@@ -27,38 +28,10 @@ const NUMBERS: [&str; 6] = [
     "Estimate",
 ];
 
-#[derive(PartialEq)]
-enum Shown {
-    NotReadYet,
-    NoTask,
-    Usage(Arc<GetTaskUsageResponse>),
-}
-
-impl From<Option<Arc<GetTaskUsageResponse>>> for Shown {
-    fn from(read: Option<Arc<GetTaskUsageResponse>>) -> Self {
-        read.map_or(Self::NoTask, Self::Usage)
-    }
-}
-
-async fn first(updates: &mut TaskUsageUpdates) -> Result<Shown, ReadError> {
+async fn first(updates: &mut TaskUsageUpdates) -> Option<LastTaskUsage> {
     match timeout(MOST_THE_PAGE_WAITS, updates.now()).await {
-        Ok(read) => Ok(read?.into()),
-        Err(_) => Ok(not_in_time(updates)),
-    }
-}
-
-fn not_in_time(updates: &TaskUsageUpdates) -> Shown {
-    updates.last_read().map_or(Shown::NotReadYet, Shown::Usage)
-}
-
-async fn next(updates: &mut TaskUsageUpdates, signed_in: &SignedInUpdates<'_>) -> Result<Shown> {
-    loop {
-        let read = logged(updates.next().await);
-        signed_in.leave_when_signed_out().await?;
-        match read {
-            Ok(read) => return Ok(read.into()),
-            Err(_) => sleep(BEFORE_ASKING_AGAIN).await,
-        }
+        Ok(read) => Some(read),
+        Err(_) => updates.last(),
     }
 }
 
@@ -132,29 +105,17 @@ pub async fn usage(cx: &Cx, task: TaskId) -> Result<impl View> {
     Ok(live! {
         let signed_in = SignedInUpdates::follow(cx).await?;
         let mut updates = coordinator(cx).follow_task_usage(task);
-        let mut shown = match logged(first(&mut updates).await) {
-            Err(_) if connected(cx) => Shown::NotReadYet,
-            read => read?,
-        };
+        let mut shown = first(&mut updates).await;
         loop {
             let token = emit! {
-                match &shown {
-                    Shown::NoTask => {},
-                    Shown::NotReadYet => {
-                        heading()
-                        <p class="hint">"Adding up what this Task used\u{2026}"</p>
-                    },
-                    Shown::Usage(usage) => {
-                        heading()
-                        usage_of_the_task(usage: usage)
-                    },
-                }
+                section(task: task, last: shown.as_ref())
             }?;
             if !connected(cx) {
                 break Ok(token);
             }
             loop {
-                let now = next(&mut updates, &signed_in).await?;
+                let now = Some(updates.next().await);
+                signed_in.leave_when_signed_out().await?;
                 if now != shown {
                     shown = now;
                     break;
@@ -165,8 +126,34 @@ pub async fn usage(cx: &Cx, task: TaskId) -> Result<impl View> {
 }
 
 #[component]
-async fn heading(cx: &Cx) -> Result<impl View> {
-    Ok(view! { <h3 id="usage">"Usage"</h3> })
+async fn section(cx: &Cx, task: TaskId, last: Option<&LastTaskUsage>) -> Result<impl View> {
+    let (figures, trouble) = match last {
+        None => (None, Some("Adding up what this Task used\u{2026}")),
+        Some(LastTaskUsage::NoSuchTask) => (None, None),
+        Some(LastTaskUsage::Read(usage)) => (Some(usage), None),
+        Some(LastTaskUsage::Failed(None)) => (None, Some(NOT_READ)),
+        Some(LastTaskUsage::Failed(Some(before))) => (Some(before), Some(MAY_BE_OLD)),
+    };
+    let is_waiting = figures.is_none() && trouble.is_some();
+    Ok(view! {
+        if figures.is_some() || trouble.is_some() {
+            <div
+                id="used"
+                data-usage-of=(task.to_string())
+                if is_waiting {
+                    data-waits=""
+                }
+            >
+                <h3 id="usage">"Usage"</h3>
+                if let Some(trouble) = trouble {
+                    <p class="hint">(trouble)</p>
+                }
+                if let Some(usage) = figures {
+                    usage_of_the_task(usage: usage)
+                }
+            </div>
+        }
+    })
 }
 
 #[component]
@@ -309,8 +296,6 @@ async fn models(cx: &Cx, id: String, spent: &UsageSpent) -> Result<impl View> {
 
 #[cfg(test)]
 mod tests {
-    use brig_testkit::{add_usage, request};
-
     use super::*;
     use crate::all_tasks::tests::part;
     use crate::server::tests::{on_pages, on_pages_of_scenario};
@@ -384,25 +369,6 @@ mod tests {
             let page = pages.read("/tasks?task=99").await;
             assert!(page.contains("There is no Task 99."));
             assert!(!page.contains("id=\"usage\""));
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_page_that_would_wait_too_long_gives_what_was_read_last_or_says_so() {
-        on_pages_of_scenario("held-task", async |pages| {
-            let mut updates = pages.coordinator.follow_task_usage(TaskId(1));
-            assert!(not_in_time(&updates) == Shown::NotReadYet);
-            let Shown::Usage(read) = Shown::from(updates.next().await.unwrap()) else {
-                panic!("there is such a Task");
-            };
-            let now = Timestamp::now();
-            let rows = vec![request("a", now + Duration::from_secs(60))];
-            add_usage(&pages.coordinator, 1, rows).await.unwrap();
-            let mut opened_later = pages.coordinator.follow_task_usage(TaskId(1));
-            assert!(not_in_time(&opened_later) == Shown::Usage(read));
-            let now = opened_later.now().await.unwrap().unwrap();
-            assert_eq!(now.total.as_ref().unwrap().requests, 1);
         })
         .await;
     }

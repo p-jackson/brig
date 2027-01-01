@@ -1,18 +1,19 @@
 use std::collections::HashMap;
-use std::future::pending;
+use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use brig_domain::TaskId;
 use brig_proto::host::GetTaskUsageResponse;
-use jiff::Timestamp;
 use tokio::sync::watch;
 
+use crate::clock::Moment;
 use crate::workers::to_its_end;
 use crate::{Coordinator, ReadError, Unknown};
 
 const SHORTEST_REST: Duration = Duration::from_secs(1);
 const RESTS_FOR_TIMES_THE_READING: u32 = 10;
+const LONGEST_REST_AFTER_A_FAILURE: Duration = Duration::from_mins(1);
 
 #[derive(Clone, Default)]
 pub struct FollowedUsage(Arc<Mutex<HashMap<TaskId, Arc<Followed>>>>);
@@ -23,12 +24,38 @@ struct Followed {
     one_at_a_time: tokio::sync::Mutex<()>,
 }
 
+/// What the last reading of a Task's Usage gave.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LastTaskUsage {
+    /// There is no such Task.
+    NoSuchTask,
+    /// How it stood.
+    Read(Arc<GetTaskUsageResponse>),
+    /// It could not be read. This is how it stood when it last could, if it ever could.
+    Failed(Option<Arc<GetTaskUsageResponse>>),
+}
+
 #[derive(Clone)]
 struct Reading {
+    number: u64,
     of: u64,
-    usage: Option<Arc<GetTaskUsageResponse>>,
-    done_at: Timestamp,
+    usage: LastTaskUsage,
+    failures: u32,
+    done: Moment,
     rest: Duration,
+}
+
+impl Reading {
+    fn rests_at(&self, now: Moment) -> bool {
+        now.passed().saturating_sub(self.done.passed()) < self.rest
+    }
+}
+
+fn rest_after(took: Duration, failures: u32) -> Duration {
+    let for_the_time = SHORTEST_REST.max(took * RESTS_FOR_TIMES_THE_READING);
+    let doubled = 2_u32.saturating_pow(failures.saturating_sub(1));
+    let for_the_failures = SHORTEST_REST.saturating_mul(doubled);
+    for_the_time.max(for_the_failures.min(LONGEST_REST_AFTER_A_FAILURE))
 }
 
 impl FollowedUsage {
@@ -36,9 +63,12 @@ impl FollowedUsage {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn follow(&self, task: TaskId) -> Arc<Followed> {
+    fn follow(&self, task: TaskId, now: Moment) -> Arc<Followed> {
         let mut followed = self.followed();
-        followed.retain(|&other, it| other == task || Arc::strong_count(it) > 1);
+        followed.retain(|&other, it| {
+            let rests = || it.last().as_ref().is_some_and(|last| last.rests_at(now));
+            other == task || Arc::strong_count(it) > 1 || rests()
+        });
         let it = followed.entry(task).or_insert_with(|| {
             Arc::new(Followed {
                 changes: watch::Sender::new(1),
@@ -58,6 +88,12 @@ impl FollowedUsage {
             it.changes.send_modify(|changes| *changes += 1);
         }
     }
+
+    pub fn all_may_have_changed(&self) {
+        for it in self.followed().values() {
+            it.changes.send_modify(|changes| *changes += 1);
+        }
+    }
 }
 
 impl Followed {
@@ -65,43 +101,65 @@ impl Followed {
         self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn read(
+    async fn read_after(
         self: &Arc<Self>,
         coordinator: &Arc<Coordinator>,
         task: TaskId,
-        wanted: u64,
-    ) -> Result<Reading, ReadError> {
+        number: u64,
+    ) -> Reading {
         let (it, coordinator) = (Arc::clone(self), Arc::clone(coordinator));
         to_its_end(async move {
             let _turn = it.one_at_a_time.lock().await;
             let last = it.last().clone();
-            if let Some(last) = last.filter(|last| last.of >= wanted) {
-                return Ok(last);
+            if let Some(last) = last.as_ref().filter(|last| last.number > number) {
+                return last.clone();
             }
             let of = *it.changes.borrow();
             let began = coordinator.clock.moment().awake;
-            let usage = match coordinator.task_usage(task).await {
-                Ok(usage) => Some(Arc::new(usage.into())),
-                Err(ReadError::Unknown(Unknown::Task(_))) => None,
-                Err(error) => return Err(error),
+            let read = coordinator.task_usage(task).await;
+            let done = coordinator.clock.moment();
+            let (usage, failures) = match read {
+                Ok(usage) => (LastTaskUsage::Read(Arc::new(usage.into())), 0),
+                Err(ReadError::Unknown(Unknown::Task(_))) => (LastTaskUsage::NoSuchTask, 0),
+                Err(error) => {
+                    let error: &dyn Error = &error;
+                    let failures = last.as_ref().map_or(0, |last| last.failures) + 1;
+                    tracing::error!(error, %task, failures, "could not read a Task's Usage");
+                    let before = last.as_ref().and_then(|last| last.usage.figures());
+                    (LastTaskUsage::Failed(before), failures)
+                }
             };
-            let took = coordinator.clock.moment().awake.saturating_sub(began);
             let reading = Reading {
+                number: last.map_or(0, |last| last.number) + 1,
                 of,
                 usage,
-                done_at: coordinator.clock.now(),
-                rest: SHORTEST_REST.max(took * RESTS_FOR_TIMES_THE_READING),
+                failures,
+                done,
+                rest: rest_after(done.awake.saturating_sub(began), failures),
             };
             *it.last() = Some(reading.clone());
-            Ok(reading)
+            reading
         })
         .await
     }
 }
 
+impl LastTaskUsage {
+    fn figures(&self) -> Option<Arc<GetTaskUsageResponse>> {
+        match self {
+            Self::NoSuchTask => None,
+            Self::Read(usage) => Some(Arc::clone(usage)),
+            Self::Failed(before) => before.clone(),
+        }
+    }
+}
+
 /// The Usage of one Task, as [`Coordinator::task_usage`] gives it and `GetTaskUsage` sends it, for a
 /// reader that shows it for as long as it changes. Everyone who follows the same Task shares what was
-/// read, and nothing is read while nobody asks.
+/// read, and nothing is read while nobody asks. After each reading the Coordinator rests from that
+/// Task for a second, or for ten times as long as the reading took if that is longer, and nobody who
+/// asks cuts that short. A reading that fails is tried again in the same way, after twice as long
+/// each time and a minute at most.
 pub struct TaskUsageUpdates {
     coordinator: Arc<Coordinator>,
     task: TaskId,
@@ -111,40 +169,56 @@ pub struct TaskUsageUpdates {
 }
 
 impl TaskUsageUpdates {
-    /// How it stands now. None when there is no such Task. A caller that stops waiting loses nothing:
-    /// it is read all the same, and [`next`](Self::next) gives it.
-    pub async fn now(&mut self) -> Result<Option<Arc<GetTaskUsageResponse>>, ReadError> {
-        let wanted = *self.changes.borrow();
-        self.read(wanted).await
-    }
-
-    /// How it stood when it was last read for anyone, without reading it.
-    #[must_use]
-    pub fn last_read(&self) -> Option<Arc<GetTaskUsageResponse>> {
-        self.followed.last().as_ref()?.usage.clone()
-    }
-
-    /// Waits until it may have changed since this last gave it, and gives it as it stands then. What
-    /// changes meanwhile is joined: a Task is read at most once a second, and the Coordinator rests
-    /// from it for ten times as long as it took.
-    pub async fn next(&mut self) -> Result<Option<Arc<GetTaskUsageResponse>>, ReadError> {
-        let seen = self.seen;
-        if self.changes.wait_for(|&now| now > seen).await.is_err() {
-            pending::<()>().await;
-        }
+    /// How it stands. What was read last is given again when nothing changed since, and also while the
+    /// Coordinator rests from this Task: [`next`](Self::next) then gives what changed. A caller that
+    /// stops waiting loses nothing: it is read all the same, and `next` gives it.
+    pub async fn now(&mut self) -> LastTaskUsage {
         let last = self.followed.last().clone();
-        if let Some(last) = last.filter(|last| last.of <= seen) {
-            let clock = &self.coordinator.clock;
-            clock.sleep_since(last.done_at, last.rest).await;
+        let number = last.as_ref().map_or(0, |last| last.number);
+        let now = self.coordinator.clock.moment();
+        let changes = *self.changes.borrow();
+        let is_enough =
+            |last: &Reading| last.rests_at(now) || (last.failures == 0 && last.of >= changes);
+        match last.filter(is_enough) {
+            Some(last) => self.give(last),
+            None => self.read_after(number).await,
         }
-        self.read(seen + 1).await
     }
 
-    async fn read(&mut self, wanted: u64) -> Result<Option<Arc<GetTaskUsageResponse>>, ReadError> {
+    /// What was read last for anyone, without waiting for a reading.
+    #[must_use]
+    pub fn last(&mut self) -> Option<LastTaskUsage> {
+        let last = self.followed.last().clone()?;
+        Some(self.give(last))
+    }
+
+    /// Waits for a reading later than the one this last gave. There is one when something may have
+    /// changed or when the last one failed, once the rest is over. What changes meanwhile is joined.
+    pub async fn next(&mut self) -> LastTaskUsage {
+        let last = self.followed.last().clone();
+        if let Some(last) = last.filter(|last| last.number <= self.seen) {
+            if last.failures == 0 {
+                let has_changed = |&changes: &u64| changes > last.of;
+                if self.changes.wait_for(has_changed).await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+            let clock = &self.coordinator.clock;
+            clock.sleep_since(last.done.now, last.rest).await;
+        }
+        self.read_after(self.seen).await
+    }
+
+    async fn read_after(&mut self, number: u64) -> LastTaskUsage {
         let followed = Arc::clone(&self.followed);
-        let reading = followed.read(&self.coordinator, self.task, wanted).await?;
-        self.seen = reading.of;
-        Ok(reading.usage)
+        let reading = followed.read_after(&self.coordinator, self.task, number);
+        let reading = reading.await;
+        self.give(reading)
+    }
+
+    fn give(&mut self, reading: Reading) -> LastTaskUsage {
+        self.seen = reading.number;
+        reading.usage
     }
 }
 
@@ -152,7 +226,7 @@ impl Coordinator {
     /// Follows the Usage of a Task: the requests that come in for it, and what it was spent on.
     #[must_use]
     pub fn follow_task_usage(self: &Arc<Self>, task: TaskId) -> TaskUsageUpdates {
-        let followed = self.feed.usage.follow(task);
+        let followed = self.feed.usage.follow(task, self.clock.moment());
         TaskUsageUpdates {
             coordinator: Arc::clone(self),
             task,
@@ -171,11 +245,13 @@ mod tests {
 
     use brig_domain::{AttachmentLabel, Move, Usage, UsagePlace, UsageRow};
     use brig_proto::host::{self, Priority};
+    use jiff::Timestamp;
 
     use super::*;
     use crate::attachments::tests::attach;
     use crate::claims::tests::{add, hand_in_a_report, live, made, served, start};
     use crate::server::tests::Served;
+    use crate::store::Store;
     use crate::{Clock, ClockHands};
 
     const NOW: Timestamp = Timestamp::constant(1_000_000, 0);
@@ -235,8 +311,24 @@ mod tests {
         }
     }
 
-    fn requests(usage: Option<&Arc<GetTaskUsageResponse>>) -> u64 {
-        usage.unwrap().total.as_ref().unwrap().requests
+    fn figures(last: LastTaskUsage) -> Arc<GetTaskUsageResponse> {
+        match last {
+            LastTaskUsage::Read(usage) => usage,
+            other => panic!("it was not read: {other:?}"),
+        }
+    }
+
+    fn requests(usage: &GetTaskUsageResponse) -> u64 {
+        usage.total.as_ref().unwrap().requests
+    }
+
+    async fn hide_claims(store: &Store, hides: bool) {
+        let rename = if hides {
+            "ALTER TABLE claims RENAME TO hidden"
+        } else {
+            "ALTER TABLE hidden RENAME TO claims"
+        };
+        sqlx::query(rename).execute(store.pool()).await.unwrap();
     }
 
     async fn is_waiting(future: impl Future) -> bool {
@@ -256,11 +348,10 @@ mod tests {
         let used = Used::begin().await;
         let mut first = used.follow(used.task);
         let mut second = used.follow(used.task);
-        assert_eq!(first.last_read(), None);
-        let read = first.now().await.unwrap().unwrap();
-        assert_eq!(requests(Some(&read)), 0);
-        let shared = second.now().await.unwrap().unwrap();
-        assert!(Arc::ptr_eq(&read, &shared));
+        assert_eq!(first.last(), None);
+        let read = figures(first.now().await);
+        assert_eq!(requests(&read), 0);
+        assert!(Arc::ptr_eq(&read, &figures(second.now().await)));
         assert!(is_waiting(first.next()).await);
 
         for id in ["a", "b", "c"] {
@@ -268,21 +359,90 @@ mod tests {
         }
         used.time.pass(Duration::from_millis(999));
         assert!(is_waiting(first.next()).await);
-        assert!(Arc::ptr_eq(&read, &second.last_read().unwrap()));
+        for _ in 0..3 {
+            let mut opened_now = used.follow(used.task);
+            assert!(Arc::ptr_eq(&read, &figures(opened_now.now().await)));
+            assert!(is_waiting(opened_now.next()).await);
+        }
         used.time.pass(Duration::from_millis(1));
-        let read = first.next().await.unwrap().unwrap();
-        assert_eq!(requests(Some(&read)), 3);
+        let read = figures(first.next().await);
+        assert_eq!(requests(&read), 3);
         used.asks("d", NOW).await;
-        let shared = second.next().await.unwrap().unwrap();
+        let shared = figures(second.next().await);
         assert!(Arc::ptr_eq(&read, &shared), "it is not read once for each");
         assert!(is_waiting(second.next()).await);
 
-        let opened_now = used.follow(used.task).now().await.unwrap();
-        assert_eq!(requests(opened_now.as_ref()), 4);
-        let shared = first.next().await.unwrap();
-        assert_eq!(requests(shared.as_ref()), 4);
+        used.time.pass(SECOND);
+        let read = figures(used.follow(used.task).now().await);
+        assert_eq!(requests(&read), 4);
+        assert!(Arc::ptr_eq(&read, &figures(first.next().await)));
         used.time.pass(SECOND);
         assert!(is_waiting(first.next()).await);
+        let again = figures(used.follow(used.task).now().await);
+        assert!(Arc::ptr_eq(&read, &again), "nothing changed");
+    }
+
+    #[test]
+    fn the_rest_grows_with_the_reading_and_with_each_failure() {
+        for (took_ms, failures, rest_ms) in [
+            (0, 0, 1_000),
+            (100, 0, 1_000),
+            (101, 0, 1_010),
+            (9_000, 0, 90_000),
+            (0, 1, 1_000),
+            (0, 2, 2_000),
+            (0, 6, 32_000),
+            (0, 7, 60_000),
+            (0, u32::MAX, 60_000),
+            (500, 2, 5_000),
+            (9_000, 7, 90_000),
+        ] {
+            let rest = rest_after(Duration::from_millis(took_ms), failures);
+            assert_eq!(rest, Duration::from_millis(rest_ms));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reading_that_fails_keeps_the_figures_and_is_tried_again_ever_less_often() {
+        let used = Used::begin().await;
+        let store = &used.served.coordinator.store;
+        used.asks("a", NOW).await;
+        let mut updates = used.follow(used.task);
+        let read = figures(updates.now().await);
+        used.asks("b", NOW).await;
+        hide_claims(store, true).await;
+        used.time.pass(SECOND);
+        let failed = LastTaskUsage::Failed(Some(Arc::clone(&read)));
+        assert_eq!(updates.next().await, failed);
+        for rest in [1, 2, 4, 8, 16, 32, 60, 60] {
+            used.time.pass(Duration::from_millis(rest * 1_000 - 1));
+            used.asks(&format!("after {rest}"), NOW).await;
+            assert!(is_waiting(updates.next()).await, "{rest}");
+            let mut opened_now = used.follow(used.task);
+            assert_eq!(opened_now.now().await, failed);
+            assert!(is_waiting(opened_now.next()).await, "{rest}");
+            used.time.pass(Duration::from_millis(1));
+            assert_eq!(updates.next().await, failed);
+        }
+        hide_claims(store, false).await;
+        used.time.pass(Duration::from_secs(60));
+        assert_eq!(requests(&figures(updates.next().await)), 9);
+        used.asks("c", NOW).await;
+        used.time.pass(SECOND);
+        assert_eq!(requests(&figures(updates.next().await)), 10);
+    }
+
+    #[tokio::test]
+    async fn everyone_is_told_when_it_cannot_be_said_whose_usage_came_in() {
+        let used = Used::begin().await;
+        let store = &used.served.coordinator.store;
+        let mut updates = used.follow(used.task);
+        assert_eq!(requests(&figures(updates.now().await)), 0);
+        hide_claims(store, true).await;
+        used.asks("the last", NOW).await;
+        hide_claims(store, false).await;
+        used.time.pass(SECOND);
+        assert_eq!(requests(&figures(updates.next().await)), 1);
     }
 
     #[tokio::test]
@@ -320,14 +480,14 @@ mod tests {
             used.map(host::UsageLine::place).collect::<Vec<_>>()
         };
         let mut updates = used.follow(used.task);
-        let before = updates.now().await.unwrap().unwrap();
+        let before = figures(updates.now().await);
         assert_eq!(places(&before), [UsagePlace::NoMoveFollowed.into()]);
         let label = AttachmentLabel::Plan;
         let plan = attach(coordinator, used.ada, used.task.0, label, "- Look").await;
         let plan = made(Move::Plan, used.task.0, plan.unwrap());
         coordinator.make_move(used.ada, plan).await.unwrap();
         used.time.pass(SECOND);
-        let after = updates.next().await.unwrap().unwrap();
+        let after = figures(updates.next().await);
         assert_eq!(places(&after), [UsagePlace::Plan.into()]);
     }
 
@@ -340,12 +500,12 @@ mod tests {
             let is_ready = poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready()));
             assert!(!is_ready.await);
         }
-        while updates.last_read().is_none() {
+        let mut other = used.follow(used.task);
+        while other.last().is_none() {
             Clock::system().sleep(Duration::from_millis(1)).await;
         }
-        let read = updates.last_read().unwrap();
-        let next = updates.next().await.unwrap().unwrap();
-        assert!(Arc::ptr_eq(&read, &next));
+        let read = figures(other.last().unwrap());
+        assert!(Arc::ptr_eq(&read, &figures(updates.next().await)));
     }
 
     #[tokio::test]
@@ -353,12 +513,12 @@ mod tests {
         let used = Used::begin().await;
         let later = TaskId(used.task.0 + 1);
         let mut updates = used.follow(later);
-        assert_eq!(updates.now().await.unwrap(), None);
+        assert_eq!(updates.now().await, LastTaskUsage::NoSuchTask);
         assert!(is_waiting(updates.next()).await);
         let coordinator = &used.served.coordinator;
         add(coordinator, "web", Priority::Normal, &[]).await;
         used.time.pass(SECOND);
-        let read = updates.next().await.unwrap().unwrap();
+        let read = figures(updates.next().await);
         assert_eq!(read.claims, []);
     }
 
@@ -375,5 +535,11 @@ mod tests {
         tasks.sort_unstable();
         assert_eq!(tasks, [2, 3]);
         drop((second, third));
+        used.follow(used.task).now().await;
+        drop(used.follow(TaskId(4)));
+        assert!(followed.followed().contains_key(&used.task), "it rests");
+        used.time.pass(SECOND);
+        drop(used.follow(TaskId(4)));
+        assert!(!followed.followed().contains_key(&used.task));
     }
 }

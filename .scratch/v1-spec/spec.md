@@ -910,7 +910,8 @@ Usage is Claude Code's own export of each request's token counts. Brig counts no
   - Sums are of whole millionths of a US dollar and are shown with all six decimals, so that the lines add up to the total as they are shown.
   - **The board and `brig usage show` say the same things in the same words,** from one place, about what the figures are, what is not counted and when the Coordinator was down. The board also puts commas in the numbers.
 - **Following it.** The board follows one Task's Usage apart from the feed, because what a Worker sends would otherwise make every open page read again. Usage that comes in tells only the pages with a panel open on a Task that Worker held when its requests began, and a change to the Task tells them too. With no such page nothing is worked out.
-  - All pages on one Task share one reading. The next begins a second after the last at the earliest, or ten times as long as the last one took if that is longer, so a flood is joined together and a Task with very much Usage is read less often.
+  - All pages on one Task share one reading. The next begins a second after the last at the earliest, or ten times as long as the last one took if that is longer, so a flood is joined together and a Task with very much Usage is read less often. Opening or reloading a page does not cut that short: it gets what was read last, and what changed since comes once the rest is over.
+  - A reading that fails takes nothing else of the page with it. The section says that the Usage could not be read, or that the figures it still shows may be old, and the Coordinator tries again by itself: after a second, then twice as long each time, and a minute at most. Each try that fails is one line in the log.
   - A page that is being opened waits a quarter of a second for the figures at most. After that it is sent with the figures read last, or with words that they are being added up.
 - **`ListUsage`** is paged by 1,000 rows and takes the last row's id to give the next page.
 - **Gaps.** Every refused export, and everything sent while the Coordinator is down, is lost for good, and nothing in the Session shows it. The Usage section names any stretch inside a Stage when the Coordinator was down, from its own record of when it was running.
@@ -1452,7 +1453,7 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
   - Each row gives the number of requests, the four token counts, the list-price estimate, and the model and effort that ran. Under Self-review there is a line for each review by name, taken from the skill name.
   - It updates as rows arrive. A Task in progress that has no row yet says so. It names any stretch when the Coordinator was down.
   - It says in words that the figures are the Worker's own, that the estimate is not a charge, and that the Lead's and the Operator's own sessions are not counted.
-  - It comes last in the panel and is a live region of its own, so figures that come in move nothing above them and draw nothing else again. In a narrow panel the table scrolls sideways inside itself.
+  - It comes last in the panel and is a live region of its own, so figures that come in draw nothing else again. It keeps its height while figures that were on the page are added up once more, as after a restart of the Coordinator, and the panel keeps room for its scrollbar where it stands beside the list. In a narrow panel the table scrolls sideways inside itself.
   - Names a Worker chose are set apart as code, so none can pass for a line of Brig's such as "the rest".
   - No figure goes on a card or in the All Tasks list, and there is no view across Tasks in v1.
 
@@ -1460,7 +1461,7 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 
 - **Approve, send back, reject,** for a Verdict. Approve names the commits it covers, and names what did not pass beside the button. Send back has a text box.
   - **Only a press in a page in use opens a box.** An address, a reload and the browser's own Back or Forward never leave a Decision one press or one click away, and the Coordinator takes a Decision only with the seal it put in the box that was opened. So a box needs the board's script.
-  - **A box sends only a press that began once its button had stood still for half a second.** One that came sooner, or as the second click of a double click, is not taken, and the page says so. An update that leaves the button in its place changes nothing.
+  - **A box sends only a press that began once its button had stood still for half a second.** One that came sooner, or as the second click of a double click, is not taken, and the page says so. An update that leaves the button in its place changes nothing, and neither does the Operator's own scroll. But a button that moves in the window because the page grew or shrank has to stand still again, whatever did it.
   - **A box belongs to the sign-in it was opened under.** When the browser has signed in again, the page connects anew, keeps what was written and asks for one more press.
 - **Approving a Task whose Worker has no Session listening** says so at that moment and shows `brig worker open <worker>`.
 - **No guidance from the board.** The Operator answers a stuck Worker in its pane, or through `brig task guide`.

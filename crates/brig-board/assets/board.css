@@ -1022,16 +1022,20 @@ button .warning,
 .used {
   container-type: inline-size;
   margin-top: 6px;
+  font-size: 13px;
+  background:
+    linear-gradient(to left, var(--card) 40%, transparent) right / 48px 100% no-repeat local,
+    linear-gradient(to left, color-mix(in srgb, currentColor 22%, transparent), transparent) right /
+      16px 100% no-repeat scroll;
 }
 
 .usage {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
 }
 
 .usage :is(th, td) {
-  padding: 6px 0 0 8px;
+  padding: 6px 0 0 7px;
   text-align: right;
   vertical-align: top;
 }
@@ -1057,8 +1061,8 @@ button .warning,
 }
 
 .usage :is(thead, tbody, tfoot) th:first-child:not(.claim) {
-  min-width: 88px;
-  max-width: 150px;
+  min-width: 7em;
+  max-width: 11.5em;
   overflow-wrap: anywhere;
 }
 
@@ -1072,6 +1076,7 @@ button .warning,
 
 .usage :is(.claim, .models td) {
   position: static;
+  background: none;
 }
 
 .usage :is(.claim, .models td) p {
@@ -1420,6 +1425,12 @@ button .warning,
   .board nav a {
     padding: 3px 5px;
     font-size: 13px;
+  }
+}
+
+@container (max-width: 16em) {
+  .usage tr > :first-child {
+    position: static;
   }
 }
 

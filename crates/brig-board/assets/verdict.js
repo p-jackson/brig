@@ -32,6 +32,8 @@
   let pressedAt = null;
   let isByKey = false;
   let settling = 0;
+  let resizing = 0;
+  let isResized = false;
   let missed = null;
   let isMarkingSeen = false;
   let clicked = null;
@@ -347,6 +349,14 @@
     }
   };
 
+  const expectAThrow = () => {
+    isResized = true;
+    cancelAnimationFrame(resizing);
+    resizing = requestAnimationFrame(() => {
+      resizing = requestAnimationFrame(() => (isResized = false));
+    });
+  };
+
   const settleOne = (kind) => {
     const button = document.querySelector(`${kind} button[data-sends]`);
     const before = places.get(kind);
@@ -359,17 +369,22 @@
     if (kind === FORM) button.form.toggleAttribute("data-opened", isOpened);
     watch(button.form);
     const place = button.getBoundingClientRect();
-    const left = place.left + scrollX;
-    const top = place.top + scrollY + button.closest("#panel, main").scrollTop;
+    const scroller = button.closest("#panel, main");
+    const { left, top: seenAt } = place;
+    const top = seenAt + scrollY + scroller.scrollTop;
+    const size = `${scroller.scrollHeight} ${scroller.clientHeight}`;
+    const now = performance.now();
+    if (before !== undefined && before.size !== size) expectAThrow();
+    const isThrown = isResized && before !== undefined && Math.abs(before.seenAt - seenAt) >= 1;
     const isThere =
       before !== undefined &&
       before.button === button &&
       before.name === name &&
+      !isThrown &&
       Math.abs(before.left - left) < 1 &&
       Math.abs(before.top - top) < 1;
-    const now = performance.now();
     const since = isThere ? before.since : now;
-    places.set(kind, { button, name, left, top, since });
+    places.set(kind, { button, name, left, top, seenAt, size, since });
     const wait = since + SETTLING - now;
     const isReady = isOpened && wait <= 0;
     write(button, "aria-disabled", String(!isReady));
@@ -555,6 +570,7 @@
   document.addEventListener("pointerup", end, { capture: true });
   document.addEventListener("pointercancel", end, { capture: true });
   document.addEventListener("click", press, { capture: true });
+  document.addEventListener("scroll", settle, { capture: true, passive: true });
   addEventListener("resize", settle);
   addEventListener("popstate", travel);
   addEventListener("blur", letGo);
