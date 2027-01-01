@@ -108,5 +108,13 @@ export async function expectNotFromElsewhere(page: Page): Promise<void> {
   );
 }
 
+export const postsOf = (page: Page): string[] => {
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (/\/(approve|send-back|reject)$/.test(request.url())) posts.push(request.postData() ?? "");
+  });
+  return posts;
+};
+
 export const sealOf = (page: Page): Promise<string> =>
   page.locator('form[data-decision] input[name="seal"]').inputValue();

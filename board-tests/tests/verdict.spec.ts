@@ -12,6 +12,7 @@ import {
   givesAnotherVerdict,
   listens,
   panel,
+  postsOf,
   said,
   sealOf,
   shown,
@@ -494,13 +495,6 @@ test("what is written waits while the Operator reads, for its own Task only", as
   await expect(box(page)).toHaveValue("- Half written");
 });
 
-const postsOf = (page: Page): string[] => {
-  const posts: string[] = [];
-  page.on("request", (request) => {
-    if (/\/(send-back|reject)$/.test(request.url())) posts.push(request.postData() ?? "");
-  });
-  return posts;
-};
 const opens = (page: Page, name: string): Promise<void> =>
   page.getByRole("link", { name: `${name}\u2026` }).click();
 
@@ -606,7 +600,8 @@ test("nothing can be written in a box while it is being sent", async ({ home, pa
   await expect(box(page)).not.toBeEditable();
   await expect(said(page)).toHaveText("Sending\u2026");
   answer();
-  await expect(page.locator("#decided")).toBeVisible();
+  await expect(page).toHaveURL(/&decided=\d+#decided$/);
+  await expect(page.locator("#decided")).toBeFocused();
   expect(posts).toHaveLength(1);
 });
 
