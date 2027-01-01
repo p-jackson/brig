@@ -1581,14 +1581,15 @@ Each crate depends only on the ones above it.
 
 - **`cargo-fuzz`** (libFuzzer with `arbitrary`), on a nightly toolchain pinned by date and used only for this: the byte-level targets listed under [Trust](#fuzz-targets). The markdown target checks its output with `ammonia`.
 - **`proptest` with `proptest-state-machine`**, on stable in every test run: the stateful test and the path matcher. Building an Alert's text is a candidate for a property test.
-- Corpora are committed.
+- Corpora are committed. An input that crashed a target joins its corpus with the fix.
+- **When it runs.** Once a week on GitHub and by hand with `cargo xtask fuzz`, never in `cargo xtask ci`, because it slows down building things. So a crash is found by the next weekly run and not in the pull request that caused it. Someone who adds or changes a target runs that one once by hand.
 
 ### CI
 
-- **One command.** `cargo xtask ci` runs everything, on the Operator's machine and inside a Sandbox, so Brig's own Workers can run it as their checks.
+- **One command.** `cargo xtask ci` runs everything except fuzzing, on the Operator's machine and inside a Sandbox, so Brig's own Workers can run it as their checks.
 - **Hosting.** A public GitHub repository. An Actions workflow calls the same command on Linux x86_64 for every push, and for every pull request from a fork. A fork's run has a read-only token and no secrets, so the workflow uses `pull_request` and never `pull_request_target`.
-- **What it runs.** Format and lints, the comment check, `cargo-deny`, the sqlx offline-data check, the `brig-worker` and asset builds, the one-file build and a test of the file it makes, unit and CLI tests under `cargo-nextest`, Playwright, 60 seconds of each fuzz target, and the `brig-worker` dependency check.
-- **A scheduled job** fuzzes for longer and re-checks advisories.
+- **What it runs.** Format and lints, the comment check, `cargo-deny`, the sqlx offline-data check, the `brig-worker` and asset builds, the one-file build and a test of the file it makes, unit and CLI tests under `cargo-nextest`, Playwright, and the `brig-worker` dependency check. The fuzz crate is formatted, linted and checked with the rest, on the stable toolchain.
+- **A scheduled job** fuzzes every target once a week, in a total time shared out evenly among them, and re-checks advisories. It can also be started by hand.
 - **No coverage gate** in v1.
 
 ### Platforms

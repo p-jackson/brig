@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      job:
+        description: The job to run
+        type: choice
+        options: [macos, scheduled]
+        default: macos
   schedule:
     - cron: "17 14 * * 6"
 
@@ -30,7 +36,7 @@ jobs:
       - run: cargo xtask ci
 
   scheduled:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.job == 'scheduled')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -40,14 +46,14 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools.rs', 'board-tests/package-lock.json') }}
+          key: scheduled-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'crates/xtask/src/tools.rs', 'board-tests/package-lock.json') }}
       - run: rustup toolchain install
       - run: cargo xtask advisories
-      - run: cargo xtask fuzz --seconds 1800
+      - run: cargo xtask fuzz --total-seconds 5400
         if: ${{ !cancelled() }}
 
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.job == 'macos'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

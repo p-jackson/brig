@@ -43,7 +43,7 @@ cd brig
 cargo xtask ci
 ```
 
-That runs every check the project has: formatting, comments, lints, spelling, dependency checks, tests, a minute of fuzzing, and a build of the program as you would install it. The first run takes several minutes because it builds some tools of its own, which stay inside the repository. After that it takes a few minutes. It adds Rust's Linux musl target to your toolchain, for the program that runs in the sandbox.
+That runs every check the project has except fuzzing, which runs once a week on GitHub and by hand with `cargo xtask fuzz`: formatting, comments, lints, spelling, dependency checks, tests, and a build of the program as you would install it. The first run takes several minutes because it builds some tools of its own, which stay inside the repository. After that it takes a few minutes. It adds Rust's Linux musl target to your toolchain, for the program that runs in the sandbox.
 
 ## Installing it
 
