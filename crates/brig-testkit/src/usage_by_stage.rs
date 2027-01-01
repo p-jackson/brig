@@ -24,6 +24,8 @@ const STARTED_AGAIN: &str = "2026-12-28T12:31:00Z";
 const REPOSITORY: &str = "brig";
 const API: &str = "api";
 const PAGE: &str = "page";
+const AGE: &str = "age";
+const LIMIT: &str = "limit";
 
 struct Time {
     hands: ClockHands,
@@ -38,8 +40,12 @@ impl Time {
     }
 
     fn pass_a_minute(&mut self) {
-        self.hands.pass(MINUTE);
-        self.now += MINUTE;
+        self.pass(MINUTE);
+    }
+
+    fn pass(&mut self, time: Duration) {
+        self.hands.pass(time);
+        self.now += time;
     }
 }
 
@@ -67,6 +73,15 @@ impl AtWork {
 
     async fn asks_for(&mut self, describe: impl FnOnce(&mut UsageRow)) -> Result<()> {
         self.time.pass_a_minute();
+        self.answered(describe).await
+    }
+
+    async fn still_answers_after_its_call(&mut self) -> Result<()> {
+        self.time.pass(Duration::from_millis(100));
+        self.answered(|_| ()).await
+    }
+
+    async fn answered(&mut self, describe: impl FnOnce(&mut UsageRow)) -> Result<()> {
         self.requests += 1;
         let mut row = request(&format!("req_{:02}", self.requests), self.time.now);
         row.output_tokens += self.requests;
@@ -104,7 +119,11 @@ pub fn usage_by_stage(paths: &Paths) -> Result<()> {
         let built = home.builds_the_api(&mut ada, task).await?;
         let built = home.builds_the_page(&mut ada, task, built).await?;
         home.opens(&mut ada, task, &built).await?;
-        reports(coordinator, ada.time).await
+        let time = reports(coordinator, ada.time).await?;
+        let mut ada = AtWork::begin(time, &worker, 60).await?;
+        home.opens_unread(&mut ada).await?;
+        home.may_open(&mut ada, LIMIT).await?;
+        Ok(())
     })
 }
 
@@ -263,9 +282,60 @@ impl Home<'_> {
         ada.calls.opens(task, opened.collect()).await?;
         ada.asks(None).await
     }
+
+    async fn may_open(&self, ada: &mut AtWork, change: &str) -> Result<(i64, String)> {
+        let task = NewTask {
+            project: "web".into(),
+            kind: TaskKind::PullRequest.into(),
+            repository: Some(REPOSITORY.into()),
+            title: format!("Add the {change}"),
+            description: Some("- To each answer".into()),
+            ..Default::default()
+        };
+        let task = add_task(self.coordinator, task).await?;
+        ada.calls.takes_a_task().await?;
+        let nothing_to_review = PlannedChange {
+            key: change.into(),
+            values: Some(ChangeValues {
+                risk_level: RiskLevel::Low.into(),
+                ..Default::default()
+            }),
+        };
+        ada.calls
+            .plans_changes(task, vec![nothing_to_review])
+            .await?;
+        let built = commit(&self.sandbox, &[(change, "seconds\n")])?;
+        let base = Some(&*self.base);
+        ada.time.pass_a_minute();
+        ada.calls.implements(task, change, base, &built).await?;
+        ada.still_answers_after_its_call().await?;
+        let pass = ChecksResult::Pass;
+        ada.calls.checks(task, change, &built, pass).await?;
+        let reviews = [(Reviewer::Code, ReviewResult::Pass)];
+        ada.calls.reviews(task, change, &reviews).await?;
+        let open = Recommendation::Open;
+        ada.calls
+            .recommends(task, open, &[(change, &built)])
+            .await?;
+        ada.asks(None).await?;
+        Ok((task, built))
+    }
+
+    async fn opens_unread(&self, ada: &mut AtWork) -> Result<()> {
+        let (task, built) = self.may_open(ada, AGE).await?;
+        let opened = OpenedChange {
+            change: AGE.into(),
+            url: "https://github.com/p-jackson/brig/pull/3".into(),
+            branch: "cache/age".into(),
+            head: built,
+        };
+        ada.calls.opens(task, vec![opened]).await?;
+        ada.still_answers_after_its_call().await?;
+        ada.asks(None).await
+    }
 }
 
-async fn reports(coordinator: &Arc<Coordinator>, time: Time) -> Result<()> {
+async fn reports(coordinator: &Arc<Coordinator>, time: Time) -> Result<Time> {
     coordinator
         .create_project(&"research".parse()?, Door::Socket)
         .await?;
@@ -283,5 +353,6 @@ async fn reports(coordinator: &Arc<Coordinator>, time: Time) -> Result<()> {
     grace.asks(Some("brig-work")).await?;
     grace.calls.plans(task, &[]).await?;
     grace.asks(None).await?;
-    grace.calls.reports_what_it_planned(task).await
+    grace.calls.reports_what_it_planned(task).await?;
+    Ok(grace.time)
 }

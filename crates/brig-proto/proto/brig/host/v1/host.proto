@@ -1623,8 +1623,9 @@ message UsageRow {
   int64 worker_id = 2;
   // The name of the Worker.
   string worker = 3;
-  // When the request was, in milliseconds since the Unix epoch. Never later than
-  // it arrived.
+  // When the request ended, in milliseconds since the Unix epoch. Never later than
+  // it arrived. It is tied to a Task and a Stage by when it began, which is this
+  // less its duration.
   int64 requested_at_ms = 4;
   // When the Coordinator took it, in milliseconds since the Unix epoch.
   int64 arrived_at_ms = 5;
@@ -1738,7 +1739,8 @@ message UsageOfClaim {
   // One line for each Stage that ended, with its Change, and then one for each of
   // the two buckets a Task can have. A line can be of no request.
   repeated UsageLine lines = 7;
-  // The times under this Claim when the Coordinator was down, oldest first.
+  // The times under this Claim when the Coordinator was down: at most one for each
+  // line, in the order of the first of each.
   repeated MissedUsage missed = 8;
 }
 
@@ -1752,7 +1754,8 @@ message UsageLine {
   // What it adds up to.
   UsageSpent spent = 3;
   // Only for a Self-review: what each review took, by the name of its skill. At
-  // most 20, those of the most requests. None when no request named one.
+  // most 20, and fewer when the answer would grow too long: those of the most
+  // requests. None when no request named one.
   repeated UsageOfReview reviews = 4;
   // What the rest of the Self-review took, so that it and the reviews add up to the
   // line. Present when there are reviews.
@@ -1784,7 +1787,8 @@ message UsageSpent {
   // What they would have cost at list price, in millionths of a US dollar. It is an
   // estimate and not a charge.
   uint64 estimate_usd_micros = 6;
-  // The models that ran, those of the most requests first. At most 20.
+  // The models that ran, those of the most requests first. At most 20, and fewer
+  // when the answer would grow too long.
   repeated UsageOfModel models = 7;
   // How many more there were.
   uint64 more_models = 8;
@@ -1800,18 +1804,22 @@ message UsageOfModel {
   uint64 requests = 3;
 }
 
-// A time when the Coordinator was down for all of it or a part, so that Usage may
-// be missing.
+// The times in one Stage or bucket when the Coordinator was down, so that Usage may
+// be missing. What was sent just after is lost too, until Claude Code has reached
+// the Coordinator again.
 message MissedUsage {
-  // The last time before it that the Coordinator is known to have been up, in
+  // The last time before the first that the Coordinator is known to have been up, in
   // milliseconds since the Unix epoch.
   int64 from_ms = 1;
-  // When the Coordinator started again, in milliseconds since the Unix epoch.
+  // When the Coordinator started again after the last, in milliseconds since the
+  // Unix epoch.
   int64 until_ms = 2;
   // What the Usage would have gone on.
   UsagePlace place = 3;
   // The key of the Change. Absent when there is none.
   optional string change = 4;
+  // How many there were.
+  uint64 times = 5;
 }
 
 // A kind of Refusal, or of trouble with a connection to a Worker's port.

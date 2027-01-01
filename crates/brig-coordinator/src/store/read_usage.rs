@@ -19,11 +19,12 @@ use crate::usage::{TaskUsage, UsageUnderClaim};
 use crate::{DroppedUsage, ReadError, RecordedUsage, StoreError, Unknown};
 
 const ROWS_OF_A_PAGE: usize = 1_000;
+const CANDIDATES_AT_ONCE: u32 = 1_100;
 
 struct Candidate {
     id: i64,
     worker_id: i64,
-    requested_at_ms: i64,
+    began_at_ms: i64,
 }
 
 struct Wanted {
@@ -33,7 +34,7 @@ struct Wanted {
 
 impl Wanted {
     fn has(&self, row: &Candidate) -> Result<bool, sqlx::Error> {
-        let at = time_of(row.requested_at_ms)?;
+        let at = time_of(row.began_at_ms)?;
         let claims = self.claims.get(&row.worker_id);
         let held = claims.and_then(|claims| claims.held_at(at));
         Ok(held.is_some_and(|claim| self.tasks.contains(&claim.task)))
@@ -93,47 +94,45 @@ impl Store {
                    output_tokens AS "output_tokens: u32",
                    cache_read_tokens AS "cache_read_tokens: u32",
                    cache_write_tokens AS "cache_write_tokens: u32",
-                   estimate_usd_micros AS "estimate_usd_micros: u32"
+                   estimate_usd_micros AS "estimate_usd_micros: u32",
+                   duration_ms AS "duration_ms: u32"
                FROM claims CROSS JOIN usage_rows ON usage_rows.worker_id = claims.worker_id
-                   AND requested_at_ms > claimed_at_ms
-                   AND requested_at_ms <= coalesce(ended_at_ms, 9223372036854775807)
+                   AND began_at_ms >= claimed_at_ms
+                   AND began_at_ms < coalesce(ended_at_ms, 9223372036854775807)
                WHERE claims.task_id = ?1"#,
             task.0
         )
         .fetch(&mut *transaction);
         while let Some(row) = rows.try_next().await? {
-            let requested_at = time_of(row.requested_at_ms)?;
             let claims = claims.get(&row.worker_id);
-            let held = claims.and_then(|claims| claims.held_at(requested_at));
-            if held.is_none_or(|held| held.id.0 != row.claim_id) {
-                continue;
-            }
-            if let Some(of_claim) = usage.get_mut(&row.claim_id) {
-                of_claim.usage.add(UsageRow {
-                    requested_at,
-                    session_id: String::new(),
-                    request_id: String::new(),
-                    model: row.model,
-                    effort: row.effort,
-                    speed: String::new(),
-                    source: String::new(),
-                    skill_name: row.skill_name,
-                    agent_name: None,
-                    input_tokens: row.input_tokens,
-                    output_tokens: row.output_tokens,
-                    cache_read_tokens: row.cache_read_tokens,
-                    cache_write_tokens: row.cache_write_tokens,
-                    duration_ms: 0,
-                    estimate_usd_micros: row.estimate_usd_micros,
-                });
+            let request = UsageRow {
+                requested_at: time_of(row.requested_at_ms)?,
+                session_id: String::new(),
+                request_id: String::new(),
+                model: row.model,
+                effort: row.effort,
+                speed: String::new(),
+                source: String::new(),
+                skill_name: row.skill_name,
+                agent_name: None,
+                input_tokens: row.input_tokens,
+                output_tokens: row.output_tokens,
+                cache_read_tokens: row.cache_read_tokens,
+                cache_write_tokens: row.cache_write_tokens,
+                duration_ms: row.duration_ms,
+                estimate_usd_micros: row.estimate_usd_micros,
+            };
+            let held = claims.and_then(|claims| claims.held_at(request.began_at()));
+            if held.is_some_and(|held| held.id.0 == row.claim_id)
+                && let Some(of_claim) = usage.get_mut(&row.claim_id)
+            {
+                of_claim.usage.add(request);
             }
         }
         drop(rows);
         let downtimes = Downtime::between(&runs(&mut transaction).await?);
         for of_claim in usage.values_mut() {
-            let claim = of_claim.usage.claim();
-            let missed = downtimes.iter().filter_map(|down| claim.missed_in(down));
-            of_claim.missed = missed.collect();
+            of_claim.missed = of_claim.usage.claim().missed(&downtimes);
         }
         Ok(TaskUsage {
             claims: usage.into_values().collect(),
@@ -225,47 +224,66 @@ async fn ids_of_a_page(
     if wanted.is_some_and(|wanted| wanted.claims.is_empty()) {
         return Ok(Vec::new());
     }
-    let after = filter.after.unwrap_or(0);
+    let mut after = filter.after.unwrap_or(0);
+    let mut ids = Vec::new();
+    loop {
+        let candidates = candidates(connection, filter, after).await?;
+        for row in &candidates {
+            if wanted.map_or(Ok(true), |wanted| wanted.has(row))? {
+                ids.push(row.id);
+            }
+            if ids.len() == ROWS_OF_A_PAGE {
+                return Ok(ids);
+            }
+            after = row.id;
+        }
+        if candidates.is_empty() {
+            return Ok(ids);
+        }
+    }
+}
+
+async fn candidates(
+    connection: &mut SqliteConnection,
+    filter: &UsageFilter,
+    after: i64,
+) -> Result<Vec<Candidate>, sqlx::Error> {
     let since = filter.since.map_or(i64::MIN, Timestamp::as_millisecond);
     let until = filter.until.map_or(i64::MAX, Timestamp::as_millisecond);
-    let mut candidates = if let Some(task) = filter.task {
+    if let Some(task) = filter.task {
         query_as!(
             Candidate,
-            r#"SELECT usage_rows.id AS "id!", usage_rows.worker_id, requested_at_ms
+            r#"SELECT usage_rows.id AS "id!", usage_rows.worker_id,
+                   began_at_ms AS "began_at_ms!"
                FROM claims CROSS JOIN usage_rows ON usage_rows.worker_id = claims.worker_id
-                   AND requested_at_ms > claimed_at_ms
-                   AND requested_at_ms <= coalesce(ended_at_ms, 9223372036854775807)
+                   AND began_at_ms >= claimed_at_ms
+                   AND began_at_ms < coalesce(ended_at_ms, 9223372036854775807)
                WHERE claims.task_id = ?1 AND usage_rows.id > ?2
                    AND requested_at_ms >= ?3 AND requested_at_ms < ?4
-               ORDER BY usage_rows.id"#,
+               ORDER BY usage_rows.id LIMIT ?5"#,
             task.0,
             after,
             since,
-            until
+            until,
+            CANDIDATES_AT_ONCE
         )
-        .fetch(connection)
+        .fetch_all(connection)
+        .await
     } else {
         query_as!(
             Candidate,
-            r#"SELECT id AS "id!", worker_id, requested_at_ms FROM usage_rows
+            r#"SELECT id AS "id!", worker_id, began_at_ms AS "began_at_ms!"
+               FROM usage_rows
                WHERE id > ?1 AND requested_at_ms >= ?2 AND requested_at_ms < ?3
-               ORDER BY id"#,
+               ORDER BY id LIMIT ?4"#,
             after,
             since,
-            until
+            until,
+            CANDIDATES_AT_ONCE
         )
-        .fetch(connection)
-    };
-    let mut ids = Vec::new();
-    while ids.len() < ROWS_OF_A_PAGE
-        && let Some(row) = candidates.try_next().await?
-    {
-        let is_wanted = wanted.map_or(Ok(true), |wanted| wanted.has(&row))?;
-        if is_wanted && ids.last() != Some(&row.id) {
-            ids.push(row.id);
-        }
+        .fetch_all(connection)
+        .await
     }
-    Ok(ids)
 }
 
 async fn rows(
@@ -329,7 +347,7 @@ async fn attribute(
 ) -> Result<(), sqlx::Error> {
     let workers: BTreeSet<_> = rows.iter().map(|row| row.worker_id).collect();
     let claims = claims_of(connection, workers).await?;
-    let held = |row: &RecordedUsage| claims.get(&row.worker_id)?.held_at(row.row.requested_at);
+    let held = |row: &RecordedUsage| claims.get(&row.worker_id)?.held_at(row.row.began_at());
     let ids: BTreeSet<_> = rows
         .iter()
         .filter_map(held)
@@ -342,7 +360,7 @@ async fn attribute(
             continue;
         };
         row.task = Some(claim.in_time.task);
-        row.spent_on = claim.in_time.spent_on(row.row.requested_at);
+        row.spent_on = claim.in_time.spent_on(row.row.began_at());
         row.project = Some(claim.project.clone());
         row.brig_worker_version
             .clone_from(&claim.brig_worker_version);

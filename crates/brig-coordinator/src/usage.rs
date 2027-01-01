@@ -767,8 +767,16 @@ mod tests {
         let rows = (0..)
             .zip(rows)
             .map(|(minute, id)| used(id, NOW + minute * MINUTE + half));
+        let took_the_task = UsageRow {
+            duration_ms: 20_000,
+            ..used("took the Task", NOW + half / 3)
+        };
+        let reported = UsageRow {
+            duration_ms: 2_000,
+            ..used("reported", NOW + 4 * MINUTE + half / 30)
+        };
         let usage = Usage {
-            rows: rows.collect(),
+            rows: rows.chain([took_the_task, reported]).collect(),
             ..Usage::default()
         };
         coordinator
@@ -782,11 +790,13 @@ mod tests {
             ("stuck", held, UsagePlace::Report),
             ("after", held, UsagePlace::Report),
             ("ended", None, UsagePlace::NoTaskHeld),
+            ("took the Task", None, UsagePlace::NoTaskHeld),
+            ("reported", held, UsagePlace::Report),
         ];
         let expected = expected.map(|(id, task, place)| (id.to_owned(), task, place));
         assert_eq!(places(&served).await, expected);
         let usage = coordinator.task_usage(TaskId(task)).await.unwrap();
-        assert_eq!(usage.total().requests, 4);
+        assert_eq!(usage.total().requests, 5);
     }
 
     #[tokio::test]
@@ -809,8 +819,8 @@ mod tests {
              INSERT INTO usage_rows (worker_id, requested_at_ms, arrived_at_ms, session_id,
                  request_id, model, speed, source, input_tokens, output_tokens, cache_read_tokens,
                  cache_write_tokens, duration_ms, estimate_usd_micros)
-             SELECT 1 + number % 3, 12001 - number, 20000, 's', number, 'm', 'n', 'q', 1, 1, 1, 1,
-                 1, 1
+             SELECT 1 + number % 3, 12001 - number + 700 * (number % 4), 20000, 's', number, 'm',
+                 'n', 'q', 1, 1, 1, 1, 700 * (number % 4), 1
              FROM numbers";
         execute(coordinator, rows).await;
         let dropped = "INSERT INTO dropped_usage VALUES (1, 'model', 1, 1, 1),
@@ -850,10 +860,10 @@ mod tests {
             ..of_task(2)
         };
         for (filter, expected, workers) in [
-            (of_web, 1_667 + 3_000 + 1_000, vec![1, 2]),
-            (of_task(1), 1_667 + 1_000, vec![1, 2]),
+            (of_web, 5_667, vec![1, 2]),
+            (of_task(1), 2_668, vec![1, 2]),
             (of_task(2), 1_333, vec![1]),
-            (in_the_middle, 1_000, vec![1, 2]),
+            (in_the_middle, 875, vec![1, 2]),
             (of_both, 0, vec![]),
         ] {
             let (pages, rows) = read(filter.clone()).await;
@@ -884,7 +894,48 @@ mod tests {
         assert_eq!(of_task_2.brig_worker_version, "2");
         assert_eq!(of_task_2.kit_hash, "b");
         let usage = coordinator.task_usage(TaskId(1)).await.unwrap();
-        assert_eq!(usage.total().requests, 2_667);
+        assert_eq!(usage.total().requests, 2_668);
+    }
+
+    #[tokio::test]
+    async fn a_request_under_two_claims_counts_once_and_under_the_same_one_everywhere() {
+        let served = served(Clock::set_at(NOW).1).await;
+        let coordinator = &served.coordinator;
+        let ada = live(coordinator, "ada").await;
+        add(coordinator, "web", Priority::Normal, &[]).await;
+        let claims = "INSERT INTO claims (id, task_id, worker_id, brig_worker_version, kit_hash,
+                 claimed_at_ms, ended_at_ms)
+             VALUES (1, 1, 1, 'first', 'a', 900, 2000), (2, 1, 1, 'second', 'a', 100, 1500)";
+        execute(coordinator, claims).await;
+        let at = |millisecond| Timestamp::from_millisecond(millisecond).unwrap();
+        let rows = [("a", 200), ("b", 1_000), ("c", 1_400), ("d", 1_700)];
+        let usage = Usage {
+            rows: rows.map(|(id, began)| used(id, at(began + 1))).into(),
+            ..Usage::default()
+        };
+        coordinator.add_usage(ada, &usage, NOW).await.unwrap();
+        let of_task = UsageFilter {
+            task: Some(TaskId(1)),
+            ..UsageFilter::default()
+        };
+        let exported = coordinator.usage(&of_task).await.unwrap();
+        let exported = exported.into_iter();
+        let exported: Vec<_> = exported
+            .map(|kept| (kept.row.request_id, kept.brig_worker_version))
+            .collect();
+        let expected = [
+            ("a", "second"),
+            ("b", "first"),
+            ("c", "first"),
+            ("d", "first"),
+        ];
+        assert_eq!(exported, expected.map(|(id, by)| (id.into(), by.into())));
+        let usage = coordinator.task_usage(TaskId(1)).await.unwrap();
+        let counted = usage.claims.iter().map(|claim| {
+            let lines = claim.usage.lines().iter();
+            lines.map(|line| line.spent().requests).sum::<u64>()
+        });
+        assert_eq!(counted.collect::<Vec<_>>(), [3, 1]);
     }
 
     #[tokio::test]
@@ -906,6 +957,7 @@ mod tests {
         let expected = MissedUsage {
             from: NOW + 30 * MINUTE,
             until: NOW + 40 * MINUTE,
+            times: 1,
             spent_on: SpentOn::bucket(UsagePlace::NoMoveFollowed),
         };
         assert_eq!(usage.claims[0].missed, [expected]);

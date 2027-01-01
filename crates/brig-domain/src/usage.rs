@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::str;
+use std::time::Duration;
 
 use brig_proto::host::ListUsageRequest;
 use brig_proto::{Given, NotAnExport, RequestEvent, UnreadExport};
@@ -18,7 +19,7 @@ const NANOSECONDS_IN_A_MILLISECOND: u64 = 1_000_000;
 /// digits and `- _ . : / [ ]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageRow {
-    /// When the request was, and never later than it arrived. In whole milliseconds.
+    /// When the request ended, and never later than it arrived. In whole milliseconds.
     pub requested_at: Timestamp,
     /// The id of the Session.
     pub session_id: String,
@@ -48,6 +49,16 @@ pub struct UsageRow {
     pub duration_ms: u32,
     /// What it would have cost at list price, in millionths of a US dollar.
     pub estimate_usd_micros: u32,
+}
+
+impl UsageRow {
+    /// When the request began, which is the time that ties it to a Task and a Stage. The calls an
+    /// answer makes can run, and end, while the rest of it is still being written, so the request
+    /// that made a Move can end after that Move. It always began before.
+    #[must_use]
+    pub fn began_at(&self) -> Timestamp {
+        self.requested_at - Duration::from_millis(self.duration_ms.into())
+    }
 }
 
 /// What an export said of the requests to the model.

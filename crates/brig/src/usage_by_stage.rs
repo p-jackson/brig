@@ -91,6 +91,7 @@ struct ModelAndEffort {
 struct Down {
     from_ms: i64,
     until_ms: i64,
+    times: u64,
     stage: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     change: Option<String>,
@@ -127,24 +128,49 @@ impl Report {
         }
         for claim in &self.claims {
             for down in &claim.coordinator_down {
+                let times = match down.times {
+                    1 => String::new(),
+                    times => format!(" {times} times"),
+                };
                 writeln!(
                     out,
-                    "The Coordinator was down for some or all of the time from {} to {}, in {} of \
-                     Worker {}: Usage may be missing",
+                    "The Coordinator was down{times} between {} and {}, in {} of Worker {}",
                     local_time(down.from_ms)?,
                     local_time(down.until_ms)?,
                     in_words(down.stage, down.change.as_deref()),
-                    claim.worker
+                    self.name_of(claim)
                 )?;
             }
         }
+        if self
+            .claims
+            .iter()
+            .any(|claim| !claim.coordinator_down.is_empty())
+        {
+            writeln!(
+                out,
+                "Usage may be missing from then, and from some time after each start, until Claude \
+                 Code reached the Coordinator again"
+            )?;
+        }
         Ok(())
+    }
+
+    fn name_of(&self, claim: &Claim) -> String {
+        let Claim {
+            worker, worker_id, ..
+        } = claim;
+        let is_another = |other: &Claim| other.worker == *worker && other.worker_id != *worker_id;
+        if self.claims.iter().any(is_another) {
+            return format!("{worker} (id {worker_id})");
+        }
+        worker.clone()
     }
 
     fn write_table(&self, out: &mut impl Write) -> Result<()> {
         let mut tables = Vec::with_capacity(self.claims.len());
         for claim in &self.claims {
-            tables.push((claim.heading()?, claim.rows()));
+            tables.push((claim.heading(&self.name_of(claim))?, claim.rows()));
         }
         let heads = HEADS.map(str::to_owned);
         let total = self.total.row("Total".into());
@@ -169,6 +195,13 @@ impl Report {
             "\nThese are the Workers' own figures. The estimate is in US dollars at list price and \
              is not a charge"
         )?;
+        if self.claims.iter().any(|claim| claim.ended_at_ms.is_some()) {
+            writeln!(
+                out,
+                "Not counted: what a Worker sent once it no longer held the Task, such as its closing \
+                 answer"
+            )?;
+        }
         Ok(())
     }
 }
@@ -194,13 +227,13 @@ fn in_words(stage: &str, change: Option<&str>) -> String {
 }
 
 impl Claim {
-    fn heading(&self) -> Result<String> {
+    fn heading(&self, name: &str) -> Result<String> {
         let claimed_at = local_time(self.claimed_at_ms)?;
         let until = match self.ended_at_ms {
             None => "and still at it".to_owned(),
             Some(ended_at) => format!("to {}", local_time(ended_at)?),
         };
-        Ok(format!("Worker {}, from {claimed_at} {until}", self.worker))
+        Ok(format!("Worker {name}, from {claimed_at} {until}"))
     }
 
     fn rows(&self) -> Vec<[String; HEADS.len()]> {
@@ -314,6 +347,7 @@ impl From<host::MissedUsage> for Down {
         Self {
             from_ms: missed.from_ms,
             until_ms: missed.until_ms,
+            times: missed.times,
             stage: stage_of(missed.place()),
             change: missed.change,
         }
