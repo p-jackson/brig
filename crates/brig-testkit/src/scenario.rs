@@ -17,7 +17,7 @@ use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
 use crate::follow_ups::follow_ups;
 use crate::in_progress::in_progress;
-use crate::ports::worker_ports;
+use crate::ports::{PORTS_OF_ONE_PROCESS, worker_ports};
 use crate::refusals::refusals;
 use crate::verdicts::verdicts;
 
@@ -47,6 +47,10 @@ impl LiveWorker {
 }
 
 pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
+    if let Some(name) = name.strip_suffix("-with-free-workers") {
+        build_scenario(name, paths)?;
+        return free_workers(paths);
+    }
     match name {
         "empty" => empty(paths),
         "all-tasks" => all_tasks(paths),
@@ -119,6 +123,19 @@ fn live_workers(
         }
         Ok(workers)
     })
+}
+
+fn free_workers(paths: &Paths) -> Result<()> {
+    let runtime = Builder::new_current_thread().enable_all().build()?;
+    let clock = Clock::system();
+    runtime.block_on(with_coordinator(paths, clock, async |coordinator| {
+        let taken = coordinator.workers().await?.len();
+        let names = ["accounts-and-invoices", "basket-and-checkout"];
+        for name in names.iter().take(usize::from(PORTS_OF_ONE_PROCESS) - taken) {
+            live_worker(coordinator, name, None).await?;
+        }
+        Ok(())
+    }))?
 }
 
 fn held_task(paths: &Paths) -> Result<()> {

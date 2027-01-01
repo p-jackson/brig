@@ -10,7 +10,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 
 const BELOW_WHAT_THE_SYSTEM_GIVES_OUT: u16 = 10_000;
-const PORTS_OF_ONE_PROCESS: u16 = 10;
+pub const PORTS_OF_ONE_PROCESS: u16 = 10;
 const SHARES: u16 = 2_000;
 
 static OF_THIS_PROCESS: Mutex<Option<u16>> = Mutex::new(None);

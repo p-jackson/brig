@@ -8,6 +8,7 @@ pub const IN_PROGRESS: &str = "/in-progress";
 pub const ALL_TASKS: &str = "/tasks";
 pub const FOLLOW_UPS: &str = "/follow-ups";
 pub const REFUSALS: &str = "/refusals";
+pub const WORKERS: &str = "workers-heading";
 pub const PANEL: &str = "panel";
 pub const DECIDED: &str = "decided";
 pub const RELEASE: &str = "release";
@@ -329,6 +330,10 @@ impl Address {
             ..Self::of(View::AllTasks)
         };
         address.at(fragment)
+    }
+
+    pub fn of_the_workers() -> String {
+        Self::of(View::InProgress).at(WORKERS)
     }
 
     pub fn filtering(&self, filter: Filter) -> String {

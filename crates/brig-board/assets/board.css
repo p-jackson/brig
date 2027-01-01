@@ -98,13 +98,17 @@ code {
 
 .board header {
   grid-area: 2 / 1 / auto / -1;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-areas: "views counts status";
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 8px 20px;
   padding: 10px 20px;
   border-bottom: 1px solid var(--line);
+}
+
+.board nav {
+  grid-area: views;
 }
 
 .board nav,
@@ -187,17 +191,23 @@ code {
 }
 
 #counts {
-  margin-left: auto;
-  overflow-wrap: anywhere;
+  display: flex;
+  grid-area: counts;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 12px;
+  white-space: nowrap;
 }
 
-#counts a {
+#counts a:not(.dim) {
+  flex: none;
   color: var(--you);
   font-weight: 600;
 }
 
 #counts .dim {
-  margin-left: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .columns {
@@ -1169,6 +1179,7 @@ button .warning,
 }
 
 #status {
+  grid-area: status;
   color: var(--dim);
   font-size: 13px;
 }
@@ -1194,6 +1205,13 @@ button .warning,
   cursor: not-allowed;
 }
 
+@media (max-width: 1239px) {
+  .board header {
+    grid-template-areas: "views counts" "status status";
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 900px) {
   .board {
     grid-template-columns: minmax(0, 1fr);
@@ -1211,18 +1229,47 @@ button .warning,
   }
 }
 
-@media (max-width: 400px) {
+@media (max-width: 829px) {
   .board header {
-    row-gap: 2px;
-    padding: 5px 10px;
+    grid-template-areas: "views views" "counts status";
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  #counts {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 619px) {
+  .board header {
+    grid-template-areas: "views" "counts" "status";
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .board nav {
     row-gap: 0;
   }
 
+  .board nav::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  #view-refusals {
+    order: 2;
+  }
+}
+
+@media (max-width: 400px) {
+  .board header {
+    row-gap: 2px;
+    padding: 5px 10px;
+  }
+
   .board nav a {
-    padding: 3px 7px;
+    padding: 3px 5px;
+    font-size: 13px;
   }
 }
 

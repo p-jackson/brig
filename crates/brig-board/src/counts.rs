@@ -3,10 +3,12 @@ use brig_domain::TaskFilter;
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
-use topcoat::view::{View, component, emit, live};
+use topcoat::view::{View, component, emit, live, view};
 
 use crate::address::{Address, Filter, filter_id};
 use crate::session::{SignedInUpdates, coordinator};
+
+const MOST_IN_A_TAB: usize = 99;
 
 #[derive(PartialEq)]
 struct Counts {
@@ -57,14 +59,17 @@ pub async fn counts(cx: &Cx, address: Address) -> Result<impl View> {
                         </a>
                     }
                     " "
-                    <span class="dim">
-                        if shown.free.is_empty() {
-                            "No Worker is free"
-                        } else {
+                    if shown.free.is_empty() {
+                        <span class="dim">"No Worker is free"</span>
+                    } else {
+                        <a
+                            class="dim"
+                            (link_attrs(cx, Address::of_the_workers(), PrefetchMode::Never))
+                        >
                             "Free: "
                             (shown.free.join(", "))
-                        }
-                    </span>
+                        </a>
+                    }
                 </p>
             }?;
             if !connected(cx) {
@@ -80,4 +85,40 @@ pub async fn counts(cx: &Cx, address: Address) -> Result<impl View> {
             }
         }
     })
+}
+
+#[component]
+pub async fn count_in_a_tab(
+    cx: &Cx,
+    id: &'static str,
+    count: usize,
+    is_to_be_seen: bool,
+) -> Result<impl View> {
+    Ok(view! {
+        <span class=(if is_to_be_seen { "count to-be-seen" } else { "count" }) id=(id)>
+            if let Some(short) = cut(count) {
+                <span aria-hidden="true">(short)</span>
+                <span class="unseen">(count.to_string())</span>
+            } else {
+                (count.to_string())
+            }
+        </span>
+    })
+}
+
+fn cut(count: usize) -> Option<String> {
+    (count > MOST_IN_A_TAB).then(|| format!("{MOST_IN_A_TAB}+"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_count_of_three_digits_is_cut() {
+        assert_eq!(cut(99), None);
+        for count in [100, 12_345] {
+            assert_eq!(cut(count).as_deref(), Some("99+"));
+        }
+    }
 }

@@ -15,6 +15,7 @@ use topcoat::runtime::{PrefetchMode, connected, link_attrs};
 use topcoat::view::{View, component, emit, live, view};
 
 use crate::address::{Address, View as BoardView};
+use crate::counts::count_in_a_tab;
 use crate::decisions::{only_on_what_there_is, sends};
 use crate::follow_ups::{MOST_DRAWN, more_than};
 use crate::leftovers::leftovers;
@@ -117,6 +118,10 @@ fn count_to_be_seen(rows: &[RefusalRow]) -> usize {
     rows.iter().filter(|row| row.is_to_be_seen()).count()
 }
 
+const fn changes_a_row(update: Update) -> bool {
+    matches!(update, Update::Refusals | Update::Workers)
+}
+
 #[component]
 pub async fn how_many_to_be_seen(cx: &Cx) -> Result<impl View> {
     Ok(live! {
@@ -126,7 +131,7 @@ pub async fn how_many_to_be_seen(cx: &Cx) -> Result<impl View> {
             let token = emit! {
                 if count > 0 {
                     " "
-                    <span class="count to-be-seen" id="refusal-count">(count.to_string())</span>
+                    count_in_a_tab(id: "refusal-count", count: count, is_to_be_seen: true)
                     <span class="unseen">" not seen"</span>
                 }
             }?;
@@ -182,7 +187,7 @@ async fn refusals(cx: &Cx, address: Address) -> Result<impl View> {
                 break Ok(token);
             }
             loop {
-                updates.wait_for(|update| update == Update::Refusals).await?;
+                updates.wait_for(changes_a_row).await?;
                 let now = Shown::of(read(cx, &updates).await?);
                 if now != shown {
                     shown = now;
