@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE refusals SET seen_count = min(count, ?3)\n                 WHERE worker_id = ?1 AND kind = ?2 AND seen_count < min(count, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "fc4278cc22f4d11353131d7f8add7667632125e31987fd190b9eaffb5277b680"
+}

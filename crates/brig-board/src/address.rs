@@ -7,6 +7,7 @@ use brig_domain::{AttachmentId, ClaimId, DecisionKind, ShownClaim, TaskId, TaskS
 pub const IN_PROGRESS: &str = "/in-progress";
 pub const ALL_TASKS: &str = "/tasks";
 pub const FOLLOW_UPS: &str = "/follow-ups";
+pub const REFUSALS: &str = "/refusals";
 pub const PANEL: &str = "panel";
 pub const DECIDED: &str = "decided";
 pub const RELEASE: &str = "release";
@@ -21,16 +22,23 @@ pub enum View {
     InProgress,
     AllTasks,
     FollowUps,
+    Refusals,
 }
 
 impl View {
-    pub const EVERY: [Self; 3] = [Self::InProgress, Self::AllTasks, Self::FollowUps];
+    pub const EVERY: [Self; 4] = [
+        Self::InProgress,
+        Self::AllTasks,
+        Self::FollowUps,
+        Self::Refusals,
+    ];
 
     pub const fn path(self) -> &'static str {
         match self {
             Self::InProgress => IN_PROGRESS,
             Self::AllTasks => ALL_TASKS,
             Self::FollowUps => FOLLOW_UPS,
+            Self::Refusals => REFUSALS,
         }
     }
 
@@ -39,6 +47,7 @@ impl View {
             Self::InProgress => "In progress",
             Self::AllTasks => "All Tasks",
             Self::FollowUps => "Follow-ups",
+            Self::Refusals => "Refusals and leftovers",
         }
     }
 
@@ -47,6 +56,7 @@ impl View {
             Self::InProgress => "view-in-progress",
             Self::AllTasks => "view-all-tasks",
             Self::FollowUps => "view-follow-ups",
+            Self::Refusals => "view-refusals",
         }
     }
 }

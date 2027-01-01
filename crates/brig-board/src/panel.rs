@@ -54,7 +54,10 @@ struct Related {
 }
 
 fn changes_the_panel(update: Update) -> bool {
-    !matches!(update, Update::BoardSessions | Update::Repositories)
+    !matches!(
+        update,
+        Update::BoardSessions | Update::Repositories | Update::Refusals | Update::Leftovers
+    )
 }
 
 async fn read(
@@ -246,7 +249,9 @@ pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
 #[component]
 pub async fn close(cx: &Cx, address: &Address, place: Option<&str>) -> Result<impl View> {
     let elsewhere = match address.view {
-        BoardView::InProgress | BoardView::FollowUps => address.view.id().to_owned(),
+        BoardView::InProgress | BoardView::FollowUps | BoardView::Refusals => {
+            address.view.id().to_owned()
+        }
         BoardView::AllTasks => filter_id(address.filter),
     };
     let link = address.closing(place.unwrap_or(&elsewhere));

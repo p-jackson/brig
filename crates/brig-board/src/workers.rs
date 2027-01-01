@@ -38,7 +38,7 @@ impl Holder {
     }
 }
 
-const fn port_taken(worker: &Worker) -> Option<u16> {
+pub const fn port_taken(worker: &Worker) -> Option<u16> {
     match worker.standing {
         WorkerStanding::PortTaken(port) => Some(port),
         WorkerStanding::Pending | WorkerStanding::Live | WorkerStanding::Removed => None,
@@ -93,7 +93,11 @@ const fn changes_a_worker(update: Update) -> bool {
         Update::Task(_) | Update::Workers | Update::Panes | Update::Silence | Update::Status => {
             true
         }
-        Update::Project | Update::Repositories | Update::BoardSessions => false,
+        Update::Project
+        | Update::Repositories
+        | Update::BoardSessions
+        | Update::Refusals
+        | Update::Leftovers => false,
     }
 }
 

@@ -661,14 +661,17 @@ pub mod tests {
             let form = format!("title=Two&description=Two&project=web&kind=report&seal={seal}");
             let rest =
                 format!("repository=&priority=normal&is_dealt_with=true&at=/tasks?task={task}");
+            let rest = format!("{rest}&rows=1.identity.1");
             let body = format!("{box_of_a_task}&follow_up={follow_up}&{form}&{rest}");
             let count = pages.count_of_changes().await;
             let not_allowed = StatusCode::METHOD_NOT_ALLOWED;
             let routes = ROUTES.map(|(path, _)| path);
-            for path in routes
-                .into_iter()
-                .chain(["/release", "/add-task", "/mark-follow-up"])
-            {
+            for path in routes.into_iter().chain([
+                "/release",
+                "/add-task",
+                "/mark-follow-up",
+                "/mark-refusals-seen",
+            ]) {
                 for method in [Method::GET, Method::HEAD, Method::PUT, Method::DELETE] {
                     let query = format!("{path}?{body}");
                     let answer = pages.ask(method, &query).await;

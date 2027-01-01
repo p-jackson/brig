@@ -14,8 +14,10 @@ mod decisions;
 mod follow_ups;
 mod history;
 mod in_progress;
+mod leftovers;
 mod page;
 mod panel;
+mod refusals;
 mod release;
 mod results;
 mod seal;
@@ -26,6 +28,7 @@ mod standing;
 mod status;
 mod stuck;
 mod tree;
+mod troubles;
 mod verdict;
 mod workers;
 

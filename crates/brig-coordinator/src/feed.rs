@@ -26,6 +26,12 @@ pub enum Update {
     Project,
     /// Which Repositories there are, or what is registered about one.
     Repositories,
+    /// What was refused, or how much of it the Operator has seen. However many
+    /// Refusals there are, this is told at most once a second, beside once for each time the
+    /// Operator marks them.
+    Refusals,
+    /// Which review worktrees are Leftovers. A kept commit comes and goes with its Task's update.
+    Leftovers,
 }
 
 /// The feed of updates from the moment it was asked for.

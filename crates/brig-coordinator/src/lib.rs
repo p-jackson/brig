@@ -73,7 +73,7 @@ pub use follow_ups::FollowUp;
 pub use panes::{HoldPaneError, PaneStanding};
 pub use paths::{Paths, PathsError};
 pub use project::Project;
-pub use refusals::RefusalRow;
+pub use refusals::{RefusalRow, ShownRefusals};
 pub use repositories::{CheckRepositoryError, Repository};
 pub use review_worktree::Edit;
 pub use reviews::{

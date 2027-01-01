@@ -1,11 +1,11 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use brig_proto::send_protocol_version;
 use brig_proto::worker::attachment_service_client::AttachmentServiceClient;
 use brig_proto::worker::next_task_response::Answer;
 use brig_proto::worker::worker_service_client::WorkerServiceClient;
 use brig_proto::worker::{
     AddAttachmentRequest, AttachmentLabel, ChangeInVerdict, ChangeValues, ChecksRequest,
-    ChecksResult, ConfirmStartRequest, HeldTask, ImplementRequest, JudgementCall,
+    ChecksResult, ConfirmStartRequest, GetTaskRequest, HeldTask, ImplementRequest, JudgementCall,
     JudgementCallKind, NextTaskRequest, OpenedChange, OpenedRequest, PlanRequest, PlannedChange,
     Recommendation, ReportRequest, ReviewResult, Reviewer, ReviewerResult, RiskLevel,
     SelfReviewRequest, StuckRequest, VerdictRequest,
@@ -96,6 +96,40 @@ impl CallingWorker {
             ..Default::default()
         };
         self.moves.report(request).await?;
+        Ok(())
+    }
+
+    pub async fn reports_with_a_prototype(
+        &mut self,
+        task_id: i64,
+        commit: &str,
+        branch: &str,
+    ) -> Result<()> {
+        self.plans(task_id, &[]).await?;
+        let request = ReportRequest {
+            task_id,
+            report_attachment_id: self.attaches(task_id, AttachmentLabel::Report).await?,
+            commit: Some(commit.into()),
+            branch: Some(branch.into()),
+        };
+        self.moves.report(request).await?;
+        Ok(())
+    }
+
+    pub async fn reports_too_soon(&mut self, task_id: i64) -> Result<()> {
+        let request = ReportRequest {
+            task_id,
+            report_attachment_id: self.attaches(task_id, AttachmentLabel::Report).await?,
+            ..Default::default()
+        };
+        let answer = self.moves.report(request).await;
+        ensure!(answer.is_err(), "the report was taken with no plan");
+        Ok(())
+    }
+
+    pub async fn asks_for_what_it_may_not_read(&mut self) -> Result<()> {
+        let answer = self.moves.get_task(GetTaskRequest { task_id: 4_242 }).await;
+        ensure!(answer.is_err(), "a Task that is not there was given");
         Ok(())
     }
 

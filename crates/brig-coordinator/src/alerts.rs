@@ -9,7 +9,7 @@ use tokio::sync::{Notify, OwnedMutexGuard};
 
 use crate::command_line::run_filled_in;
 use crate::workers::to_its_end;
-use crate::{Clock, CommandError, CommandLine, Coordinator, StoreError};
+use crate::{Clock, CommandError, CommandLine, Coordinator, StoreError, Update};
 
 pub const STUCK: &str = "worker-stuck";
 pub const SILENT: &str = "worker-silent";
@@ -240,7 +240,11 @@ impl Coordinator {
         let body = alert.body_for(command.program());
         let values = [("{title}", alert.title()), ("{body}", &body)];
         let sent = run_filled_in(command, &values, TIME_OF_A_COMMAND, &self.clock).await;
+        let before = self.alert_command_standing();
         *self.alerts.last_result() = Some(sent.as_ref().copied().map_err(ToString::to_string));
+        if self.alert_command_standing() != before {
+            self.feed.tell(Update::Status);
+        }
         *turn = Some(self.clock.now());
         sent
     }
@@ -275,7 +279,7 @@ mod tests {
     use crate::refusals::{Detail, Recorder};
     use crate::server::tests::Served;
     use crate::waiting::tests::say_stuck;
-    use crate::{ClockHands, Config, Door, Update};
+    use crate::{ClockHands, Config, Door};
 
     const SECOND: Duration = Duration::from_secs(1);
     const MINUTE: Duration = Duration::from_secs(60);

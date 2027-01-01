@@ -2,7 +2,10 @@
   const FORM = "form[data-box]";
   const WRITTEN = `${FORM} :is(textarea, select, input:not([type="hidden"]))`;
   const MARK = "form[data-mark]";
+  const SEEN = "form[data-seen]";
+  const SENDS = `:is(${FORM}, ${SEEN}) button[data-sends]`;
   const FOLLOW_UPS = "/follow-ups";
+  const REFUSALS = "/refusals";
   const SETTLING = 500;
   const APART = 500;
   const CATCHING_UP = 8000;
@@ -24,12 +27,13 @@
   const marking = new Set();
   const underWay = new Map();
   const untold = new Map();
-  let inPlace = null;
+  const places = new Map();
   let pressed = null;
   let pressedAt = null;
   let isByKey = false;
   let settling = 0;
   let missed = null;
+  let isMarkingSeen = false;
   let clicked = null;
 
   const page = () => `${location.pathname}${location.search}`;
@@ -75,14 +79,15 @@
   };
   const keepWhat = (field) =>
     kept.write(draftOf(field), field.value === givenIn(field) ? null : field.value);
-  const nameOf = (form) => form.dataset.box;
+  const nameOf = (form) => form.dataset.box ?? form.dataset.seen;
+  const kindOf = (form) => (form.matches(SEEN) ? SEEN : FORM);
   const formOf = (send) => {
     const form = document.querySelector(FORM);
     return form !== null && nameOf(form) === send.name ? form : null;
   };
 
   const isAbout = (send) => {
-    if (send.isMark) return location.pathname === FOLLOW_UPS;
+    if (send.view !== undefined) return location.pathname === send.view;
     if (send.act === "add") {
       if (location.pathname !== FOLLOW_UPS) return false;
       return document.querySelector(FORM) === null || formOf(send) !== null;
@@ -160,11 +165,11 @@
     link.remove();
   };
 
-  const catchUp = async (send, seal) => {
+  const catchUp = async (find, seal) => {
     dispatchEvent(new Event("brig-reconnect"));
     const until = performance.now() + CATCHING_UP;
     while (performance.now() < until) {
-      const form = formOf(send);
+      const form = find();
       if (form === null) return false;
       if (form.elements.seal.value !== seal) return true;
       await pause(50);
@@ -217,7 +222,7 @@
       }
       if (answer.status === 409) {
         const why = "Nothing was recorded: you signed in to the board again after this page was opened.";
-        const next = (await catchUp(send, body.get("seal")))
+        const next = (await catchUp(() => formOf(send), body.get("seal")))
           ? "The page has caught up: press the button once more."
           : "Reload this page, and then open the box again.";
         return { words: `${why} ${next}${isKept}` };
@@ -293,10 +298,40 @@
         "the Coordinator answers, this page says how it stands.";
     }
     marking.delete(followUp);
-    tell({ isMark: true }, words);
+    tell({ view: FOLLOW_UPS }, words);
   };
 
-  const buttonThatSends = () => document.querySelector(`${FORM} button[data-sends]`);
+  const markSeen = async (event) => {
+    const form = event.target;
+    if (!form.matches(SEEN)) return;
+    event.preventDefault();
+    if (pressed !== form) return;
+    pressed = null;
+    if (isMarkingSeen) return;
+    isMarkingSeen = true;
+    say("");
+    const body = new URLSearchParams(new FormData(form));
+    let words;
+    try {
+      const answer = await fetch(form.action, { method: "POST", body });
+      if (answer.redirected) {
+        words = "What was shown is marked as seen. A row counts again when there is a new Refusal in it.";
+      } else if (answer.status === 409) {
+        const hasCaughtUp = await catchUp(() => document.querySelector(SEEN), body.get("seal"));
+        words =
+          "Nothing was marked: you signed in to the board again after this page was opened. " +
+          (hasCaughtUp
+            ? "The page has caught up: press the button once more."
+            : "Reload this page, and then press the button again.");
+      } else words = "The Coordinator could not mark them as seen.";
+    } catch {
+      words =
+        "The answer was lost, so it is not known whether they were marked as seen. Once the " +
+        "Coordinator answers, this page says how they stand.";
+    }
+    isMarkingSeen = false;
+    tell({ view: REFUSALS }, words);
+  };
 
   const write = (element, name, value) => {
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
@@ -312,44 +347,52 @@
     }
   };
 
-  const settle = () => {
-    clearTimeout(settling);
-    const button = buttonThatSends();
+  const settleOne = (kind) => {
+    const button = document.querySelector(`${kind} button[data-sends]`);
+    const before = places.get(kind);
     if (button === null) {
-      inPlace = null;
-      return;
+      places.delete(kind);
+      return Infinity;
     }
     const name = nameOf(button.form);
-    const isOpened = opened.has(name);
-    button.form.toggleAttribute("data-opened", isOpened);
+    const isOpened = kind === SEEN || opened.has(name);
+    if (kind === FORM) button.form.toggleAttribute("data-opened", isOpened);
     watch(button.form);
     const place = button.getBoundingClientRect();
     const left = place.left + scrollX;
     const top = place.top + scrollY + button.closest("#panel, main").scrollTop;
     const isThere =
-      inPlace !== null &&
-      inPlace.button === button &&
-      inPlace.name === name &&
-      Math.abs(inPlace.left - left) < 1 &&
-      Math.abs(inPlace.top - top) < 1;
+      before !== undefined &&
+      before.button === button &&
+      before.name === name &&
+      Math.abs(before.left - left) < 1 &&
+      Math.abs(before.top - top) < 1;
     const now = performance.now();
-    inPlace = { button, name, left, top, since: isThere ? inPlace.since : now };
-    const wait = inPlace.since + SETTLING - now;
+    const since = isThere ? before.since : now;
+    places.set(kind, { button, name, left, top, since });
+    const wait = since + SETTLING - now;
     const isReady = isOpened && wait <= 0;
     write(button, "aria-disabled", String(!isReady));
     write(button, "type", isReady ? "submit" : "button");
-    if (isOpened && wait > 0) settling = setTimeout(settle, wait);
-    if (!isReady || missed === null) return;
-    const isAboutThis = missed === name;
-    missed = null;
-    if (isAboutThis) say(READY);
+    if (isReady && missed?.kind === kind) {
+      const isAboutThis = missed.name === name;
+      missed = null;
+      if (isAboutThis) say(READY);
+    }
+    return isOpened && wait > 0 ? wait : Infinity;
+  };
+
+  const settle = () => {
+    clearTimeout(settling);
+    const wait = Math.min(...[FORM, SEEN].map(settleOne));
+    if (wait < Infinity) settling = setTimeout(settle, wait);
   };
 
   const isOfAPress = (event) => !(event instanceof KeyboardEvent) || ["Enter", " "].includes(event.key);
 
   const begin = (event) => {
     if (!isOfAPress(event)) return;
-    const isPressed = `${FORM} button, a[data-opens], ${MARK} button`;
+    const isPressed = `${FORM} button, a[data-opens], ${MARK} button, ${SEEN} button`;
     if (event.repeat && event.target.closest(isPressed) !== null) event.preventDefault();
     if (event.key === "Enter" && event.target.matches(`${FORM} input`)) event.preventDefault();
     if (event.repeat) return;
@@ -370,7 +413,7 @@
     const began = pressedAt ?? now;
     const before = clicked;
     const control = event.target.closest("a, button");
-    const button = control?.matches(`${FORM} button[data-sends]`) ? control : null;
+    const button = control?.matches(SENDS) ? control : null;
     const link = event.target.closest("a[data-opens]");
     const named = control?.textContent;
     if (event.isTrusted) clicked = { control, named, at: now, isTaken: false };
@@ -387,8 +430,10 @@
     const isQuick = event.detail > 1 && (isMovedUnder || now - before.at < APART);
     settle();
     const name = nameOf(button.form);
+    const kind = kindOf(button.form);
+    const { since } = places.get(kind);
     const isReady =
-      button.getAttribute("aria-disabled") === "false" && began >= inPlace.since + SETTLING;
+      button.getAttribute("aria-disabled") === "false" && began >= since + SETTLING;
     if (event.isTrusted && isReady && !isQuick) {
       missed = null;
       clicked.isTaken = true;
@@ -401,11 +446,11 @@
       clicked.isTaken = true;
       return;
     }
-    if (!opened.has(name)) say(NOT_OPENED);
+    if (kind === FORM && !opened.has(name)) say(NOT_OPENED);
     else if (isReady) say(TOO_QUICK);
     else {
       say(TOO_EARLY);
-      missed = name;
+      missed = { kind, name };
       settle();
     }
   };
@@ -502,6 +547,7 @@
 
   document.addEventListener("submit", submit);
   document.addEventListener("submit", mark);
+  document.addEventListener("submit", markSeen);
   document.addEventListener("input", keep);
   document.addEventListener("keydown", begin, { capture: true });
   document.addEventListener("pointerdown", begin, { capture: true });
@@ -521,7 +567,7 @@
     settle();
     speak();
   }).observe(document, {
-    attributeFilter: ["aria-disabled", "data-box", "data-opened", "hidden", "id", "readonly", "selected", "type", "value"],
+    attributeFilter: ["aria-disabled", "data-box", "data-seen", "data-opened", "hidden", "id", "readonly", "selected", "type", "value"],
     characterData: true,
     childList: true,
     subtree: true,

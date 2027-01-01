@@ -243,6 +243,33 @@ mod tests {
     }
 
     #[test]
+    fn no_call_of_either_half_marks_refusals_seen() {
+        let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/descriptors.bin"));
+        let set = FileDescriptorSet::decode(&bytes[..]).unwrap();
+        let services = set.file.iter().flat_map(|file| &file.service);
+        let methods = services.flat_map(|it| &it.method);
+        let names = methods.map(MethodDescriptorProto::name);
+        let about: Vec<_> = names
+            .filter(|name| name.contains("Refusal") || name.contains("Seen"))
+            .collect();
+        assert_eq!(about, ["ListRefusals"]);
+        let mut messages = BTreeMap::new();
+        for file in &set.file {
+            let scope = format!(".{}", file.package());
+            for message in &file.message_type {
+                collect_messages(&scope, message, &mut messages);
+            }
+        }
+        let asks = &messages[".brig.host.v1.ListRefusalsRequest"];
+        assert!(asks.field.is_empty(), "{asks:?}");
+        for request in requests(&set.file, &messages, &[HOST_PACKAGE, WORKER_PACKAGE]) {
+            let fields = messages[&request].field.iter();
+            let mut names = fields.map(FieldDescriptorProto::name);
+            assert_eq!(names.find(|name| name.contains("seen")), None, "{request}");
+        }
+    }
+
+    #[test]
     fn accepts_every_shape_the_rules_allow() {
         let source = worker_schema(
             "enum Kind { KIND_UNSPECIFIED = 0; KIND_REPORT = 1; } \

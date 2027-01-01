@@ -1460,9 +1460,13 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 ### Refusals and leftovers
 
 - **Refusals** are folded to one row for each Worker and kind, each with a count, first time, last time and latest detail. "Mark all seen" clears the count. Nothing about Refusals goes on a Task's panel.
-- **Leftovers:** review worktrees kept because the Operator edited them, and kept prototype commits.
+  - The rows that count come first. At most 100 are drawn, and the view says how many more there are and that `brig refusal list` shows them. The latest detail is in Brig's own words: nothing the Worker sent is stored with a Refusal, so nothing of it can be shown.
+  - A Worker that was removed keeps its rows, apart from those of a later Worker of the same name.
+  - **"Mark all seen" marks only what the page showed,** row by row and up to the count it showed. What was refused since still counts, also within the same second. It is one press, without a box to open, and it cannot be undone. It carries a seal over the rows it showed and has the half second that a Decision's button has. The half second starts again when a row that counts appears, and not when the number in one grows, so a Worker that is refused all the time cannot keep the button shut. It is no entry in the history.
+  - **The feed tells the board of Refusals at most once a second,** however many there are, and a board that reads them causes no write.
+- **Leftovers:** review worktrees kept because the Operator edited them, and kept prototype commits, each with its Task and path. The view only lists them, and gives the command that deletes one and, for a commit, the one that lays it out. At most 100 are drawn, as for Refusals.
 - A Worker whose stored port is taken shows as "port taken", with the port number.
-- A failing or missing Alert command shows as a line on the board.
+- A failing or missing Alert command shows as a line in this view, with why, until an Alert is sent again. There is none when Alerts are turned off, or before the first one since the Coordinator started.
 
 ### Workers
 

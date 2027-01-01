@@ -8,6 +8,7 @@ use crate::address::{Address, PANEL, View};
 use crate::counts::counts;
 use crate::follow_ups::how_many_to_deal_with;
 use crate::panel::panel;
+use crate::refusals::how_many_to_be_seen;
 use crate::status::status;
 
 pub const STYLE: Asset = asset!("assets/board.css");
@@ -65,6 +66,9 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                                 (view.name())
                                 if view == View::FollowUps {
                                     how_many_to_deal_with()
+                                }
+                                if view == View::Refusals {
+                                    how_many_to_be_seen()
                                 }
                             </a>
                         }

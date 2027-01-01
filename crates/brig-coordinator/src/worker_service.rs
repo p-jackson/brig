@@ -744,6 +744,7 @@ mod tests {
     const NO_SUCH_SERVICE: &str = "/nowhere";
     const GET_STATUS: &str = "/brig.host.v1.HostService/GetStatus";
     const CANCEL_TASK: &str = "/brig.host.v1.HostService/CancelTask";
+    const MARK_REFUSALS_SEEN: &str = "/brig.worker.v1.WorkerService/MarkRefusalsSeen";
     const RELEASE_TASK: &str = "/brig.host.v1.HostService/ReleaseTask";
 
     async fn channel(port: u16) -> Channel {
@@ -887,7 +888,12 @@ mod tests {
             assert_eq!(detail, RefusalReason::Version.into());
             let reason = detail.to_string();
             assert!(reason.ends_with("the Worker must be recreated"), "{reason}");
-            for path in [NO_SUCH_METHOD, NO_SUCH_SERVICE, GET_STATUS] {
+            for path in [
+                NO_SUCH_METHOD,
+                NO_SUCH_SERVICE,
+                GET_STATUS,
+                MARK_REFUSALS_SEEN,
+            ] {
                 let (code, _) = refusal(&channel, path, headers.clone()).await;
                 assert_eq!(code, Code::Unimplemented, "{path}");
             }

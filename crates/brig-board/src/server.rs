@@ -333,11 +333,12 @@ pub mod tests {
                 let claim = crate::release::shown(claim);
                 shown.push(format!("release={claim}"));
             }
-            for view in ["/in-progress", "/tasks"] {
+            for view in ["/in-progress", "/tasks", "/refusals"] {
                 for shown in &shown {
                     let path = format!("{view}?task={}&{shown}", summary.id);
                     let page = pages.read_in_use(&path).await;
                     boxes += page.matches("data-box=").count();
+                    boxes += page.matches("data-seen=").count();
                 }
             }
         }
@@ -356,7 +357,12 @@ pub mod tests {
 
     #[test]
     fn every_page_is_drawn_on_a_much_smaller_stack_than_the_coordinators() {
-        for (scenario, fewest_boxes) in [("verdicts", 20), ("all-tasks", 6), ("follow-ups", 7)] {
+        for (scenario, fewest_boxes) in [
+            ("verdicts", 20),
+            ("all-tasks", 6),
+            ("follow-ups", 7),
+            ("refusals", 2),
+        ] {
             let home = tempfile::tempdir().unwrap();
             build_scenario(scenario, &Paths::under(home.path())).unwrap();
             let draws = move || {
@@ -383,10 +389,15 @@ pub mod tests {
             let answer = pages.ask(Method::GET, "/").await;
             assert_eq!(answer.status, StatusCode::SEE_OTHER);
             assert_eq!(answer.header(header::LOCATION), Some("/in-progress"));
-            for (path, current) in [("/in-progress", 0), ("/tasks", 1), ("/follow-ups", 2)] {
+            for (path, current) in [
+                ("/in-progress", 0),
+                ("/tasks", 1),
+                ("/follow-ups", 2),
+                ("/refusals", 3),
+            ] {
                 let page = pages.read(path).await;
                 let views: Vec<_> = part(&page, "<nav", "</nav>").split("</a>").collect();
-                let [first, second, third, _] = views[..] else {
+                let [first, second, third, fourth, _] = views[..] else {
                     panic!("{views:?}");
                 };
                 assert!(first.contains("href=\"/in-progress\""), "{first}");
@@ -395,6 +406,8 @@ pub mod tests {
                 assert!(second.ends_with(">All Tasks"), "{second}");
                 assert!(third.contains("href=\"/follow-ups\""), "{third}");
                 assert!(third.contains(">Follow-ups"), "{third}");
+                assert!(fourth.contains("href=\"/refusals\""), "{fourth}");
+                assert!(fourth.contains(">Refusals and leftovers"), "{fourth}");
                 let is_current = |view: &&str| view.contains("aria-current=\"page\"");
                 assert_eq!(views.iter().position(is_current), Some(current));
             }
@@ -439,6 +452,7 @@ pub mod tests {
                 (Method::GET, "/in-progress", StatusCode::OK),
                 (Method::GET, "/tasks", StatusCode::OK),
                 (Method::GET, "/follow-ups", StatusCode::OK),
+                (Method::GET, "/refusals", StatusCode::OK),
                 (Method::GET, "/follow-up-text", StatusCode::NOT_FOUND),
                 (Method::GET, "/sign-in", StatusCode::OK),
                 (Method::GET, "/no-such-page", StatusCode::NOT_FOUND),
@@ -498,6 +512,7 @@ pub mod tests {
                 "/in-progress",
                 "/tasks?task=1",
                 "/follow-ups?add=1",
+                "/refusals",
                 "/follow-up-text?id=1",
                 "/sign-in",
                 "/nowhere",
@@ -533,6 +548,7 @@ pub mod tests {
                 (Method::GET, "/in-progress"),
                 (Method::GET, "/tasks?task=1"),
                 (Method::GET, "/follow-ups"),
+                (Method::GET, "/refusals"),
                 (Method::GET, "/follow-up-text?id=1"),
                 (Method::GET, "/no-such-page"),
                 (Method::GET, "/_topcoat/assets/no-such-asset"),

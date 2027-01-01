@@ -18,6 +18,7 @@ use crate::checkout::fixture_checkout;
 use crate::follow_ups::follow_ups;
 use crate::in_progress::in_progress;
 use crate::ports::worker_ports;
+use crate::refusals::refusals;
 use crate::verdicts::verdicts;
 
 const OPENED: &str = "opened";
@@ -52,6 +53,7 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
         "attachments" => attachments(paths),
         "follow-ups" => follow_ups(paths),
         "in-progress" => in_progress(paths),
+        "refusals" => refusals(paths),
         "verdicts" => verdicts(paths),
         "held-task" => held_task(paths),
         "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),
