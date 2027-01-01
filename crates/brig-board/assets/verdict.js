@@ -372,8 +372,10 @@
     const control = event.target.closest("a, button");
     const button = control?.matches(`${FORM} button[data-sends]`) ? control : null;
     const link = event.target.closest("a[data-opens]");
-    if (event.isTrusted) clicked = { control, at: now, isTaken: false };
-    const isMovedUnder = event.detail > 1 && before?.control !== control;
+    const named = control?.textContent;
+    if (event.isTrusted) clicked = { control, named, at: now, isTaken: false };
+    const isSame = before?.control === control && before?.named === named;
+    const isMovedUnder = event.detail > 1 && !isSame;
     if (isMovedUnder && button === null && control?.closest(".follow-ups")) {
       event.preventDefault();
       event.stopPropagation();

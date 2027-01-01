@@ -288,6 +288,29 @@ test("a double click on Dealt with does not take the next one too", async ({ hom
   expect(posts.length).toBeLessThanOrEqual(1);
 });
 
+test("the second click of a slow double click does not mark what moved under it", async ({
+  home,
+  page,
+}) => {
+  await opens(home, page);
+  const posts = postsOf(page);
+  for (const [text, clickCount] of [
+    ["pressed twice", 1],
+    ["calls the basket", 2],
+  ] as const) {
+    const box = await dealtWith(page, text).boundingBox();
+    if (box === null) throw new Error("the button is not shown");
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+    await expect(entry(page, "pressed twice")).toHaveCount(0);
+    await expect(said(page)).not.toBeEmpty();
+  }
+  await expect(said(page)).toContainText("Nothing more was done");
+  expect(posts).toHaveLength(1);
+  await expect(count(page)).toHaveText("4");
+});
+
 test("a double click on Add as Task neither copies nor marks what moved under it", async ({
   context,
   home,
