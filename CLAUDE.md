@@ -10,7 +10,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## Checks
 
-`cargo xtask ci` runs every check the repository has. It must pass before work is finished. The first run builds its own tools into `.tools/`.
+`cargo xtask ci` runs every check the repository has, except fuzzing. It must pass before work is finished. The first run builds its own tools into `.tools/`.
 
 After changing a `query!` or a migration, run `cargo xtask prepare` and commit what it writes to `.sqlx/`. A migration that has been committed is never edited: add another one.
 
@@ -18,7 +18,7 @@ After changing a `query!` or a migration, run `cargo xtask prepare` and commit w
 
 `cargo xtask build` makes the one `brig` that carries its assets, the kits and `brig-worker`, in `target/release/brig`. The ignored tests in `crates/brig/tests/cli/` run that file, because `brig worker add` refuses in a build that carries no `brig-worker`. `cargo xtask ci` builds it first. To run them alone, run `cargo xtask build` first, and again after changing `brig`, `brig-worker` or a kit.
 
-What decodes, checks or renders something a Worker sent has a fuzz target in `fuzz/`: a file in `fuzz_targets/`, its `[[bin]]` in `fuzz/Cargo.toml` and a corpus in `corpus/<target>/`, which is a few named seeds and not what a run discovered. `cargo xtask ci` runs each for 60 seconds, and `cargo xtask fuzz --seconds <n>` for as long as you like. An input that crashed a target joins its corpus with the fix.
+What decodes, checks or renders something a Worker sent has a fuzz target in `fuzz/`: a file in `fuzz_targets/`, its `[[bin]]` in `fuzz/Cargo.toml` and a corpus in `corpus/<target>/`, which is a few named seeds and not what a run discovered. `cargo xtask ci` lints each and checks that it has those, and fuzzes nothing: a weekly job on GitHub does that. After adding or changing a target, run that one once with `cargo xtask fuzz <target>`, which takes 60 seconds or `--seconds <n>`. An input that crashed a target joins its corpus with the fix.
 
 ## Pull requests
 

@@ -23,7 +23,6 @@ impl Tools {
             root,
             &[
                 (CARGO_DENY, &[]),
-                (CARGO_FUZZ, &[]),
                 (CARGO_NEXTEST, &[]),
                 (SQLX_CLI, &sqlite_only),
                 (TOPCOAT_CLI, &[]),
@@ -34,6 +33,10 @@ impl Tools {
 
     pub fn install_for_building(root: &Path) -> Result<Self> {
         Self::install_each(root, &[(TOPCOAT_CLI, &[])])
+    }
+
+    pub fn install_for_fuzzing(root: &Path) -> Result<Self> {
+        Self::install_each(root, &[(CARGO_FUZZ, &[])])
     }
 
     fn install_each(root: &Path, packages: &[((&str, &str), &[&str])]) -> Result<Self> {

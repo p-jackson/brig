@@ -12,7 +12,6 @@ use crate::supply_chain;
 use crate::tools::Tools;
 use crate::worker_dependencies;
 
-pub const FUZZ_SECONDS: u32 = 60;
 const FUZZ_MANIFEST: [&str; 2] = ["--manifest-path", "fuzz/Cargo.toml"];
 
 pub fn run_checks(root: &Path) -> Result<()> {
@@ -22,6 +21,7 @@ pub fn run_checks(root: &Path) -> Result<()> {
         run(cargo(root).args(["fmt", "--check"]).args(FUZZ_MANIFEST))
     })?;
     step("comment", || comments::check(root))?;
+    step("fuzz targets", || fuzz::check(root))?;
     step("spelling", || run(&mut tools.typos()))?;
     step("offline queries", || offline_queries::check(root, &tools))?;
     step("lints", || {
@@ -56,7 +56,6 @@ pub fn run_checks(root: &Path) -> Result<()> {
             .env("BRIG_BUILT", built))
     })?;
     step("board tests", || board::test(root))?;
-    step("fuzzing", || fuzz::run_targets(root, &tools, FUZZ_SECONDS))?;
     eprintln!("==> every check passed");
     Ok(())
 }

@@ -16,6 +16,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use clap::Parser;
 
+use crate::fuzz::Time;
 use crate::tools::Tools;
 
 #[derive(Parser)]
@@ -23,7 +24,7 @@ use crate::tools::Tools;
 enum Task {
     #[command(about = "Check every dependency against the advisories published so far")]
     Advisories,
-    #[command(about = "Run every check the repository has")]
+    #[command(about = "Run every check the repository has, except fuzzing")]
     Ci,
     #[command(about = "Build brig and put the board's assets beside it")]
     Assets {
@@ -32,10 +33,18 @@ enum Task {
     },
     #[command(about = "Build one brig that carries everything it needs")]
     Build,
-    #[command(about = "Fuzz every target")]
+    #[command(about = "Fuzz every target, or the one named")]
     Fuzz {
-        #[arg(long, default_value_t = ci::FUZZ_SECONDS, help = "How long each target runs")]
+        #[arg(help = "The one target to run")]
+        target: Option<String>,
+        #[arg(long, default_value_t = 60, help = "How long each target runs")]
         seconds: u32,
+        #[arg(
+            long,
+            conflicts_with = "seconds",
+            help = "How long all of them take, shared out evenly"
+        )]
+        total_seconds: Option<u32>,
     },
     #[command(about = "Build brig, copy it to ~/.local/bin and install the Lead's skills")]
     Install,
@@ -59,7 +68,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         Task::Ci => ci::run_checks(root),
-        Task::Fuzz { seconds } => fuzz::run_targets(root, &Tools::install(root)?, seconds),
+        Task::Fuzz {
+            target,
+            seconds,
+            total_seconds,
+        } => {
+            let time = total_seconds.map_or(Time::ForEach(seconds), Time::SharedOut);
+            fuzz::run_targets(root, target.as_deref(), time)
+        }
         Task::Install => distribution::install(root, &Tools::install_for_building(root)?),
         Task::Prepare => offline_queries::write(root, &Tools::install(root)?),
     }
