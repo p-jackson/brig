@@ -126,7 +126,9 @@ impl Coordinator {
     pub async fn create_project(&self, name: &ProjectName, door: Door) -> Result<(), ChangeError> {
         self.store
             .create_project(name, self.clock.now(), door)
-            .await
+            .await?;
+        self.feed.tell(Update::Project);
+        Ok(())
     }
 
     /// Gives a Project another name and records it.

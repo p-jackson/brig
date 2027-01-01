@@ -2,6 +2,7 @@ mod all_tasks;
 mod attachments;
 mod browser;
 mod checkout;
+mod follow_ups;
 mod home;
 mod in_progress;
 mod ports;

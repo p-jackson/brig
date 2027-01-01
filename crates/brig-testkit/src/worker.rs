@@ -6,9 +6,9 @@ use brig_proto::worker::worker_service_client::WorkerServiceClient;
 use brig_proto::worker::{
     AddAttachmentRequest, AttachmentLabel, ChangeInVerdict, ChangeValues, ChecksRequest,
     ChecksResult, ConfirmStartRequest, HeldTask, ImplementRequest, JudgementCall,
-    JudgementCallKind, NextTaskRequest, PlanRequest, PlannedChange, Recommendation, ReportRequest,
-    ReviewResult, Reviewer, ReviewerResult, RiskLevel, SelfReviewRequest, StuckRequest,
-    VerdictRequest,
+    JudgementCallKind, NextTaskRequest, OpenedChange, OpenedRequest, PlanRequest, PlannedChange,
+    Recommendation, ReportRequest, ReviewResult, Reviewer, ReviewerResult, RiskLevel,
+    SelfReviewRequest, StuckRequest, VerdictRequest,
 };
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::service::Interceptor;
@@ -207,6 +207,12 @@ impl CallingWorker {
             reasons_attachment_id: self.attaches(task_id, label).await?,
         };
         self.moves.verdict(request).await?;
+        Ok(())
+    }
+
+    pub async fn opens(&mut self, task_id: i64, changes: Vec<OpenedChange>) -> Result<()> {
+        let request = OpenedRequest { task_id, changes };
+        self.moves.opened(request).await?;
         Ok(())
     }
 

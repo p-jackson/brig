@@ -32,7 +32,7 @@ async fn all_tasks(cx: &Cx) -> Result<impl View> {
 const fn changes_a_task(update: Update) -> bool {
     match update {
         Update::Task(_) | Update::Project | Update::Silence | Update::Status => true,
-        Update::Workers | Update::Panes | Update::BoardSessions => false,
+        Update::Workers | Update::Panes | Update::Repositories | Update::BoardSessions => false,
     }
 }
 
@@ -223,7 +223,7 @@ async fn rows(cx: &Cx, rows: &[Row], address: &Address) -> Result<impl View> {
     })
 }
 
-fn counted(count: usize, noun: &str) -> String {
+pub fn counted(count: usize, noun: &str) -> String {
     match count {
         1 => format!("1 {noun}"),
         count => format!("{count} {noun}s"),

@@ -22,8 +22,10 @@ pub enum Update {
     /// A Task: its fields, where it stands or its history. What is shown of other Tasks may have
     /// changed with it, as of one that depends on it.
     Task(TaskId),
-    /// The name of a Project.
+    /// Which Projects there are, or the name of one.
     Project,
+    /// Which Repositories there are, or what is registered about one.
+    Repositories,
 }
 
 /// The feed of updates from the moment it was asked for.
@@ -170,6 +172,10 @@ mod tests {
             .rename_project(&rename, Door::Socket)
             .await
             .unwrap();
+        assert_eq!(told(&mut updates), [Update::Project]);
+        let another = "shop".parse().unwrap();
+        let created = coordinator.create_project(&another, Door::Socket);
+        created.await.unwrap();
         assert_eq!(told(&mut updates), [Update::Project]);
     }
 

@@ -81,11 +81,12 @@ pub mod tests {
     use std::{env, fs, thread};
 
     use brig_coordinator::{COMMIT, Clock, ClockHands, Paths, VERSION, with_coordinator};
-    use brig_domain::{TaskFilter, TaskId};
+    use brig_domain::{FollowUpFilter, TaskFilter, TaskId};
     use brig_testkit::build_scenario;
     use hyper::http::request::Builder;
     use jiff::Timestamp;
     use tokio::runtime;
+    use tokio::task::spawn_blocking;
     use topcoat::Result;
     use topcoat::asset::{AssetConfig, Manifest, ManifestEntry, RawAsset};
     use topcoat::context::{Cx, context};
@@ -239,6 +240,14 @@ pub mod tests {
         on_pages_of(home.path(), Timestamp::UNIX_EPOCH, act).await;
     }
 
+    pub async fn on_pages_of_scenario(name: &'static str, act: impl AsyncFnOnce(Pages)) {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        let built = spawn_blocking(move || build_scenario(name, &paths));
+        built.await.unwrap().unwrap();
+        on_pages_of(home.path(), Timestamp::now(), act).await;
+    }
+
     async fn on_pages_of(home: &Path, now: Timestamp, act: impl AsyncFnOnce(Pages)) {
         let (time, clock) = Clock::set_at(now);
         let paths = Paths::under(home);
@@ -330,12 +339,22 @@ pub mod tests {
                 }
             }
         }
+        let all = FollowUpFilter {
+            includes_dealt_with: true,
+            ..FollowUpFilter::default()
+        };
+        for follow_up in pages.coordinator.follow_ups(&all).await.unwrap() {
+            let (id, task) = (follow_up.id, follow_up.task);
+            let path = format!("/follow-ups?task={task}&attachment={id}&add={id}&dealt-with=shown");
+            let page = pages.read_in_use(&path).await;
+            boxes += page.matches("data-box=").count();
+        }
         boxes
     }
 
     #[test]
     fn every_page_is_drawn_on_a_much_smaller_stack_than_the_coordinators() {
-        for (scenario, fewest_boxes) in [("verdicts", 20), ("all-tasks", 6)] {
+        for (scenario, fewest_boxes) in [("verdicts", 20), ("all-tasks", 6), ("follow-ups", 7)] {
             let home = tempfile::tempdir().unwrap();
             build_scenario(scenario, &Paths::under(home.path())).unwrap();
             let draws = move || {
@@ -362,16 +381,18 @@ pub mod tests {
             let answer = pages.ask(Method::GET, "/").await;
             assert_eq!(answer.status, StatusCode::SEE_OTHER);
             assert_eq!(answer.header(header::LOCATION), Some("/in-progress"));
-            for (path, current) in [("/in-progress", 0), ("/tasks", 1)] {
+            for (path, current) in [("/in-progress", 0), ("/tasks", 1), ("/follow-ups", 2)] {
                 let page = pages.read(path).await;
                 let views: Vec<_> = part(&page, "<nav", "</nav>").split("</a>").collect();
-                let [first, second, _] = views[..] else {
+                let [first, second, third, _] = views[..] else {
                     panic!("{views:?}");
                 };
                 assert!(first.contains("href=\"/in-progress\""), "{first}");
                 assert!(first.ends_with(">In progress"), "{first}");
                 assert!(second.contains("href=\"/tasks\""), "{second}");
                 assert!(second.ends_with(">All Tasks"), "{second}");
+                assert!(third.contains("href=\"/follow-ups\""), "{third}");
+                assert!(third.contains(">Follow-ups"), "{third}");
                 let is_current = |view: &&str| view.contains("aria-current=\"page\"");
                 assert_eq!(views.iter().position(is_current), Some(current));
             }
@@ -415,6 +436,8 @@ pub mod tests {
                 (Method::GET, "/", StatusCode::SEE_OTHER),
                 (Method::GET, "/in-progress", StatusCode::OK),
                 (Method::GET, "/tasks", StatusCode::OK),
+                (Method::GET, "/follow-ups", StatusCode::OK),
+                (Method::GET, "/follow-up-text", StatusCode::NOT_FOUND),
                 (Method::GET, "/sign-in", StatusCode::OK),
                 (Method::GET, "/no-such-page", StatusCode::NOT_FOUND),
                 (Method::DELETE, "/", StatusCode::METHOD_NOT_ALLOWED),
@@ -468,7 +491,15 @@ pub mod tests {
     #[tokio::test]
     async fn no_page_opens_from_another_site_or_another_port() {
         on_pages(async |pages| {
-            let paths = ["/", "/in-progress", "/tasks?task=1", "/sign-in", "/nowhere"];
+            let paths = [
+                "/",
+                "/in-progress",
+                "/tasks?task=1",
+                "/follow-ups?add=1",
+                "/follow-up-text?id=1",
+                "/sign-in",
+                "/nowhere",
+            ];
             for path in paths {
                 for from in ["same-site", "cross-site", "anything"] {
                     let request = pages.signed_in(Method::GET, path);
@@ -499,6 +530,8 @@ pub mod tests {
                 (Method::GET, "/"),
                 (Method::GET, "/in-progress"),
                 (Method::GET, "/tasks?task=1"),
+                (Method::GET, "/follow-ups"),
+                (Method::GET, "/follow-up-text?id=1"),
                 (Method::GET, "/no-such-page"),
                 (Method::GET, "/_topcoat/assets/no-such-asset"),
                 (Method::GET, "/sign-in/more"),

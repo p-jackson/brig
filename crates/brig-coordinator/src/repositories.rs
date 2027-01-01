@@ -4,7 +4,7 @@ use brig_domain::{GitHubRepository, NewRepository, RepositoryEdit, RepositoryNam
 
 use crate::checkout::{self, CheckoutError};
 use crate::store::check_setup_script;
-use crate::{ChangeError, Coordinator, Door, SetupScriptError, StoreError, Unknown};
+use crate::{ChangeError, Coordinator, Door, SetupScriptError, StoreError, Unknown, Update};
 
 /// A git repository registered under a short name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +75,9 @@ impl Coordinator {
         let checkout = checkout::check(Path::new(&repository.path)).await?;
         self.store
             .add_repository(repository, &checkout, self.clock.now(), door)
-            .await
+            .await?;
+        self.feed.tell(Update::Repositories);
+        Ok(())
     }
 
     /// Edits a Repository and records what changed. A path that is given is checked as at
@@ -91,7 +93,9 @@ impl Coordinator {
         };
         self.store
             .edit_repository(edit, checkout.as_ref(), self.clock.now(), door)
-            .await
+            .await?;
+        self.feed.tell(Update::Repositories);
+        Ok(())
     }
 
     /// Removes a Repository that nothing uses and records it. Its name is free again.
@@ -102,7 +106,9 @@ impl Coordinator {
     ) -> Result<(), ChangeError> {
         self.store
             .remove_repository(name, self.clock.now(), door)
-            .await
+            .await?;
+        self.feed.tell(Update::Repositories);
+        Ok(())
     }
 
     /// Every Repository that is not removed, by name.

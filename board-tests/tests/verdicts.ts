@@ -119,7 +119,7 @@ export async function expectNotFromElsewhere(page: Page): Promise<void> {
 export const postsOf = (page: Page): string[] => {
   const posts: string[] = [];
   page.on("request", (request) => {
-    if (/\/(approve|send-back|reject|release)$/.test(request.url())) posts.push(request.postData() ?? "");
+    if (/\/(approve|send-back|reject|release|add-task|mark-follow-up)$/.test(request.url())) posts.push(request.postData() ?? "");
   });
   return posts;
 };

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use ammonia::{Builder, UrlRelative};
-use brig_domain::{RenderedMarkdown, summary_line, unformatted};
+use brig_domain::{AttachmentId, RenderedMarkdown, summary_line, unformatted};
 use libfuzzer_sys::fuzz_target;
 
 const IMAGE: &str = " src=\"";
@@ -134,6 +134,9 @@ fn changes_direction(character: char) -> bool {
 fuzz_target!(|text: &str| {
     let rendered = RenderedMarkdown::of(text);
     assert_no_letter_is_lost(text, rendered.as_str());
+    let among_others = RenderedMarkdown::of_one_among_others(text, AttachmentId(7));
+    let expected = rendered.as_str().replace(" id=\"d", " id=\"d7-");
+    assert_eq!(among_others.as_str(), expected);
     let rendered = with_the_same_address_on_every_image(&without_ids(rendered.as_str()));
     let cleaned = ALLOWED.clean(&rendered).to_string();
     assert_eq!(

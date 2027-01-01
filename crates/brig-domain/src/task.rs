@@ -10,6 +10,7 @@ use crate::words::words;
 use crate::{AttachmentId, Malformed, Progress, ProjectName, RepositoryName, TaskKey};
 
 pub const LONGEST_TITLE: usize = 200;
+/// The most bytes the description of a Task may hold.
 pub const LONGEST_DESCRIPTION: usize = 64 * 1024;
 const MOST_DEPENDENCIES: usize = 50;
 

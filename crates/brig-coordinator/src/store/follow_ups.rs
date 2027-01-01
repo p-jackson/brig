@@ -23,7 +23,8 @@ impl Store {
         let follow_ups = query!(
             r#"SELECT attachments.id AS "id!", attachments.task_id, workers.name AS worker,
                    follow_up_marks.attachment_id IS NOT NULL AS "is_dealt_with!: bool",
-                   follow_up_marks.became_task_id
+                   follow_up_marks.became_task_id,
+                   octet_length(attachments.text) AS "bytes!: u64"
                FROM attachments JOIN claims ON claims.id = attachments.claim_id
                    JOIN workers ON workers.id = claims.worker_id
                    JOIN tasks ON tasks.id = attachments.task_id
@@ -41,6 +42,7 @@ impl Store {
             worker: row.worker,
             is_dealt_with: row.is_dealt_with,
             became: row.became_task_id.map(TaskId),
+            bytes: row.bytes,
         })
         .fetch_all(&mut *transaction)
         .await?;

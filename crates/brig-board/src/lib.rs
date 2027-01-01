@@ -2,6 +2,7 @@
 
 #![recursion_limit = "256"]
 
+mod adding;
 mod address;
 mod all_tasks;
 mod attachments;
@@ -10,6 +11,7 @@ mod connections;
 mod counts;
 mod covered;
 mod decisions;
+mod follow_ups;
 mod history;
 mod in_progress;
 mod page;

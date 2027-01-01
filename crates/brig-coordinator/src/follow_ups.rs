@@ -15,6 +15,8 @@ pub struct FollowUp {
     pub is_dealt_with: bool,
     /// The Task that came of it, when one did.
     pub became: Option<TaskId>,
+    /// How many bytes its text holds.
+    pub bytes: u64,
 }
 
 impl Coordinator {
@@ -86,6 +88,7 @@ mod tests {
             worker: worker.into(),
             is_dealt_with: false,
             became: None,
+            bytes: 5,
         }
     }
 
