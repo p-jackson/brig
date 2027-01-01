@@ -1443,13 +1443,14 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 ### Follow-ups
 
 - **One place for all of them,** across Tasks, each handled on its own, the oldest first. Each says which Worker wrote it, also one that was removed since, and which Task it came from. The tab counts those still to deal with.
-  - **Each is laid out as a document, within a limit for the whole view.** One that is too large, or that comes after the limit is used up, shows how it starts, says so and links to all of it in the panel.
+  - **Each is laid out as a document, within a limit for the whole view.** One that is too large, or that comes after the limit is used up, shows how it starts, says so and links to all of it in the panel. At most 100 to deal with are drawn, and the 100 newest of those dealt with. The view says how many more there are, and that `brig follow-up list` shows them.
 - **Add as Task** opens a form filled with the text, the Project and the Repository of the Task it came from. The Operator writes the title and picks the Task Kind and priority. Adding it marks the Follow-up as dealt with and records which Task came of it. The form says that the Worker's words become the Operator's once added.
   - It is not a Decision, and its form has the protection that a Decision's box has. No address opens it or puts a word in it. The warning is inside the button.
-  - **The form holds the whole text, as it was written and not laid out.** Characters that are not drawn are written out, such as `[U+200B]`, and stored the way they stand there. A title or a description that holds one is refused, with its line.
+  - **The form holds the whole text, as it was written and not laid out.** Characters that are not drawn are written out, such as `[U+200B]`, and stored the way they stand there. **This form alone** refuses a title or a description that holds such a character, and names its line, because its text came from a Worker. That is no rule for Tasks: `brig task add` takes these characters.
+  - **No form is offered for a text of more than 2,000 lines, or longer than a description may be.** A browser's text box hangs over many lines: 64,000 of them took 45 seconds. The view says why, and gives `brig task add --follow-up` with a file.
   - A refused add marks nothing and keeps what was typed, for each Follow-up apart.
   - **A Follow-up that is dealt with is not added again** until that is undone. The form then says which Task it became before.
-- **Copy** gives the text with its Worker, the Task and the pull requests it came from, and with characters that are not drawn written out. It marks nothing.
+- **Copy** gives the Worker, the Task and the pull requests it came from, and then the text between two lines of backticks, more of them than stand together anywhere in the text. So the text cannot pass for what Brig says. Characters that are not drawn are written out. It marks nothing.
 - **Dealt with** moves the Follow-up to a folded list and can be undone. Undoing it for one that became a Task leaves that Task as it is, and the history keeps both. Neither needs a seal, since each undoes the other.
 
 ### Refusals and leftovers

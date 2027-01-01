@@ -19,7 +19,7 @@ use topcoat::router::{HeaderName, HeaderValue, StatusCode, page, route};
 use topcoat::runtime::{PrefetchMode, SignalValues, connected, link_attrs};
 use topcoat::view::{Unescaped, View, ViewExt, component, emit, live, view};
 
-use crate::adding::{Choices, form, offer};
+use crate::adding::{Choices, form, no_form, offer, why_no_form};
 use crate::address::{ADDED, Adding, Address, DEALT_WITH, View as BoardView, follow_up_id};
 use crate::decisions::only_on_what_there_is;
 use crate::page::frame;
@@ -29,6 +29,7 @@ const MOST_BYTES_OF_ONE: u64 = 64 * 1024;
 const MOST_BYTES: u64 = 512 * 1024;
 const MOST_ELEMENTS: usize = 20_000;
 const MOST_LINES: usize = 50_000;
+const MOST_DRAWN: usize = 100;
 
 #[page("/follow-ups")]
 async fn every_follow_up(cx: &Cx) -> Result<impl View> {
@@ -62,7 +63,8 @@ pub struct Item {
     pub repository: Option<String>,
     pub pull_requests: Vec<String>,
     pub standing: Standing,
-    bytes: u64,
+    pub bytes: u64,
+    pub lines: Option<usize>,
     opening: Option<String>,
     is_laid_out: bool,
     has_hidden: bool,
@@ -97,6 +99,7 @@ impl Item {
                 (true, Some(task)) => Standing::Became(task),
             },
             bytes: follow_up.bytes,
+            lines: None,
             opening: None,
             is_laid_out: false,
             has_hidden: false,
@@ -104,15 +107,15 @@ impl Item {
     }
 }
 
-struct Document {
-    html: RenderedMarkdown,
+struct Size {
     lines: usize,
     has_hidden: bool,
 }
 
 #[derive(Default)]
 struct Documents {
-    laid_out: BTreeMap<AttachmentId, Document>,
+    sizes: BTreeMap<AttachmentId, Size>,
+    laid_out: BTreeMap<AttachmentId, RenderedMarkdown>,
     openings: BTreeMap<AttachmentId, String>,
 }
 
@@ -125,30 +128,38 @@ impl Documents {
     ) -> Result<()> {
         let (mut bytes, mut elements, mut lines) = (MOST_BYTES, MOST_ELEMENTS, MOST_LINES);
         for item in items {
+            if item.bytes > MOST_BYTES_OF_ONE {
+                continue;
+            }
+            let id = item.id;
+            let size = match self.sizes.entry(id) {
+                Entry::Occupied(size) => size.into_mut(),
+                Entry::Vacant(place) => {
+                    let (_, text) = updates.read(|| coordinator(cx).attachment(id)).await?;
+                    place.insert(Size {
+                        lines: text.split('\n').count(),
+                        has_hidden: with_hidden_shown(&text) != text,
+                    })
+                }
+            };
+            item.has_hidden = size.has_hidden;
+            item.lines = Some(size.lines);
             let left = bytes.checked_sub(item.bytes);
-            let Some(left) = left.filter(|_| item.bytes <= MOST_BYTES_OF_ONE) else {
+            let Some(left) = left.zip(lines.checked_sub(size.lines)) else {
                 continue;
             };
-            bytes = left;
-            let id = item.id;
-            let document = match self.laid_out.entry(id) {
+            (bytes, lines) = left;
+            let html = match self.laid_out.entry(id) {
                 Entry::Occupied(laid_out) => laid_out.into_mut(),
                 Entry::Vacant(place) => {
                     let (_, text) = updates.read(|| coordinator(cx).attachment(id)).await?;
-                    let document = spawn_blocking(move || Document {
-                        html: RenderedMarkdown::of_one_among_others(&text, id),
-                        lines: text.lines().count(),
-                        has_hidden: with_hidden_shown(&text) != text,
-                    });
-                    place.insert(document.await?)
+                    let lay_out = move || RenderedMarkdown::of_one_among_others(&text, id);
+                    place.insert(spawn_blocking(lay_out).await?)
                 }
             };
-            item.has_hidden = document.has_hidden;
-            let after = elements
-                .checked_sub(document.html.elements())
-                .zip(lines.checked_sub(document.lines));
-            if let Some(after) = after.filter(|_| !document.html.is_as_written()) {
-                (elements, lines) = after;
+            let left = elements.checked_sub(html.elements());
+            if let Some(left) = left.filter(|_| !html.is_as_written()) {
+                elements = left;
                 item.is_laid_out = true;
             }
         }
@@ -177,7 +188,7 @@ impl Documents {
     }
 
     fn html(&self, id: AttachmentId) -> Unescaped<String> {
-        let html = self.laid_out.get(&id).map(|document| &document.html);
+        let html = self.laid_out.get(&id);
         let html = html.map_or("", RenderedMarkdown::as_str);
         Unescaped::new_unchecked(html.to_owned())
     }
@@ -216,15 +227,19 @@ async fn read(
     let (mut open, mut folded): (Vec<_>, Vec<_>) = items
         .into_iter()
         .partition(|item| is_open(item) || is_to_add(item));
-    if !address.shows_dealt_with {
+    draw_at_most(MOST_DRAWN, &mut open, is_to_add);
+    if address.shows_dealt_with {
+        folded.reverse();
+        folded.truncate(MOST_DRAWN);
+    } else {
         folded.clear();
     }
     documents.lay_out(cx, updates, &mut open).await?;
     documents.open_the_rest(cx, updates, &mut open).await?;
     documents.open_the_rest(cx, updates, &mut folded).await?;
     let choices = match open.iter().find(|item| is_to_add(item)) {
-        Some(item) => Some(Choices::read(cx, updates, item).await?),
-        None => None,
+        Some(item) if why_no_form(item).is_none() => Some(Choices::read(cx, updates, item).await?),
+        _ => None,
     };
     Ok(Shown {
         to_deal_with,
@@ -234,6 +249,14 @@ async fn read(
         choices,
         added,
     })
+}
+
+fn draw_at_most(most: usize, items: &mut Vec<Item>, is_needed: impl Fn(&Item) -> bool) {
+    let mut drawn = 0;
+    items.retain(|item| {
+        drawn += 1;
+        drawn <= most || is_needed(item)
+    });
 }
 
 const fn changes_a_follow_up(update: Update) -> bool {
@@ -316,6 +339,14 @@ async fn list(cx: &Cx, address: Address) -> Result<impl View> {
                             }
                         </ol>
                     }
+                    if let Some(more) = more_than(shown.to_deal_with, &shown.open) {
+                        <p class="hint" id="more-to-deal-with">
+                            (more)
+                            " They come up here as you deal with the ones above. "
+                            <code>"brig follow-up list"</code>
+                            " lists every one."
+                        </p>
+                    }
                 </section>
                 if shown.dealt_with > 0 {
                     <section class="project" id="dealt-with-follow-ups">
@@ -336,6 +367,16 @@ async fn list(cx: &Cx, address: Address) -> Result<impl View> {
                                     dealt_with(item: item, address: &address)
                                 }
                             </ol>
+                            if let Some(more) = more_than(shown.dealt_with, &shown.folded) {
+                                <p class="hint" id="more-dealt-with">
+                                    (more)
+                                    " "
+                                    <code>"brig follow-up list --all"</code>
+                                    " lists every one, and "
+                                    <code>"brig follow-up undo"</code>
+                                    " with its number undoes one."
+                                </p>
+                            }
                         }
                     </section>
                 }
@@ -353,6 +394,14 @@ async fn list(cx: &Cx, address: Address) -> Result<impl View> {
             }
         }
     })
+}
+
+fn more_than(all: usize, drawn: &[Item]) -> Option<String> {
+    match all.saturating_sub(drawn.len()) {
+        0 => None,
+        1 => Some("There is 1 more, which is not shown.".into()),
+        more => Some(format!("There are {more} more, which are not shown.")),
+    }
 }
 
 fn how_many(shown: &Shown) -> String {
@@ -423,6 +472,7 @@ async fn to_deal_with(
     choices: Option<&Choices>,
     address: &Address,
 ) -> Result<impl View> {
+    let why_no_form = why_no_form(item);
     Ok(view! {
         <li id=(format!("item-{}", item.id))>
             origin(item: item, address: address)
@@ -446,9 +496,12 @@ async fn to_deal_with(
                      out, such as [U+200B]."
                 </p>
             }
+            if let Some(why) = &why_no_form {
+                no_form(item: item, why: why)
+            }
             if item.standing == Standing::Open {
                 <div class="choice">
-                    if choices.is_none() {
+                    if choices.is_none() && why_no_form.is_none() {
                         offer(follow_up: item.id, address: address)
                     }
                     copy(follow_up: item.id)
@@ -586,6 +639,11 @@ async fn text_to_copy(cx: &Cx) -> Result<Response> {
     words.into_response(cx)
 }
 
+fn fence_around(text: &str) -> String {
+    let runs = text.split(|character| character != '`').map(str::len);
+    "`".repeat(runs.max().unwrap_or(0).max(2) + 1)
+}
+
 async fn read_to_copy(cx: &Cx, id: AttachmentId) -> Result<Option<String>> {
     let coordinator = coordinator(cx);
     let (attachment, text) = match coordinator.attachment(id).await {
@@ -598,15 +656,20 @@ async fn read_to_copy(cx: &Cx, id: AttachmentId) -> Result<Option<String>> {
         return Ok(None);
     };
     let task = logged(coordinator.task(attachment.task).await)?.summary;
-    let mut words = with_hidden_shown(text.trim_end());
-    let (id, title) = (task.id, task.title);
-    let _ = write!(
-        words,
-        "\n\nWritten by Worker {writer} on Task {id}: {title}"
-    );
+    let title = with_hidden_shown(&task.title);
+    let on = format!("on Task {}: {title}", task.id);
+    let mut words = format!("Follow-up {id}, written by Worker {writer} {on}\n");
     for opened in task.pull_requests {
-        let _ = write!(words, "\n{}", opened.url);
+        let _ = writeln!(words, "Pull request of that Task: {}", opened.url);
     }
+    words.push_str("All that the Worker wrote is between the two lines of backticks.\n\n");
+    let text = with_hidden_shown(&text);
+    let fence = fence_around(&text);
+    let _ = write!(words, "{fence}\n{text}");
+    if !text.ends_with('\n') {
+        words.push('\n');
+    }
+    let _ = writeln!(words, "{fence}");
     Ok(Some(words))
 }
 
@@ -746,9 +809,13 @@ mod tests {
             assert!(kind.starts_with("text/plain"), "{kind}");
             let nosniff = answer.header(header::X_CONTENT_TYPE_OPTIONS);
             assert_eq!(nosniff, Some("nosniff"));
-            let end = "so only the page needs to change.\n\nWritten by Worker ada on Task 1: \
-                       Charge a card only once\nhttps://github.com/corner-shop/shop/pull/41\n\
-                       https://github.com/corner-shop/shop/pull/42";
+            let start = "Follow-up 1, written by Worker ada on Task 1: Charge a card only once\n\
+                         Pull request of that Task: https://github.com/corner-shop/shop/pull/41\n\
+                         Pull request of that Task: https://github.com/corner-shop/shop/pull/42\n\
+                         All that the Worker wrote is between the two lines of backticks.\n\n\
+                         ```\n## The refund page";
+            assert!(answer.body.starts_with(start), "{}", answer.body);
+            let end = "so only the page needs to change.\n```\n";
             assert!(answer.body.ends_with(end), "{}", answer.body);
             let path = format!("/follow-up-text?id={}", of("grace").id);
             let answer = pages.ask(Method::GET, &path).await;
@@ -770,6 +837,38 @@ mod tests {
             assert!(page.contains("There are no Follow-ups yet"), "{page}");
             assert!(!page.contains("id=\"follow-up-count\""), "{page}");
             assert!(!page.contains("Dealt with ("), "{page}");
+        })
+        .await;
+    }
+
+    #[test]
+    fn a_fence_is_longer_than_any_in_the_text() {
+        for (text, expected) in [
+            ("", 3),
+            ("a `b` ``c``", 3),
+            ("```\na\n```", 4),
+            ("a\n``````", 7),
+        ] {
+            assert_eq!(fence_around(text), "`".repeat(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn no_more_are_drawn_than_the_most_but_for_the_one_being_added() {
+        on_pages_of_scenario("follow-ups", async |pages| {
+            let everything = TaskFilter::default();
+            let tasks = pages.coordinator.tasks(&everything).await.unwrap();
+            let follow_ups = every(&pages).await.into_iter();
+            let mut items: Vec<_> = follow_ups
+                .filter_map(|each| Item::of(each, &tasks))
+                .collect();
+            let (all, last) = (items.len(), items.last().unwrap().id);
+            draw_at_most(2, &mut items, |item| item.id == last);
+            assert_eq!(items.len(), 3);
+            assert_eq!(items[2].id, last);
+            let more = more_than(all, &items);
+            assert_eq!(more.unwrap(), "There are 4 more, which are not shown.");
+            assert_eq!(more_than(3, &items), None);
         })
         .await;
     }
