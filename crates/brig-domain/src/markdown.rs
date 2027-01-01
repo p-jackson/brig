@@ -295,7 +295,7 @@ impl<'a> Writer<'a> {
             }
             Event::End(tag) => {
                 match tag {
-                    TagEnd::TableRow => self.cells_with_no_column(place.end),
+                    TagEnd::TableHead | TagEnd::TableRow => self.cells_with_no_column(place.end),
                     tag if is_inline(tag) => {}
                     _ => self.definitions_before(place.end),
                 }
@@ -331,9 +331,10 @@ impl<'a> Writer<'a> {
         let passed_over = self.source.get(self.seen..end_of_row).unwrap_or_default();
         let cells = passed_over.trim_matches(|each: char| each == '|' || each.is_whitespace());
         if !cells.is_empty() {
-            self.element("td", "");
+            let name = if self.is_in_table_head { "th" } else { "td" };
+            self.element(name, "");
             self.text(cells);
-            self.tag("</td>");
+            self.tag(&format!("</{name}>"));
         }
     }
 
@@ -637,6 +638,11 @@ mod tests {
                 "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>\
                  <tr><td>c</td><td>d</td><td>e \\| f | g</td></tr>\
                  <tr><td>h</td><td>i</td></tr></tbody></table>",
+            ),
+            (
+                "\u{b}|b#d|\n|:-",
+                "<table><thead><tr><th align=\"left\"></th><th>b#d</th></tr></thead>\
+                 <tbody></tbody></table>",
             ),
             (
                 "~~~ rust <b>\na\n~~~",
