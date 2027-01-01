@@ -11,6 +11,7 @@ import { expect, type Locator, type Page, test as base } from "@playwright/test"
 const PROGRAMS = join(import.meta.dirname, "../../target/debug");
 const NO_DESKTOP = join(import.meta.dirname, "../../crates/brig-testkit/no-desktop");
 const PATH = [NO_DESKTOP, process.env["PATH"] ?? "/usr/bin:/bin"].join(delimiter);
+const MORE_THAN_A_TEST_LASTS = 1_000_000;
 const run = promisify(execFile);
 const configOf = (home: string) => join(home, "config.toml");
 
@@ -52,6 +53,10 @@ export class Coordinator {
     this.process.stdin?.write(`sleep ${seconds.toString()}\n`);
   }
 
+  letUsageGo(): void {
+    this.process.stdin?.write("let go\n");
+  }
+
   async kill(): Promise<void> {
     if (this.process.exitCode !== null || this.process.signalCode !== null) return;
     const exited = once(this.process, "exit");
@@ -74,11 +79,16 @@ export interface Home {
   readonly work: (worker: string, ...args: string[]) => Promise<string>;
   readonly attach: (task: number, label: string, text: string, worker?: string) => Promise<number>;
   readonly spend: (worker: string, spent?: Spent) => Promise<string>;
+  readonly keepSpending: (
+    worker: string,
+    spent: Omit<Spent, "exports">,
+  ) => () => Promise<void>;
   readonly openBoard: () => Promise<string>;
   readonly signIn: (page: Page) => Promise<void>;
   readonly keepBoardOn: (url: string) => Promise<void>;
   readonly startCoordinator: () => Promise<Coordinator>;
   readonly startCoordinatorWithSetClock: () => Promise<Coordinator>;
+  readonly startCoordinatorWithHeldUsage: () => Promise<Coordinator>;
 }
 
 declare global {
@@ -115,12 +125,31 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       if (id === undefined) throw new Error(`nothing was attached:\n${stdout}`);
       return Number(id);
     };
-    const spend = async (worker: string, spent: Spent = {}) => {
+    const spender = (worker: string, spent: Spent) => {
       const { exports = 1, rows = 1, pause = 0, model = "claude-sonnet-5-6", skills = [] } = spent;
       const access = join(path, "access", `${worker}.json`);
       const numbers = [exports, rows, pause].map((number) => number.toString());
       const args = [access, ...numbers, model, ...skills];
-      return (await run(join(PROGRAMS, "usage-stand-in"), args, { env: { PATH } })).stdout;
+      return run(join(PROGRAMS, "usage-stand-in"), args, { env: { PATH } });
+    };
+    const spend = async (worker: string, spent: Spent = {}) =>
+      (await spender(worker, spent)).stdout;
+    const spending: (() => Promise<void>)[] = [];
+    const keepSpending = (worker: string, spent: Omit<Spent, "exports">) => {
+      const spends = spender(worker, { ...spent, exports: MORE_THAN_A_TEST_LASTS });
+      const isOver = spends.then(
+        () => undefined,
+        (error: unknown) => {
+          if (!spends.child.killed) throw error;
+        },
+      );
+      isOver.catch(() => undefined);
+      const stop = (): Promise<void> => {
+        spends.child.kill();
+        return isOver;
+      };
+      spending.push(stop);
+      return stop;
     };
     const openBoard = async () => {
       expect(await brig("board")).toBe("opened\n");
@@ -140,6 +169,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       work,
       attach,
       spend,
+      keepSpending,
       openBoard,
       signIn: async (page) => {
         const link = await openBoard();
@@ -150,7 +180,9 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       keepBoardOn,
       startCoordinator: () => start("brig", "coordinator", "run"),
       startCoordinatorWithSetClock: () => start("coordinator-with-set-clock"),
+      startCoordinatorWithHeldUsage: () => start("coordinator-with-held-usage"),
     });
+    for (const stop of spending) await stop().catch(() => undefined);
     for (const coordinator of started) await coordinator.kill();
     await rm(path, { recursive: true });
   },
