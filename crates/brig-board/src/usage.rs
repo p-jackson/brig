@@ -298,12 +298,19 @@ async fn models(cx: &Cx, id: String, spent: &UsageSpent) -> Result<impl View> {
 mod tests {
     use super::*;
     use crate::all_tasks::tests::part;
-    use crate::server::tests::{on_pages, on_pages_of_scenario};
+    use crate::server::tests::{Pages, on_pages, on_pages_of_scenario};
 
     const FIGURES: [&str; 6] = ["Usage", "usage", "tokens", "claude-", "0.1200", "Estimate"];
 
     fn of_the_panel(page: &str) -> &str {
         part(page, "<h3 id=\"usage\">", "</aside>")
+    }
+
+    async fn read_already(pages: &Pages, tasks: impl IntoIterator<Item = i64>) {
+        for task in tasks {
+            let mut updates = pages.coordinator.follow_task_usage(TaskId(task));
+            updates.now().await;
+        }
     }
 
     #[test]
@@ -324,6 +331,7 @@ mod tests {
     #[tokio::test]
     async fn no_figure_stands_anywhere_but_in_the_panel_of_its_task() {
         on_pages_of_scenario("usage-by-stage", async |pages| {
+            read_already(&pages, 1..=4).await;
             for view in ["/in-progress", "/tasks", "/follow-ups", "/refusals"] {
                 let page = pages.read_in_use(view).await;
                 for figure in FIGURES {
@@ -350,6 +358,7 @@ mod tests {
     #[tokio::test]
     async fn a_task_without_usage_says_why_and_one_that_is_not_there_says_nothing() {
         on_pages_of_scenario("all-tasks", async |pages| {
+            read_already(&pages, 1..=2).await;
             let ended = pages.read("/tasks?task=1").await;
             let words = "<p>No Usage has come in for this Task.</p>";
             assert!(of_the_panel(&ended).contains(words), "{ended}");
@@ -359,6 +368,7 @@ mod tests {
         })
         .await;
         on_pages_of_scenario("held-task", async |pages| {
+            read_already(&pages, [1]).await;
             let held = pages.read("/tasks?task=1").await;
             let words = "<p>No Usage has come in for this Task yet.</p>";
             assert!(of_the_panel(&held).contains(words), "{held}");
@@ -366,6 +376,7 @@ mod tests {
         })
         .await;
         on_pages(async |pages| {
+            read_already(&pages, [99]).await;
             let page = pages.read("/tasks?task=99").await;
             assert!(page.contains("There is no Task 99."));
             assert!(!page.contains("id=\"usage\""));

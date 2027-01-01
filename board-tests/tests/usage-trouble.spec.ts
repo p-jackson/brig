@@ -30,20 +30,6 @@ function change(home: Home, statement: string): void {
   database.close();
 }
 
-const fills = (home: Home, rows: number): void => {
-  change(
-    home,
-    `WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < ${rows.toString()})
-     INSERT INTO usage_rows (worker_id, requested_at_ms, arrived_at_ms, session_id, request_id, model,
-       effort, speed, source, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-       duration_ms, estimate_usd_micros)
-     SELECT worker_id, requested_at_ms, arrived_at_ms, session_id, 'filled_' || n, model, effort,
-       speed, source, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, duration_ms,
-       estimate_usd_micros
-     FROM numbers, (SELECT * FROM usage_rows ORDER BY id DESC LIMIT 1)`,
-  );
-};
-
 const DAMAGES = "UPDATE usage_rows SET duration_ms = -1 - duration_ms WHERE id = 1";
 
 interface Frame {
@@ -68,6 +54,11 @@ async function watchesEveryFrame(page: Page): Promise<() => Promise<Frame[]>> {
   });
   return () => page.evaluate(() => (window as unknown as { frames: Frame[] }).frames);
 }
+
+const passFrames = (page: Page, count: number): Promise<void> =>
+  page.evaluate(async (count) => {
+    for (let frame = 0; frame < count; frame += 1) await new Promise(requestAnimationFrame);
+  }, count);
 
 const movedWhileReady = (frames: Frame[]): Frame[] =>
   frames.filter((frame, index) => {
@@ -132,26 +123,23 @@ for (const [width, height, scrolled, before] of [
     page,
   }) => {
     const first = await home.startCoordinator();
-    for (const worker of ["shop-3", "shop-2"]) {
-      await home.spend(worker, { rows: 1 });
-      fills(home, 60_000);
-    }
+    for (const worker of ["shop-3", "shop-2"]) await home.spend(worker, { rows: 3 });
     await page.setViewportSize({ width, height });
     await home.signIn(page);
     if (before === "a Task of the same height") {
       const kept = await page.context().newPage();
       await openLive(kept, at(first.url, 2));
-      await expect(requests(kept)).toHaveText("60,001", { timeout: 15_000 });
+      await expect(requests(kept)).toHaveText("3");
       await page.bringToFront();
       await openLive(page, at(first.url, 3));
-      await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
+      await expect(requests(page)).toHaveText("3");
       const other = await section(page).boundingBox();
       await card(page, 2).click();
       await expect(section(page)).toHaveAttribute("data-usage-of", "2");
-      await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
+      await expect(requests(page)).toHaveText("3");
       expect((await section(page).boundingBox())?.height).toBe(other?.height);
     } else await openLive(page, at(first.url, 2));
-    await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
+    await expect(requests(page)).toHaveText("3");
     await opener(page).click();
     await isReady(page);
     if (before === "the focus in the table") {
@@ -170,11 +158,13 @@ for (const [width, height, scrolled, before] of [
     await first.kill();
     await expect(page.locator("#lost-connection")).toBeVisible();
     await home.keepBoardOn(first.url);
-    await home.startCoordinator();
+    const second = await home.startCoordinatorWithHeldUsage();
     await expect(section(page)).toContainText(ADDING_UP, { timeout: 20_000 });
     expect((await section(page).boundingBox())?.height).toBeCloseTo(whole?.height ?? 0, 0);
     expect(await scrollTop()).toBe(scrolled);
-    await expect(requests(page)).toHaveText("60,001", { timeout: 15_000 });
+    await isReady(page);
+    second.letUsageGo();
+    await expect(requests(page)).toHaveText("3");
     await expect(section(page)).not.toContainText(ADDING_UP);
     await expect(section(page)).not.toHaveAttribute("style", /min-height/);
     await isReady(page);
@@ -239,16 +229,25 @@ test("a button thrown about in the window as the page changes its size has to st
         await frame();
         if (scrolls) panel.scrollTop += 30;
         await frame();
-        await frame();
         return button.getAttribute("aria-disabled") === "true";
       },
       { grows, scrolls },
     );
   expect(await stopsAfter(false, true), "the Operator's own scroll").toBe(false);
   expect(await stopsAfter(true, false), "what moves nothing").toBe(false);
-  await page.waitForTimeout(100);
+  await passFrames(page, 5);
   expect(await stopsAfter(true, true)).toBe(true);
-  await button(page).click({ force: true });
+  await isReady(page);
+  await passFrames(page, 5);
+  await page.evaluate(() => {
+    const throws = (): void => {
+      const panel = document.getElementById("panel");
+      panel?.append(document.createElement("hr"));
+      panel?.scrollBy(0, 4);
+    };
+    addEventListener("pointerup", throws, { capture: true, once: true });
+  });
+  await button(page).click();
   await expect(said(page)).toContainText("Not sent: the button");
   expect(await decisionsOn(home, 2)).toEqual([]);
   await isReady(page);
@@ -277,8 +276,9 @@ test("a ready button has to stand still again when the page puts it elsewhere an
     const frame = (): Promise<unknown> => new Promise(requestAnimationFrame);
     await frame();
     panel.scrollTop = 100;
-    for (let count = 0; count < 60; count += 1) await frame();
-    if (button.getAttribute("aria-disabled") !== "false") throw new Error("it is not ready");
+    for (let count = 0; count < 5; count += 1) await frame();
+    while (button.getAttribute("aria-disabled") !== "false") await frame();
+    for (let count = 0; count < 5; count += 1) await frame();
     const before = button.getBoundingClientRect().top;
     block.remove();
     panel.getBoundingClientRect();
@@ -305,7 +305,7 @@ test("a ready button that a taller window moves has to stand still again", async
     panel.scrollTop = panel.scrollHeight;
   });
   await isReady(page);
-  await page.waitForTimeout(100);
+  await passFrames(page, 5);
   const before = await button(page).boundingBox();
   const frames = await watchesEveryFrame(page);
   await page.setViewportSize({ width: 1280, height: 800 });

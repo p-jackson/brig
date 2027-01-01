@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use brig_domain::TaskId;
 use brig_proto::host::GetTaskUsageResponse;
-use tokio::sync::watch;
+use tokio::sync::{RwLock, watch};
 
 use crate::clock::Moment;
 use crate::workers::to_its_end;
@@ -16,7 +16,10 @@ const RESTS_FOR_TIMES_THE_READING: u32 = 10;
 const LONGEST_REST_AFTER_A_FAILURE: Duration = Duration::from_mins(1);
 
 #[derive(Clone, Default)]
-pub struct FollowedUsage(Arc<Mutex<HashMap<TaskId, Arc<Followed>>>>);
+pub struct FollowedUsage {
+    tasks: Arc<Mutex<HashMap<TaskId, Arc<Followed>>>>,
+    hold: Arc<RwLock<()>>,
+}
 
 struct Followed {
     changes: watch::Sender<u64>,
@@ -62,7 +65,7 @@ fn rest_after(took: Duration, failures: u32) -> Duration {
 
 impl FollowedUsage {
     fn followed(&self) -> MutexGuard<'_, HashMap<TaskId, Arc<Followed>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn follow(&self, task: TaskId, now: Moment) -> Arc<Followed> {
@@ -116,6 +119,7 @@ impl Followed {
             if let Some(last) = last.as_ref().filter(|last| last.number > number) {
                 return last.clone();
             }
+            let _may_read = coordinator.feed.usage.hold.read().await;
             let of = *it.changes.borrow();
             let began = coordinator.clock.moment().awake;
             let read = coordinator.task_usage(task).await;
@@ -237,6 +241,14 @@ impl Coordinator {
             seen: 0,
         }
     }
+
+    /// Lets no reading of a Task's Usage that is followed begin until `let_go` completes, and waits
+    /// for those that are under way first. It is how a test makes sure that a page has to wait for
+    /// one: `brig` never calls it.
+    pub async fn hold_followed_usage(&self, let_go: impl Future<Output = ()>) {
+        let _held = self.feed.usage.hold.write().await;
+        let_go.await;
+    }
 }
 
 #[cfg(test)]
@@ -248,6 +260,7 @@ mod tests {
     use brig_domain::{AttachmentLabel, Move, Usage, UsagePlace, UsageRow};
     use brig_proto::host::{self, Priority};
     use jiff::Timestamp;
+    use tokio::sync::oneshot;
 
     use super::*;
     use crate::attachments::tests::attach;
@@ -509,6 +522,24 @@ mod tests {
         }
         let read = figures(other.last().unwrap());
         assert!(Arc::ptr_eq(&read, &figures(updates.next().await)));
+    }
+
+    #[tokio::test]
+    async fn a_reading_that_is_held_begins_once_it_is_let_go() {
+        let used = Used::begin().await;
+        let mut updates = used.follow(used.task);
+        let (let_go, is_let_go) = oneshot::channel::<()>();
+        let coordinator = &used.served.coordinator;
+        let held = coordinator.hold_followed_usage(async { is_let_go.await.unwrap() });
+        let read = async {
+            assert!(is_waiting(updates.now()).await);
+            assert_eq!(updates.last(), None);
+            used.asks("a", NOW).await;
+            let_go.send(()).unwrap();
+            figures(updates.now().await)
+        };
+        let ((), read) = tokio::join! { biased; held, read };
+        assert_eq!(requests(&read), 1);
     }
 
     #[tokio::test]

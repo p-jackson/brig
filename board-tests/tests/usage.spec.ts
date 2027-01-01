@@ -11,6 +11,11 @@ const row = (page: Page, name: string): Locator =>
   used(page).getByRole("row").filter({ has: page.getByRole("rowheader", { name, exact: true }) });
 const button = (page: Page): Locator => page.locator("button[data-sends]");
 
+async function openRead(page: Page, url: string): Promise<void> {
+  await openLive(page, url);
+  await expect(used(page)).toBeVisible();
+}
+
 async function opens(home: Home, page: Page, task: number): Promise<string> {
   const { url } = await home.startCoordinator();
   await home.signIn(page);
@@ -34,6 +39,13 @@ const brokenWords = (page: Page): Promise<string[]> =>
     }
     return broken;
   });
+
+async function countsOn(page: Page, times: number): Promise<void> {
+  for (let time = 0; time < times; time += 1) {
+    const before = await requestsIn(page);
+    await expect.poll(() => requestsIn(page)).toBeGreaterThan(before);
+  }
+}
 
 const requestsIn = async (page: Page): Promise<number> =>
   Number(await total(page).getByRole("cell").first().textContent());
@@ -60,7 +72,7 @@ test.describe("a Task with Usage in every Stage", () => {
   }) => {
     const url = await opens(home, page, 1);
     for (const task of [1, 2, 3, 4]) {
-      await openLive(page, at(url, task));
+      await openRead(page, at(url, task));
       const shown = (await home.brig("usage", "show", task.toString())).split("\n");
       const end = shown.findIndex((line) => line === "");
       const table = shown.slice(1, end).map((line) => line.trim());
@@ -134,7 +146,7 @@ test.describe("a Task with Usage in every Stage", () => {
     ] as const) {
       for (const task of [1, 4]) {
         await page.setViewportSize({ width, height: 800 });
-        await openLive(page, at(url, task));
+        await openRead(page, at(url, task));
         await page.evaluate((zoom) => {
           if (zoom === 1) return;
           for (const element of document.querySelectorAll<HTMLElement>("#used, #used *")) {
@@ -305,31 +317,29 @@ test.describe("a Task in progress", () => {
 test.describe("a Task that waits for the Operator", () => {
   test.use({ scenario: "verdicts" });
 
-  const steadily = (home: Home, model: string): Promise<string> =>
-    home.spend("shop-2", { exports: 20, rows: 3, pause: 300, model });
+  const steadily = (home: Home, model: string): (() => Promise<void>) =>
+    home.keepSpending("shop-2", { rows: 3, pause: 300, model });
 
   test("one press approves while Usage comes in all the time", async ({ home, page }) => {
     await opens(home, page, 2);
     await listens(home, "shop-2", 2);
     await page.getByRole("link", { name: /^Approve\u2026/ }).click();
-    const sends = steadily(home, "model-{}");
+    const stop = steadily(home, "model-{}");
     await expect.poll(() => requestsIn(page).catch(() => 0)).toBeGreaterThan(0);
     await expect(button(page)).toHaveAttribute("aria-disabled", "false");
-    const before = await requestsIn(page);
     const place = await button(page).boundingBox();
     const wasReady = await isReadyAllAlong(page);
-    await expect.poll(() => requestsIn(page)).toBeGreaterThan(before + 20);
+    await countsOn(page, 3);
     expect(await wasReady()).toBe(true);
     expect(await button(page).boundingBox()).toEqual(place);
     if (place === null) throw new Error("the button is not shown");
     await page.mouse.move(place.x + place.width / 2, place.y + place.height / 2);
     await page.mouse.down();
-    const pressedAt = await requestsIn(page);
-    await expect.poll(() => requestsIn(page)).toBeGreaterThan(pressedAt);
+    await countsOn(page, 1);
     await page.mouse.up();
     await expect(page.locator("#decided")).toBeVisible();
     expect(await decisionsOn(home, 2)).toHaveLength(1);
-    await sends;
+    await stop();
   });
 
   test("what is being written, selected and read stays as it is", async ({ home, page }) => {
@@ -340,15 +350,14 @@ test.describe("a Task that waits for the Operator", () => {
     const text = page.getByRole("textbox");
     await text.fill("- Round half");
     await expect(text).toBeFocused();
-    const sends = steadily(home, "claude-sonnet-5-6");
-    const from = await requestsIn(page);
+    const stop = steadily(home, "claude-sonnet-5-6");
     for (const word of " a cent up, as the till does".split(/(?<=,)/)) {
       await text.pressSequentially(word, { delay: 60 });
     }
     await text.evaluate((text: HTMLTextAreaElement) => {
       text.setSelectionRange(2, 7);
     });
-    await expect.poll(() => requestsIn(page)).toBeGreaterThan(from + 10);
+    await countsOn(page, 2);
     await expect(text).toBeFocused();
     await expect(text).toHaveValue("- Round half a cent up, as the till does");
     const selected = (text: HTMLTextAreaElement): number[] => [text.selectionStart, text.selectionEnd];
@@ -373,10 +382,9 @@ test.describe("a Task that waits for the Operator", () => {
     });
     const before = await stands();
     expect(before).toMatchObject({ table: 40, focused: "usage-table" });
-    const then = await requestsIn(page);
-    await expect.poll(() => requestsIn(page)).toBeGreaterThan(then + 3);
+    await countsOn(page, 2);
     expect(await stands()).toEqual(before);
-    await sends;
+    await stop();
     expect((await wordsOf(page.locator("#picked")))[0]).toBe((before as { words: string }).words);
   });
 });
