@@ -18,12 +18,18 @@ impl Builder {
     }
 
     fn posts(address: &str, path: &str, cookie: &str, body: &str) -> Result<String> {
+        let is_by_the_page = path.starts_with("/in-progress?");
+        let kind = if is_by_the_page {
+            "application/json"
+        } else {
+            "application/x-www-form-urlencoded"
+        };
         let mut stream = TcpStream::connect(address)?;
         write!(
             stream,
             "POST {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\n\
-             Cookie: {cookie}\r\nConnection: close\r\n\
-             Content-Type: application/x-www-form-urlencoded\r\n\
+             Cookie: {cookie}\r\nX-Topcoat-Runtime: {is_by_the_page}\r\nConnection: close\r\n\
+             Content-Type: {kind}\r\n\
              Content-Length: {}\r\n\r\n{body}",
             body.len()
         )?;
@@ -47,7 +53,12 @@ impl Builder {
             is_it.then(|| cookie.split(';').next())?
         });
         let session = session.context("no session was given")?;
-        let body = format!("task=1&verdict={verdict}&at=/in-progress");
+        let page = format!("/in-progress?task=1&approve={verdict}");
+        let page = Self::posts(address, &page, session, "{}")?;
+        let seal = page.split_once("name=\"seal\" value=\"");
+        let seal = seal.and_then(|(_, rest)| rest.split('"').next());
+        let seal = seal.with_context(|| format!("the box has no seal: {page}"))?;
+        let body = format!("task=1&verdict={verdict}&seal={seal}&at=/in-progress");
         let answer = Self::posts(address, "/approve", session, &body)?;
         let to = answer
             .lines()
@@ -284,8 +295,16 @@ fn a_decision_that_cannot_be_made_says_why() {
 fn an_approved_task_shows_as_not_yet_opened_until_its_worker_reports_the_pull_requests() {
     let (builder, commits) = Builder::waits_for_review().unwrap();
     let [schema, api] = &commits;
+    let guidance = [
+        "task",
+        "guide",
+        "1",
+        "--message",
+        "- Against the release branch",
+    ];
+    builder.brig(&guidance);
     let to = builder.approves_on_the_board(6).unwrap();
-    assert_eq!(to, "/in-progress?task=1&decided-unheard=6#decided");
+    assert_eq!(to, "/in-progress?task=1&decided=6#decided");
 
     let listed = builder.brig(&["task", "list"]);
     listed.stdout_eq(
@@ -324,6 +343,22 @@ error: the Coordinator refused: Task 1 is claimed, and only a Task that waits fo
          schema  {schema}\n  api  {api}\n"
     );
     let wait = ["wait", "--task", "1", "--hold", "1"];
+    let waited = builder.runs(&wait).code(0);
+    let waited = String::from_utf8(waited.get_output().stdout.clone()).unwrap();
+    let (before, rest) = waited
+        .split_once("Read this before you open anything: ")
+        .unwrap();
+    assert_eq!(before, "accepted\nThe Operator approved Task 1\n");
+    let (read, rest) = rest.split_once(" prints what the Operator wrote").unwrap();
+    assert_eq!(
+        rest,
+        format!(" on the Task and you have not read\n{approval}")
+    );
+    let id = read.trim_matches('`').rsplit(' ').next().unwrap();
+    let next = builder.runs(&["next"]);
+    next.stdout_eq("...\nRead this before you open anything: [..]\n...\n");
+    let guidance = builder.runs(&["attachment", id]).code(0);
+    guidance.stdout_eq("...\n- Against the release branch\n");
     let told = format!("accepted\nThe Operator approved Task 1\n{approval}");
     builder.runs(&wait).code(0).stdout_eq(told);
     let next = format!("...\nStage: open\n{approval}Accepted next: opened\n...\n");

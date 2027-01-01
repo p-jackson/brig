@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use brig_domain::{AttachmentId, CoveredCommits, NewStuckReason, NewWait, TaskId};
+use brig_domain::{AttachmentId, NewStuckReason, NewWait, TaskId};
 use jiff::Timestamp;
 use tokio::sync::{Notify, watch};
 
 use crate::claims::WorkerCallError;
+use crate::decisions::Approved;
 use crate::{Coordinator, Update};
 
 /// What a Worker said when it could not carry on.
@@ -25,7 +26,7 @@ pub enum Waited {
     NotWaiting,
     AttachmentAdded(AttachmentId),
     SentBack(AttachmentId),
-    Approved(CoveredCommits),
+    Approved(Approved),
 }
 
 pub struct Waits {
@@ -141,6 +142,7 @@ pub mod tests {
     use brig_proto::host::Priority;
     use brig_proto::worker::{RefusalReason, StuckRequest, WaitRequest};
     use tokio::task::{JoinHandle, yield_now};
+    use tokio::time::timeout;
 
     use super::*;
     use crate::Clock;
@@ -151,6 +153,7 @@ pub mod tests {
     };
 
     const MINUTE: Duration = Duration::from_secs(60);
+    const PATIENCE: Duration = Duration::from_secs(20);
 
     pub async fn say_stuck(
         coordinator: &Coordinator,
@@ -174,6 +177,10 @@ pub mod tests {
         coordinator.wait(worker, wait).await
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this ends a test that nothing else would end"
+    )]
     pub async fn held(
         coordinator: &Arc<Coordinator>,
         worker: i64,
@@ -182,7 +189,10 @@ pub mod tests {
         let newest = || coordinator.waits.lock().get(&worker).cloned();
         let before = newest();
         let waiting = Arc::clone(coordinator);
-        let waiting = tokio::spawn(async move { wait(&waiting, worker, task, 9 * MINUTE).await });
+        let waiting = tokio::spawn(async move {
+            let waited = timeout(PATIENCE, wait(&waiting, worker, task, 9 * MINUTE)).await;
+            waited.expect("nothing ended the Wait")
+        });
         while newest().map(|wait| Arc::as_ptr(&wait)) == before.as_ref().map(Arc::as_ptr) {
             assert!(!waiting.is_finished());
             yield_now().await;

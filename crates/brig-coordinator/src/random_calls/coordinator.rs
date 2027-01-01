@@ -809,13 +809,13 @@ fn check_next(world: &World, next: NextTaskResponse) {
     assert_eq!(held.is_stuck, claim.is_stuck());
     let feedback = held.sent_back.map(|it| it.feedback_attachment_id);
     assert_eq!(feedback, claim.sent_back.as_ref().map(|it| it.feedback));
-    assert_eq!(held.approval, approval_of(claim));
+    assert_eq!(held.approval, approval_of(world, claim));
     let dependencies = held.dependencies.iter();
     let ids: Vec<_> = dependencies.map(|it| check_dependency(world, it)).collect();
     assert_eq!(ids, summary.depends_on);
 }
 
-fn approval_of(claim: &Claim) -> Option<Approval> {
+fn approval_of(world: &World, claim: &Claim) -> Option<Approval> {
     let commits = claim.approved()?.iter();
     let commits = commits.map(|(change, commit)| ApprovedCommit {
         change: change.clone(),
@@ -826,7 +826,10 @@ fn approval_of(claim: &Claim) -> Option<Approval> {
         let mut changes = claim.changes.iter();
         changes.position(|change| change.key == approved.change)
     });
-    Some(Approval { commits })
+    Some(Approval {
+        commits,
+        unread_attachment_ids: world.every_unread(claim).collect(),
+    })
 }
 
 fn check_wait(world: &World, worker: usize, ends: &[WaitEnds], ended: Result<Answer, Status>) {
@@ -840,7 +843,7 @@ fn check_wait(world: &World, worker: usize, ends: &[WaitEnds], ended: Result<Ans
             }
             if answer.end() == WaitEnd::Approved {
                 let claim = world.latest_claim(worker).unwrap();
-                assert_eq!(answer.approval, approval_of(claim));
+                assert_eq!(answer.approval, approval_of(world, claim));
             } else {
                 assert_eq!(answer.approval, None);
             }

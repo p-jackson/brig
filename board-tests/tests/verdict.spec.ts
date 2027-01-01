@@ -13,6 +13,7 @@ import {
   listens,
   panel,
   said,
+  sealOf,
   shown,
   slowly,
   verdictOf,
@@ -270,7 +271,7 @@ test("a Session that listens is told of a Decision, and the page says so", async
   await page.getByRole("link", { name: "Reject\u2026" }).click();
   await page.getByRole("button", { name: "Reject the Task" }).click();
   await expect(page.locator("#decided")).toContainText(
-    "on the board. A Session was listening and is told now.",
+    "on the board. A Session was listening and was told at once.",
   );
   expect(await heard()).toMatch(/rejected/i);
 });
@@ -369,14 +370,15 @@ test("two clicks and two posts make one Decision", async ({ home, page }) => {
   page.on("request", (request) => (posts += request.method() === "POST" ? 1 : 0));
   await page.getByRole("link", { name: "Send back\u2026" }).click();
   await box(page).fill("- Once");
+  const seal = await sealOf(page);
   posts = 0;
   await sendBack(page).dblclick();
   await expect(page.locator("#decided")).toBeVisible();
-  const again = await page.evaluate(async (verdict) => {
-    const body = new URLSearchParams({ task: "2", verdict, text: "- Twice", at: "/tasks" });
+  const again = await page.evaluate(async ({ verdict, seal }) => {
+    const body = new URLSearchParams({ task: "2", verdict, seal, text: "- Twice", at: "/tasks" });
     return (await fetch("/send-back", { method: "POST", body })).url;
-  }, verdict.toString());
-  expect(again).toContain(`send-back=${verdict.toString()}`);
+  }, { verdict: verdict.toString(), seal });
+  expect(again).toContain("/tasks?task=2");
   expect(posts).toBeGreaterThan(0);
   expect(await decisions(home)).toHaveLength(1);
 });
@@ -477,6 +479,8 @@ test("what is written waits while the Operator reads, for its own Task only", as
   await page.getByRole("link", { name: "Back to Task 2" }).click();
   await expect(box(page)).toHaveValue("- Half written");
   await page.reload();
+  await expect(box(page)).toHaveCount(0);
+  await page.getByRole("link", { name: "Send back\u2026" }).click();
   await expect(box(page)).toHaveValue("- Half written");
   await page.getByRole("link", { name: "Back", exact: true }).click();
   await expect(page.getByRole("link", { name: "Send back\u2026" })).toBeFocused();
@@ -576,7 +580,7 @@ test("a finished send leaves what is in the other box of its Task", async ({ hom
   await expect(box(page)).toHaveValue("- A reason half written");
   await box(page).press("End");
   await page.keyboard.type(" and more");
-  await page.reload();
+  await home.brig("task", "release", "2");
   await expect(box(page)).toHaveValue("- A reason half written and more");
 });
 
@@ -622,25 +626,20 @@ test("what was said once does not come back", async ({ home, page }) => {
   await expect(said(page)).toBeEmpty();
 });
 
-test("no address opens a box for a Verdict before there is one", async ({ home, page }) => {
+test("no address opens a box or says what was not decided", async ({ home, page }) => {
   const { url } = await home.startCoordinator();
   await home.signIn(page);
   const now = await verdictOf(home, 2);
   const ofAnotherTask = await verdictOf(home, 3);
-  for (const name of ["approve", "send-back", "reject", "decided", "decided-unheard"]) {
-    for (const verdict of [now + 100, ofAnotherTask]) {
-      await openLive(page, at(url, 2, `&${name}=${verdict.toString()}`));
-      await expect(page).toHaveURL(new RegExp("/in-progress\\?task=2(#panel)?$"));
+  for (const name of ["approve", "send-back", "reject", "decided"]) {
+    for (const verdict of [now, now + 100, ofAnotherTask]) {
+      if (name === "decided" && verdict === now) continue;
+      await openLive(page, at(url, 2, `&${name}=${verdict.toString()}#${name}-2-text-sends`));
+      await expect(page).toHaveURL(new RegExp("/in-progress\\?task=2#panel$"));
       await expect(page.getByRole("link", { name: "Reject\u2026" })).toBeVisible();
-      await expect(box(page)).toHaveCount(0);
+      await expect(page.locator("form")).toHaveCount(0);
     }
   }
-  const next = (await verdictOf(home, 4)) + 2;
-  await openLive(page, at(url, 2, `&reject=${next.toString()}`));
-  await home.brig("task", "send-back", "2", "--message", "- Try again");
-  expect(await givesAnotherVerdict(home, 2, "shop-2")).toBe(next);
-  await expect(page.getByRole("link", { name: "Reject\u2026" })).toBeVisible();
-  await expect(box(page)).toHaveCount(0);
 });
 
 test("a Task that is released leaves its box closed to a Decision", async ({ home, page }) => {
@@ -696,15 +695,20 @@ test("each result of a shared Attachment stands for itself, and a size says what
   await expect(page.locator(".about .marks [data-outcome]")).toHaveText(["interface passed"]);
 });
 
-test("a Decision needs no script but the browser's own form", async ({ home, page }) => {
+test("without its script a box cannot be opened, and nothing is decided", async ({
+  home,
+  page,
+}) => {
   await page.route(/verdict[^/]*\.js/, (route) => route.abort());
   const { url } = await home.startCoordinator();
   await home.signIn(page);
-  await openLive(page, at(url, 2, `&send-back=${(await verdictOf(home, 2)).toString()}`));
-  await box(page).fill("- One\n- Two");
-  await sendBack(page).click();
-  await expect(page.locator("#decided")).toContainText("Sent back to shop-2");
-  expect(await decisions(home)).toHaveLength(1);
+  await openLive(page, at(url, 2));
+  await page.getByRole("link", { name: "Reject\u2026" }).click();
+  await expect(box(page)).toBeVisible();
+  await expect(page.locator(".unopened")).toBeVisible();
+  await page.getByRole("button", { name: "Reject the Task" }).click({ force: true });
+  await expect(page.locator("#decided")).toHaveCount(0);
+  expect(await decisions(home)).toEqual([]);
 });
 
 test("nothing else that a browser or a Worker sends decides anything", async ({ home, page }) => {
@@ -714,13 +718,22 @@ test("nothing else that a browser or a Worker sends decides anything", async ({ 
   const cookies = await page.context().cookies();
   const cookie = cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
   const form = "application/x-www-form-urlencoded";
-  const body = new URLSearchParams({ task: "2", verdict, text: "- No", at: "/tasks" }).toString();
   const access = JSON.parse(
     await readFile(join(home.path, "access", "shop-2.json"), "utf8"),
   ) as Record<string, string>;
   const worker = access["BRIG_COORDINATOR_URL"] ?? "";
   const token = `Bearer ${access["BRIG_WORKER_TOKEN"] ?? ""}`;
-  for (const path of ["/approve", "/send-back", "/reject"]) {
+  const named = [
+    ["/approve", "Approve"],
+    ["/send-back", "Send back"],
+    ["/reject", "Reject"],
+  ] as const;
+  for (const [path, name] of named) {
+    await openLive(page, at(url, 2));
+    await opens(page, name);
+    const seal = await sealOf(page);
+    const filled = { task: "2", verdict, seal, text: "- No", at: "/tasks" };
+    const body = new URLSearchParams(filled).toString();
     const sent = { "content-type": form, cookie, origin: url };
     const statuses: number[] = [];
     const atTheDoor: boolean[] = [];

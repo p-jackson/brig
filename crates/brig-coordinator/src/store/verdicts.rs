@@ -35,7 +35,9 @@ pub async fn verdict_on(
                moves.verdict_changes AS "changes!: Json<BTreeMap<ChangeKey, ChangeInVerdict>>",
                moves.causes AS "causes!: Json<Vec<CausesOfChange>>",
                move_attachments.attachment_id AS "reasons!",
-               (SELECT feedback_id FROM decisions WHERE verdict_id = moves.id) AS "feedback: i64"
+               (SELECT feedback_id FROM decisions WHERE verdict_id = moves.id) AS "feedback: i64",
+               (SELECT was_listening FROM decisions WHERE verdict_id = moves.id)
+                   AS "was_listening: bool"
            FROM moves JOIN claims ON claims.id = moves.claim_id
                JOIN workers ON workers.id = claims.worker_id
                JOIN move_attachments ON move_attachments.move_id = moves.id
@@ -57,6 +59,7 @@ pub async fn verdict_on(
     Ok(Some(Verdict {
         id: VerdictId(row.id),
         feedback: row.feedback.map(AttachmentId),
+        was_listening: row.was_listening,
         worker: row.worker,
         recommendation: row.recommendation.parse().map_err(undecodable)?,
         changes: said,

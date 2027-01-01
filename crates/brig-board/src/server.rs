@@ -8,6 +8,7 @@ use topcoat::router::{BodyLimit, Router, RouterBuilder, RouterBuilderDiscoverExt
 use topcoat::runtime::RuntimeLayer;
 
 use crate::connections::{self, Door};
+use crate::seal::Seals;
 use crate::session::SessionLayer;
 use crate::status::ASSETS;
 
@@ -17,6 +18,7 @@ const BYTES_OF_THE_OTHER_FIELDS: usize = 16 * 1024;
 /// The board with its assets, ready to be served.
 pub struct Board {
     assets: AssetBundle,
+    seals: Seals,
 }
 
 impl Board {
@@ -37,7 +39,8 @@ impl Board {
             file.is_some_and(|file| assets.dir().join(file.name()).is_file())
         };
         if ASSETS.into_iter().all(is_there) {
-            return Ok(Self { assets });
+            let seals = Seals::new()?;
+            return Ok(Self { assets, seals });
         }
         let directory = assets.dir().display();
         Err(io::Error::other(format!(
@@ -48,16 +51,17 @@ impl Board {
     /// Serves the board until `stop` completes.
     pub async fn serve(self, coordinator: Arc<Coordinator>, listener: BoardListener, stop: Stop) {
         let origin = coordinator.board_origin();
-        let router = router(coordinator).assets(self.assets).build();
+        let router = router(coordinator, self.seals).assets(self.assets).build();
         connections::serve(Door::new(router, &origin), listener, stop).await;
     }
 }
 
-fn router(coordinator: Arc<Coordinator>) -> RouterBuilder {
+fn router(coordinator: Arc<Coordinator>, seals: Seals) -> RouterBuilder {
     Router::builder()
         .discover()
         .with(BodyLimit::max(most_bytes_of_a_form(&coordinator)))
         .with(coordinator)
+        .with(seals)
         .layer(SessionLayer)
         .layer(RuntimeLayer::new())
 }
@@ -75,6 +79,7 @@ pub mod tests {
     use std::{env, fs};
 
     use brig_coordinator::{COMMIT, Clock, ClockHands, Paths, VERSION, with_coordinator};
+    use brig_domain::{DecisionKind, TaskId, VerdictId};
     use hyper::http::request::Builder;
     use jiff::Timestamp;
     use topcoat::Result;
@@ -105,6 +110,7 @@ pub mod tests {
         opened: PathBuf,
         door: Door,
         session: String,
+        seals: Seals,
     }
 
     pub struct Answer {
@@ -166,6 +172,11 @@ pub mod tests {
             answer
         }
 
+        pub fn seal(&self, kind: DecisionKind, task: i64, verdict: i64) -> String {
+            let (task, verdict) = (TaskId(task), VerdictId(verdict));
+            self.seals.of(&self.session, kind, task, verdict)
+        }
+
         pub async fn ask(&self, method: Method, path: &str) -> Answer {
             self.send(self.signed_in(method, path), Body::empty()).await
         }
@@ -214,13 +225,15 @@ pub mod tests {
         let config = format!("browser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]");
         fs::write(paths.config_file(), config).unwrap();
         with_coordinator(&paths, clock, async |coordinator| {
-            let router = router(Arc::clone(coordinator))
+            let seals = Seals::new().unwrap();
+            let router = router(Arc::clone(coordinator), seals.clone())
                 .assets(stub_assets())
                 .build();
             let mut pages = Pages {
                 time,
                 coordinator: Arc::clone(coordinator),
                 opened,
+                seals,
                 door: Door::new(router, &coordinator.board_origin()),
                 session: String::new(),
             };
@@ -514,7 +527,7 @@ pub mod tests {
     async fn the_assets_need_no_session() {
         on_pages(async |pages| {
             let directory = tempfile::tempdir().unwrap();
-            let router = router(Arc::clone(&pages.coordinator))
+            let router = router(Arc::clone(&pages.coordinator), pages.seals.clone())
                 .assets(bundle(directory.path(), &ASSETS))
                 .build();
             let door = Door::new(router, &pages.origin());

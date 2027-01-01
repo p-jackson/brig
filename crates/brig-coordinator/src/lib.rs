@@ -63,7 +63,7 @@ pub use clock::{Clock, ClockHands};
 pub use command_line::{CommandError, CommandLine};
 pub use config::{BoardPort, Config, ConfigError, WorkerPorts};
 pub use coordinator::Coordinator;
-pub use decisions::{Decided, SentBack};
+pub use decisions::{Approved, Decided, SentBack};
 pub use feed::{Update, Updates};
 pub use follow_ups::FollowUp;
 pub use panes::{HoldPaneError, PaneStanding};

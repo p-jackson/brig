@@ -69,6 +69,13 @@ pub async fn make(task_id: i64, file: &Path) -> Result<()> {
 }
 
 pub fn print_approval(out: &mut impl Write, approval: &Approval) -> io::Result<()> {
+    for unread in &approval.unread_attachment_ids {
+        writeln!(
+            out,
+            "Read this before you open anything: `brig-worker attachment {unread}` prints what the \
+             Operator wrote on the Task and you have not read"
+        )?;
+    }
     writeln!(
         out,
         "Approved by the Operator: open the pull requests ready for review, not as drafts, from \

@@ -1,8 +1,14 @@
 {
   const FORM = "form[data-decision]";
+  const SETTLING = 500;
+  const opened = new Set();
   const drafts = new WeakMap();
   const underWay = new Map();
   const untold = new Map();
+  let inPlace = null;
+  let pressed = null;
+  let pressedAt = null;
+  let settling = 0;
 
   const page = () => `${location.pathname}${location.search}`;
   let spoken = { on: page(), words: "" };
@@ -26,7 +32,7 @@
   };
 
   const draftOf = (form) => `written in ${form.id}`;
-  const nameOf = (form) => `${form.id} for Verdict ${form.elements.verdict.value}`;
+  const nameOf = (form) => form.dataset.decision;
   const formOf = (send) => {
     const form = document.querySelector(FORM);
     return form !== null && nameOf(form) === send.name ? form : null;
@@ -106,7 +112,7 @@
       if (answer.redirected) {
         const to = new URL(answer.url);
         const names = to.searchParams;
-        if (names.has("decided") || names.has("decided-unheard")) {
+        if (names.has("decided")) {
           return { words: `Y${of.slice(1)} is recorded.`, to: `${to.pathname}${to.search}#decided` };
         }
         const why = `Verdict ${send.verdict} does not wait for you any more`;
@@ -129,6 +135,8 @@
     const form = event.target;
     if (!form.matches(FORM)) return;
     event.preventDefault();
+    if (pressed !== form) return;
+    pressed = null;
     const { task, verdict, text } = form.elements;
     const send = {
       name: nameOf(form),
@@ -152,8 +160,67 @@
     if (to !== undefined && isHere) go(to);
   };
 
-  const once = (event) => {
-    if (event.detail > 1 && event.target.closest(`${FORM} button`) !== null) event.preventDefault();
+  const buttonThatSends = () => document.querySelector(`${FORM} button[data-sends]`);
+
+  const write = (element, name, value) => {
+    if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  };
+
+  const settle = () => {
+    clearTimeout(settling);
+    const button = buttonThatSends();
+    if (button === null) {
+      inPlace = null;
+      return;
+    }
+    const name = nameOf(button.form);
+    const seen = button.getBoundingClientRect();
+    const left = seen.left + scrollX;
+    const top = seen.top + scrollY + document.getElementById("panel").scrollTop;
+    const isThere =
+      inPlace !== null &&
+      inPlace.button === button &&
+      inPlace.name === name &&
+      Math.abs(inPlace.left - left) < 1 &&
+      Math.abs(inPlace.top - top) < 1;
+    const now = performance.now();
+    inPlace = { button, name, left, top, since: isThere ? inPlace.since : now };
+    const isOpened = opened.has(name);
+    const wait = inPlace.since + SETTLING - now;
+    button.form.toggleAttribute("data-opened", isOpened);
+    const isReady = isOpened && wait <= 0;
+    write(button, "aria-disabled", String(!isReady));
+    write(button, "type", isReady ? "submit" : "button");
+    if (isOpened && wait > 0) settling = setTimeout(settle, wait);
+  };
+
+  const begin = (event) => {
+    if (event.repeat && event.target.closest(`${FORM} button, a[data-opens]`) !== null) {
+      event.preventDefault();
+    }
+    if (!event.repeat) pressedAt = performance.now();
+  };
+
+  const end = () => {
+    setTimeout(() => (pressedAt = null));
+  };
+
+  const press = (event) => {
+    const began = pressedAt ?? performance.now();
+    const link = event.target.closest("a[data-opens]");
+    if (link !== null && event.isTrusted) opened.add(link.dataset.opens);
+    const button = event.target.closest(`${FORM} button[data-sends]`);
+    if (button === null) return;
+    settle();
+    const isReady =
+      button.getAttribute("aria-disabled") === "false" && began >= inPlace.since + SETTLING;
+    if (event.isTrusted && event.detail < 2 && isReady) pressed = button.form;
+    else event.preventDefault();
+  };
+
+  const closeEvery = () => {
+    opened.clear();
+    settle();
   };
 
   const select = (element) => {
@@ -185,13 +252,22 @@
 
   document.addEventListener("submit", submit);
   document.addEventListener("input", keep);
-  document.addEventListener("click", once);
+  document.addEventListener("keydown", begin, { capture: true });
+  document.addEventListener("pointerdown", begin, { capture: true });
+  document.addEventListener("keyup", end, { capture: true });
+  document.addEventListener("pointerup", end, { capture: true });
+  document.addEventListener("pointercancel", end, { capture: true });
+  document.addEventListener("click", press, { capture: true });
+  addEventListener("resize", settle);
+  addEventListener("popstate", closeEvery);
+  addEventListener("pagehide", closeEvery);
   document.addEventListener("click", copy);
   new MutationObserver(() => {
     restore();
+    settle();
     speak();
   }).observe(document, {
-    attributeFilter: ["id", "readonly", "value"],
+    attributeFilter: ["aria-disabled", "data-decision", "data-opened", "id", "readonly", "type", "value"],
     childList: true,
     subtree: true,
   });

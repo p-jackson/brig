@@ -81,3 +81,6 @@ export async function listens(home: Home, worker: string, task: number): Promise
     .toBe("yes");
   return () => heard;
 }
+
+export const sealOf = (page: Page): Promise<string> =>
+  page.locator('form[data-decision] input[name="seal"]').inputValue();

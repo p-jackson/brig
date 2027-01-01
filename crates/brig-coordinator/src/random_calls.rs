@@ -22,7 +22,7 @@ use strategy::Workers;
 const STEPS: usize = 150;
 const CASES: u32 = 20;
 const MOST_TRIES_TO_SHORTEN: u32 = 5_000;
-const LONGEST_SHORTENING: u32 = 5 * 60 * 1000;
+const LONGEST_SHORTENING: u32 = 60 * 1000;
 const SEQUENCES_LOOKED_AT: usize = 200;
 const LEAST_REACHED: usize = 5;
 const FAR_FROM_THE_START: [&str; 29] = [

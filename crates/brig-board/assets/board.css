@@ -559,13 +559,19 @@ button:hover,
   margin: 4px 0 8px;
 }
 
-.decision .covered {
-  max-height: 120px;
-  overflow: auto;
-}
-
 .warning {
   color: var(--bad);
+}
+
+button .warning,
+.button .warning {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.decision form[data-opened] .unopened {
+  display: none;
 }
 
 .covers:focus-visible {
@@ -582,7 +588,7 @@ button:hover,
   gap: 8px;
 }
 
-.decision form button:not([aria-disabled]) {
+.decision form button[aria-disabled="false"] {
   border-color: var(--going);
   font-weight: 600;
 }
@@ -598,10 +604,13 @@ button:hover,
 }
 
 .decision textarea,
-.decision .covers,
 .decision .button,
 #decided {
   scroll-margin-top: min(340px, 50vh);
+}
+
+.decision .covers {
+  scroll-margin-top: clamp(16px, 100vh - 520px, 340px);
 }
 
 .decision textarea {
@@ -1050,7 +1059,7 @@ button:hover,
 }
 
 button:disabled,
-button[aria-disabled] {
+button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }

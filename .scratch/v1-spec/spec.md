@@ -509,7 +509,7 @@ Left to the Worker's judgement on purpose: dependency manifests and lockfiles, `
 
 - **Stuck.** A Worker that cannot carry on says so with a short plain-text reason, kept on the Task with its time. It is accepted at any point while a Task is held. Being stuck ends with `Resume`, with the Worker's next accepted Move or when the Operator approves the Task or sends it back, whichever comes first. A stuck Worker may resume by itself, because the Operator may have unstuck it by typing in the pane.
 - **Things that make a Worker stuck:** a Ticket it cannot read; a reset that failed; two unmerged dependencies not in one line; a dependency's pull request closed without merging; a push that commits cannot fix; a doubt that fits no cause. On a push that fails for lack of credentials the Worker says it is stuck and never asks for the Operator's own GitHub token.
-- **Waiting.** After a "review first" Verdict and after `Stuck` the Worker sits in `Wait`, a long poll that returns when a Decision is recorded, the Task is cancelled or released, the host side adds an Attachment, or the hold runs out.
+- **Waiting.** After a "review first" Verdict and after `Stuck` the Worker sits in `Wait`, a long poll that returns when a Decision is recorded, the Task is cancelled or released, the host side adds an Attachment, or the hold runs out. An approval names every Attachment the host side wrote that the Worker has not read, wherever it is told, so that Guidance is read before the pull requests are opened.
 - **One channel.** A waiting Worker learns a Decision only from the Coordinator.
 - **For a stuck Worker** the Operator answers in the pane, has Guidance added, or releases the Task.
 
@@ -801,7 +801,7 @@ Every value in [the limits](#75-limits) that is not one of the first five keys i
 - **Every accepted Move** with its time, its values and its Attachment ids. Every `Declare`. Every stuck reason with its time.
 - **For each Change:** its key, base, head, fingerprint and Watched Path matches.
 - **Attachments,** Worker-written and host-written, and the mark beside each Follow-up with the Task that came of it.
-- **Decisions,** each with the Verdict it answers, its door, and for an approval the commits.
+- **Decisions,** each with the Verdict it answers, its door, whether a Session was listening, and for an approval the commits.
 - **Review worktrees and kept prototype commits.**
 - **Board sessions,** hashed, with their last use.
 - **The record of host-side changes.**
@@ -1422,6 +1422,7 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 ### Acting on a Task
 
 - **Approve, send back, reject,** for a Verdict. Approve names the commits it covers, and names what did not pass beside the button. Send back has a text box.
+  - **Only a press in a page in use opens a box.** An address, a reload and the browser's own Back or Forward never leave a Decision one press or one click away, and the Coordinator takes a Decision only with the seal it put in the box that was opened. So a box needs the board's script.
 - **Approving a Task whose Worker has no Session listening** says so at that moment and shows `brig worker open <worker>`.
 - **No guidance from the board.** The Operator answers a stuck Worker in its pane, or through `brig task guide`.
 - **Release,** for a stuck or silent Worker, after a warning that unpushed work is lost. It has an optional box for a reason.

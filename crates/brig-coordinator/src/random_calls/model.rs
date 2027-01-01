@@ -705,9 +705,15 @@ impl World {
     }
 
     fn unread(&self, claim: &Claim) -> Option<i64> {
+        self.every_unread(claim).next()
+    }
+
+    pub fn every_unread(&self, claim: &Claim) -> impl Iterator<Item = i64> {
         self.attachments
             .iter()
-            .find(|it| it.task == claim.task && it.claim.is_none() && !claim.read.contains(&it.id))
+            .filter(|it| {
+                it.task == claim.task && it.claim.is_none() && !claim.read.contains(&it.id)
+            })
             .map(|it| it.id)
     }
 

@@ -23,6 +23,9 @@ pub struct Verdict {
     pub reasons: AttachmentId,
     /// The Attachment with the feedback it was sent back with, when it was.
     pub feedback: Option<AttachmentId>,
+    /// Whether a Session of the Worker was listening when it was answered. None when it has no
+    /// answer, or one from before this was kept.
+    pub was_listening: Option<bool>,
 }
 
 impl Verdict {
