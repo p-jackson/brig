@@ -1399,4 +1399,33 @@ mod tests {
         time.pass(MINUTE);
         assert!(building.claim().await.is_worker_silent);
     }
+
+    #[tokio::test]
+    async fn an_approval_ends_what_an_alert_says_and_silence_is_told_counted_from_it() {
+        let (time, clock) = Clock::set_at(jiff::Timestamp::constant(1_000_000, 0));
+        let building = Building::waits(clock).await;
+        building.is_sent_back().await;
+        building.plans(&["schema"]).await;
+        let head = building.shows().await[0].implemented.clone().unwrap().head;
+        let changes = vec![says("schema", Some(&head))];
+        building.recommends(REVIEW_FIRST, changes).await.unwrap();
+        let coordinator = building.coordinator();
+        let causes = async || {
+            let silence = coordinator.silence();
+            let causes = coordinator.store.causes_for_an_alert(&silence, 15).await;
+            let titles = causes.unwrap().into_iter().map(|cause| cause.alert.title());
+            titles.collect::<Vec<_>>()
+        };
+        time.pass(20 * MINUTE);
+        assert_eq!(causes().await, [""; 0]);
+        let said = say_stuck(coordinator, building.worker, building.task, "Well?").await;
+        said.unwrap();
+        assert_eq!(causes().await, ["Brig: Worker stuck"]);
+        time.pass(20 * MINUTE);
+        assert_eq!(causes().await, ["Brig: Worker stuck"]);
+        building.is_approved().await;
+        assert_eq!(causes().await, [""; 0]);
+        time.pass(15 * MINUTE);
+        assert_eq!(causes().await, ["Brig: Worker silent"]);
+    }
 }

@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT refusals.worker_id, workers.name, refusals.count, refusals.last_at_ms,\n                   told.episode AS \"told?\", told.recorded_at_ms AS \"told_at?\"\n               FROM refusals JOIN workers ON workers.id = refusals.worker_id\n                   LEFT JOIN alerts AS told ON told.id =\n                       (SELECT max(id) FROM alerts\n                        WHERE worker_id = refusals.worker_id AND kind = ?1)\n               WHERE refusals.kind = ?2 AND workers.removed_at_ms IS NULL\n               ORDER BY refusals.worker_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "count",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "name": "last_at_ms",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "refusals",
+            "name": "last_at_ms"
+          }
+        }
+      },
+      {
+        "name": "told?",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "alerts",
+            "name": "episode"
+          }
+        }
+      },
+      {
+        "name": "told_at?",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "alerts",
+            "name": "recorded_at_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "28cbd51da5326f827912e84986236655502d1986cba53e13cd371ee0bc21a2df"
+}

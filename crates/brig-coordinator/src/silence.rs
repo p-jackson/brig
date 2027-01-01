@@ -160,6 +160,7 @@ impl Coordinator {
                     if silent != silent_now {
                         silent = silent_now;
                         self.feed.tell(Update::Silence);
+                        self.alerts.look_again();
                     }
                 }
                 Err(error) => {

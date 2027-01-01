@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+const NO_DESKTOP: &str = "unix:path=/dev/null/no-desktop";
+
 pub fn built_program(package: &str, name: &str) -> Result<PathBuf> {
     let beside_the_test = env::current_exe()?
         .ancestors()
@@ -16,13 +18,14 @@ pub fn built_program(package: &str, name: &str) -> Result<PathBuf> {
 }
 
 #[must_use]
-pub fn outside_herdr(program: impl AsRef<OsStr>) -> Command {
+pub fn apart_from_the_desktop(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     for (name, _) in env::vars_os() {
         if name.as_bytes().starts_with(b"HERDR_") {
             command.env_remove(name);
         }
     }
+    command.env("DBUS_SESSION_BUS_ADDRESS", NO_DESKTOP);
     command
 }
 

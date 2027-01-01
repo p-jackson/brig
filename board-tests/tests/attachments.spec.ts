@@ -1,6 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, openLive, test } from "./coordinator.ts";
@@ -206,7 +203,7 @@ test("an open Attachment comes back with a lost connection", async ({ home, page
   await link(page, "Next").click();
   await expect(panel(page)).toContainText("Written by Worker ada");
 
-  await writeFile(join(home.path, "config.toml"), `board_port = ${new URL(first.url).port}`);
+  await home.keepBoardOn(first.url);
   await home.startCoordinator();
   await expect(banner).toBeHidden({ timeout: 20_000 });
   await expect(panel(page)).toContainText("1 of 2");

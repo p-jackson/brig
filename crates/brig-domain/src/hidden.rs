@@ -9,17 +9,29 @@ const DRAWN_AS_EMOJI: char = '\u{fe0f}';
 #[must_use]
 pub fn with_hidden_shown(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
-    let mut before = None;
-    for character in text.chars() {
-        let is_drawn = character == DRAWN_AS_EMOJI && before.is_some_and(is_a_sign_until_drawn);
-        before = Some(character);
-        if is_hidden(character) && !is_drawn {
+    for (character, is_hidden) in characters(text) {
+        if is_hidden {
             let _ = write!(shown, "[U+{:04X}]", u32::from(character));
         } else {
             shown.push(character);
         }
     }
     shown
+}
+
+pub fn without_hidden(text: &str) -> String {
+    let shown =
+        characters(text).filter(|&(character, is_hidden)| !is_hidden && !character.is_control());
+    shown.map(|(character, _)| character).collect()
+}
+
+fn characters(text: &str) -> impl Iterator<Item = (char, bool)> {
+    let mut before = None;
+    text.chars().map(move |character| {
+        let is_drawn = character == DRAWN_AS_EMOJI && before.is_some_and(is_a_sign_until_drawn);
+        before = Some(character);
+        (character, is_hidden(character) && !is_drawn)
+    })
 }
 
 fn is_hidden(character: char) -> bool {

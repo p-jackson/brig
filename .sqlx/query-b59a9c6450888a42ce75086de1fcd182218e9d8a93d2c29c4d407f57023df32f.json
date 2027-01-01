@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO alerts (worker_id, kind, episode, recorded_at_ms) VALUES (?1, ?2, ?3, ?4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "b59a9c6450888a42ce75086de1fcd182218e9d8a93d2c29c4d407f57023df32f"
+}

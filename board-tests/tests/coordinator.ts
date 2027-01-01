@@ -10,6 +10,7 @@ import { expect, type Locator, type Page, test as base } from "@playwright/test"
 
 const PROGRAMS = join(import.meta.dirname, "../../target/debug");
 const run = promisify(execFile);
+const configOf = (home: string) => join(home, "config.toml");
 
 export class Coordinator {
   private constructor(
@@ -18,6 +19,9 @@ export class Coordinator {
   ) {}
 
   static async start(home: string, program: string, ...args: string[]): Promise<Coordinator> {
+    if (!/^alert_command = /m.test(await readFile(configOf(home), "utf8"))) {
+      throw new Error("this Coordinator would raise notifications on the desktop");
+    }
     const process = spawn(join(PROGRAMS, program), args, {
       env: { BRIG_HOME: home },
       stdio: ["pipe", "ignore", "pipe"],
@@ -61,6 +65,7 @@ export interface Home {
   readonly attach: (task: number, label: string, text: string, worker?: string) => Promise<number>;
   readonly openBoard: () => Promise<string>;
   readonly signIn: (page: Page) => Promise<void>;
+  readonly keepBoardOn: (url: string) => Promise<void>;
   readonly startCoordinator: () => Promise<Coordinator>;
   readonly startCoordinatorWithSetClock: () => Promise<Coordinator>;
 }
@@ -106,6 +111,11 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
       if (link === undefined) throw new Error("no browser was opened");
       return link;
     };
+    const keepBoardOn = async (url: string) => {
+      const config = await readFile(configOf(path), "utf8");
+      const kept = config.replace('board_port = "os"', `board_port = ${new URL(url).port}`);
+      await writeFile(configOf(path), kept);
+    };
     await use({
       path,
       brig,
@@ -118,6 +128,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
         await page.waitForURL(new URL("/in-progress", link).href);
         await expect(page.locator("#status")).toBeVisible();
       },
+      keepBoardOn,
       startCoordinator: () => start("brig", "coordinator", "run"),
       startCoordinatorWithSetClock: () => start("coordinator-with-set-clock"),
     });

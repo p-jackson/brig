@@ -10,6 +10,7 @@ use serde_json::json;
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 
+use crate::alerts::alert_command;
 use crate::all_tasks::all_tasks;
 use crate::attachments::attachments;
 use crate::browser::browser_command;
@@ -20,6 +21,7 @@ use crate::ports::worker_ports;
 use crate::verdicts::verdicts;
 
 const OPENED: &str = "opened";
+const ALERTS: &str = "alerts";
 
 pub struct LiveWorker {
     pub id: i64,
@@ -63,8 +65,10 @@ pub fn empty(paths: &Paths) -> Result<()> {
     let ports = worker_ports(&home.canonicalize()?)?;
     let (first, last) = ports.into_inner();
     let browser = browser_command(&opened_in(paths))?;
+    let alerts = alert_command(&alerts_in(paths))?;
     let config = format!(
-        "worker_ports = \"{first}-{last}\"\nboard_port = \"os\"\nbrowser_command = {browser}\n"
+        "worker_ports = \"{first}-{last}\"\nboard_port = \"os\"\nbrowser_command = {browser}\n\
+         alert_command = {alerts}\n"
     );
     fs::write(file, config)?;
     Ok(())
@@ -72,6 +76,10 @@ pub fn empty(paths: &Paths) -> Result<()> {
 
 pub fn opened_in(paths: &Paths) -> PathBuf {
     paths.config_file().with_file_name(OPENED)
+}
+
+pub fn alerts_in(paths: &Paths) -> PathBuf {
+    paths.config_file().with_file_name(ALERTS)
 }
 
 pub fn one_live_worker(paths: &Paths) -> Result<LiveWorker> {

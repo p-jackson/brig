@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
@@ -456,8 +456,7 @@ test("a lost connection stops the buttons and keeps what is written", async ({ h
   const written = "- RoundAlways  half a cent up";
   await expectWritten(page, written, 14);
 
-  const { port } = new URL(first.url);
-  await writeFile(join(home.path, "config.toml"), `board_port = ${port}`);
+  await home.keepBoardOn(first.url);
   await home.startCoordinator();
   await expect(banner).toBeHidden({ timeout: 20_000 });
   await expect(sendBack(page)).toBeEnabled();

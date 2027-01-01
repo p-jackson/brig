@@ -1,3 +1,4 @@
+mod alerts;
 mod all_tasks;
 mod attachments;
 mod browser;
@@ -12,10 +13,11 @@ mod scenario;
 mod verdicts;
 mod worker;
 
+pub use alerts::{refuse_real_alerts, stand_in_for_alert_command};
 pub use browser::stand_in_for_browser;
 pub use checkout::{SANDBOX_UPLOAD, add_remote_of_sandbox, commit, fixture_checkout, git, head};
 pub use home::{BrigHome, CoordinatorWithSetClock, RunningCoordinator};
-pub use program::{built_program, outside_herdr};
+pub use program::{apart_from_the_desktop, built_program};
 pub use rustix::process::Signal;
 pub use sbx::{Answer, Call, SbxStandIn, answer_sbx_call};
 pub use scenario::{

@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 
+use crate::alerts::Alerts;
 use crate::board_sessions::BoardLinks;
 use crate::feed::Feed;
 use crate::git::Fetches;
@@ -39,6 +40,7 @@ pub struct Coordinator {
     pub(crate) clock: Clock,
     pub(crate) config: Config,
     pub(crate) refusals: Arc<Refusals>,
+    pub(crate) alerts: Arc<Alerts>,
     pub(crate) board_address: SocketAddr,
     pub(crate) board_links: BoardLinks,
     pub(crate) feed: Feed,
@@ -63,6 +65,12 @@ impl Coordinator {
         config: Config,
         board_address: SocketAddr,
     ) -> Result<(Self, UnboundedReceiver<OpenPort>), StoreError> {
+        #[cfg(test)]
+        assert_ne!(
+            config.alert_command,
+            Config::default().alert_command,
+            "a Coordinator of a test would raise notifications on this desktop"
+        );
         let (opened, to_serve) = unbounded_channel();
         let feed = Feed::new();
         let coordinator = Self {
@@ -76,6 +84,7 @@ impl Coordinator {
             clock,
             config,
             refusals: Arc::default(),
+            alerts: Arc::default(),
             board_address,
             board_links: BoardLinks::default(),
             feed,
@@ -287,6 +296,7 @@ impl Coordinator {
             commit: COMMIT,
             protocol_version: brig_proto::PROTOCOL_VERSION,
             uptime: uptime.try_into().unwrap_or_default(),
+            alert_command: self.alert_command_standing(),
         }
     }
 

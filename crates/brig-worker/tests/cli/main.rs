@@ -1,3 +1,4 @@
+mod alerts;
 mod changes;
 mod check_in;
 mod checks;

@@ -1,5 +1,6 @@
 //! Everything pure that decides: domain types, the checked conversion from wire messages, validators and the markdown renderer. No I/O.
 
+mod alert;
 mod attachment;
 mod batch;
 mod board_secret;
@@ -37,6 +38,7 @@ mod words;
 mod worker;
 mod worker_token;
 
+pub use alert::Alert;
 pub use attachment::{AttachmentId, AttachmentLabel, FollowUpFilter, NewAttachment, NewGuidance};
 pub use batch::{NewTasks, TaskKey};
 pub use board_secret::{BoardSecret, BoardSecretHash};

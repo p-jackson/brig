@@ -54,6 +54,10 @@ pub struct Config {
     pub board_port: BoardPort,
     /// Opens the Operator's browser, with the address added as the last argument.
     pub browser_command: CommandLine,
+    /// Sends an Alert, with `{title}` and `{body}` in its arguments filled in. None when Alerts are
+    /// off, which an empty list says.
+    #[serde(deserialize_with = "command_or_none")]
+    pub alert_command: Option<CommandLine>,
     /// How many minutes a Worker that holds a Task may go unheard before it counts as silent: at
     /// least 10.
     #[serde(deserialize_with = "whole_number::<_, 10, { u32::MAX }>")]
@@ -93,6 +97,23 @@ const OPENS_THE_BROWSER: &str = if cfg!(target_os = "macos") {
 } else {
     "xdg-open"
 };
+const SENDS_AN_ALERT: (&str, &[&str]) = if cfg!(target_os = "macos") {
+    (
+        "osascript",
+        &[
+            "-e",
+            "on run argv",
+            "-e",
+            "display notification (item 2 of argv) with title (item 1 of argv)",
+            "-e",
+            "end run",
+            "{title}",
+            "{body}",
+        ],
+    )
+} else {
+    ("notify-send", &["{title}", "{body}"])
+};
 const BOARD_PORT: NonZeroU16 = NonZeroU16::new(24_700).unwrap();
 
 impl Default for Config {
@@ -104,7 +125,8 @@ impl Default for Config {
             usage_rows_per_hour: 20_000,
             worker_ports: WorkerPorts::Range(24_800..=24_999),
             board_port: BoardPort::Number(BOARD_PORT),
-            browser_command: CommandLine::of_one_word(OPENS_THE_BROWSER),
+            browser_command: CommandLine::new(OPENS_THE_BROWSER, &[]),
+            alert_command: Some(CommandLine::new(SENDS_AN_ALERT.0, SENDS_AN_ALERT.1)),
             silent_after_minutes: 15,
             fold_ended_after_days: 14,
         }
@@ -137,6 +159,15 @@ fn whole_number<'de, D: Deserializer<'de>, const LEAST: u32, const MOST: u32>(
         .ok()
         .filter(|number| (LEAST..=MOST).contains(number))
         .ok_or_else(|| D::Error::custom(format!("{number} is not from {LEAST} to {MOST}")))
+}
+
+fn command_or_none<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CommandLine>, D::Error> {
+    let words = Vec::<String>::deserialize(deserializer)?;
+    (!words.is_empty())
+        .then(|| words.try_into().map_err(D::Error::custom))
+        .transpose()
 }
 
 fn worker_ports<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WorkerPorts, D::Error> {
@@ -206,6 +237,21 @@ mod tests {
             } else {
                 "xdg-open"
             }]),
+            alert_command: Some(command(if cfg!(target_os = "macos") {
+                &[
+                    "osascript",
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 2 of argv) with title (item 1 of argv)",
+                    "-e",
+                    "end run",
+                    "{title}",
+                    "{body}",
+                ]
+            } else {
+                &["notify-send", "{title}", "{body}"]
+            })),
             silent_after_minutes: 15,
             fold_ended_after_days: 14,
         };
@@ -218,7 +264,8 @@ mod tests {
         let config = read(
             "attachment_bytes = 65536\nattachments_per_claim = 1\nworker_calls_per_minute = 2\n\
              usage_rows_per_hour = 3\nworker_ports = \"os\"\nboard_port = \"os\"\n\
-             browser_command = [\"firefox\", \"--new-window\"]\nsilent_after_minutes = 10\n\
+             browser_command = [\"firefox\", \"--new-window\"]\n\
+             alert_command = [\"herdr\", \"{title}\"]\nsilent_after_minutes = 10\n\
              fold_ended_after_days = 1\n",
         );
         let expected = Config {
@@ -229,6 +276,7 @@ mod tests {
             worker_ports: WorkerPorts::OperatingSystem,
             board_port: BoardPort::OperatingSystem,
             browser_command: command(&["firefox", "--new-window"]),
+            alert_command: Some(command(&["herdr", "{title}"])),
             silent_after_minutes: 10,
             fold_ended_after_days: 1,
         };
@@ -314,6 +362,20 @@ mod tests {
                 refusal.contains("expected a port from 1 to 65535"),
                 "{refusal}"
             );
+        }
+    }
+
+    #[test]
+    fn an_empty_alert_command_turns_alerts_off() {
+        assert_eq!(read("alert_command = []").unwrap().alert_command, None);
+        for words in ["[\"\"]", "[\"\", \"{title}\"]"] {
+            let refusal = refusal(&format!("alert_command = {words}"));
+            let expected = "expected a list that starts with a program";
+            assert!(refusal.contains(expected), "{refusal}");
+        }
+        for words in ["\"notify-send\"", "false", "[1]"] {
+            let refusal = refusal(&format!("alert_command = {words}"));
+            assert!(refusal.contains("invalid type"), "{refusal}");
         }
     }
 

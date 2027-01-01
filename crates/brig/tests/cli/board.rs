@@ -83,7 +83,11 @@ fn a_board_port_that_is_taken_refuses_the_start() {
     let home = new_home().unwrap();
     let other_program = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = other_program.local_addr().unwrap().port();
-    fs::write(home.paths().config_file(), format!("board_port = {port}")).unwrap();
+    fs::write(
+        home.paths().config_file(),
+        format!("board_port = {port}\nalert_command = []"),
+    )
+    .unwrap();
     home.brig(["coordinator", "run"])
         .assert()
         .code(1)
@@ -142,7 +146,8 @@ fn a_session_survives_a_restart_and_ends_with_sign_out() {
 #[test]
 fn a_browser_that_does_not_open_is_told_without_the_link() {
     let home = new_home().unwrap();
-    let config = "board_port = \"os\"\nbrowser_command = [\"false\", \"--new-tab\"]\n";
+    let config = "board_port = \"os\"\nbrowser_command = [\"false\", \"--new-tab\"]\n\
+                  alert_command = []\n";
     fs::write(home.paths().config_file(), config).unwrap();
     let _coordinator = home.start_coordinator().unwrap();
     home.brig(["board"])

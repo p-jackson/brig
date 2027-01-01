@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import type { Locator, Page } from "@playwright/test";
@@ -293,8 +291,7 @@ test.describe("with Tasks in every state", () => {
     await expect(panel(page)).toContainText("Alert when a webhook gives up");
     await expect(page.locator(".row")).toHaveCount(13);
 
-    const { port } = new URL(first.url);
-    await writeFile(join(home.path, "config.toml"), `board_port = ${port}`);
+    await home.keepBoardOn(first.url);
     await home.startCoordinator();
     await home.brig("task", "edit", "10", "--title", "Say when it gives up");
     await expect(banner).toBeHidden({ timeout: 20_000 });
@@ -337,8 +334,7 @@ test.describe("with Tasks in every state", () => {
     await expect(banner).toBeVisible();
     await expect(panel(page)).toContainText("Shrink the bundle");
 
-    const { port } = new URL(first.url);
-    await writeFile(join(home.path, "config.toml"), `board_port = ${port}`);
+    await home.keepBoardOn(first.url);
     await home.startCoordinator();
     await page.goBack();
     await expect(page).toHaveURL(/tasks$/);

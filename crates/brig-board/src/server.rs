@@ -252,7 +252,9 @@ pub mod tests {
         let (time, clock) = Clock::set_at(now);
         let paths = Paths::under(home);
         let opened = home.join("opened");
-        let config = format!("browser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]");
+        let config = format!(
+            "alert_command = []\nbrowser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]"
+        );
         fs::write(paths.config_file(), config).unwrap();
         with_coordinator(&paths, clock, async |coordinator| {
             let seals = Seals::new().unwrap();
