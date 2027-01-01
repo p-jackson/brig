@@ -8,7 +8,7 @@ use crate::{add_report, brig_worker, new_home, run_as, start_with_a_project};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-fn sent_in_the_end(home: &BrigHome, expected: &[[&str; 2]]) -> Result<()> {
+pub fn sent_in_the_end(home: &BrigHome, expected: &[[&str; 2]]) -> Result<()> {
     let deadline = Instant::now() + PATIENCE;
     while home.sent_alerts()?.len() < expected.len() && Instant::now() < deadline {
         sleep(Duration::from_millis(10));

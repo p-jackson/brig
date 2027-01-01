@@ -35,6 +35,8 @@ mod refusals;
 mod releasing;
 mod reports;
 mod repositories;
+#[cfg(test)]
+mod review_alerts;
 mod review_worktree;
 mod reviews;
 #[cfg(test)]

@@ -100,8 +100,29 @@ words!(SensitiveArea {
     WeakenedVerification = "weakened-verification",
 });
 
+impl SensitiveArea {
+    /// Its name in full, as the Operator knows it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AccessControl => "Access control",
+            Self::SecurityControls => "Secrets, cryptography and security controls",
+            Self::Money => "Money",
+            Self::ReleasePipeline => "CI and release pipeline",
+            Self::Deployment => "Deployment, hosting and infrastructure",
+            Self::UnaskedScripts => "Scripts that run unasked",
+            Self::NewDependencies => "New dependencies and third-party code",
+            Self::DatabaseSchema => "Database schema and bulk data changes",
+            Self::MessagesToPeople => "Messages to real people",
+            Self::PersonalData => "Personal or confidential data going somewhere new",
+            Self::AgentRules => "Agent, review and repository rules",
+            Self::WeakenedVerification => "Weakened verification",
+        }
+    }
+}
+
 /// What a Judgement Call is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum JudgementCallKind {
     /// A behaviour users will notice.

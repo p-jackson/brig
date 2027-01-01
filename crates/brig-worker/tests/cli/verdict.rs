@@ -5,6 +5,7 @@ use brig_testkit::{commit, head};
 use snapbox::cmd::OutputAssert;
 use snapbox::str;
 
+use crate::alerts::sent_in_the_end;
 use crate::implement::Builder;
 
 const PASSED: &str = "[[review]]\nreviewer = \"code\"\nresult = \"pass\"\nattachment = ";
@@ -100,6 +101,11 @@ Waiting for the Operator's review: `brig-worker wait --task 1` until it ends
 
 "#]]);
     }
+    let told = [
+        "Brig: review needed",
+        "brig-1 · Cache the answers · a high Risk Level, rounds exhausted, a Change is not through",
+    ];
+    sent_in_the_end(&builder.agent.home, &[told]).unwrap();
     builder.runs(&["next"]).code(0).stdout_eq(str![[r#"
 accepted
 Resumed: this Worker held the Task already

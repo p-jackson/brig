@@ -164,13 +164,13 @@ pub mod tests {
     use crate::attachments::tests::attach;
     use crate::claims::tests::{
         add_in, cancel, hand_in_a_report, live_in, next, out_of_order, reason, release, served,
-        standing, start,
+        served_as, standing, start,
     };
     use crate::declarations::tests::{declare, plan, planned};
     use crate::git::{LONGEST_FETCH, MOST_FETCHED_FOR_A_CLAIM};
     use crate::moves::tests::PASS;
     use crate::server::tests::{Served, register_repository};
-    use crate::{ChangeSize, Clock, Door, ImplementedChange};
+    use crate::{ChangeSize, Clock, Config, Door, ImplementedChange};
 
     const NOWHERE: &str = "0000000000000000000000000000000000000000";
 
@@ -197,15 +197,19 @@ pub mod tests {
 
     impl Building {
         pub async fn planning(clock: Clock, changes: &[&str]) -> Self {
-            Self::a_task_of(clock, TaskKind::PullRequest, changes).await
+            Self::configured(clock, Config::default(), changes).await
+        }
+
+        pub async fn configured(clock: Clock, config: Config, changes: &[&str]) -> Self {
+            let served = served_as(clock, config).await;
+            Self::a_task_of(served, TaskKind::PullRequest, changes).await
         }
 
         pub async fn a_report() -> Self {
-            Self::a_task_of(Clock::system(), TaskKind::Report, &[]).await
+            Self::a_task_of(served(Clock::system()).await, TaskKind::Report, &[]).await
         }
 
-        async fn a_task_of(clock: Clock, kind: TaskKind, changes: &[&str]) -> Self {
-            let served = served(clock).await;
+        async fn a_task_of(served: Served, kind: TaskKind, changes: &[&str]) -> Self {
             let coordinator = &served.coordinator;
             register_repository(coordinator, "brig").await;
             let directory = tempfile::tempdir().unwrap();
@@ -381,7 +385,11 @@ pub mod tests {
         }
 
         async fn add_pattern(&self, pattern: &str) {
-            let (pattern, label) = (pattern.into(), "Mine".into());
+            self.watches(pattern, "Mine").await;
+        }
+
+        pub async fn watches(&self, pattern: &str, label: &str) {
+            let (pattern, label) = (pattern.into(), label.into());
             let path = host::WatchedPath { pattern, label };
             self.watch(WatchedPathEdit::Add(path)).await;
         }

@@ -22,12 +22,12 @@ impl Building {
         self.coordinator().make_move(self.worker, made).await
     }
 
-    async fn splits_into(&self, keys: &[&str]) -> Accepted {
+    pub async fn splits_into(&self, keys: &[&str]) -> Accepted {
         let changes = keys.iter().map(|key| planned(key, LOW)).collect();
         self.revises(changes).await.unwrap()
     }
 
-    async fn declares(&self, change: &str, add: impl FnOnce(&mut DeclareRequest)) {
+    pub async fn declares(&self, change: &str, add: impl FnOnce(&mut DeclareRequest)) {
         let request = |request: &mut DeclareRequest| {
             request.touches_interface = false;
             add(request);

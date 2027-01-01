@@ -1,0 +1,112 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT waiting.worker_id, waiting.verdict_id, workers.name, tasks.title,\n                   verdicts.causes AS \"causes!: Json<Vec<CausesOfChange>>\",\n                   (SELECT json_group_array(json(declared)) FROM changes\n                    WHERE changes.claim_id = waiting.claim_id)\n                       AS \"declared!: Json<Vec<ChangeValues>>\",\n                   (SELECT json_group_array(DISTINCT label) FROM watched_path_matches\n                    WHERE watched_path_matches.claim_id = waiting.claim_id)\n                       AS \"labels!: Json<Vec<String>>\",\n                   told.episode AS \"told?\", told.recorded_at_ms AS \"told_at?\"\n               FROM claims_waiting_for_review AS waiting\n                   JOIN moves AS verdicts ON verdicts.id = waiting.verdict_id\n                   JOIN workers ON workers.id = waiting.worker_id\n                   JOIN tasks ON tasks.id = waiting.task_id\n                   LEFT JOIN alerts AS told ON told.id =\n                       (SELECT max(id) FROM alerts\n                        WHERE worker_id = waiting.worker_id AND kind = ?1)\n               WHERE told.episode IS NOT waiting.verdict_id\n               ORDER BY waiting.verdict_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "worker_id"
+          }
+        }
+      },
+      {
+        "name": "verdict_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "causes!: Json<Vec<CausesOfChange>>",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "causes"
+          }
+        }
+      },
+      {
+        "name": "declared!: Json<Vec<ChangeValues>>",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "labels!: Json<Vec<String>>",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "told?",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "alerts",
+            "name": "episode"
+          }
+        }
+      },
+      {
+        "name": "told_at?",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "alerts",
+            "name": "recorded_at_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "160876837e55d739efe1227173fb22161405513aef85e37809ebf1247bd2bd8f"
+}

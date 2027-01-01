@@ -859,18 +859,21 @@ An Alert is a desktop notification the Coordinator raises by running a command f
 
 - **What does not raise one.** Finished work: a pull request opened unattended and a report handed in are never announced. Every other Refusal. A refused "open" Verdict. "Approved, not yet opened". Nothing is sent to the Lead.
 - **Fixed words and host-written text only.** The causes shown are the twelve fixed Sensitive Area names, Watched Path labels and the Judgement Call kind. A Sensitive Area that a repository's own instructions define is shown as "a repository-defined Sensitive Area". A stuck Worker's reason is never in an Alert.
+  - The causes are in the order of [the Verdict's table](#verdict), with "A Change is not through" last. Sensitive Areas are in the order of [their list](#sensitive-areas), by the name in bold there, and a repository-defined one comes after them. Labels are in alphabetical order.
+  - The others are in fixed words: "a high Risk Level", "a product Judgement Call" or "a design Judgement Call", "a criterion not met", "a blocking finding left open", "rounds exhausted", "sent back before", "an approval was dropped" and "a Change is not through".
+  - What several Changes share is named and counted once, and so is a label that reads the same as a Sensitive Area's name. A dropped Change still gives its causes. However many areas a repository defines, they are one cause here.
 - **The words.** The four titles are fixed and never cut. The body's parts are joined with ` · ` in the order the table gives, and the causes with `, `.
   - Control characters are removed from each part first, and so are characters that are not drawn or that change the direction of the text.
   - The Task title is cut to 80 characters, ending in `…`.
-  - At most three causes are named, followed by "and N more".
-  - The whole body is cut to 240 characters, ending in `…`.
+  - At most three causes are named, followed by "and N more", as in `Money, rounds exhausted, sent back before, and 2 more`.
+  - The whole body has at most 240 characters. When three causes do not fit, two are named, or one, and N counts the others. When one does not fit it is a long label, which is cut, ending in `…`, so that "and N more" stays whole.
   - Both lengths count the characters of the text that the Operator reads, before anything is escaped for a program.
   - The sample is titled "Brig: sample Alert" and says "This is how an Alert reaches you".
 - **No shell.** Each placeholder is filled in once, as plain text inside its argument. The macOS default passes the text as arguments to a script (`on run argv`).
 - **Escaped for `notify-send` only,** wherever it is installed. It reads backslash escapes in the body, and the desktop it tells may read markup there. So each backslash is doubled, and `&`, `<` and `>` become `&amp;`, `&lt;` and `&gt;`. Any other program gets the text as it is. A desktop that reads no markup shows `&lt;` for a `<`.
 - **Ten seconds.** A command that has not ended by then is stopped and counts as failed. It gets no input, and its output is not kept.
 - **Normal urgency by default.** Clicking does nothing in v1. There is no switch for each kind.
-- **Episodes.** A new episode raises a new Alert: sent back and waiting again, stuck again after resuming, silent again after checking in, or after the Operator approved the Task or sent it back.
+- **Episodes.** The episode of a review is the Verdict that waits for it. One that the Operator answered before its Alert went out is not told. A new episode raises a new Alert: sent back and waiting again, stuck again after resuming, silent again after checking in, or after the Operator approved the Task or sent it back.
 - **Limits.** Each Worker gets one Alert of each kind every 10 minutes. An Alert held back by that limit is sent when the limit ends, if its cause still holds. A failed token check raises at most one an hour for each Worker, and a failure within that hour is not told later. Several at once go out one at a time, a second apart.
 - **A restart repeats nothing.** The Coordinator records each Alert with its episode just before it runs the command. So one is lost when the Coordinator dies between the two, and none is ever sent twice.
 - **No suppression when the board is open.** The Coordinator cannot know the Operator is looking at it.

@@ -11,6 +11,7 @@ use crate::command_line::run_filled_in;
 use crate::workers::to_its_end;
 use crate::{Clock, CommandError, CommandLine, Coordinator, StoreError, Update};
 
+pub const REVIEW_NEEDED: &str = "review-needed";
 pub const STUCK: &str = "worker-stuck";
 pub const SILENT: &str = "worker-silent";
 pub const TOKEN_CHECK_FAILED: &str = "token-check-failed";
@@ -65,6 +66,7 @@ pub struct Cause {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Episode {
+    ReviewNeeded { verdict: i64 },
     Stuck { first_reason: i64 },
     Silent { quiet_period: i64 },
     TokenCheckFailed { count: i64, last_at: Timestamp },
@@ -106,6 +108,7 @@ impl Alerts {
 impl Episode {
     pub fn kind_and_number(self) -> (&'static str, i64) {
         match self {
+            Self::ReviewNeeded { verdict } => (REVIEW_NEEDED, verdict),
             Self::Stuck { first_reason } => (STUCK, first_reason),
             Self::Silent { quiet_period } => (SILENT, quiet_period),
             Self::TokenCheckFailed { count, .. } => (TOKEN_CHECK_FAILED, count),
@@ -135,7 +138,7 @@ impl Cause {
                     Due::Now
                 }
             }
-            Episode::Stuck { .. } | Episode::Silent { .. } => {
+            Episode::ReviewNeeded { .. } | Episode::Stuck { .. } | Episode::Silent { .. } => {
                 left_of(LIMIT, now).map_or(Due::Now, Due::In)
             }
         }
@@ -260,7 +263,7 @@ impl Coordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -286,6 +289,8 @@ mod tests {
     const PATIENCE: Duration = Duration::from_secs(20);
     const BEGIN: Timestamp = Timestamp::constant(1_000_000, 0);
 
+    const RECORDS: &str = r#"printf '%s: %s\n' "$1" "$2" >> "$0""#;
+
     fn sh(script: &str, file: &Path) -> CommandLine {
         CommandLine::new(
             "sh",
@@ -293,20 +298,52 @@ mod tests {
         )
     }
 
-    struct Told {
-        served: Served,
-        time: ClockHands,
+    pub trait Host: Sized {
+        fn served(&self) -> &Served;
+        async fn restarted(self, clock: Clock) -> Self;
+    }
+
+    impl Host for Served {
+        fn served(&self) -> &Served {
+            self
+        }
+
+        async fn restarted(self, clock: Clock) -> Self {
+            self.restart_with(clock, async || {}).await
+        }
+    }
+
+    pub struct Told<H = Served> {
+        pub host: H,
+        pub time: ClockHands,
         clock: Clock,
         directory: TempDir,
         seen: usize,
     }
 
     impl Told {
-        async fn new() -> Self {
-            Self::by(r#"printf '%s: %s\n' "$1" "$2" >> "$0""#).await
+        pub async fn new() -> Self {
+            Self::by(RECORDS).await
         }
 
         async fn by(script: &str) -> Self {
+            Self::hosted(script, async |clock, config| served_as(clock, config).await).await
+        }
+
+        pub async fn holder(&self, name: &str) -> (i64, i64) {
+            let coordinator = self.coordinator();
+            add(coordinator, "web", Priority::Normal, &[]).await;
+            let worker = live(coordinator, name).await;
+            (worker, start(coordinator, worker).await)
+        }
+    }
+
+    impl<H: Host> Told<H> {
+        pub async fn hosted_by(host: impl AsyncFnOnce(Clock, Config) -> H) -> Self {
+            Self::hosted(RECORDS, host).await
+        }
+
+        async fn hosted(script: &str, host: impl AsyncFnOnce(Clock, Config) -> H) -> Self {
             let directory = tempfile::tempdir().unwrap();
             let (time, clock) = Clock::set_at(BEGIN);
             let config = Config {
@@ -314,7 +351,7 @@ mod tests {
                 ..Config::default()
             };
             Self {
-                served: served_as(clock.clone(), config).await,
+                host: host(clock.clone(), config).await,
                 time,
                 clock,
                 directory,
@@ -322,15 +359,15 @@ mod tests {
             }
         }
 
-        fn coordinator(&self) -> &Arc<Coordinator> {
-            &self.served.coordinator
+        pub fn coordinator(&self) -> &Arc<Coordinator> {
+            &self.host.served().coordinator
         }
 
         fn file(&self) -> PathBuf {
             self.directory.path().join("sent")
         }
 
-        fn sent(&self) -> Vec<String> {
+        pub fn sent(&self) -> Vec<String> {
             let sent = fs::read_to_string(self.file()).unwrap_or_default();
             sent.lines().map(Into::into).collect()
         }
@@ -348,7 +385,7 @@ mod tests {
             looked.unwrap()
         }
 
-        async fn new_ones(&mut self) -> Vec<String> {
+        pub async fn new_ones(&mut self) -> Vec<String> {
             self.coordinator().write_refusals().await.unwrap();
             while self.look().await.is_none() {}
             let sent = self.sent().split_off(self.seen);
@@ -356,22 +393,15 @@ mod tests {
             sent
         }
 
-        async fn holder(&self, name: &str) -> (i64, i64) {
-            let coordinator = self.coordinator();
-            add(coordinator, "web", Priority::Normal, &[]).await;
-            let worker = live(coordinator, name).await;
-            (worker, start(coordinator, worker).await)
-        }
-
         fn fails_the_token_check(&self, worker: i64) {
             let recorder = Recorder::new(Arc::clone(self.coordinator()), worker);
             recorder.record(RefusalRowKind::Identity, Detail::default());
         }
 
-        async fn restart(self) -> Self {
+        pub async fn restart(self) -> Self {
             let clock = self.clock.clone();
             Self {
-                served: self.served.restart_with(clock, async || {}).await,
+                host: self.host.restarted(clock).await,
                 ..self
             }
         }
@@ -816,13 +846,13 @@ mod tests {
         assert_eq!(told.sent(), [format!("Brig: Worker stuck: ada · {title}")]);
     }
 
-    struct Watching {
-        told: Told,
+    pub struct Watching<H = Served> {
+        pub told: Told<H>,
         loops: [JoinHandle<()>; 2],
     }
 
-    impl Watching {
-        fn of(told: Told) -> Self {
+    impl<H: Host> Watching<H> {
+        pub fn of(told: Told<H>) -> Self {
             let [sends, watches] = [(); 2].map(|()| Arc::clone(told.coordinator()));
             let loops = [
                 tokio::spawn(async move { sends.send_alerts().await }),
@@ -831,7 +861,7 @@ mod tests {
             Self { told, loops }
         }
 
-        async fn until(&self, expected: &[&str]) {
+        pub async fn until(&self, expected: &[&str]) {
             soon(async || {
                 assert!(!self.loops.iter().any(JoinHandle::is_finished));
                 self.has_ended(expected.len() - 1).then_some(())
