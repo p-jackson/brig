@@ -4,8 +4,8 @@ use brig_proto::worker::{
     ChecksResult, ConfirmStartRequest, DeclareRequest, GetAttachmentRequest, GetTaskRequest,
     ImplementRequest, JudgementCall, JudgementCallKind, NextTaskRequest, OpenedChange,
     OpenedRequest, PlanRequest, PlannedChange, Recommendation, RefusalReason, ReportRequest,
-    ReviewResult, Reviewer, ReviewerResult, RiskLevel, SelfReviewRequest, SensitiveArea,
-    StuckRequest, TaskKind, VerdictRequest, WaitRequest,
+    ResumeRequest, ReviewResult, Reviewer, ReviewerResult, RiskLevel, SelfReviewRequest,
+    SensitiveArea, StuckRequest, TaskKind, VerdictRequest, WaitRequest,
 };
 use proptest::test_runner::Config;
 use proptest_state_machine::StateMachineTest;
@@ -13,8 +13,8 @@ use proptest_state_machine::StateMachineTest;
 use super::commits;
 use super::coordinator::Driven;
 use super::model::{
-    Call, Document, Expected, HostSide, NewTask, Step, Which, World, key_on, pull_requests_of,
-    worker_words,
+    Call, Document, Expected, HostSide, NewTask, Step, WaitEnds, Which, World, key_on,
+    pull_requests_of, worker_words,
 };
 use super::requests::Request;
 
@@ -419,6 +419,61 @@ fn a_task_sent_back_takes_a_plan_or_an_implement_first_and_is_never_opened_unsee
         sequence.is_refused(ADA, request, RefusalReason::SentBack);
     }
     sequence.does(ADA, build('a', Some(0), 1));
+    sequence.runs();
+}
+
+#[test]
+fn an_approved_task_takes_its_pull_requests_and_nothing_else() {
+    let mut sequence = Sequence::of_plain(&['a']);
+    sequence.does(ADA, build('a', Some(0), 1));
+    let review_first = verdict(Recommendation::ReviewFirst, &[('a', 1)]);
+    sequence.does(ADA, review_first.clone());
+    sequence.does(ADA, stuck());
+    let expected = sequence.calls(ADA, &[], wait());
+    assert_eq!(*expected, Expected::Waits);
+    sequence.host_side(HostSide::Approves, 1);
+    assert_eq!(sequence.world.ended, [(ADA, vec![WaitEnds::Approved])]);
+    let again = sequence.take(Step::MakesItsLastMoveAgain(ADA));
+    assert_eq!(*again, Expected::Answered);
+    for request in [
+        split(&[('a', plain())]),
+        build('a', Some(0), 2),
+        checks('a', 1, ChecksResult::Pass),
+    ] {
+        sequence.is_refused(ADA, request, RefusalReason::VerdictAccepted);
+    }
+    for does in [HostSide::Approves, HostSide::SendsBack, HostSide::Rejects] {
+        let expected = sequence.take(Step::HostSide(does, 1));
+        assert_eq!(*expected, Expected::HostSide { is_accepted: false });
+    }
+    let other_commit = opened(0, &[('a', 2)]);
+    sequence.is_refused(ADA, other_commit, RefusalReason::HeadNotJudged);
+    sequence.does(ADA, stuck());
+    let expected = sequence.calls(ADA, &[], wait());
+    assert_eq!(*expected, Expected::Waits);
+    sequence.does(ADA, Request::Resume(ResumeRequest::default()));
+    sequence.does(ADA, opened(0, &[('a', 1)]));
+    sequence.runs();
+}
+
+#[test]
+fn a_verdict_that_names_an_unbuilt_change_is_approved_once_that_one_is_dropped() {
+    let mut sequence = Sequence::of_plain(&['a', 'b']);
+    sequence.does(ADA, build('a', Some(0), 1));
+    let mut unbuilt = verdict(Recommendation::ReviewFirst, &[('a', 1), ('b', 1)]);
+    if let Request::Verdict(unbuilt) = &mut unbuilt {
+        unbuilt.changes[1].commit = None;
+    }
+    sequence.does(ADA, unbuilt);
+    let expected = sequence.take(Step::HostSide(HostSide::Approves, 1));
+    assert_eq!(*expected, Expected::HostSide { is_accepted: false });
+    sequence.host_side(HostSide::SendsBack, 1);
+    sequence.does(ADA, split(&[('a', plain())]));
+    sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 1)]));
+    sequence.host_side(HostSide::Approves, 1);
+    let both = opened(0, &[('a', 1), ('b', 2)]);
+    sequence.is_refused(ADA, both, RefusalReason::NoSuchChange);
+    sequence.does(ADA, opened(0, &[('a', 1)]));
     sequence.runs();
 }
 

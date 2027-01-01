@@ -518,6 +518,7 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::TaskNotClaimed { .. }
         | ChangeError::TaskNotWaitingForReview { .. }
         | ChangeError::NotTheCurrentVerdict { .. }
+        | ChangeError::NotBuilt { .. }
         | ChangeError::WorkerHoldsTask { .. } => Code::FailedPrecondition,
         ChangeError::TooManyWatchedPaths(_) => Code::ResourceExhausted,
         ChangeError::InTask { reason, .. } => code_of(reason),
@@ -726,6 +727,7 @@ impl From<Claim> for host::Claim {
             is_worker_silent: claim.is_worker_silent,
             is_stuck: claim.is_stuck,
             is_sent_back: progress.is_sent_back,
+            is_approved: claim.approved.is_some(),
         }
     }
 }
@@ -1010,6 +1012,23 @@ impl From<Change> for host_side_change::Change {
                 task_id,
                 worker,
                 reason,
+            }),
+            Change::TaskApproved {
+                task_id,
+                verdict_id,
+                worker,
+                commits,
+            } => Self::TaskApproved(host::TaskApproved {
+                task_id,
+                verdict_id,
+                worker,
+                commits: commits
+                    .into_iter()
+                    .map(|covered| host::ApprovedCommit {
+                        change: covered.change.to_string(),
+                        commit: covered.commit.to_string(),
+                    })
+                    .collect(),
             }),
             Change::TaskSentBack {
                 task_id,
@@ -1843,7 +1862,35 @@ mod tests {
             answered: VerdictId(1),
             current: VerdictId(2),
         };
-        assert_eq!(code_of(&older), Code::FailedPrecondition);
+        let not_built = ChangeError::NotBuilt {
+            task: TaskId(1),
+            verdict: VerdictId(1),
+            change: "api".to_owned().try_into().unwrap(),
+        };
+        for refused in [older, not_built] {
+            assert_eq!(code_of(&refused), Code::FailedPrecondition);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_socket_has_no_call_that_approves() {
+        let served = Served::new(Clock::system()).await;
+        for name in ["Approve", "ApproveTask", "TaskApproved"] {
+            let path = format!("/brig.host.v1.HostService/{name}");
+            let mut client = Grpc::new(served.host_channel().await);
+            client.ready().await.unwrap();
+            let mut request = Request::new(RejectRequest {
+                id: 1,
+                verdict_id: 1,
+                reason: None,
+            });
+            let headers = request.metadata_mut();
+            headers.insert(PROTOCOL_VERSION_HEADER, PROTOCOL_VERSION.into());
+            let codec = ProstCodec::<RejectRequest, GetStatusResponse>::default();
+            let path = path.parse::<PathAndQuery>().unwrap();
+            let answer = client.unary(request, path, codec).await;
+            assert_eq!(answer.unwrap_err().code(), Code::Unimplemented);
+        }
     }
 
     #[tokio::test]

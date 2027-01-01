@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use brig_domain::{AttachmentId, NewStuckReason, NewWait, TaskId};
+use brig_domain::{AttachmentId, CoveredCommits, NewStuckReason, NewWait, TaskId};
 use jiff::Timestamp;
 use tokio::sync::{Notify, watch};
 
@@ -19,12 +19,13 @@ pub struct StuckReason {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Waited {
     NothingYet,
     NotWaiting,
     AttachmentAdded(AttachmentId),
     SentBack(AttachmentId),
+    Approved(CoveredCommits),
 }
 
 pub struct Waits {

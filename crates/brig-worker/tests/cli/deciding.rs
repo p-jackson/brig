@@ -1,8 +1,12 @@
-use anyhow::Result;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+
+use anyhow::{Context, Result};
 use brig_testkit::commit;
 use snapbox::str;
 
 use crate::implement::Builder;
+use crate::opened::pull_request;
 use crate::verdict::verdict_on;
 
 impl Builder {
@@ -11,6 +15,44 @@ impl Builder {
         let accepted = builder.recommends(&verdict_on(&commits, "review-first"));
         accepted?.code(0);
         Ok((builder, commits))
+    }
+
+    fn posts(address: &str, path: &str, cookie: &str, body: &str) -> Result<String> {
+        let mut stream = TcpStream::connect(address)?;
+        write!(
+            stream,
+            "POST {path} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\n\
+             Cookie: {cookie}\r\nConnection: close\r\n\
+             Content-Type: application/x-www-form-urlencoded\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    }
+
+    fn approves_on_the_board(&self, verdict: u32) -> Result<String> {
+        self.brig(&["board"]);
+        let opened = self.agent.home.opened_in_the_browser()?;
+        let link = opened.last().and_then(|link| {
+            let link = link.strip_prefix("http://")?;
+            link.split_once("/sign-in#")
+        });
+        let (address, link) = link.context("no link was opened")?;
+        let signed_in = Self::posts(address, "/sign-in", "", &format!("link={link}"))?;
+        let session = signed_in.lines().find_map(|line| {
+            let (name, cookie) = line.split_once(": ")?;
+            let is_it = name.eq_ignore_ascii_case("set-cookie");
+            is_it.then(|| cookie.split(';').next())?
+        });
+        let session = session.context("no session was given")?;
+        let body = format!("task=1&verdict={verdict}&at=/in-progress");
+        let answer = Self::posts(address, "/approve", session, &body)?;
+        let to = answer
+            .lines()
+            .find_map(|line| line.strip_prefix("location: "));
+        Ok(to.unwrap_or(&answer).to_owned())
     }
 }
 
@@ -26,7 +68,7 @@ No Session was listening: one is told when it next waits or asks for work. When 
 "#]]);
     let again = builder.agent.home.brig(send_back).assert().code(1);
     again.stdout_eq("").stderr_eq(str![[r#"
-error: the Coordinator refused: Task 1 is claimed, and only a Task that waits for review can be sent back or rejected
+error: the Coordinator refused: Task 1 is claimed, and only a Task that waits for review can be approved, sent back or rejected
 
 "#]]);
 
@@ -236,4 +278,87 @@ fn a_decision_that_cannot_be_made_says_why() {
     }
     let listed = builder.brig(&["task", "list", "--state", "waiting-for-review"]);
     listed.stdout_eq("1  waiting-for-review, held by brig-1  web  brig  Cache the answers\n");
+}
+
+#[test]
+fn an_approved_task_shows_as_not_yet_opened_until_its_worker_reports_the_pull_requests() {
+    let (builder, commits) = Builder::waits_for_review().unwrap();
+    let [schema, api] = &commits;
+    let to = builder.approves_on_the_board(6).unwrap();
+    assert_eq!(to, "/in-progress?task=1&decided-unheard=6#decided");
+
+    let listed = builder.brig(&["task", "list"]);
+    listed.stdout_eq(
+        "1  claimed by brig-1, open, approved, not yet opened  web  brig  Cache the answers\n",
+    );
+    builder.brig(&["task", "show", "1"]).stdout_eq(str![[r#"
+Task 1: Cache the answers
+State: claimed
+Worker: brig-1
+Stage: open, approved, not yet opened
+...
+"#]]);
+    let shown = builder.brig(&["task", "show", "1", "--json"]);
+    shown.stdout_eq(str![[r#"
+{
+...
+  "stage": "open",
+...
+  "is_approved": true,
+...
+"#]]);
+    for arguments in [
+        &["task", "send-back", "1", "--message", "- Name it"][..],
+        &["task", "reject", "1"],
+    ] {
+        let refused = builder.agent.home.brig(arguments).assert().code(1);
+        refused.stdout_eq("").stderr_eq(str![[r#"
+error: the Coordinator refused: Task 1 is claimed, and only a Task that waits for review can be approved, sent back or rejected
+
+"#]]);
+    }
+
+    let approval = format!(
+        "Approved by the Operator: open the pull requests ready for review, not as drafts, from \
+         exactly these commits, and then report them with `brig-worker opened`\n  \
+         schema  {schema}\n  api  {api}\n"
+    );
+    let wait = ["wait", "--task", "1", "--hold", "1"];
+    let told = format!("accepted\nThe Operator approved Task 1\n{approval}");
+    builder.runs(&wait).code(0).stdout_eq(told);
+    let next = format!("...\nStage: open\n{approval}Accepted next: opened\n...\n");
+    builder.runs(&["next"]).code(0).stdout_eq(next);
+    let again = builder.recommends(&verdict_on(&commits, "review-first"));
+    let repeated = format!("accepted\nStage: open\n{approval}Accepted next: opened\n");
+    again.unwrap().code(0).stdout_eq(repeated);
+
+    let other = pull_request("api", 8, schema) + &pull_request("schema", 7, schema);
+    builder.opens(&other).unwrap().code(1).stdout_eq(str![[r#"
+refused: [..]
+Accepted next: opened
+
+"#]]);
+    let both = pull_request("api", 8, api) + &pull_request("schema", 7, schema);
+    builder.opens(&both).unwrap().code(0);
+    let listed = builder.brig(&["task", "list"]);
+    listed.stdout_eq("1  complete  web  brig  Cache the answers\n");
+    let history = builder.brig(&["task", "history", "1"]);
+    history.stdout_eq(format!(
+        "...\n[..]  board   approved Task 1, held by brig-1, for Verdict 6: schema at {schema}, \
+         api at {api}\n"
+    ));
+    let history = builder.brig(&["task", "history", "1", "--json"]);
+    history.stdout_eq(str![[r#"
+{
+...
+      "door": "board",
+      "kind": "task_approved",
+      "task_id": 1,
+      "verdict_id": 6,
+      "worker": "brig-1",
+      "commits": [
+        {
+          "change": "schema",
+...
+"#]]);
 }

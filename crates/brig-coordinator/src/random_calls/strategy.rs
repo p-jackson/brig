@@ -138,10 +138,12 @@ fn host_side(world: &World) -> BoxedStrategy<Step> {
             acts.extend([(12, HostSide::Guides, id), (6, HostSide::Releases, id)]);
             if claim.waits_for_review() {
                 acts.extend([(160, HostSide::SendsBack, id), (40, HostSide::Rejects, id)]);
+                let weight = if claim.may_be_approved() { 120 } else { 20 };
+                acts.push((weight, HostSide::Approves, id));
             }
         }
     }
-    acts.push((1, HostSide::SendsBack, 1));
+    acts.extend([(1, HostSide::SendsBack, 1), (1, HostSide::Approves, 1)]);
     let steps = acts.into_iter();
     let steps = steps.map(|(weight, does, id)| (weight, Just(Step::HostSide(does, id))));
     Union::new_weighted(steps.collect()).boxed()

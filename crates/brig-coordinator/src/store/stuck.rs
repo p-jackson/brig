@@ -1,12 +1,13 @@
-use brig_domain::{AttachmentId, NewStuckReason, TaskId};
+use brig_domain::{AttachmentId, CoveredCommits, NewStuckReason, TaskId};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
+use sqlx::types::Json;
 use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::claims::holding;
-use super::decisions::sent_back;
+use super::decisions::{approved, sent_back};
 use crate::StuckReason;
 use crate::claims::{ClaimEnd, LostTask, WorkerCallError};
 use crate::waiting::Waited;
@@ -77,7 +78,8 @@ impl Store {
         let held = holding(call.held.as_ref(), task)?;
         let sent_back = sent_back(&mut call.transaction, held.claim).await?;
         let is_sent_back = sent_back.is_some_and(|sent_back| !sent_back.is_taken_up);
-        let is_waiting = held.is_stuck || held.waits_for_review || is_sent_back;
+        let is_approved = approved(&mut call.transaction, held.claim).await?.is_some();
+        let is_waiting = held.is_stuck || held.waits_for_review || is_sent_back || is_approved;
         let waiting = is_waiting.then_some(held.claim);
         call.transaction.commit().await?;
         Ok(waiting)
@@ -102,7 +104,9 @@ impl Store {
                                ON attachment_reads.attachment_id = feedback_id
                                    AND attachment_reads.claim_id = claims_sent_back.claim_id
                            WHERE claims_sent_back.claim_id = claims.id)
-                       AS "is_feedback_read!: bool"
+                       AS "is_feedback_read!: bool",
+                   (SELECT commits FROM claims_approved WHERE claim_id = claims.id)
+                       AS "approved: Json<CoveredCommits>"
                FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1"#,
             claim
         )
@@ -117,7 +121,10 @@ impl Store {
             return Ok(Some(Waited::SentBack(feedback)));
         }
         if !claim.is_waiting {
-            return Ok(Some(Waited::NotWaiting));
+            let approved = claim
+                .approved
+                .map(|Json(commits)| Waited::Approved(commits));
+            return Ok(Some(approved.unwrap_or(Waited::NotWaiting)));
         }
         let unread = claim.unread.map(AttachmentId);
         Ok(unread.map(Waited::AttachmentAdded))

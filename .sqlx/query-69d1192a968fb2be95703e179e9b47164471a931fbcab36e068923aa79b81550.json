@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, kind, change_key, base, head, branch, checks_result, recommendation,\n               verdict_changes AS \"verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>\",\n               planned_changes AS \"planned_changes: Json<Vec<PlannedChange>>\",\n               (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)\n                   AS \"attachment: i64\",\n               id IN (SELECT verdict_id FROM decisions WHERE decisions.kind = 'send-back')\n                   AS \"is_sent_back!: bool\"\n           FROM moves\n           WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n               AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL\n           ORDER BY id DESC LIMIT 1",
+  "query": "SELECT id, kind, change_key, base, head, branch, checks_result, recommendation,\n               verdict_changes AS \"verdict_changes: Json<BTreeMap<ChangeKey, ChangeInVerdict>>\",\n               planned_changes AS \"planned_changes: Json<Vec<PlannedChange>>\",\n               (SELECT attachment_id FROM move_attachments WHERE move_id = moves.id)\n                   AS \"attachment: i64\",\n               (SELECT decisions.kind FROM decisions WHERE verdict_id = moves.id) AS answer\n           FROM moves\n           WHERE claim_id = (SELECT max(id) FROM claims WHERE worker_id = ?1 AND task_id = ?2)\n               AND (SELECT lost_as FROM claims WHERE id = claim_id) IS NULL\n           ORDER BY id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -125,10 +125,15 @@
         }
       },
       {
-        "name": "is_sent_back!: bool",
+        "name": "answer",
         "ordinal": 11,
-        "type_info": "Integer",
-        "origin": "Expression"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "kind"
+          }
+        }
       }
     ],
     "parameters": {
@@ -149,5 +154,5 @@
       true
     ]
   },
-  "hash": "a8f686821345c47a01ec6f240278fbe697997a41ede6a71cb74166dd03ed288c"
+  "hash": "69d1192a968fb2be95703e179e9b47164471a931fbcab36e068923aa79b81550"
 }

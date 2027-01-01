@@ -139,6 +139,9 @@ impl Place {
         if progress.is_sent_back {
             return Some(Self::Words("Sent back"));
         }
+        if claim.approved.is_some() {
+            return Some(Self::Words("Approved, not yet opened"));
+        }
         if let Some(key) = &progress.change {
             return Some(Self::Change {
                 key: key.to_string(),
@@ -375,7 +378,7 @@ async fn card(cx: &Cx, card: &Card, address: &Address) -> Result<impl View> {
 #[cfg(test)]
 mod tests {
     use brig_coordinator::Door;
-    use brig_domain::{NewWorker, Progress, TaskState};
+    use brig_domain::{CoveredCommits, NewWorker, Progress, TaskState};
 
     use super::*;
     use crate::all_tasks::tests::{ESCAPED, MARKUP, part};
@@ -488,6 +491,11 @@ mod tests {
         let shown = card(&sent_back);
         assert_eq!(shown.column, Column::Implement);
         assert_eq!(shown.place, Some(Place::Words("Sent back")));
+        let mut approved = at(Some(Stage::Open), None, None);
+        approved.approved = CoveredCommits::of([]).ok();
+        let shown = card(&approved);
+        assert_eq!(shown.column, Column::Opening);
+        assert_eq!(shown.place, Some(Place::Words("Approved, not yet opened")));
     }
 
     #[test]

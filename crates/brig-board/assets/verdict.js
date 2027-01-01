@@ -27,14 +27,14 @@
 
   const draftOf = (form) => `written in ${form.id}`;
   const nameOf = (form) => `${form.id} for Verdict ${form.elements.verdict.value}`;
-  const boxOf = (send) => {
+  const formOf = (send) => {
     const form = document.querySelector(FORM);
-    return form !== null && nameOf(form) === send.name ? form.elements.text : null;
+    return form !== null && nameOf(form) === send.name ? form : null;
   };
 
   const isAbout = (send) => {
     if (new URLSearchParams(location.search).get("task") !== send.task) return false;
-    return document.querySelector(FORM) === null || boxOf(send) !== null;
+    return document.querySelector(FORM) === null || formOf(send) !== null;
   };
 
   const speak = () => {
@@ -81,10 +81,11 @@
   };
 
   const forget = (send) => {
-    const box = boxOf(send);
-    if (box === null && document.getElementById(send.form) !== null) return;
+    const form = formOf(send);
+    if (form === null && document.getElementById(send.form) !== null) return;
     if (kept.read(send.draft) === send.text) kept.write(send.draft, "");
-    if (box?.value === send.text) box.value = "";
+    const box = form?.elements.text;
+    if (box !== undefined && box.value === send.text) box.value = "";
   };
 
   const go = (address) => {
@@ -99,6 +100,7 @@
 
   const outcomeOf = async (send, action, body) => {
     const of = `your Decision on Task ${send.task}`;
+    const isKept = send.text === undefined ? "" : " What you wrote is kept.";
     try {
       const answer = await fetch(action, { method: "POST", body });
       if (answer.redirected) {
@@ -108,17 +110,17 @@
           return { words: `Y${of.slice(1)} is recorded.`, to: `${to.pathname}${to.search}#decided` };
         }
         const why = `Verdict ${send.verdict} does not wait for you any more`;
-        return { words: `Y${of.slice(1)} was not recorded: ${why}. What you wrote is kept.` };
+        return { words: `Y${of.slice(1)} was not recorded: ${why}.${isKept}` };
       }
       const isWords = answer.headers.get("content-type")?.startsWith("text/plain");
       const words = isWords && answer.status === 400 ? await answer.text() : "";
-      return { words: words || `The Coordinator could not take ${of}. What you wrote is kept.` };
+      return { words: words || `The Coordinator could not take ${of}.${isKept}` };
     } catch {
       return {
         words:
-          `The answer was lost, so it is not known whether ${of} was recorded. What you wrote is ` +
-          "kept. Once the Coordinator answers, this page says how the Task stands. While it still " +
-          "waits for you, send it again: a Verdict takes one Decision only.",
+          `The answer was lost, so it is not known whether ${of} was recorded.${isKept} Once the ` +
+          "Coordinator answers, this page says how the Task stands. While it still waits for you, " +
+          "send it again: a Verdict takes one Decision only.",
       };
     }
   };
@@ -134,7 +136,7 @@
       draft: draftOf(form),
       task: task.value,
       verdict: verdict.value,
-      text: text.value,
+      text: text?.value,
     };
     if (underWay.has(send.name)) return;
     const body = new URLSearchParams(new FormData(form));
@@ -143,11 +145,15 @@
     say("");
     const { words, to } = await outcomeOf(send, form.action, body);
     underWay.delete(send.name);
-    if (to !== undefined) forget(send);
+    if (to !== undefined && send.text !== undefined) forget(send);
     restore();
-    const isHere = boxOf(send) !== null;
+    const isHere = formOf(send) !== null;
     tell(send, words);
     if (to !== undefined && isHere) go(to);
+  };
+
+  const once = (event) => {
+    if (event.detail > 1 && event.target.closest(`${FORM} button`) !== null) event.preventDefault();
   };
 
   const select = (element) => {
@@ -179,6 +185,7 @@
 
   document.addEventListener("submit", submit);
   document.addEventListener("input", keep);
+  document.addEventListener("click", once);
   document.addEventListener("click", copy);
   new MutationObserver(() => {
     restore();

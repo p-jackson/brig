@@ -5,6 +5,7 @@ use anyhow::Result;
 use brig_proto::worker::{ResumeRequest, StuckRequest, WaitEnd};
 
 use crate::client::{Coordinator, still_held};
+use crate::opened::print_approval;
 
 pub async fn stuck(task_id: i64, reason: &str) -> Result<()> {
     say_stuck(&Coordinator::from_environment()?, task_id, reason).await?;
@@ -46,6 +47,10 @@ pub async fn wait(task_id: i64, hold: Duration) -> Result<()> {
             "The Operator sent Task {task_id} back: \
              `brig-worker attachment {attachment}` prints the feedback, which says what to revise"
         )?,
+        WaitEnd::Approved => {
+            writeln!(stdout, "The Operator approved Task {task_id}")?;
+            print_approval(&mut stdout, &answer.approval.unwrap_or_default())?;
+        }
         WaitEnd::NothingYet | WaitEnd::Unspecified => {
             writeln!(stdout, "Nothing yet: Task {task_id} is still waiting")?;
         }

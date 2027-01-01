@@ -3,8 +3,8 @@ use std::error::Error;
 use std::sync::Arc;
 
 use brig_domain::{
-    AttachmentId, Malformed, NewAttachment, NewDeclaration, NewMove, NewStuckReason, NewWait,
-    Progress, TaskId,
+    AttachmentId, CoveredCommits, Malformed, NewAttachment, NewDeclaration, NewMove,
+    NewStuckReason, NewWait, Progress, TaskId,
 };
 use brig_proto::worker::attachment_service_server::{AttachmentService, AttachmentServiceServer};
 use brig_proto::worker::worker_service_server::{WorkerService, WorkerServiceServer};
@@ -114,15 +114,7 @@ impl WorkerService for Caller {
         let waited = self.coordinator.wait(self.worker, wait);
         let waited = hold(self.stopped.clone(), waited).await?;
         Ok(Response::new(match unless_lost(waited)? {
-            Ok(waited) => WaitResponse {
-                is_held_by_caller: true,
-                end: WaitEnd::from(waited).into(),
-                attachment_id: match waited {
-                    Waited::AttachmentAdded(id) | Waited::SentBack(id) => Some(id.0),
-                    Waited::NothingYet | Waited::NotWaiting => None,
-                },
-                no_longer_held: None,
-            },
+            Ok(waited) => waited.into(),
             Err(lost) => WaitResponse {
                 no_longer_held: Some(lost),
                 ..Default::default()
@@ -354,6 +346,7 @@ impl WorkerService for Caller {
                     stage: shown.stage,
                     accepted_next: shown.accepted_next,
                     no_longer_held: None,
+                    approval: accepted.approved.map(approval),
                 }
             }
             Err(lost) => VerdictResponse {
@@ -457,6 +450,7 @@ impl From<Task> for HeldTask {
             changes: task.changes.into_iter().map(Into::into).collect(),
             dropped_changes: task.dropped_changes.into_iter().map(Into::into).collect(),
             is_stuck: claim.is_some_and(|claim| claim.is_stuck),
+            approval: claim.and_then(|claim| claim.approved.clone()).map(approval),
             sent_back: claim
                 .and_then(|claim| claim.sent_back)
                 .map(|sent_back| worker::SentBack {
@@ -522,14 +516,32 @@ impl From<TaskChange> for worker::Change {
     }
 }
 
-impl From<Waited> for WaitEnd {
+impl From<Waited> for WaitResponse {
     fn from(waited: Waited) -> Self {
-        match waited {
-            Waited::NothingYet => Self::NothingYet,
-            Waited::NotWaiting => Self::NotWaiting,
-            Waited::AttachmentAdded(_) => Self::AttachmentAdded,
-            Waited::SentBack(_) => Self::SentBack,
+        let (end, attachment, approved) = match waited {
+            Waited::NothingYet => (WaitEnd::NothingYet, None, None),
+            Waited::NotWaiting => (WaitEnd::NotWaiting, None, None),
+            Waited::AttachmentAdded(id) => (WaitEnd::AttachmentAdded, Some(id), None),
+            Waited::SentBack(feedback) => (WaitEnd::SentBack, Some(feedback), None),
+            Waited::Approved(commits) => (WaitEnd::Approved, None, Some(commits)),
+        };
+        Self {
+            is_held_by_caller: true,
+            end: end.into(),
+            no_longer_held: None,
+            attachment_id: attachment.map(|id| id.0),
+            approval: approved.map(approval),
         }
+    }
+}
+
+fn approval(approved: CoveredCommits) -> worker::Approval {
+    let commits = approved.into_iter().map(|covered| worker::ApprovedCommit {
+        change: covered.change.to_string(),
+        commit: covered.commit.to_string(),
+    });
+    worker::Approval {
+        commits: commits.collect(),
     }
 }
 
@@ -1195,6 +1207,7 @@ mod tests {
             dropped_changes: vec![],
             stage_round: None,
             sent_back: None,
+            approval: None,
         };
         let next = client.next_task(NextTaskRequest {}).await.unwrap();
         let newly_claimed = Answer::NewlyClaimed(held.clone());

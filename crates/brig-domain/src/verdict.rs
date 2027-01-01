@@ -80,6 +80,50 @@ impl Cause {
     }
 }
 
+/// A Change and the commit of it that a Verdict covers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoveredCommit {
+    /// The key of the Change.
+    pub change: ChangeKey,
+    /// The commit.
+    pub commit: CommitId,
+}
+
+/// The commit of every Change that a Verdict names, which is what pull requests may be opened from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CoveredCommits(Vec<CoveredCommit>);
+
+impl CoveredCommits {
+    /// The commits of these Changes of one Verdict, in the order they come in. Gives the first
+    /// Change that has none when the Verdict names one that is not built.
+    pub fn of<'a>(
+        changes: impl IntoIterator<Item = (&'a ChangeKey, &'a ChangeInVerdict)>,
+    ) -> Result<Self, &'a ChangeKey> {
+        let covered = changes.into_iter().map(|(change, stated)| {
+            let commit = stated.commit.clone().ok_or(change)?;
+            let change = change.clone();
+            Ok(CoveredCommit { change, commit })
+        });
+        covered.collect::<Result<_, _>>().map(Self)
+    }
+
+    /// Each Change with its commit.
+    #[must_use]
+    pub fn as_slice(&self) -> &[CoveredCommit] {
+        &self.0
+    }
+}
+
+impl IntoIterator for CoveredCommits {
+    type Item = CoveredCommit;
+    type IntoIter = std::vec::IntoIter<CoveredCommit>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// What a Verdict says of one Change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeInVerdict {

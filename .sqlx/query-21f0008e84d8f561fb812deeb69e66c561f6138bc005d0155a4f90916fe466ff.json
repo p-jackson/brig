@@ -1,0 +1,95 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.task_id, tasks.title, claims.lost_as AS \"lost_as: ClaimEnd\",\n                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE claim_id = claims.id)\n                       OR claims.ended_at_ms IS NULL AND EXISTS\n                           (SELECT 1 FROM stuck_reasons\n                            WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                       AS \"is_waiting!: bool\",\n                   (SELECT min(id) FROM attachments\n                    WHERE task_id = claims.task_id AND claim_id IS NULL\n                        AND id NOT IN (SELECT attachment_id FROM attachment_reads\n                                       WHERE attachment_reads.claim_id = claims.id))\n                       AS \"unread: i64\",\n                   (SELECT feedback_id FROM claims_sent_back\n                    WHERE claim_id = claims.id AND is_standing) AS \"feedback: i64\",\n                   EXISTS (SELECT 1 FROM claims_sent_back JOIN attachment_reads\n                               ON attachment_reads.attachment_id = feedback_id\n                                   AND attachment_reads.claim_id = claims_sent_back.claim_id\n                           WHERE claims_sent_back.claim_id = claims.id)\n                       AS \"is_feedback_read!: bool\",\n                   (SELECT commits FROM claims_approved WHERE claim_id = claims.id)\n                       AS \"approved: Json<CoveredCommits>\"\n               FROM claims JOIN tasks ON tasks.id = claims.task_id WHERE claims.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "task_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "lost_as: ClaimEnd",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "lost_as"
+          }
+        }
+      },
+      {
+        "name": "is_waiting!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "unread: i64",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "feedback: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "feedback_id"
+          }
+        }
+      },
+      {
+        "name": "is_feedback_read!: bool",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "approved: Json<CoveredCommits>",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "commits"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "21f0008e84d8f561fb812deeb69e66c561f6138bc005d0155a4f90916fe466ff"
+}

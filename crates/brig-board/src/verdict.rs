@@ -86,7 +86,7 @@ impl<'a> Details<'a> {
     }
 }
 
-const fn cause_in_words(cause: Cause) -> &'static str {
+pub const fn cause_in_words(cause: Cause) -> &'static str {
     match cause {
         Cause::HighRisk => "High Risk Level",
         Cause::SensitiveArea => "Sensitive Area",

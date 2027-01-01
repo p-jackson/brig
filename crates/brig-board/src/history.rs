@@ -1,11 +1,12 @@
 use brig_coordinator::{Change, Edited, EditedTask};
-use brig_domain::RiskLevel;
+use brig_domain::{CoveredCommit, RiskLevel};
 
 const NONE: &str = "none";
 
 pub struct Entry {
     pub words: String,
     pub edits: Vec<FieldEdit>,
+    pub commits: Vec<CoveredCommit>,
 }
 
 pub struct FieldEdit {
@@ -15,11 +16,13 @@ pub struct FieldEdit {
 }
 
 pub fn entry_of(change: Change) -> Option<Entry> {
+    let mut covered = Vec::new();
     let words = match change {
         Change::TaskEdited(edited) => {
             return Some(Entry {
                 words: "Edited".into(),
                 edits: edits_of(*edited),
+                commits: Vec::new(),
             });
         }
         Change::TaskAdded { project, title, .. } => format!("Added to Project {project}: {title}"),
@@ -29,6 +32,15 @@ pub fn entry_of(change: Change) -> Option<Entry> {
         }
         Change::TaskReleased { worker, reason, .. } => {
             format!("Released from {worker}{}", because(reason))
+        }
+        Change::TaskApproved {
+            verdict_id,
+            worker,
+            commits,
+            ..
+        } => {
+            covered.extend(commits);
+            format!("Approved for Verdict {verdict_id}, held by {worker}")
         }
         Change::TaskSentBack {
             verdict_id, worker, ..
@@ -72,6 +84,7 @@ pub fn entry_of(change: Change) -> Option<Entry> {
     Some(Entry {
         words,
         edits: Vec::new(),
+        commits: covered,
     })
 }
 

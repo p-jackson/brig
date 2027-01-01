@@ -507,7 +507,7 @@ Left to the Worker's judgement on purpose: dependency manifests and lockfiles, `
 
 ### Waiting and stuck
 
-- **Stuck.** A Worker that cannot carry on says so with a short plain-text reason, kept on the Task with its time. It is accepted at any point while a Task is held. Being stuck ends with `Resume`, with the Worker's next accepted Move or when the Operator sends the Task back, whichever comes first. A stuck Worker may resume by itself, because the Operator may have unstuck it by typing in the pane.
+- **Stuck.** A Worker that cannot carry on says so with a short plain-text reason, kept on the Task with its time. It is accepted at any point while a Task is held. Being stuck ends with `Resume`, with the Worker's next accepted Move or when the Operator approves the Task or sends it back, whichever comes first. A stuck Worker may resume by itself, because the Operator may have unstuck it by typing in the pane.
 - **Things that make a Worker stuck:** a Ticket it cannot read; a reset that failed; two unmerged dependencies not in one line; a dependency's pull request closed without merging; a push that commits cannot fix; a doubt that fits no cause. On a push that fails for lack of credentials the Worker says it is stuck and never asks for the Operator's own GitHub token.
 - **Waiting.** After a "review first" Verdict and after `Stuck` the Worker sits in `Wait`, a long poll that returns when a Decision is recorded, the Task is cancelled or released, the host side adds an Attachment, or the hold runs out.
 - **One channel.** A waiting Worker learns a Decision only from the Coordinator.
@@ -933,7 +933,7 @@ Rules for every call:
 - **A call names its Task by id and nothing more.** There is no number for a Claim.
 - **With no Task held**, only `Hello`, `NextTask` and `CheckIn` are answered.
 - **Every answer to a call that names a Task says whether the caller still holds it.**
-- **Every call is safe to send twice.** A Move identical to the last accepted one is answered again in the same way (a Self-review only while no `Declare` has made it due again, and a Verdict only until the Operator sends the Task back, after which it is refused and the Refusal names the feedback), and so is an identical repeat of the last accepted `Stuck`, `Resume`, `Declare` or `ConfirmStart`.
+- **Every call is safe to send twice.** A Move identical to the last accepted one is answered again in the same way (a Self-review only while no `Declare` has made it due again, and a Verdict only until the Operator sends the Task back, after which it is refused and the Refusal names the feedback. After an approval it is answered with the open Stage and the approval), and so is an identical repeat of the last accepted `Stuck`, `Resume`, `Declare` or `ConfirmStart`.
 - **The Coordinator never rewrites what a Worker said.** It refuses and says why. Text over a cap is refused, never cut.
 - **The protocol version** travels as a request header with every call and is checked straight after the token.
 

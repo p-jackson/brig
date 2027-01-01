@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
 use crate::{
-    ChangeKey, ChangeValues, ChecksResult, CommitId, Move, Recommendation, ReviewResult,
-    ReviewedChange, Reviewer, RiskLevel, Stage, TaskKind,
+    ChangeKey, ChangeValues, ChecksResult, CommitId, DecisionKind, Move, Recommendation,
+    ReviewResult, ReviewedChange, Reviewer, RiskLevel, Stage, TaskKind,
 };
 
 const MOVES_OF_A_CHANGE: [Move; 3] = [Move::Implement, Move::Checks, Move::SelfReview];
@@ -212,8 +212,8 @@ impl ChangeProgress {
 pub struct LastVerdict {
     /// What it recommended.
     pub recommendation: Recommendation,
-    /// Whether the Operator sent the Task back for it.
-    pub is_sent_back: bool,
+    /// What the Operator answered to it. None while there is no answer.
+    pub answer: Option<DecisionKind>,
 }
 
 /// Where a claimed Task stands, worked out from what the Coordinator holds.
@@ -255,13 +255,15 @@ impl Progress {
             (TaskKind::Report, Some(_)) => Some(of_the_task(Stage::Investigate, &[Move::Report])),
             (TaskKind::PullRequest, Some(_)) => {
                 if let Some(verdict) = verdict {
-                    return Some(match verdict.recommendation {
-                        _ if verdict.is_sent_back => Self {
+                    return Some(match (verdict.answer, verdict.recommendation) {
+                        (Some(DecisionKind::SendBack), _) => Self {
                             is_sent_back: true,
                             ..of_the_task(Stage::Implement, &MOVES_AFTER_A_SEND_BACK)
                         },
-                        Recommendation::Open => of_the_task(Stage::Open, &[Move::Opened]),
-                        Recommendation::ReviewFirst => Self {
+                        (Some(DecisionKind::Approve), _) | (_, Recommendation::Open) => {
+                            of_the_task(Stage::Open, &[Move::Opened])
+                        }
+                        (_, Recommendation::ReviewFirst) => Self {
                             stage: None,
                             ..of_the_task(Stage::Verdict, &[])
                         },
@@ -501,16 +503,18 @@ pub mod tests {
             }
             for given in [Recommendation::Open, Recommendation::ReviewFirst] {
                 let last = Some(Move::Verdict);
-                let verdict = |is_sent_back| {
-                    Some(LastVerdict {
+                for (answer, expected) in [
+                    (None, false),
+                    (Some(DecisionKind::Approve), false),
+                    (Some(DecisionKind::SendBack), true),
+                ] {
+                    let verdict = Some(LastVerdict {
                         recommendation: given,
-                        is_sent_back,
-                    })
-                };
-                let after = accepted(TaskKind::PullRequest, last, verdict(false), &changes);
-                assert_eq!(after, [false, false]);
-                let after = accepted(TaskKind::PullRequest, last, verdict(true), &changes);
-                assert_eq!(after, [true, true]);
+                        answer,
+                    });
+                    let after = accepted(TaskKind::PullRequest, last, verdict, &changes);
+                    assert_eq!(after, [expected; 2]);
+                }
             }
         }
         let report = accepted(TaskKind::Report, Some(Move::Plan), None, &[]);
@@ -573,14 +577,16 @@ pub mod tests {
     fn after_a_verdict_a_task_takes_its_pull_requests_or_waits_and_takes_no_move() {
         use Recommendation::{Open, ReviewFirst};
         let changes = [through("schema"), planned("api")];
-        for (recommendation, stage, accepted_next) in [
-            (Open, Some(Stage::Open), vec![Move::Opened]),
-            (ReviewFirst, None, vec![]),
+        let approved = Some(DecisionKind::Approve);
+        for (recommendation, answer, stage, accepted_next) in [
+            (Open, None, Some(Stage::Open), vec![Move::Opened]),
+            (ReviewFirst, None, None, vec![]),
+            (ReviewFirst, approved, Some(Stage::Open), vec![Move::Opened]),
         ] {
             let (kind, last) = (TaskKind::PullRequest, Some(Move::Verdict));
             let verdict = LastVerdict {
                 recommendation,
-                is_sent_back: false,
+                answer,
             };
             let progress = Progress::of(kind, last, Some(verdict), &changes);
             let progress = progress.unwrap();
@@ -602,7 +608,7 @@ pub mod tests {
     fn a_task_that_was_sent_back_is_at_implement_until_a_move_is_accepted() {
         let verdict = LastVerdict {
             recommendation: Recommendation::ReviewFirst,
-            is_sent_back: true,
+            answer: Some(DecisionKind::SendBack),
         };
         let kind = TaskKind::PullRequest;
         let mut changes = [through("schema"), planned("api")];

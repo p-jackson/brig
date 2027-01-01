@@ -87,6 +87,10 @@ service WorkerService {
   // Declare adds nothing more. Opened is the only Move accepted after one to open,
   // and none is after one that asks for a review until the Operator answers it.
   //
+  // Once the Operator has approved the Task, Opened is the only Move accepted, and
+  // Declare still adds nothing. The same Verdict made again is answered with the open
+  // Stage and the approval.
+  //
   // Once the Operator has sent the Task back, Declare is accepted again, and of the
   // Moves Plan and Implement are. What was said of a Change stands until it moves. The
   // same Verdict is not made again then: like every other Move, and an Implement begun
@@ -97,8 +101,9 @@ service WorkerService {
   rpc Verdict(VerdictRequest) returns (VerdictResponse);
   // Makes the Move that says the pull requests are open. It completes the Task and
   // ends the caller's Claim. It needs no Attachment. It is accepted only after a
-  // Verdict to open, with one pull request for each Change that Verdict named, each in
-  // the Repository of the Task and at the commit the Verdict named. The Coordinator
+  // Verdict to open or one that the Operator approved, with one pull request for each
+  // Change that Verdict named, each in the Repository of the Task and at the commit the
+  // Verdict named, which is the one that was approved. The Coordinator
   // makes no call to GitHub to look at them. Otherwise it is refused as Plan is, and
   // can be made again as Plan can.
   rpc Opened(OpenedRequest) returns (OpenedResponse);
@@ -178,6 +183,25 @@ message HeldTask {
   // The last time the Operator sent it back under this Claim. Absent when that never
   // was. While it is there only a Verdict that asks for a review is accepted.
   optional SentBack sent_back = 10;
+  // The Operator's approval of its last Move, a Verdict. Absent when the last Move was
+  // not approved.
+  optional Approval approval = 11;
+}
+
+// The Operator's answer to a Verdict, which lets the Worker open the pull requests of
+// its Changes. They are ready for review, and not drafts.
+message Approval {
+  // The commit each Change was approved with, the lowest first. Opened takes these and
+  // no others.
+  repeated ApprovedCommit commits = 1;
+}
+
+// The commit a Change was approved with.
+message ApprovedCommit {
+  // The key of the Change.
+  string change = 1;
+  // The commit.
+  string commit = 2;
 }
 
 // The Operator's answer to a Verdict, which asks the Worker to revise its Changes.
@@ -345,6 +369,8 @@ message WaitResponse {
   // caller has not read, when that is why the wait is over. The id of the feedback,
   // when the wait is over because the Task was sent back.
   optional int64 attachment_id = 4;
+  // The approval, when the wait is over because the Task was approved.
+  optional Approval approval = 5;
 }
 
 // Why a wait is over.
@@ -360,6 +386,9 @@ enum WaitEnd {
   WAIT_END_ATTACHMENT_ADDED = 3;
   // The Operator sent the Task back, and no Move was accepted since.
   WAIT_END_SENT_BACK = 4;
+  // The Operator approved the Task, and its pull requests are not reported yet. A
+  // caller that said it is stuck since then is told once it is not.
+  WAIT_END_APPROVED = 5;
 }
 
 // The Task the caller cannot carry on with, and why.
@@ -706,6 +735,9 @@ message VerdictResponse {
   repeated Move accepted_next = 3;
   // Set when the host side ended the caller's Claim on the Task.
   optional LostTask no_longer_held = 4;
+  // The Operator's approval, when this is the same Verdict again and it was approved
+  // since.
+  optional Approval approval = 5;
 }
 
 // The Move that says the pull requests are open.

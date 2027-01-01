@@ -1,4 +1,4 @@
-use brig_domain::{Move, NewMove, Progress};
+use brig_domain::{CoveredCommits, Move, NewMove, Progress};
 
 use crate::claims::WorkerCallError;
 use crate::{Coordinator, Update};
@@ -7,6 +7,7 @@ use crate::{Coordinator, Update};
 pub struct Accepted {
     pub progress: Option<Progress>,
     pub round: Option<u32>,
+    pub approved: Option<CoveredCommits>,
 }
 
 impl Coordinator {

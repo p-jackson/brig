@@ -1091,6 +1091,9 @@ message Claim {
   // Whether the Task was sent back and no Move was accepted since. It shows the
   // implement Stage then, about no one Change.
   bool is_sent_back = 7;
+  // Whether the Operator approved the Task and its pull requests are not reported yet.
+  // It is in the open Stage then.
+  bool is_approved = 8;
 }
 
 // What a Task is expected to produce.
@@ -1383,6 +1386,8 @@ message HostSideChange {
     TaskRejected task_rejected = 23;
     // A Leftover was deleted.
     LeftoverDeleted leftover_deleted = 24;
+    // A Task was approved.
+    TaskApproved task_approved = 25;
   }
 }
 
@@ -1687,6 +1692,26 @@ message GuidanceAdded {
   int64 task_id = 1;
   // The id of the Attachment that holds it.
   int64 attachment_id = 2;
+}
+
+// A Task was approved, which only the board does.
+message TaskApproved {
+  // Its id.
+  int64 task_id = 1;
+  // The id of the Verdict that was answered.
+  int64 verdict_id = 2;
+  // The name of the Worker that holds it.
+  string worker = 3;
+  // The commit each Change was approved with, the lowest first.
+  repeated ApprovedCommit commits = 4;
+}
+
+// The commit a Change was approved with.
+message ApprovedCommit {
+  // The key of the Change.
+  string change = 1;
+  // The commit.
+  string commit = 2;
 }
 
 // A Task was sent back.

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT change_key AS \"change!\", head AS \"commit!\", checks_result AS \"result!\",\n               round AS \"round!: u32\",\n               EXISTS (SELECT 1 FROM decisions JOIN moves AS verdicts ON verdicts.id = verdict_id\n                       WHERE verdicts.claim_id = ?1 AND verdict_id > moves.id)\n                   AS \"is_before_send_back!: bool\"\n           FROM moves WHERE id IN\n               (SELECT max(id) FROM moves WHERE claim_id = ?1 AND kind = ?2 GROUP BY change_key)",
+  "query": "SELECT change_key AS \"change!\", head AS \"commit!\", checks_result AS \"result!\",\n               round AS \"round!: u32\",\n               EXISTS (SELECT 1 FROM decisions JOIN moves AS verdicts ON verdicts.id = verdict_id\n                       WHERE verdicts.claim_id = ?1 AND verdict_id > moves.id\n                           AND decisions.kind = 'send-back')\n                   AS \"is_before_send_back!: bool\"\n           FROM moves WHERE id IN\n               (SELECT max(id) FROM moves WHERE claim_id = ?1 AND kind = ?2 GROUP BY change_key)",
   "describe": {
     "columns": [
       {
@@ -65,5 +65,5 @@
       false
     ]
   },
-  "hash": "3ada984b2cb4167b84d50fd7f3d655e57cb00240cfa57e0f5d6a10b05b0ef677"
+  "hash": "bc9cce96b8c26b7bfefc738f37f1326f32ee83992dcf9cc0201a503b9851132a"
 }

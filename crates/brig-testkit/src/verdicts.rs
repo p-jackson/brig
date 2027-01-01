@@ -51,7 +51,8 @@ pub fn verdicts(paths: &Paths) -> Result<()> {
         };
         shop.every_cause().await?;
         shop.one_cause().await?;
-        shop.lies().await
+        shop.lies().await?;
+        shop.all_built().await
     })
 }
 
@@ -241,6 +242,60 @@ impl Shop<'_> {
         let mut change = to_read("send-back", Some(&held.head));
         change.files = (1..=50).map(|number| format!("{number} {LIES}")).collect();
         held.asks_for_a_review(LIES, vec![change]).await
+    }
+
+    async fn all_built(&self) -> Result<()> {
+        let mut held = self.takes("shop-4", "Print a gift receipt").await?;
+        let changes = ["gift-price", "gift-receipt", "gift-button"];
+        let changes = changes.map(|change| {
+            let mut values = low();
+            values.touches_interface = change == "gift-price";
+            (change, values)
+        });
+        held.plans("Three Changes, each on the one before", changes)
+            .await?;
+        held.commits(&[("gift/price.rs", "price\n")])?;
+        let price = held.head.clone();
+        held.implements("gift-price", Some(&self.base), "It is built")
+            .await?;
+        held.checks(
+            "gift-price",
+            ChecksResult::NoneFound,
+            "There is nothing to run",
+        )
+        .await?;
+        let could_not_run = [
+            (Reviewer::Code, ReviewResult::Pass),
+            (Reviewer::Interface, ReviewResult::CouldNotRun),
+        ];
+        held.reviews("gift-price", &could_not_run, "The browser would not start")
+            .await?;
+        held.commits(&[("gift/receipt.rs", "receipt\n")])?;
+        held.implements("gift-receipt", None, "It is built").await?;
+        held.checks("gift-receipt", ChecksResult::Pass, "All 209 pass")
+            .await?;
+        let passed = [(Reviewer::Code, ReviewResult::Pass)];
+        held.reviews("gift-receipt", &passed, "Nothing blocks it")
+            .await?;
+        held.commits(&[("gift/receipt.rs", "receipt\nwithout the price\n")])?;
+        let receipt = held.head.clone();
+        held.implements("gift-receipt", None, "The price is not on it")
+            .await?;
+        held.checks("gift-receipt", ChecksResult::Fail, "2 of 211 fail")
+            .await?;
+        held.commits(&[("gift/button.rs", "button\n")])?;
+        held.implements("gift-button", None, "It is built").await?;
+        let mut of_the_receipt = to_read("gift-receipt", Some(&receipt));
+        of_the_receipt.causes = [Cause::FindingOpen, Cause::RoundsExhausted]
+            .map(Into::into)
+            .into();
+        let changes = vec![
+            to_read("gift-price", Some(&price)),
+            of_the_receipt,
+            to_read("gift-button", Some(&held.head)),
+        ];
+        held.asks_for_a_review("Two tests still fail", changes)
+            .await
     }
 
     async fn gets_through(&self, held: &mut Held, key: &str, values: ChangeValues) -> Result<()> {

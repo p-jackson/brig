@@ -1,16 +1,20 @@
 use brig_domain::{
-    AttachmentId, AttachmentLabel, DecisionKind, NewRejection, NewSendBack, TaskId, VerdictId,
+    AttachmentId, AttachmentLabel, CoveredCommits, DecisionKind, NewApproval, NewRejection,
+    NewSendBack, TaskId, VerdictId,
 };
 use jiff::Timestamp;
-use sqlx::query;
 use sqlx::sqlite::SqliteConnection;
+use sqlx::types::Json;
+use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::attachments::{NewRow, insert};
 use super::changes::record_change;
 use super::claims::end_claim;
 use super::stuck::end_being_stuck;
+use super::task_changes::changes_of;
 use super::tasks::{end_as_cancelled, summary};
+use super::verdicts::verdict_on;
 use crate::claims::ClaimEnd;
 use crate::decisions::{AnsweredWorker, SentBack};
 use crate::silence::Silence;
@@ -18,11 +22,48 @@ use crate::{Change, ChangeError, Door};
 
 struct NewDecision {
     kind: DecisionKind,
+    commits: Option<CoveredCommits>,
     feedback: Option<AttachmentId>,
     reason: Option<String>,
 }
 
 impl Store {
+    pub async fn approve(
+        &self,
+        approval: &NewApproval,
+        silence: &Silence<'_>,
+    ) -> Result<AnsweredWorker, ChangeError> {
+        let (task, verdict, at) = (approval.task, approval.verdict, silence.now);
+        let door = Door::Board;
+        let mut transaction = self.begin_change().await?;
+        let answered = waiting_on(&mut transaction, silence, task, verdict).await?;
+        let changes = changes_of(&mut transaction, task).await?;
+        let given = verdict_on(&mut transaction, task, &changes).await?;
+        let given = given.ok_or(sqlx::Error::RowNotFound)?;
+        let commits = given.commits().map_err(|change| ChangeError::NotBuilt {
+            task,
+            verdict,
+            change: change.clone(),
+        })?;
+        let decision = NewDecision {
+            kind: DecisionKind::Approve,
+            commits: Some(commits.clone()),
+            feedback: None,
+            reason: None,
+        };
+        keep(&mut transaction, verdict, &decision, at, door).await?;
+        end_being_stuck(&mut transaction, answered.claim, at).await?;
+        let change = Change::TaskApproved {
+            task_id: task.0,
+            verdict_id: verdict.0,
+            worker: answered.name.clone(),
+            commits,
+        };
+        record_change(&mut transaction, at, door, change).await?;
+        transaction.commit().await?;
+        Ok(answered)
+    }
+
     pub async fn send_back(
         &self,
         sent: &NewSendBack,
@@ -43,6 +84,7 @@ impl Store {
         let feedback = AttachmentId(insert(&mut transaction, &new, at).await?);
         let decision = NewDecision {
             kind: DecisionKind::SendBack,
+            commits: None,
             feedback: Some(feedback),
             reason: None,
         };
@@ -70,6 +112,7 @@ impl Store {
         let answered = waiting_on(&mut transaction, silence, task, verdict).await?;
         let decision = NewDecision {
             kind: DecisionKind::Reject,
+            commits: None,
             feedback: None,
             reason: rejection.reason.clone(),
         };
@@ -128,19 +171,35 @@ async fn keep(
 ) -> Result<(), sqlx::Error> {
     let (kind, at) = (decision.kind.as_str(), at.as_millisecond());
     let feedback = decision.feedback.map(|feedback| feedback.0);
+    let commits = decision.commits.as_ref().map(Json);
     query!(
-        "INSERT INTO decisions (verdict_id, kind, door, made_at_ms, feedback_id, reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO decisions (verdict_id, kind, door, made_at_ms, commits, feedback_id, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         verdict.0,
         kind,
         door,
         at,
+        commits,
         feedback,
         decision.reason
     )
     .execute(connection)
     .await?;
     Ok(())
+}
+
+pub async fn approved(
+    connection: &mut SqliteConnection,
+    claim: i64,
+) -> Result<Option<CoveredCommits>, sqlx::Error> {
+    let commits = query_scalar!(
+        r#"SELECT commits AS "commits!: Json<CoveredCommits>" FROM claims_approved
+           WHERE claim_id = ?1"#,
+        claim
+    )
+    .fetch_optional(connection)
+    .await?;
+    Ok(commits.map(|Json(commits)| commits))
 }
 
 pub async fn sent_back(

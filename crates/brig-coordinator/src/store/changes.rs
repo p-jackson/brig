@@ -67,7 +67,7 @@ pub async fn record_change(
 mod tests {
     use std::fs;
 
-    use brig_domain::{Priority, RiskLevel};
+    use brig_domain::{ChangeInVerdict, CoveredCommits, Priority, RiskLevel};
 
     use super::*;
     use crate::{Edited, EditedRepository, EditedTask, Paths};
@@ -115,9 +115,12 @@ mod tests {
              (22, 'socket', '{"kind":"task_sent_back","task_id":1,"verdict_id":9,"worker":"ada",
                  "attachment_id":2}'),
              (23, 'board', '{"kind":"task_rejected","task_id":1,"verdict_id":9,"worker":"ada",
-                 "reason":null}')"#;
+                 "reason":null}'),
+             (24, 'board', '{"kind":"task_approved","task_id":1,"verdict_id":9,"worker":"ada",
+                 "commits":[{"change":"api",
+                     "commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}')"#;
 
-    fn guidance_and_decisions() -> [Change; 3] {
+    fn guidance_and_decisions() -> [Change; 4] {
         let guided = Change::GuidanceAdded {
             task_id: 1,
             attachment_id: 2,
@@ -135,7 +138,20 @@ mod tests {
             worker: worker(),
             reason: None,
         };
-        [guided, sent_back, rejected]
+        let stated = ChangeInVerdict {
+            commit: Some("a".repeat(40).parse().unwrap()),
+            should_be_read: false,
+            files: Vec::new(),
+            causes: [].into(),
+        };
+        let approved = Change::TaskApproved {
+            task_id: 1,
+            verdict_id: 9,
+            worker: worker(),
+            commits: CoveredCommits::of([(&"api".to_owned().try_into().unwrap(), &stated)])
+                .unwrap(),
+        };
+        [guided, sent_back, rejected, approved]
     }
 
     fn watched_path_changes() -> [Change; 4] {
@@ -280,7 +296,7 @@ mod tests {
             worker: None,
             reason: Some("No".into()),
         };
-        let [guided, sent_back, rejected] = guidance_and_decisions();
+        let [guided, sent_back, rejected, approved] = guidance_and_decisions();
         let edited_in_nothing_known = EditedTask {
             task_id: 1,
             ..EditedTask::default()
@@ -337,6 +353,7 @@ mod tests {
                 entry(21, Door::Socket, task_moved),
                 entry(22, Door::Socket, sent_back),
                 entry(23, Door::Board, rejected),
+                entry(24, Door::Board, approved),
             ]
         );
     }

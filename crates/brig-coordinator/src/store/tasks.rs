@@ -11,7 +11,7 @@ use super::Store;
 use super::attachments::of_task_and_reports_of_its_dependencies;
 use super::changes::record_change;
 use super::claims::end_claim;
-use super::decisions::sent_back;
+use super::decisions::{approved, sent_back};
 use super::follow_ups::{follow_up_to_add_from, mark};
 use super::in_line::PullRequestDependencies;
 use super::moves::undecodable;
@@ -550,6 +550,7 @@ pub async fn summaries(
                 let progress = marked_progress_of(connection, claim, kind).await?;
                 let causes = causes_waited_for(connection, claim).await?;
                 let sent_back = sent_back(connection, claim).await?;
+                let approved = approved(connection, claim).await?;
                 progress.map(|(progress, marks)| Claim {
                     worker,
                     is_worker_silent: !progress.waits_for_review() && silence.is_silent(id),
@@ -558,6 +559,7 @@ pub async fn summaries(
                     causes,
                     is_stuck: row.is_stuck,
                     sent_back,
+                    approved,
                 })
             }
         };

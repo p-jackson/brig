@@ -270,6 +270,8 @@ struct Summary {
     is_stuck: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_sent_back: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_approved: Option<bool>,
 }
 
 impl Summary {
@@ -289,7 +291,7 @@ impl Summary {
                 format!(
                     "{} by {holder}, {stage}{change}{round}{}{stuck}{silent}",
                     self.state,
-                    self.sent_back_mark()
+                    self.decision_mark()
                 )
             }
             (None, _) => self.state_and_why(),
@@ -313,9 +315,11 @@ impl Summary {
         format!("{} by cancelled {tasks} {}", self.state, ids.join(", "))
     }
 
-    fn sent_back_mark(&self) -> &'static str {
+    fn decision_mark(&self) -> &'static str {
         if self.is_sent_back == Some(true) {
             ", sent back"
+        } else if self.is_approved == Some(true) {
+            ", approved, not yet opened"
         } else {
             ""
         }
@@ -672,7 +676,7 @@ pub fn show(paths: &Paths, id: i64, json: bool) -> Result<()> {
         if let Some(round) = summary.stage_round {
             write!(stdout, ", round {round}")?;
         }
-        writeln!(stdout, "{}", summary.sent_back_mark())?;
+        writeln!(stdout, "{}", summary.decision_mark())?;
     }
     writeln!(stdout, "Project: {}", summary.project)?;
     writeln!(stdout, "Kind: {}", summary.kind)?;
@@ -768,6 +772,7 @@ impl From<host::TaskSummary> for Summary {
             state: state_in_words(&task),
             is_rejected: is_rejected(&task),
             is_sent_back: task.claim.as_ref().map(|claim| claim.is_sent_back),
+            is_approved: task.claim.as_ref().map(|claim| claim.is_approved),
             stage: task
                 .claim
                 .as_ref()

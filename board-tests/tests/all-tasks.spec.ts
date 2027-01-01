@@ -106,9 +106,13 @@ test.describe("with Tasks in every state", () => {
           "Written by a Worker",
         ]);
       }
+      const decision = page.locator("#decision");
+      if (await decision.locator(".covered").isVisible()) {
+        await expect(decision).toContainText("as Worker shop-1 reports it");
+      }
       const rest = await page.evaluate(() => {
         const copy = document.documentElement.cloneNode(true) as HTMLElement;
-        const marked = copy.querySelectorAll("#attachments, table.changes, .causes");
+        const marked = copy.querySelectorAll("#attachments, table.changes, .causes, #decision");
         for (const part of marked) part.remove();
         return copy.outerHTML;
       });

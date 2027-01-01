@@ -43,7 +43,7 @@ pub use change::{
     PlannedChange, SensitiveArea,
 };
 pub use commit::{CommitId, NotACommitId};
-pub use decision::{DecisionKind, NewRejection, NewSendBack, VerdictId};
+pub use decision::{DecisionKind, NewApproval, NewRejection, NewSendBack, VerdictId};
 pub use duration::in_words;
 pub use edit::{NewValue, TaskEdit, TaskFields};
 pub use history::HistoryFilter;
@@ -67,7 +67,10 @@ pub use review::{ChecksResult, GivenReview, ReviewResult, Reviewer};
 pub use split::{DroppedChange, revised_by};
 pub use stage::Stage;
 pub use task::{NewTask, Priority, RiskLevel, TaskEnd, TaskFilter, TaskId, TaskKind, TaskState};
-pub use verdict::{Cause, CausesOfChange, ChangeInVerdict, GivenVerdict, Recommendation};
+pub use verdict::{
+    Cause, CausesOfChange, ChangeInVerdict, CoveredCommit, CoveredCommits, GivenVerdict,
+    Recommendation,
+};
 pub use waiting::{NewStuckReason, NewWait};
 pub use watched_path::{
     DefaultWatchedPath, MOST_WATCHED_PATHS, NotAPattern, WatchedPath, WatchedPathEdit,

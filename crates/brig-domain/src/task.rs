@@ -320,7 +320,7 @@ impl TryFrom<ListTasksRequest> for TaskFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LastVerdict, Move, NotAName, Recommendation};
+    use crate::{DecisionKind, LastVerdict, Move, NotAName, Recommendation};
 
     fn sent() -> host::NewTask {
         host::NewTask {
@@ -500,18 +500,20 @@ mod tests {
     fn a_task_is_blocked_only_while_a_dependency_is_not_complete() {
         assert_eq!(TaskState::of(None, None, true), TaskState::Blocked);
         assert_eq!(TaskState::of(None, None, false), TaskState::Ready);
-        let verdict = |recommendation, is_sent_back| {
+        let verdict = |recommendation, answer| {
             Some(LastVerdict {
                 recommendation,
-                is_sent_back,
+                answer,
             })
         };
+        let (approved, sent_back) = (Some(DecisionKind::Approve), Some(DecisionKind::SendBack));
         let review_first = Recommendation::ReviewFirst;
         for (verdict, expected) in [
             (None, TaskState::Claimed),
-            (verdict(Recommendation::Open, false), TaskState::Claimed),
-            (verdict(review_first, false), TaskState::WaitingForReview),
-            (verdict(review_first, true), TaskState::Claimed),
+            (verdict(Recommendation::Open, None), TaskState::Claimed),
+            (verdict(review_first, None), TaskState::WaitingForReview),
+            (verdict(review_first, approved), TaskState::Claimed),
+            (verdict(review_first, sent_back), TaskState::Claimed),
         ] {
             let last = Some(Move::Verdict);
             let progress = Progress::of(TaskKind::PullRequest, last, verdict, &[]);

@@ -59,7 +59,8 @@ Accepted next: plan
       "stage": "plan",
       "is_holder_silent": false,
       "is_stuck": true,
-      "is_sent_back": false
+      "is_sent_back": false,
+      "is_approved": false
     }
   ]
 }

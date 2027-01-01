@@ -1,59 +1,29 @@
-import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, type Home, openLive, test } from "./coordinator.ts";
+import {
+  at,
+  card,
+  changed,
+  decisionsOn,
+  givesAnotherVerdict,
+  listens,
+  panel,
+  said,
+  shown,
+  slowly,
+  verdictOf,
+  wordsOf,
+} from "./verdicts.ts";
 
-interface Shown {
-  readonly verdict: { readonly id: number };
-  readonly changes: readonly { readonly key: string; readonly head: string }[];
-}
-
-const panel = (page: Page): Locator => page.getByRole("complementary", { name: "Picked Task" });
-const card = (page: Page, task: number): Locator => page.locator(`#task-${task.toString()}`);
 const box = (page: Page): Locator => page.getByRole("textbox");
-const said = (page: Page): Locator => page.locator("#said");
 const sendBack = (page: Page): Locator =>
   page.getByRole("button", { name: "Send back", exact: true });
-const changed = (page: Page): Locator => page.locator(".changed");
-const at = (url: string, task: number, more = ""): string =>
-  `${url}/in-progress?task=${task.toString()}${more}`;
-const wordsOf = (elements: Locator): Promise<string[]> =>
-  elements.evaluateAll((elements) =>
-    elements.map((element) => element.textContent.replace(/\s+/g, " ").trim()),
-  );
 
-async function shown(home: Home, task: number): Promise<Shown> {
-  return JSON.parse(await home.brig("task", "show", task.toString(), "--json")) as Shown;
-}
-
-async function verdictOf(home: Home, task: number): Promise<number> {
-  return (await shown(home, task)).verdict.id;
-}
-
-async function decisions(home: Home): Promise<string[]> {
-  const history = await home.brig("coordinator", "history");
-  return history.split("\n").filter((line) => /sent Task 2 back|rejected Task 2/.test(line));
-}
-
-async function givesAnotherVerdict(home: Home, task: number, worker: string): Promise<number> {
-  const [change] = (await shown(home, task)).changes;
-  if (change === undefined) throw new Error("the Task has no Change");
-  const named = ["--task", task.toString()];
-  const file = join(home.path, "move.toml");
-  const plan = await home.attach(task, "plan", "- Another plan", worker);
-  const risk = 'risk = "low"\ninterface = false\n';
-  await writeFile(file, `[[change]]\nkey = "${change.key}"\n${risk}`);
-  await home.work(worker, "plan", ...named, "--plan", plan.toString(), file);
-  const reasons = await home.attach(task, "verdict-reasons", "- Look again", worker);
-  const said = `recommendation = "review-first"\nreasons = ${reasons.toString()}\n`;
-  const of = `[[change]]\nkey = "${change.key}"\ncommit = "${change.head}"\nread = true\n`;
-  await writeFile(file, `${said}${of}`);
-  await home.work(worker, "verdict", ...named, file);
-  return verdictOf(home, task);
-}
+const decisions = (home: Home): Promise<string[]> => decisionsOn(home, 2);
 
 async function writes(page: Page, words: string, caret: number): Promise<void> {
   await box(page).fill(words);
@@ -271,7 +241,7 @@ test("a Task is sent back with what was written, and the page follows", async ({
   await expect(box(page)).toHaveCount(0);
   await expect(panel(page)).toContainText("In progress: Implement, sent back");
   await expect(card(page, 2)).toContainText("Sent back");
-  await expect(page.locator("#counts")).toContainText("2 waiting for you");
+  await expect(page.locator("#counts")).toContainText("3 waiting for you");
   await expect(page.locator(".history li").last()).toContainText("on the board");
   await expect(panel(page)).toContainText("It does not wait for you any more");
   expect(loads).toBe(0);
@@ -296,25 +266,13 @@ test("a Session that listens is told of a Decision, and the page says so", async
   const { url } = await home.startCoordinator();
   await home.signIn(page);
   await openLive(page, at(url, 2));
-  const access = await readFile(join(home.path, "access", "shop-2.json"), "utf8");
-  const program = join(import.meta.dirname, "../../target/debug/brig-worker");
-  const wait = spawn(program, ["wait", "--task", "2"], {
-    env: { ...(JSON.parse(access) as NodeJS.ProcessEnv), HOME: home.path },
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  const heard = wait.stdout.toArray();
-  await expect
-    .poll(async () => {
-      const workers = await home.brig("worker", "list");
-      return workers.slice(workers.indexOf("shop-2"), workers.indexOf("shop-3"));
-    })
-    .toContain("Listening: yes");
+  const heard = await listens(home, "shop-2", 2);
   await page.getByRole("link", { name: "Reject\u2026" }).click();
   await page.getByRole("button", { name: "Reject the Task" }).click();
   await expect(page.locator("#decided")).toContainText(
     "on the board. A Session was listening and is told now.",
   );
-  expect((await heard).join("")).toMatch(/rejected/i);
+  expect(await heard()).toMatch(/rejected/i);
 });
 
 for (const reason of ["", "- Customers would be confused"]) {
@@ -532,16 +490,6 @@ test("what is written waits while the Operator reads, for its own Task only", as
   await expect(box(page)).toHaveValue("- Half written");
 });
 
-const slowly = async (page: Page, path: string): Promise<() => void> => {
-  const held: (() => void)[] = [];
-  await page.route(path, async (route) => {
-    await new Promise<void>((resolve) => held.push(resolve));
-    await route.continue();
-  });
-  return () => {
-    for (const go of held.splice(0)) go();
-  };
-};
 const postsOf = (page: Page): string[] => {
   const posts: string[] = [];
   page.on("request", (request) => {
@@ -679,7 +627,7 @@ test("no address opens a box for a Verdict before there is one", async ({ home, 
   await home.signIn(page);
   const now = await verdictOf(home, 2);
   const ofAnotherTask = await verdictOf(home, 3);
-  for (const name of ["send-back", "reject", "decided", "decided-unheard"]) {
+  for (const name of ["approve", "send-back", "reject", "decided", "decided-unheard"]) {
     for (const verdict of [now + 100, ofAnotherTask]) {
       await openLive(page, at(url, 2, `&${name}=${verdict.toString()}`));
       await expect(page).toHaveURL(new RegExp("/in-progress\\?task=2(#panel)?$"));
@@ -687,9 +635,10 @@ test("no address opens a box for a Verdict before there is one", async ({ home, 
       await expect(box(page)).toHaveCount(0);
     }
   }
-  await openLive(page, at(url, 2, `&reject=${(ofAnotherTask + 2).toString()}`));
+  const next = (await verdictOf(home, 4)) + 2;
+  await openLive(page, at(url, 2, `&reject=${next.toString()}`));
   await home.brig("task", "send-back", "2", "--message", "- Try again");
-  expect(await givesAnotherVerdict(home, 2, "shop-2")).toBe(ofAnotherTask + 2);
+  expect(await givesAnotherVerdict(home, 2, "shop-2")).toBe(next);
   await expect(page.getByRole("link", { name: "Reject\u2026" })).toBeVisible();
   await expect(box(page)).toHaveCount(0);
 });
@@ -771,7 +720,7 @@ test("nothing else that a browser or a Worker sends decides anything", async ({ 
   ) as Record<string, string>;
   const worker = access["BRIG_COORDINATOR_URL"] ?? "";
   const token = `Bearer ${access["BRIG_WORKER_TOKEN"] ?? ""}`;
-  for (const path of ["/send-back", "/reject"]) {
+  for (const path of ["/approve", "/send-back", "/reject"]) {
     const sent = { "content-type": form, cookie, origin: url };
     const statuses: number[] = [];
     const atTheDoor: boolean[] = [];

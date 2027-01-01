@@ -581,6 +581,7 @@ pub mod tests {
             is_worker_silent: false,
             is_stuck: false,
             sent_back: None,
+            approved: None,
         };
         assert_eq!(task.claim, Some(claim));
     }

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT commits AS \"commits!: Json<CoveredCommits>\" FROM claims_approved\n           WHERE claim_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "commits!: Json<CoveredCommits>",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "decisions",
+            "name": "commits"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "5412d4e1421be1664809991f2cb8951e2af300b034f26abfda66d8e89bd08b7e"
+}
