@@ -768,6 +768,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_change_of_whether_the_command_works_is_told_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("works");
+        let config = Config {
+            alert_command: Some(sh(r#"test -e "$0""#, &file)),
+            ..Config::default()
+        };
+        let served = served_as(Clock::system(), config).await;
+        let coordinator = &served.coordinator;
+        let mut updates = coordinator.updates();
+        let clock = Clock::system();
+        let mut is_told = async || {
+            tokio::select! {
+                biased;
+                update = updates.next() => update == Some(Update::Status),
+                () = clock.sleep(Duration::from_millis(50)) => false,
+            }
+        };
+        coordinator.test_alert().await.unwrap_err();
+        assert!(is_told().await);
+        coordinator.test_alert().await.unwrap_err();
+        assert!(!is_told().await);
+        fs::write(&file, "").unwrap();
+        coordinator.test_alert().await.unwrap();
+        assert!(is_told().await);
+    }
+
+    #[tokio::test]
     async fn every_argument_is_plain_text_with_nothing_read_by_a_shell() {
         let told = Told::new().await;
         let (ada, task) = told.holder("ada").await;

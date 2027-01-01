@@ -5,7 +5,7 @@ use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
 use topcoat::view::{View, component, emit, live};
 
-use crate::address::Address;
+use crate::address::{Address, WORKERS};
 use crate::session::{SignedInUpdates, coordinator};
 use crate::status::whole_minutes;
 
@@ -115,8 +115,8 @@ pub async fn workers(cx: &Cx, address: Address) -> Result<impl View> {
         let mut shown = read(cx, &updates).await?;
         loop {
             let token = emit! {
-                <section id="workers" aria-labelledby="workers-heading">
-                    <h2 id="workers-heading">"Workers"</h2>
+                <section id="workers" aria-labelledby=(WORKERS)>
+                    <h2 id=(WORKERS) tabindex="-1">"Workers"</h2>
                     if shown.is_empty() {
                         <p class="dim">
                             "There are no Workers yet. "

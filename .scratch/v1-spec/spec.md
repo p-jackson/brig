@@ -1375,6 +1375,7 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - **A web page, and only that in v1.**
 - **Four views across the top:** In progress, All Tasks, Follow-ups, Refusals and leftovers. A fixed panel on the right, about 40% of the width, is always there.
 - **In every view:** how many Tasks wait for the Operator, which Workers are free, and the count of unseen Refusals. The number that wait leads to them in All Tasks. A Worker is free when it can work and holds no Task: not while it is pending or its port is taken. One whose pane is closed is free all the same.
+  - **What stands in the header never changes its height,** so it cannot push a button out of a small window. The names of the free Workers take one line, which is cut where it has to be, and lead to the list of all Workers. A count in a tab says 99+ above 99, and a screen reader hears the number.
 - **It is not a diff viewer.** The Operator reads a change with their own tools in the worktree `brig review` makes.
 
 ### Sessions

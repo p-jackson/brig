@@ -1,7 +1,9 @@
 import { once } from "node:events";
-import { readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import type { Locator, Page } from "@playwright/test";
 
@@ -50,6 +52,20 @@ async function guessesTheToken(home: Home, worker: string): Promise<void> {
   const access = { ...(await accessOf(home, worker)), BRIG_WORKER_TOKEN: "a-guess" };
   await writeFile(join(home.path, "access", "guess.json"), JSON.stringify(access));
   await expect(home.work("guess", "next")).rejects.toThrow();
+}
+
+async function removes(home: Home, worker: string): Promise<void> {
+  const standIns = join(home.path, "stand-ins");
+  await mkdir(standIns);
+  for (const [program, answer] of [
+    ["sbx", 'test "$1" = ls'],
+    ["herdr", "exit 1"],
+  ] as const) {
+    await writeFile(join(standIns, program), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
+  }
+  const program = join(import.meta.dirname, "../../target/debug/brig");
+  const env = { BRIG_HOME: home.path, PATH: `${standIns}:/usr/bin:/bin` };
+  await promisify(execFile)(program, ["worker", "remove", worker, "--force"], { env });
 }
 
 async function opens(home: Home, page: Page, more = ""): Promise<string> {
@@ -169,6 +185,47 @@ test("more Refusals of a row that is not seen never stop the button", async ({ h
     await expect(row(page, "linus", TOKEN)).toContainText(`${call.toString()} times`);
   }
   expect(await page.evaluate(() => "stopped" in document.documentElement.dataset)).toBe(false);
+});
+
+test("a Worker that is removed is told of in an open view, and so is its port", async ({
+  home,
+  page,
+}) => {
+  const other = await takes(await portOf(home, "linus"));
+  await opens(home, page);
+  await expect(row(page, "linus", TOKEN)).toHaveCount(1);
+  await expect(page.locator("#port-of-linus")).toBeVisible();
+  await removes(home, "linus");
+  await expect(row(page, "linus, removed since", TOKEN)).toContainText("2 times");
+  await expect(row(page, "linus", TOKEN)).toHaveCount(0);
+  await expect(page.locator("#port-of-linus")).toHaveCount(0);
+  await expect(count(page)).toHaveText("1");
+  other.close();
+});
+
+test("a press within half a second of a new row is not taken", async ({ home, page }) => {
+  await page.clock.install();
+  await opens(home, page);
+  const posts = postsOf(page);
+  await expectReady(page);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 60_000);
+  const box = await button(page).boundingBox();
+  if (box === null) throw new Error("the button is not shown");
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await guessesTheToken(home, "grace");
+  await expect(count(page)).toHaveText("2");
+  await page.clock.runFor(499);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(said(page)).toContainText("Not sent: the button");
+  await page.clock.runFor(500);
+  await expectReady(page);
+  expect(posts).toEqual([]);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.clock.resume();
+  await expect(said(page)).toHaveText(MARKED);
+  expect(posts).toHaveLength(1);
 });
 
 test("a press under a newer sign-in marks nothing, and the next one does", async ({

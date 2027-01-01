@@ -21,6 +21,7 @@ use topcoat::view::{Unescaped, View, ViewExt, component, emit, live, view};
 
 use crate::adding::{Choices, form, no_form, offer, why_no_form};
 use crate::address::{ADDED, Adding, Address, DEALT_WITH, View as BoardView, follow_up_id};
+use crate::counts::count_in_a_tab;
 use crate::decisions::only_on_what_there_is;
 use crate::page::frame;
 use crate::session::{SignedInUpdates, coordinator, logged};
@@ -277,7 +278,7 @@ pub async fn how_many_to_deal_with(cx: &Cx) -> Result<impl View> {
             let token = emit! {
                 if count > 0 {
                     " "
-                    <span class="count" id="follow-up-count">(count.to_string())</span>
+                    count_in_a_tab(id: "follow-up-count", count: count, is_to_be_seen: false)
                 }
             }?;
             if !connected(cx) {

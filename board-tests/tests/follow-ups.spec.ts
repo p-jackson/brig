@@ -509,7 +509,8 @@ test("more than a hundred are not all drawn, and the page says how to reach the 
       "brig follow-up list lists every one.",
   );
   await expect(open).toHaveCount(100);
-  await expect(count(page)).toHaveText("107");
+  await expect(count(page).getByText("99+")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Follow-ups 107", exact: true })).toBeVisible();
   await dealtWith(page, "rounds twice").click();
   await expect(more).toContainText("There are 6 more");
   await expect(open).toHaveCount(100);
