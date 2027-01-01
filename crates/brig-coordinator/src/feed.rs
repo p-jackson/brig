@@ -17,6 +17,8 @@ pub enum Update {
     Silence,
     /// Which Workers there are, or which of them can work.
     Workers,
+    /// On which Workers a pane is open.
+    Panes,
     /// A Task: its fields, where it stands or its history. What is shown of other Tasks may have
     /// changed with it, as of one that depends on it.
     Task(TaskId),
@@ -46,6 +48,7 @@ impl Updates {
     }
 }
 
+#[derive(Clone)]
 pub struct Feed(broadcast::Sender<Update>);
 
 impl Feed {

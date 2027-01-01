@@ -270,6 +270,39 @@ code {
   box-shadow: inset 3px 0 var(--going);
 }
 
+#workers {
+  position: relative;
+  z-index: 2;
+  padding-bottom: 22px;
+  background: var(--background);
+}
+
+#workers h2 {
+  margin-bottom: 6px;
+}
+
+#workers ul {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+#workers li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 7px 12px;
+  overflow-wrap: anywhere;
+}
+
+#workers li + li {
+  border-top: 1px solid var(--line);
+}
+
+.trouble {
+  color: var(--you);
+}
+
 .card .title {
   font-weight: 600;
 }
@@ -550,6 +583,26 @@ button:hover,
   background: var(--background);
 }
 
+.decision h3:first-child {
+  margin-top: 0;
+}
+
+.decision > * + :is(p, form) {
+  margin-top: 8px;
+}
+
+.said {
+  margin: 0;
+}
+
+.said blockquote {
+  max-height: 260px;
+  margin: 4px 0 0;
+  padding: 2px 10px;
+  border-left: 3px solid var(--you);
+  overflow: auto;
+}
+
 .decision p + p,
 .decision #answered + .command,
 .decision .choice {
@@ -625,7 +678,8 @@ button .warning,
 
 .decision textarea,
 .decision .button,
-#decided {
+#decided,
+#released {
   scroll-margin-top: min(340px, 50vh);
 }
 

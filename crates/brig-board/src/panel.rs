@@ -1,23 +1,27 @@
-use brig_coordinator::{Coordinator, Door, HostSideChange, ReadError, Task, TaskSummary, Unknown};
+use brig_coordinator::{
+    Coordinator, Door, HostSideChange, PastClaim, ReadError, Task, TaskSummary, Unknown, Update,
+};
 use brig_domain::{AttachmentId, HistoryFilter, TaskFilter, TaskId, TaskState};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
-use topcoat::view::{View, component, emit, live, view};
+use topcoat::view::{View, ViewExt, component, emit, live, view};
 
-use crate::address::{Address, View as BoardView, counts_id, filter_id, fold_id, row_id};
-use crate::all_tasks::changes_a_task;
+use crate::address::{Act, Address, View as BoardView, counts_id, filter_id, fold_id, row_id};
 use crate::attachments::{Document, Listed, Texts, document, list_of_attachments, no_attachment};
 use crate::changes::table_of_changes;
 use crate::covered::short_commit;
 use crate::decisions::{DROPPED, decided, decision};
 use crate::history::entry_of;
+use crate::release::released;
 use crate::results::Moves;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{Standing, is_held_up_by};
+use crate::stuck::{held_up, other_reasons};
 use crate::verdict::why_it_came;
+use crate::workers::Holder;
 
 #[derive(PartialEq)]
 enum Shown {
@@ -34,6 +38,8 @@ struct Overview {
     attachments: Vec<Listed>,
     moves: Moves,
     standing: Standing,
+    holder: Option<Holder>,
+    named: Option<PastClaim>,
     dependencies: Vec<Related>,
     holds_up: Vec<Related>,
     history: Vec<HostSideChange>,
@@ -45,6 +51,10 @@ struct Related {
     id: TaskId,
     title: String,
     standing: String,
+}
+
+fn changes_the_panel(update: Update) -> bool {
+    update != Update::BoardSessions
 }
 
 async fn read(
@@ -108,6 +118,13 @@ async fn read_overview(
 async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview, ReadError> {
     let coordinator = coordinator(cx);
     let task = coordinator.task(picked).await?;
+    let holder = Holder::of(coordinator, picked).await?;
+    let named = match address.act {
+        Some(Act::Release(claim) | Act::Released(claim)) => {
+            coordinator.claim(picked, claim).await?
+        }
+        _ => None,
+    };
     let moves = coordinator.moves_of_attachments(picked).await?;
     let of_this_task = HistoryFilter {
         task: Some(picked),
@@ -134,6 +151,8 @@ async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview
     Ok(Overview {
         standing: Standing::of(&task.summary, is_complete),
         dependencies: dependencies.map(|on| related(&on.task)).collect(),
+        holder,
+        named,
         holds_up,
         history,
         attachments: Vec::new(),
@@ -208,7 +227,7 @@ pub async fn panel(cx: &Cx, address: Address) -> Result<impl View> {
                 break Ok(token);
             }
             loop {
-                updates.wait_for(changes_a_task).await?;
+                updates.wait_for(changes_the_panel).await?;
                 let now = read(cx, &updates, &address, &mut texts).await?;
                 if now != shown {
                     shown = now;
@@ -241,6 +260,8 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
     let Overview {
         task,
         standing,
+        holder,
+        named,
         dependencies,
         holds_up,
         history,
@@ -259,10 +280,18 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
         </p>
         <h2 id="picked">(&summary.title)</h2>
         decided(task: task, history: history, address: address)
+        released(named: named.as_ref(), address: address)
+        held_up(
+            task: task,
+            holder: holder.as_ref(),
+            named: named.as_ref(),
+            address: address,
+        )
         decision(task: task, history: history, standing: &state, address: address)
         why_it_came(task: task, address: address)
         table_of_changes(task: task, moves: moves, address: address)
-        fields(task: task, standing: standing)
+        fields(task: task, standing: standing, holder: holder.as_ref())
+        other_reasons(task: task)
         if let Some(description) = &task.description {
             <h3>"Description"</h3>
             <p class="written">(description.trim_end())</p>
@@ -316,11 +345,17 @@ async fn overview_of(cx: &Cx, overview: &Overview, address: &Address) -> Result<
                 }
             }
         </ol>
-    })
+    }
+    .boxed())
 }
 
 #[component]
-async fn fields(cx: &Cx, task: &Task, standing: &Standing) -> Result<impl View> {
+async fn fields(
+    cx: &Cx,
+    task: &Task,
+    standing: &Standing,
+    holder: Option<&Holder>,
+) -> Result<impl View> {
     let summary = &task.summary;
     Ok(view! {
         <dl class="fields">
@@ -328,7 +363,13 @@ async fn fields(cx: &Cx, task: &Task, standing: &Standing) -> Result<impl View> 
             <dd data-tone=(standing.tone)>(standing.in_full())</dd>
             if let Some(claim) = &summary.claim {
                 <dt>"Held by"</dt>
-                <dd>(&claim.worker)</dd>
+                <dd id="holder">
+                    (&claim.worker)
+                    if let Some(holder) = holder {
+                        ", "
+                        (holder.pane.in_words())
+                    }
+                </dd>
             }
             if let Some(ended_at) = summary.ended_at {
                 <dt>"Ended"</dt>
@@ -393,7 +434,7 @@ async fn related(
 }
 
 #[component]
-async fn time(cx: &Cx, at: Timestamp) -> Result<impl View> {
+pub async fn time(cx: &Cx, at: Timestamp) -> Result<impl View> {
     let here = at.to_zoned_datetime(TimeZone::system());
     Ok(view! {
         <time datetime=(at.to_string())>

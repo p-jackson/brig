@@ -568,6 +568,7 @@ pub mod tests {
         let task = coordinator.task(TaskId(id)).await.unwrap().summary;
         assert_eq!(task.state, TaskState::Claimed);
         let claim = Claim {
+            id: brig_domain::ClaimId(1),
             worker: "ada".into(),
             progress: Progress {
                 stage: Some(Stage::Plan),

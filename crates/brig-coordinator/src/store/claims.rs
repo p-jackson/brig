@@ -1,17 +1,17 @@
 use std::cmp::Reverse;
 
-use brig_domain::{RiskLevel, TaskId, TaskKind, TaskState, WorkStanding};
+use brig_domain::{ClaimId, RiskLevel, TaskId, TaskKind, TaskState, WorkStanding};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
-use sqlx::{query, query_scalar};
+use sqlx::{query, query_as, query_scalar};
 
 use super::Store;
 use super::attachments::may_read_workers_text;
 use super::tasks::{is_in_project, summaries, task};
 use crate::claims::{ClaimEnd, LostTask, NextTask, Standing, WorkerCallError};
 use crate::silence::{Holder, Silence};
-use crate::{StoreError, Task, TaskSummary};
+use crate::{PastClaim, StoreError, Task, TaskSummary};
 
 pub struct Call {
     pub transaction: SqliteTransaction<'static>,
@@ -187,6 +187,20 @@ impl Store {
             task: TaskId(row.task_id),
         })
         .fetch_all(&self.pool)
+        .await
+        .map_err(StoreError::Read)
+    }
+
+    pub async fn claim(&self, task: TaskId, id: ClaimId) -> Result<Option<PastClaim>, StoreError> {
+        query_as!(
+            PastClaim,
+            r#"SELECT workers.name AS worker, claims.lost_as AS "lost_as: ClaimEnd"
+               FROM claims JOIN workers ON workers.id = claims.worker_id
+               WHERE claims.id = ?1 AND claims.task_id = ?2"#,
+            id.0,
+            task.0
+        )
+        .fetch_optional(&self.pool)
         .await
         .map_err(StoreError::Read)
     }

@@ -1,10 +1,16 @@
 use std::collections::BTreeMap;
+use std::future::pending;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use brig_domain::{PaneHold, TaskId, WorkStanding, WorkerName};
 
-use crate::connection::Caller;
-use crate::{Coordinator, StoreError, Unknown};
+use crate::connection::{Caller, Presence};
+use crate::feed::Feed;
+use crate::{Coordinator, StoreError, Unknown, Update};
+
+const TIME_TO_HOLD_AGAIN: Duration = Duration::from_secs(5);
 
 /// Whether a pane is open on a Worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,10 +49,14 @@ impl From<sqlx::Error> for HoldPaneError {
     }
 }
 
-pub struct Panes(Mutex<BTreeMap<i64, Pane>>);
+pub struct Panes {
+    held: Mutex<BTreeMap<i64, Pane>>,
+    are_known: AtomicBool,
+    feed: Feed,
+}
 
 struct Pane {
-    holder: Weak<()>,
+    holder: Weak<Presence>,
     call: Arc<()>,
     is_looping: bool,
 }
@@ -59,16 +69,16 @@ struct HeldPane<'a> {
 }
 
 impl Panes {
-    pub fn new() -> Self {
-        Self(Mutex::default())
+    pub fn new(feed: Feed) -> Self {
+        Self {
+            held: Mutex::default(),
+            are_known: AtomicBool::new(false),
+            feed,
+        }
     }
 
     pub fn standing(&self, worker: i64) -> PaneStanding {
-        match self.lock().get(&worker) {
-            Some(pane) if pane.is_held() && pane.is_looping => PaneStanding::Looping,
-            Some(pane) if pane.is_held() => PaneStanding::PaneOpen,
-            _ => PaneStanding::NoPane,
-        }
+        PaneStanding::of(self.lock().get(&worker))
     }
 
     fn hold(&self, worker: i64, caller: &Caller, is_looping: bool) -> Option<HeldPane<'_>> {
@@ -78,13 +88,20 @@ impl Panes {
         if older.is_some_and(|older| older.is_held() && !older.holder.ptr_eq(&holder)) {
             return None;
         }
+        let before = PaneStanding::of(older);
+        caller.0.tell_when_it_ends(&self.feed);
         let call = Arc::new(());
         let pane = Pane {
             holder,
             call: Arc::clone(&call),
             is_looping,
         };
+        let now = PaneStanding::of(Some(&pane));
         panes.insert(worker, pane);
+        drop(panes);
+        if now != before {
+            self.feed.tell(Update::Panes);
+        }
         Some(HeldPane {
             panes: self,
             worker,
@@ -94,7 +111,17 @@ impl Panes {
     }
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<i64, Pane>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl PaneStanding {
+    fn of(pane: Option<&Pane>) -> Self {
+        match pane {
+            Some(pane) if pane.is_held() && pane.is_looping => Self::Looping,
+            Some(pane) if pane.is_held() => Self::PaneOpen,
+            _ => Self::NoPane,
+        }
     }
 }
 
@@ -113,11 +140,26 @@ impl Drop for HeldPane<'_> {
         let newest = panes.get(&self.worker);
         if newest.is_some_and(|newest| Arc::ptr_eq(&newest.call, &self.call)) {
             panes.remove(&self.worker);
+            self.panes.feed.tell(Update::Panes);
         }
     }
 }
 
 impl Coordinator {
+    /// Whether every pane that is open is known. A Coordinator that has just started has not heard
+    /// yet from the panes that were open before, and until then none of them shows.
+    #[must_use]
+    pub fn are_panes_known(&self) -> bool {
+        self.panes.are_known.load(Ordering::Relaxed)
+    }
+
+    pub(crate) async fn tell_when_panes_are_known(&self) -> ! {
+        self.clock.sleep(TIME_TO_HOLD_AGAIN).await;
+        self.panes.are_known.store(true, Ordering::Relaxed);
+        self.feed.tell(Update::Panes);
+        pending().await
+    }
+
     pub(crate) async fn hold_pane(
         &self,
         wanted: &PaneHold,
@@ -151,12 +193,14 @@ mod tests {
     use tonic::transport::Channel;
     use tonic::{Code, Request, Response, Status};
 
+    use jiff::Timestamp;
+
     use super::*;
     use crate::claims::tests::{add, cancel, live, next, release, served};
     use crate::implementing::tests::Building;
     use crate::opening::{add_on_top_of, opens};
     use crate::server::tests::Served;
-    use crate::{Clock, Door};
+    use crate::{Clock, Door, Updates};
 
     type Interceptor = fn(Request<()>) -> Result<Request<()>, Status>;
     type Client = HostServiceClient<InterceptedService<Channel, Interceptor>>;
@@ -362,5 +406,62 @@ mod tests {
         assert_eq!(pane, PaneStanding::NoPane);
         let mut another = connected(&served).await;
         ask(&mut another).await.unwrap();
+    }
+
+    async fn told(updates: &mut Updates) {
+        while !matches!(updates.next().await, None | Some(Update::Panes)) {}
+    }
+
+    #[tokio::test]
+    async fn a_pane_that_opens_loops_or_closes_is_told_and_one_held_again_is_not() {
+        let served = served(Clock::system()).await;
+        let coordinator = &served.coordinator;
+        let ada = live(coordinator, "ada").await;
+        let standing = || coordinator.panes.standing(ada);
+        let mut updates = coordinator.updates();
+        let mut client = connected(&served).await;
+        let nothing = ask(&mut client).await.unwrap();
+        told(&mut updates).await;
+        assert_eq!(standing(), PaneStanding::PaneOpen);
+
+        for _ in 0..3 {
+            ask(&mut client).await.unwrap();
+        }
+        let looping = HoldPaneRequest {
+            is_looping: true,
+            ..request(None)
+        };
+        client.hold_pane(looping).await.unwrap();
+        assert_eq!(updates.next().await, Some(Update::Panes));
+        assert_eq!(standing(), PaneStanding::Looping);
+
+        drop(client);
+        told(&mut updates).await;
+        assert_eq!(standing(), PaneStanding::NoPane);
+
+        let client = connected(&served).await;
+        let held = hold(&served, &client, nothing).await;
+        told(&mut updates).await;
+        held.abort();
+        told(&mut updates).await;
+        assert_eq!(standing(), PaneStanding::NoPane);
+    }
+
+    #[tokio::test]
+    async fn the_panes_are_known_once_those_open_before_had_time_to_hold_again() {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let served = served(clock).await;
+        let coordinator = Arc::clone(&served.coordinator);
+        let mut updates = coordinator.updates();
+        let telling = Arc::clone(&coordinator);
+        let telling = tokio::spawn(async move { telling.tell_when_panes_are_known().await });
+        for _ in 0..10 {
+            yield_now().await;
+        }
+        assert!(!coordinator.are_panes_known());
+        time.pass(TIME_TO_HOLD_AGAIN);
+        told(&mut updates).await;
+        assert!(coordinator.are_panes_known());
+        telling.abort();
     }
 }

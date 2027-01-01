@@ -1,5 +1,5 @@
 use brig_domain::{
-    NewTask, NewTasks, NotAName, RiskLevel, TaskAndReason, TaskEdit, TaskEnd, TaskFields,
+    ClaimId, NewTask, NewTasks, NotAName, RiskLevel, TaskAndReason, TaskEdit, TaskEnd, TaskFields,
     TaskFilter, TaskId, TaskKind, TaskState,
 };
 use jiff::Timestamp;
@@ -186,6 +186,26 @@ impl Store {
         silence: &Silence<'_>,
         door: Door,
     ) -> Result<Option<i64>, ChangeError> {
+        self.release(release, None, silence, door).await
+    }
+
+    pub async fn release_claim(
+        &self,
+        release: &TaskAndReason,
+        claim: ClaimId,
+        silence: &Silence<'_>,
+    ) -> Result<Option<i64>, ChangeError> {
+        self.release(release, Some(claim), silence, Door::Board)
+            .await
+    }
+
+    async fn release(
+        &self,
+        release: &TaskAndReason,
+        named: Option<ClaimId>,
+        silence: &Silence<'_>,
+        door: Door,
+    ) -> Result<Option<i64>, ChangeError> {
         let (id, reason, at) = (release.task, &release.reason, silence.now);
         let mut transaction = self.begin_change().await?;
         let task = summary(&mut transaction, silence, id).await?;
@@ -193,6 +213,15 @@ impl Store {
             let state = task.state;
             return Err(ChangeError::TaskNotClaimed { task: id, state });
         };
+        if let Some(named) = named {
+            let worker = claim.worker.clone();
+            if claim.id != named {
+                return Err(ChangeError::NotTheCurrentClaim { task: id, worker });
+            }
+            if !claim.is_stuck && !claim.is_worker_silent {
+                return Err(ChangeError::WorkerCarriesOn { task: id, worker });
+            }
+        }
         let waited = worker_waiting_for_review(&mut transaction, id).await?;
         end_claim(&mut transaction, id, Some(ClaimEnd::Released), at).await?;
         let change = Change::TaskReleased {
@@ -603,6 +632,7 @@ async fn claim_of(
         return Ok(None);
     };
     Ok(Some(Claim {
+        id: ClaimId(claim),
         worker,
         is_worker_silent: !progress.waits_for_review() && is_silent,
         progress,
@@ -615,7 +645,7 @@ async fn claim_of(
     }))
 }
 
-fn time_of(at_ms: Option<i64>) -> Result<Option<Timestamp>, sqlx::Error> {
+pub fn time_of(at_ms: Option<i64>) -> Result<Option<Timestamp>, sqlx::Error> {
     let at = at_ms.map(Timestamp::from_millisecond).transpose();
     at.map_err(|error| sqlx::Error::Decode(error.into()))
 }

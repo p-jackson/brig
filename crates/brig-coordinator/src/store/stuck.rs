@@ -1,4 +1,4 @@
-use brig_domain::{AttachmentId, NewStuckReason, TaskId};
+use brig_domain::{AttachmentId, ClaimId, NewStuckReason, TaskId};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::sqlite::SqliteConnection;
@@ -7,6 +7,7 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::claims::holding;
 use super::decisions::{approved, sent_back};
+use super::tasks::time_of;
 use crate::StuckReason;
 use crate::claims::{ClaimEnd, LostTask, WorkerCallError};
 use crate::waiting::Waited;
@@ -148,18 +149,25 @@ pub async fn stuck_reasons(
     task: TaskId,
 ) -> Result<Vec<StuckReason>, sqlx::Error> {
     query!(
-        "SELECT workers.name AS worker, stuck_reasons.text, stuck_reasons.said_at_ms
-         FROM stuck_reasons JOIN claims ON claims.id = stuck_reasons.claim_id
-             JOIN workers ON workers.id = claims.worker_id
-         WHERE claims.task_id = ?1 ORDER BY stuck_reasons.id",
+        r#"SELECT stuck_reasons.claim_id, workers.name AS worker, stuck_reasons.text,
+               stuck_reasons.said_at_ms, stuck_reasons.ended_at_ms,
+               claims.start_confirmed_at_ms IS NULL
+                   OR stuck_reasons.said_at_ms < claims.start_confirmed_at_ms
+                   AS "is_before_start!: bool"
+           FROM stuck_reasons JOIN claims ON claims.id = stuck_reasons.claim_id
+               JOIN workers ON workers.id = claims.worker_id
+           WHERE claims.task_id = ?1 ORDER BY stuck_reasons.id"#,
         task.0
     )
     .try_map(|row| {
         Ok(StuckReason {
+            claim: ClaimId(row.claim_id),
             worker: row.worker,
             at: Timestamp::from_millisecond(row.said_at_ms)
                 .map_err(|error| sqlx::Error::Decode(error.into()))?,
             text: row.text,
+            ended_at: time_of(row.ended_at_ms)?,
+            is_before_start: row.is_before_start,
         })
     })
     .fetch_all(connection)

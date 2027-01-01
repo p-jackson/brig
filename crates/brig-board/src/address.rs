@@ -2,12 +2,14 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use brig_coordinator::TaskSummary;
-use brig_domain::{AttachmentId, DecisionKind, TaskId, TaskState, VerdictId};
+use brig_domain::{AttachmentId, ClaimId, DecisionKind, TaskId, TaskState, VerdictId};
 
 pub const IN_PROGRESS: &str = "/in-progress";
 pub const ALL_TASKS: &str = "/tasks";
 pub const PANEL: &str = "panel";
 pub const DECIDED: &str = "decided";
+pub const RELEASE: &str = "release";
+pub const RELEASED: &str = "released";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -97,26 +99,30 @@ impl Filter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Decision {
-    Open(DecisionKind, VerdictId),
-    Made(VerdictId),
+pub enum Act {
+    Decide(DecisionKind, VerdictId),
+    Decided(VerdictId),
+    Release(ClaimId),
+    Released(ClaimId),
 }
 
-const MADE: &str = "decided";
-
-impl Decision {
+impl Act {
     fn from_pair(name: &str, value: &str) -> Option<Self> {
-        let verdict = VerdictId(value.parse().ok()?);
+        let of = value.parse().ok()?;
         match name {
-            MADE => Some(Self::Made(verdict)),
-            _ => Some(Self::Open(name.parse().ok()?, verdict)),
+            DECIDED => Some(Self::Decided(VerdictId(of))),
+            RELEASE => Some(Self::Release(ClaimId(of))),
+            RELEASED => Some(Self::Released(ClaimId(of))),
+            _ => Some(Self::Decide(name.parse().ok()?, VerdictId(of))),
         }
     }
 
-    const fn as_pair(self) -> (&'static str, VerdictId) {
+    const fn as_pair(self) -> (&'static str, i64) {
         match self {
-            Self::Open(kind, verdict) => (kind.as_str(), verdict),
-            Self::Made(of) => (MADE, of),
+            Self::Decide(kind, of) => (kind.as_str(), of.0),
+            Self::Decided(of) => (DECIDED, of.0),
+            Self::Release(of) => (RELEASE, of.0),
+            Self::Released(of) => (RELEASED, of.0),
         }
     }
 }
@@ -127,7 +133,7 @@ pub struct Address {
     pub filter: Filter,
     pub picked: Option<TaskId>,
     pub opened: Option<AttachmentId>,
-    pub decision: Option<Decision>,
+    pub act: Option<Act>,
     pub unfolded: BTreeSet<TaskId>,
 }
 
@@ -138,7 +144,7 @@ impl Address {
             filter: Filter::All,
             picked: None,
             opened: None,
-            decision: None,
+            act: None,
             unfolded: BTreeSet::new(),
         }
     }
@@ -157,12 +163,12 @@ impl Address {
                 "task" => address.picked = task(),
                 "attachment" => address.opened = value.parse().ok().map(AttachmentId),
                 "unfolded" => address.unfolded.extend(task()),
-                _ => address.decision = Decision::from_pair(name, value).or(address.decision),
+                _ => address.act = Act::from_pair(name, value).or(address.act),
             }
         }
         if address.picked.is_none() {
             address.opened = None;
-            address.decision = None;
+            address.act = None;
         }
         address
     }
@@ -175,9 +181,9 @@ impl Address {
         Some(Self::from_query(view, query))
     }
 
-    pub fn deciding_nothing(&self) -> String {
+    pub fn doing_nothing(&self) -> String {
         let address = Self {
-            decision: None,
+            act: None,
             ..self.clone()
         };
         address.at(PANEL)
@@ -191,24 +197,43 @@ impl Address {
         let address = Self {
             picked: Some(task),
             opened: None,
-            decision: Some(Decision::Open(kind, verdict)),
+            act: Some(Act::Decide(kind, verdict)),
             ..self.clone()
         };
-        address.at(&words_id(kind, task))
+        address.at(&words_id(kind.as_str(), task))
     }
 
-    pub fn putting_off(&self, kind: DecisionKind) -> String {
+    pub fn releasing(&self, task: TaskId, claim: ClaimId) -> String {
         let address = Self {
-            decision: None,
+            picked: Some(task),
+            opened: None,
+            act: Some(Act::Release(claim)),
             ..self.clone()
         };
-        address.at(&open_id(kind))
+        address.at(&words_id(RELEASE, task))
+    }
+
+    pub fn released(&self, claim: ClaimId) -> String {
+        let address = Self {
+            opened: None,
+            act: Some(Act::Released(claim)),
+            ..self.clone()
+        };
+        address.at(RELEASED)
+    }
+
+    pub fn putting_off(&self, name: &str) -> String {
+        let address = Self {
+            act: None,
+            ..self.clone()
+        };
+        address.at(&open_id(name))
     }
 
     pub fn decided(&self, of: VerdictId) -> String {
         let address = Self {
             opened: None,
-            decision: Some(Decision::Made(of)),
+            act: Some(Act::Decided(of)),
             ..self.clone()
         };
         address.at(DECIDED)
@@ -219,7 +244,7 @@ impl Address {
             filter,
             picked: self.picked,
             opened: self.opened,
-            decision: self.decision,
+            act: self.act,
             ..Self::of(View::AllTasks)
         };
         address.at(fragment)
@@ -237,7 +262,7 @@ impl Address {
         let address = Self {
             picked: Some(task),
             opened: None,
-            decision: None,
+            act: None,
             ..self.clone()
         };
         address.at(PANEL)
@@ -263,7 +288,7 @@ impl Address {
         let address = Self {
             picked: None,
             opened: None,
-            decision: None,
+            act: None,
             ..self.clone()
         };
         address.at(focused)
@@ -293,9 +318,9 @@ impl Address {
         if let Some(attachment) = self.opened {
             add("attachment", &attachment.to_string());
         }
-        if let Some(decision) = self.decision {
-            let (name, verdict) = decision.as_pair();
-            add(name, &verdict.to_string());
+        if let Some(act) = self.act {
+            let (name, of) = act.as_pair();
+            add(name, &of.to_string());
         }
         for fold in &self.unfolded {
             add("unfolded", &fold.to_string());
@@ -317,12 +342,12 @@ pub fn attachment_id(attachment: AttachmentId) -> String {
     format!("attachment-{attachment}")
 }
 
-pub fn open_id(kind: DecisionKind) -> String {
-    format!("open-{}", kind.as_str())
+pub fn open_id(name: &str) -> String {
+    format!("open-{name}")
 }
 
-pub fn words_id(kind: DecisionKind, task: TaskId) -> String {
-    format!("{}-{task}-text", kind.as_str())
+pub fn words_id(name: &str, task: TaskId) -> String {
+    format!("{name}-{task}-text")
 }
 
 pub fn card_id(task: TaskId) -> String {
@@ -354,7 +379,7 @@ mod tests {
             filter: Filter::Ready,
             picked: Some(TaskId(7)),
             opened: None,
-            decision: None,
+            act: None,
             unfolded: [TaskId(1), TaskId(3)].into(),
         };
         assert_eq!(address, expected);
@@ -426,7 +451,7 @@ mod tests {
         let expected = "/tasks?filter=ready&task=7&send-back=12&unfolded=1#send-back-7-text";
         assert_eq!(link, expected);
         let address = Address::from_link(&link).unwrap();
-        assert_eq!(address.decision, Some(Decision::Open(send_back, verdict)));
+        assert_eq!(address.act, Some(Act::Decide(send_back, verdict)));
         for (link, expected) in [
             (
                 address.deciding(TaskId(7), DecisionKind::Reject, VerdictId(13)),
@@ -437,7 +462,7 @@ mod tests {
                 "/tasks?filter=ready&task=7&attachment=3&send-back=12&unfolded=1#panel",
             ),
             (
-                address.putting_off(send_back),
+                address.putting_off(send_back.as_str()),
                 "/tasks?filter=ready&task=7&unfolded=1#open-send-back",
             ),
             (
@@ -456,7 +481,7 @@ mod tests {
             assert_eq!(link, expected);
         }
         let read = Address::from_link(&address.decided(verdict));
-        assert_eq!(read.unwrap().decision, Some(Decision::Made(verdict)));
+        assert_eq!(read.unwrap().act, Some(Act::Decided(verdict)));
         for elsewhere in [
             "",
             "/sign-in",
@@ -465,6 +490,22 @@ mod tests {
         ] {
             assert_eq!(Address::from_link(elsewhere), None);
         }
+    }
+
+    #[test]
+    fn a_release_names_its_claim_and_takes_the_place_of_a_decision() {
+        let address = Address::from_query(View::InProgress, "task=7&send-back=12");
+        let link = address.releasing(TaskId(7), ClaimId(3));
+        assert_eq!(link, "/in-progress?task=7&release=3#release-7-text");
+        let address = Address::from_link(&link).unwrap();
+        assert_eq!(address.act, Some(Act::Release(ClaimId(3))));
+        let back = address.putting_off(RELEASE);
+        assert_eq!(back, "/in-progress?task=7#open-release");
+        assert_eq!(address.doing_nothing(), "/in-progress?task=7#panel");
+        let done = address.released(ClaimId(3));
+        assert_eq!(done, "/in-progress?task=7&released=3#released");
+        let address = Address::from_link(&done).unwrap();
+        assert_eq!(address.act, Some(Act::Released(ClaimId(3))));
     }
 
     #[test]
@@ -477,6 +518,9 @@ mod tests {
             "other=1",
             "attachment=31",
             "send-back=5",
+            "release=5",
+            "released=5",
+            "task=x&release=-",
             "approve=5",
             "reject=x&decided=&decided=1.5",
             "task=99999999999999999999",

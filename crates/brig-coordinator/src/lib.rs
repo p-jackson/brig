@@ -30,6 +30,8 @@ mod project;
 #[cfg(test)]
 mod random_calls;
 mod refusals;
+#[cfg(test)]
+mod releasing;
 mod reports;
 mod repositories;
 mod review_worktree;
@@ -83,8 +85,8 @@ pub use status::{COMMIT, Status, VERSION, VERSION_AND_COMMIT};
 pub use store::StoreError;
 pub use task::{
     AddedTasks, ChangeSize, Claim, DependenciesNotInLine, Dependency, DroppedTaskChange,
-    ImplementedChange, LatestChecks, LatestReview, OpenedPullRequest, Report, Task, TaskChange,
-    TaskSummary,
+    ImplementedChange, LatestChecks, LatestReview, OpenedPullRequest, PastClaim, Report, Task,
+    TaskChange, TaskSummary,
 };
 pub use verdicts::Verdict;
 pub use waiting::StuckReason;

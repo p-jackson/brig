@@ -1390,9 +1390,9 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - **One kanban for each Project, stacked,** all sharing the same columns: Plan, Implement, Checks and Self-review, Waiting for you, Opening. A report Task's investigate Stage sits under Implement.
 - **Which column a Task sits in** follows the Stage it shows (see [A Task's state](#a-tasks-state)). Checks and Self-review share a column because a Change goes round between them.
 - **The Verdict Stage has no column of its own.** A Task in it sits under Checks and Self-review, and its card reads "Verdict" where the Change and round would be. It lasts one subagent's run and leaves for Opening or Waiting for you.
-- **Waiting for you** holds both a "review first" Verdict and a stuck Worker, told apart on the card.
+- **Waiting for you** holds both a "review first" Verdict and a stuck Worker, told apart on the card. A stuck Worker's Task sits there whatever its Stage, which its card then names, so the column and the count of Tasks waiting for the Operator agree. A Worker that is only silent asks nothing: its Task keeps its column and is not counted.
 - **Opening** is the open Stage. It holds an approved Task until its pull requests are reported, which is where "approved, not yet opened" shows.
-- **A card** shows the title, the Change and round, which checks and reviews passed, its Worker, its Ticket identifier, why it waits, and which Tasks it holds up. For a waiting or approved Task the review marks cover every Change, and one that did not pass wins. A silent Worker is marked on the card.
+- **A card** shows the title, the Change and round, which checks and reviews passed, its Worker, its Ticket identifier, why it waits, and which Tasks it holds up. For a waiting or approved Task the review marks cover every Change, and one that did not pass wins. A silent Worker is marked on the card. A stuck one is too, without its question, which is in the panel.
   - A mark counts for as long as its result does. While the Stage is about one Change, only that one is marked, and a check or review with no result that counts has no mark. Where the marks cover every Change, one that is missing on any of them shows as not done. There are none straight after a send-back.
   - A card never says that something passed when it did not run. Checks that were "none found" and an interface review that "could not run" get a Change through, and the card shows each in those words with a sign of its own. Where the marks cover every Change, the least reassuring result shows: not passed, then not done, could not run, none found, passed.
   - A review that a Change does not need is marked only when its last result is not a pass. It stays, as not done once it no longer counts, until that review is done again. What stands beside an approval follows the same rule.
@@ -1414,7 +1414,8 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - **A table of Changes** with Risk Level, commit, size, the files to read, and each check's and review's latest result and round. A Verdict may leave the Changes above a failing one unbuilt, so the table has rows with no commit. The interface review has a third result, "could not run".
 - **The Attachments, read as documents.** They are grouped into the whole Task and each Change, each with its label, first summary line and result. Opening one replaces the overview, with Previous, Next and a way back. A result in the table of Changes opens its document. Results from earlier rounds stay in the list, dimmed. Every document says who wrote it.
 - **Checks and Self-review results are presented as the Worker's own account.**
-- **Stuck.** Every stuck reason is kept with its time, and the panel shows the Worker's question and which Worker's pane to answer it in.
+- **Stuck.** Every stuck reason is kept with its time, and the panel shows the Worker's question and which Worker's pane to answer it in. With no pane open it gives `brig worker open <worker>` to copy.
+  - A reason is shown as plain text, with hidden characters written out, under the name of the Worker that wrote it. One given before the Worker confirmed its start says so, and that `brig-worker` itself gives one when its reset fails. It comes from inside the Sandbox either way, so Brig cannot tell the two apart.
 - **A Task's history** of host-side changes, each with its door.
 - **A Usage section.**
   - One row for each Stage with its Change, then the two buckets a Task can have (waiting for the Operator, and no Move followed), then a total.
@@ -1432,6 +1433,8 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - **Approving a Task whose Worker has no Session listening** says so at that moment and shows `brig worker open <worker>`.
 - **No guidance from the board.** The Operator answers a stuck Worker in its pane, or through `brig task guide`.
 - **Release,** for a stuck or silent Worker, after a warning that unpushed work is lost. It has an optional box for a reason.
+  - It is not a Decision, and its box has the protection that a Decision's has. The warning is inside the button.
+  - **It names the Claim that the page showed.** The Coordinator refuses it once that Claim has ended, or when its Worker is neither stuck nor silent at that moment. `brig task release` keeps its own rules.
 
 ### Follow-ups
 
@@ -1449,7 +1452,8 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 
 ### Workers
 
-- Each Worker shows whether it has no pane, an open pane, or a loop, and how long it has been idle.
+- Each Worker shows whether it has no pane, an open pane, or a loop, and how long it has been idle. They stand in one list under the kanbans of In progress, with the Task each one holds, and there a Worker is also marked as unfinished, being removed or "port taken".
+- For the first 5 seconds after the Coordinator started the board says that the pane is not known yet, because every holder is still calling again.
 - **Silent** is shown on the card and in the panel.
 
 ### Links

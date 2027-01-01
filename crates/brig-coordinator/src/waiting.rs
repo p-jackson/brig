@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use brig_domain::{AttachmentId, NewStuckReason, NewWait, TaskId};
+use brig_domain::{AttachmentId, ClaimId, NewStuckReason, NewWait, TaskId};
 use jiff::Timestamp;
 use tokio::sync::{Notify, watch};
 
@@ -12,12 +12,19 @@ use crate::{Coordinator, Update};
 /// What a Worker said when it could not carry on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StuckReason {
+    /// The Claim it was said under.
+    pub claim: ClaimId,
     /// The name of the Worker.
     pub worker: String,
     /// When it said so.
     pub at: Timestamp,
     /// The reason, as it was written.
     pub text: String,
+    /// When the Worker carried on, when it did. None also when the Claim ended first.
+    pub ended_at: Option<Timestamp>,
+    /// Whether it was said before the start on the Task was confirmed, as `brig-worker` does when
+    /// the reset before a Task fails.
+    pub is_before_start: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +270,37 @@ pub mod tests {
         let expected = [(2, "A"), (4, "B"), (5, "A"), (6, "A")];
         let expected = expected.map(|(at, text)| ("ada".to_owned(), at, text.to_owned()));
         assert_eq!(said(coordinator, task).await, expected);
+    }
+
+    #[tokio::test]
+    async fn a_reason_says_under_which_claim_it_was_given_and_when_it_ended() {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let served = served(clock).await;
+        let coordinator = &served.coordinator;
+        let task = add(coordinator, "web", Priority::Normal, &[]).await;
+        let ada = live(coordinator, "ada").await;
+        next(coordinator, ada).await.unwrap();
+        say_stuck(coordinator, ada, task, "No reset").await.unwrap();
+        time.pass(MINUTE);
+        coordinator.resume(ada, TaskId(task)).await.unwrap();
+        assert_eq!(start(coordinator, ada).await, task);
+        say_stuck(coordinator, ada, task, "Why?").await.unwrap();
+        release(coordinator, task).await.unwrap();
+        start(coordinator, ada).await;
+        say_stuck(coordinator, ada, task, "How?").await.unwrap();
+        let task = coordinator.task(TaskId(task)).await.unwrap();
+        let current = task.summary.claim.unwrap().id;
+        let reasons = task.stuck_reasons.into_iter().map(|reason| {
+            let is_current = reason.claim == current;
+            let ended_at = reason.ended_at.map(Timestamp::as_second);
+            (reason.text, is_current, ended_at, reason.is_before_start)
+        });
+        let expected = [
+            ("No reset".to_owned(), false, Some(60), true),
+            ("Why?".to_owned(), false, None, false),
+            ("How?".to_owned(), true, None, false),
+        ];
+        assert_eq!(reasons.collect::<Vec<_>>(), expected);
     }
 
     #[tokio::test]

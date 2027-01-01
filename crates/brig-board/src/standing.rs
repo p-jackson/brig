@@ -123,12 +123,13 @@ pub fn numbered(tasks: &[TaskId]) -> String {
 pub mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use brig_domain::{Priority, Progress, TaskKind};
+    use brig_domain::{ClaimId, Priority, Progress, TaskKind};
 
     use super::*;
 
     pub fn claim(stage: Option<Stage>, round: Option<u32>) -> Claim {
         Claim {
+            id: ClaimId(5),
             worker: "ada".into(),
             progress: Progress {
                 stage,

@@ -1,6 +1,6 @@
 use std::io::{self, ErrorKind, IoSlice};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
@@ -11,8 +11,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tonic::transport::Server;
 use tonic::transport::server::Connected;
 
-use crate::Clock;
+use crate::feed::Feed;
 use crate::refusals::{Detail, Recorder};
+use crate::{Clock, Update};
 
 const BETWEEN_PINGS: Duration = Duration::from_secs(30);
 const TIME_TO_ANSWER_A_PING: Duration = Duration::from_secs(20);
@@ -71,7 +72,7 @@ impl Admission {
         let mut cut = self.cut.clone();
         Some(Connection {
             io,
-            caller: Caller(Arc::new(())),
+            caller: Caller::default(),
             handshake_time_is_up: Some(Box::pin(async move {
                 clock
                     .sleep_since(admitted_at, TIME_TO_FINISH_THE_HANDSHAKE)
@@ -91,8 +92,25 @@ impl Admission {
     }
 }
 
-#[derive(Clone)]
-pub struct Caller(pub Arc<()>);
+#[derive(Clone, Default)]
+pub struct Caller(pub Arc<Presence>);
+
+#[derive(Default)]
+pub struct Presence(OnceLock<Feed>);
+
+impl Presence {
+    pub fn tell_when_it_ends(&self, feed: &Feed) {
+        self.0.get_or_init(|| feed.clone());
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        if let Some(feed) = self.0.get() {
+            feed.tell(Update::Panes);
+        }
+    }
+}
 
 pub struct Connection<C> {
     io: C,

@@ -536,6 +536,25 @@ pub enum ChangeError {
         /// Where it stands.
         state: TaskState,
     },
+    /// A release at the board named another Claim than the one its Task is held under.
+    #[error("the Worker `{worker}` holds Task {task} now, under a later Claim than the one named")]
+    NotTheCurrentClaim {
+        /// The Task.
+        task: TaskId,
+        /// The name of the Worker that holds it.
+        worker: String,
+    },
+    /// A Task was to be released at the board whose Worker is neither stuck nor silent.
+    #[error(
+        "the Worker `{worker}` is neither stuck nor silent, so Task {task} is not released from \
+         the board"
+    )]
+    WorkerCarriesOn {
+        /// The Task.
+        task: TaskId,
+        /// The name of the Worker that holds it.
+        worker: String,
+    },
     /// A Task that waits for no review was to be approved, sent back or rejected.
     #[error(
         "Task {task} is {}, and only a Task that waits for review can be approved, sent back or \

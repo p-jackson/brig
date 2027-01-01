@@ -14,11 +14,12 @@ use crate::address::{
     Address, Filter, IN_PROGRESS, View as BoardView, card_id, counts_id, project_id, row_id,
 };
 use crate::all_tasks::no_tasks_yet;
-use crate::decisions::only_on_a_verdict_there_is;
+use crate::decisions::only_on_what_there_is;
 use crate::page::frame;
 use crate::results::{examined, outcome_in_words};
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{is_held_up_by, numbered, stage_in_words};
+use crate::workers::workers;
 
 const MOST_HELD_UP_NAMED: usize = 5;
 
@@ -31,10 +32,14 @@ async fn first_view(cx: &Cx) -> Result<SeeOther> {
 async fn in_progress(cx: &Cx) -> Result<impl View> {
     let query = uri(cx).query().unwrap_or_default();
     let address = Address::from_query(BoardView::InProgress, query);
-    only_on_a_verdict_there_is(cx, &address).await?;
-    let shown = address.clone();
+    only_on_what_there_is(cx, &address).await?;
+    let (shown, held) = (address.clone(), address.clone());
     Ok(view! {
-        frame(address: address, kanbans(address: shown))
+        frame(
+            address: address,
+            kanbans(address: shown)
+            workers(address: held)
+        )
     })
 }
 
@@ -56,8 +61,11 @@ impl Column {
         Self::Opening,
     ];
 
-    const fn of(stage: Option<Stage>) -> Self {
-        match stage {
+    const fn of(claim: &Claim) -> Self {
+        if claim.is_stuck {
+            return Self::WaitingForYou;
+        }
+        match claim.progress.stage {
             Some(Stage::Plan) => Self::Plan,
             Some(Stage::Implement | Stage::Investigate) => Self::Implement,
             Some(Stage::Checks | Stage::SelfReview | Stage::Verdict) => Self::ChecksAndSelfReview,
@@ -102,6 +110,9 @@ struct Card {
     title: String,
     place: Option<Place>,
     waits: Option<String>,
+    is_stuck: bool,
+    stuck_at: Option<&'static str>,
+    is_silent: bool,
     marks: BTreeMap<Examination, Outcome>,
     holds_up: Option<String>,
     worker: String,
@@ -118,13 +129,16 @@ impl Card {
     fn of(task: &TaskSummary, claim: &Claim, all: &[TaskSummary]) -> Self {
         let held_up = all.iter().filter(|other| is_held_up_by(other, task.id));
         let held_up: Vec<_> = held_up.map(|other| other.id).collect();
-        let column = Column::of(claim.progress.stage);
+        let stage = claim.progress.stage;
         Self {
             id: task.id,
-            column,
+            column: Column::of(claim),
             title: task.title.clone(),
             place: Place::of(claim),
-            waits: (column == Column::WaitingForYou).then(|| why_it_waits(&claim.causes)),
+            waits: stage.is_none().then(|| why_it_waits(&claim.causes)),
+            is_stuck: claim.is_stuck,
+            stuck_at: stage.filter(|_| claim.is_stuck).map(stage_in_words),
+            is_silent: claim.is_worker_silent,
             marks: claim.marks.clone(),
             holds_up: (!held_up.is_empty()).then(|| a_few(&held_up)),
             worker: claim.worker.clone(),
@@ -224,7 +238,7 @@ async fn read(cx: &Cx, updates: &SignedInUpdates<'_>) -> Result<Vec<Project>> {
 }
 
 const fn changes_a_card(update: Update) -> bool {
-    matches!(update, Update::Task(_) | Update::Project)
+    matches!(update, Update::Task(_) | Update::Project | Update::Silence)
 }
 
 #[component]
@@ -344,6 +358,15 @@ async fn card(cx: &Cx, card: &Card, address: &Address) -> Result<impl View> {
                 if let Some(waits) = &card.waits {
                     <span class="waits">(waits)</span>
                 }
+                if card.is_stuck {
+                    <span class="waits">"Stuck, has a question"</span>
+                }
+                if let Some(stage) = card.stuck_at {
+                    <span class="dim">"Stage: " (stage)</span>
+                }
+                if card.is_silent {
+                    <span class="waits">"Worker silent"</span>
+                }
                 if !card.marks.is_empty() {
                     <span class="marks">
                         for (&examination, &outcome) in &card.marks {
@@ -403,7 +426,7 @@ mod tests {
     }
 
     impl Pages {
-        async fn worker(&self, name: &str) -> i64 {
+        pub async fn worker(&self, name: &str) -> i64 {
             let worker = NewWorker {
                 name: Some(name.parse().unwrap()),
                 repository: None,
@@ -415,7 +438,7 @@ mod tests {
             registered.await.unwrap().worker
         }
 
-        async fn confirm(&self, name: &str) {
+        pub async fn confirm(&self, name: &str) {
             let name = name.parse().unwrap();
             let confirmed = self.coordinator.confirm_worker(&name, Door::Socket);
             confirmed.await.unwrap();
@@ -502,6 +525,34 @@ mod tests {
         let shown = card(&approved);
         assert_eq!(shown.column, Column::Opening);
         assert_eq!(shown.place, Some(Place::Words("Approved, not yet opened")));
+    }
+
+    #[test]
+    fn a_stuck_card_waits_for_you_and_says_where_its_task_stood() {
+        let stuck = |stage| Claim {
+            is_stuck: true,
+            ..at(stage, None, None)
+        };
+        let shown = card(&stuck(Some(Stage::Plan)));
+        assert_eq!(shown.column, Column::WaitingForYou);
+        assert_eq!((shown.is_stuck, shown.stuck_at), (true, Some("Plan")));
+        assert_eq!((shown.waits, shown.is_silent), (None, false));
+        let shown = card(&Claim {
+            is_worker_silent: true,
+            ..stuck(Some(Stage::Open))
+        });
+        assert_eq!(shown.column, Column::WaitingForYou);
+        assert!(shown.is_silent);
+        let shown = card(&stuck(None));
+        assert_eq!((shown.is_stuck, shown.stuck_at), (true, None));
+        assert_eq!(shown.waits.as_deref(), Some("Review first"));
+        let silent = Claim {
+            is_worker_silent: true,
+            ..at(Some(Stage::Plan), None, None)
+        };
+        let shown = card(&silent);
+        assert_eq!(shown.column, Column::Plan);
+        assert!(shown.is_silent && !shown.is_stuck);
     }
 
     #[test]

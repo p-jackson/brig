@@ -516,6 +516,8 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::FollowUpDealtWith(_)
         | ChangeError::TaskEnded { .. }
         | ChangeError::TaskNotClaimed { .. }
+        | ChangeError::NotTheCurrentClaim { .. }
+        | ChangeError::WorkerCarriesOn { .. }
         | ChangeError::TaskNotWaitingForReview { .. }
         | ChangeError::NotTheCurrentVerdict { .. }
         | ChangeError::NotBuilt { .. }

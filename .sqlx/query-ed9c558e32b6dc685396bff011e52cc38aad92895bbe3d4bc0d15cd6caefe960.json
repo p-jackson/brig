@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT workers.name AS worker, claims.lost_as AS \"lost_as: ClaimEnd\"\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.id = ?1 AND claims.task_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "worker",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "lost_as: ClaimEnd",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "lost_as"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "ed9c558e32b6dc685396bff011e52cc38aad92895bbe3d4bc0d15cd6caefe960"
+}
