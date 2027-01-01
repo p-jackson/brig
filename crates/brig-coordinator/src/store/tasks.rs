@@ -1,6 +1,6 @@
 use brig_domain::{
-    ClaimId, NewTask, NewTasks, NotAName, RiskLevel, TaskAndReason, TaskEdit, TaskEnd, TaskFields,
-    TaskFilter, TaskId, TaskKind, TaskState,
+    ClaimId, HeldUp, NewTask, NewTasks, NotAName, RiskLevel, ShownClaim, TaskAndReason, TaskEdit,
+    TaskEnd, TaskFields, TaskFilter, TaskId, TaskKind, TaskState,
 };
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteExecutor};
@@ -192,7 +192,7 @@ impl Store {
     pub async fn release_claim(
         &self,
         release: &TaskAndReason,
-        claim: ClaimId,
+        claim: ShownClaim,
         silence: &Silence<'_>,
     ) -> Result<Option<i64>, ChangeError> {
         self.release(release, Some(claim), silence, Door::Board)
@@ -202,7 +202,7 @@ impl Store {
     async fn release(
         &self,
         release: &TaskAndReason,
-        named: Option<ClaimId>,
+        shown: Option<ShownClaim>,
         silence: &Silence<'_>,
         door: Door,
     ) -> Result<Option<i64>, ChangeError> {
@@ -213,13 +213,13 @@ impl Store {
             let state = task.state;
             return Err(ChangeError::TaskNotClaimed { task: id, state });
         };
-        if let Some(named) = named {
+        if let Some(shown) = shown {
             let worker = claim.worker.clone();
-            if claim.id != named {
+            if claim.id != shown.id {
                 return Err(ChangeError::NotTheCurrentClaim { task: id, worker });
             }
-            if !claim.is_stuck && !claim.is_worker_silent {
-                return Err(ChangeError::WorkerCarriesOn { task: id, worker });
+            if !shown.held_up.still_stands(claim.held_up) {
+                return Err(ChangeError::NoLongerHeldUp { task: id, worker });
             }
         }
         let waited = worker_waiting_for_review(&mut transaction, id).await?;
@@ -552,9 +552,10 @@ pub async fn summaries(
                    AS "cancelled_dependencies!: Json<Vec<i64>>",
                workers.name AS "holder?", workers.id AS "holder_id?",
                claims.id AS "claim_id?",
-               EXISTS (SELECT 1 FROM stuck_reasons
-                       WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
-                   AS "is_stuck!: bool"
+               workers.last_check_in_at_ms,
+               (SELECT min(stuck_reasons.id) FROM stuck_reasons
+                WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
+                   AS "stuck?: i64"
            FROM tasks JOIN projects ON projects.id = tasks.project_id
                LEFT JOIN repositories ON repositories.id = tasks.repository_id
                LEFT JOIN claims ON claims.task_id = tasks.id AND claims.ended_at_ms IS NULL
@@ -578,8 +579,13 @@ pub async fn summaries(
             Some((claim, (worker, id))) => {
                 let is_silent = silence.is_silent(id);
                 let claim = claim_of(connection, claim, kind, worker, is_silent).await?;
+                let last_check_in = row.last_check_in_at_ms;
                 claim.map(|claim| Claim {
-                    is_stuck: row.is_stuck,
+                    is_stuck: row.stuck.is_some(),
+                    held_up: HeldUp {
+                        stuck: row.stuck,
+                        silent_since_ms: last_check_in.filter(|_| claim.is_worker_silent),
+                    },
                     ..claim
                 })
             }
@@ -639,6 +645,7 @@ async fn claim_of(
         marks,
         causes: causes_waited_for(connection, claim).await?,
         is_stuck: false,
+        held_up: HeldUp::default(),
         sent_back: sent_back(connection, claim).await?,
         approved: approved(connection, claim).await?,
         was_approval_dropped: was_approval_dropped(connection, claim).await?,

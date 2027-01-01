@@ -200,7 +200,7 @@ fn a_worker_with_nothing_to_do_gets_no_session() {
             .stderr_eq("");
     }
     assert!(stand_in.calls().unwrap().is_empty());
-    assert_eq!(pane_of_ada(&home).unwrap(), "no pane");
+    wait_for_pane(&home, "no pane").unwrap();
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn a_claimable_task_gets_one_session_that_holds_the_pane() {
         let name = OsStr::new("SSH_AUTH_SOCK");
         assert!(!call.environment.contains_key(name));
     }
-    assert_eq!(pane_of_ada(&home).unwrap(), "no pane");
+    wait_for_pane(&home, "no pane").unwrap();
 }
 
 #[test]

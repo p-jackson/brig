@@ -387,7 +387,7 @@ pub mod tests {
             last_check_in_at: None,
             quiet_for: None,
             is_listening: false,
-            pane: PaneStanding::NoPane,
+            pane: PaneStanding::NotKnownYet,
             port: first.port,
             task: None,
             is_silent: false,

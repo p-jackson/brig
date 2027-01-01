@@ -74,14 +74,18 @@ fn most_bytes_of_a_form(coordinator: &Coordinator) -> usize {
 
 #[cfg(test)]
 pub mod tests {
+    use std::cell::Cell;
+    use std::fmt::Display;
     use std::path::PathBuf;
     use std::time::Duration;
-    use std::{env, fs};
+    use std::{env, fs, thread};
 
     use brig_coordinator::{COMMIT, Clock, ClockHands, Paths, VERSION, with_coordinator};
-    use brig_domain::TaskId;
+    use brig_domain::{TaskFilter, TaskId};
+    use brig_testkit::build_scenario;
     use hyper::http::request::Builder;
     use jiff::Timestamp;
+    use tokio::runtime;
     use topcoat::Result;
     use topcoat::asset::{AssetConfig, Manifest, ManifestEntry, RawAsset};
     use topcoat::context::{Cx, context};
@@ -89,12 +93,15 @@ pub mod tests {
     use topcoat::router::request::Request;
     use topcoat::router::{Body, HeaderMap, HeaderName, Method, StatusCode, header, to_bytes};
 
+    use topcoat::runtime::RUNTIME_HEADER;
     use topcoat::view::{View, view};
 
     use super::*;
     use crate::all_tasks::tests::part;
 
     const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+    const A_SMALL_STACK: usize = 1536 * 1024;
 
     #[page("/panics")]
     async fn panics(cx: &Cx) -> Result<impl View> {
@@ -174,8 +181,17 @@ pub mod tests {
             answer
         }
 
-        pub fn seal(&self, act: &str, task: i64, of: i64) -> String {
+        pub fn seal(&self, act: &str, task: i64, of: impl Display) -> String {
             self.seals.of(&self.session, act, TaskId(task), of)
+        }
+
+        pub async fn read_in_use(&self, path: &str) -> String {
+            let request = self.signed_in(Method::POST, path);
+            let request = request.header(header::CONTENT_TYPE, "application/json");
+            let request = request.header(RUNTIME_HEADER.clone(), "true");
+            let answer = self.send(request, r#"{"signals":{}}"#).await;
+            assert_eq!(answer.status, StatusCode::OK, "{path}");
+            answer.body
         }
 
         pub async fn ask(&self, method: Method, path: &str) -> Answer {
@@ -220,9 +236,13 @@ pub mod tests {
 
     pub async fn on_pages(act: impl AsyncFnOnce(Pages)) {
         let home = tempfile::tempdir().unwrap();
-        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
-        let paths = Paths::under(home.path());
-        let opened = home.path().join("opened");
+        on_pages_of(home.path(), Timestamp::UNIX_EPOCH, act).await;
+    }
+
+    async fn on_pages_of(home: &Path, now: Timestamp, act: impl AsyncFnOnce(Pages)) {
+        let (time, clock) = Clock::set_at(now);
+        let paths = Paths::under(home);
+        let opened = home.join("opened");
         let config = format!("browser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]");
         fs::write(paths.config_file(), config).unwrap();
         with_coordinator(&paths, clock, async |coordinator| {
@@ -279,6 +299,61 @@ pub mod tests {
             }
         })
         .await;
+    }
+
+    async fn every_box_is_open_once(pages: &Pages) -> usize {
+        pages.time.pass(Duration::from_mins(15));
+        let everything = TaskFilter::default();
+        let tasks = pages.coordinator.tasks(&everything).await.unwrap();
+        let mut boxes = 0;
+        for summary in tasks {
+            let task = pages.coordinator.task(summary.id).await.unwrap();
+            let attachments = task
+                .attachments
+                .iter()
+                .map(|it| format!("attachment={}", it.id));
+            let mut shown = vec![String::new()];
+            shown.extend(attachments);
+            if let Some(verdict) = &task.verdict {
+                let kinds = ["approve", "send-back", "reject"];
+                shown.extend(kinds.map(|kind| format!("{kind}={}", verdict.id)));
+            }
+            if let Some(claim) = &task.summary.claim {
+                let claim = crate::release::shown(claim);
+                shown.push(format!("release={claim}"));
+            }
+            for view in ["/in-progress", "/tasks"] {
+                for shown in &shown {
+                    let path = format!("{view}?task={}&{shown}", summary.id);
+                    let page = pages.read_in_use(&path).await;
+                    boxes += page.matches("data-box=").count();
+                }
+            }
+        }
+        boxes
+    }
+
+    #[test]
+    fn every_page_is_drawn_on_a_much_smaller_stack_than_the_coordinators() {
+        for (scenario, fewest_boxes) in [("verdicts", 20), ("all-tasks", 6)] {
+            let home = tempfile::tempdir().unwrap();
+            build_scenario(scenario, &Paths::under(home.path())).unwrap();
+            let draws = move || {
+                let boxes = Cell::new(0);
+                let draws = on_pages_of(home.path(), Timestamp::now(), async |pages| {
+                    boxes.set(every_box_is_open_once(&pages).await);
+                });
+                let runtime = runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(Box::pin(draws));
+                boxes.get()
+            };
+            let thread = thread::Builder::new().stack_size(A_SMALL_STACK);
+            let boxes = thread.spawn(draws).unwrap().join().unwrap();
+            assert!(boxes >= fewest_boxes, "{scenario} has {boxes} boxes");
+        }
     }
 
     #[tokio::test]

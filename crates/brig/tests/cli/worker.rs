@@ -750,7 +750,7 @@ fn workers_are_listed_with_what_they_hold_and_the_state_of_their_sandboxes() {
     let (home, ada) = home_with_a_held_task().unwrap();
     let grace = one_pending_worker(home.paths(), "grace").unwrap();
     let _taken = TcpListener::bind(("127.0.0.1", ada.port)).unwrap();
-    let _coordinator = home.start_coordinator().unwrap();
+    let _coordinator = home.start_coordinator_with_set_clock().unwrap();
     let stand_in = SbxStandIn::new().unwrap();
     let listing = r#"[{ "name": "brig-ada", "status": "running" }]"#;
     for _ in 0..2 {
@@ -766,7 +766,7 @@ ada
   Task: 1
   Last check-in: [..]
   Listening: no
-  Pane: no pane
+  Pane: not known yet
   Sandbox: brig-ada, running
   brig-worker: [VERSION]
   Kit hash: {hash}
@@ -776,7 +776,7 @@ grace
   Task: none
   Last check-in: never
   Listening: no
-  Pane: no pane
+  Pane: not known yet
   Sandbox: brig-grace, missing
   brig-worker: [VERSION]
   Kit hash: {hash}
@@ -798,7 +798,7 @@ grace
             "is_silent": false,
             "last_check_in_at_ms": null,
             "is_listening": false,
-            "pane": "no_pane",
+            "pane": "not_known_yet",
             "sandbox": { "name": "brig-ada", "state": "running" },
             "brig_worker_version": "0.1.0",
             "kit_hash": "0".repeat(64),
@@ -809,7 +809,7 @@ grace
             "port": grace.port,
             "is_silent": false,
             "is_listening": false,
-            "pane": "no_pane",
+            "pane": "not_known_yet",
             "sandbox": { "name": "brig-grace", "state": "missing" },
             "brig_worker_version": "0.1.0",
             "kit_hash": "0".repeat(64),

@@ -526,7 +526,7 @@ impl Driven {
             }
             ("stuck_reasons", false) => {
                 let ends_it = is_a_move || matches!(request, Request::Resume(_));
-                is_accepted && ends_it && is_own_claim() && only(&["ended_at_ms"])
+                is_accepted && ends_it && is_own_claim() && only(&["ended_at_ms", "ended_by"])
             }
             ("watched_path_matches", _) => {
                 is_a_move && is_own_claim() && matches!(request, Request::Implement(_))

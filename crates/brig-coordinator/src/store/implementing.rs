@@ -20,6 +20,7 @@ use crate::git::{Fetched, GitError};
 use crate::implementing::{
     Begun, EarlierBuild, Implemented, ToFetch, base_below, base_holds, not_fetched, refused,
 };
+use crate::waiting::StuckEnd;
 
 impl Store {
     pub async fn begin_implement(
@@ -111,7 +112,7 @@ impl Store {
         for path in &matched {
             record_match(&mut call.transaction, claim, &built.change, path, id).await?;
         }
-        end_being_stuck(&mut call.transaction, claim, at).await?;
+        end_being_stuck(&mut call.transaction, claim, StuckEnd::Worker, at).await?;
         let implemented = implemented(&mut call.transaction, held, made).await?;
         keep.await.map_err(|error| {
             let reason = not_fetched(made.task, &error);

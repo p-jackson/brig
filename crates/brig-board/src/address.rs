@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use brig_coordinator::TaskSummary;
-use brig_domain::{AttachmentId, ClaimId, DecisionKind, TaskId, TaskState, VerdictId};
+use brig_domain::{AttachmentId, ClaimId, DecisionKind, ShownClaim, TaskId, TaskState, VerdictId};
 
 pub const IN_PROGRESS: &str = "/in-progress";
 pub const ALL_TASKS: &str = "/tasks";
@@ -102,27 +102,27 @@ impl Filter {
 pub enum Act {
     Decide(DecisionKind, VerdictId),
     Decided(VerdictId),
-    Release(ClaimId),
+    Release(ShownClaim),
     Released(ClaimId),
 }
 
 impl Act {
     fn from_pair(name: &str, value: &str) -> Option<Self> {
-        let of = value.parse().ok()?;
+        let of = || value.parse().ok();
         match name {
-            DECIDED => Some(Self::Decided(VerdictId(of))),
-            RELEASE => Some(Self::Release(ClaimId(of))),
-            RELEASED => Some(Self::Released(ClaimId(of))),
-            _ => Some(Self::Decide(name.parse().ok()?, VerdictId(of))),
+            DECIDED => Some(Self::Decided(VerdictId(of()?))),
+            RELEASE => Some(Self::Release(value.parse().ok()?)),
+            RELEASED => Some(Self::Released(ClaimId(of()?))),
+            _ => Some(Self::Decide(name.parse().ok()?, VerdictId(of()?))),
         }
     }
 
-    const fn as_pair(self) -> (&'static str, i64) {
+    fn as_pair(self) -> (&'static str, String) {
         match self {
-            Self::Decide(kind, of) => (kind.as_str(), of.0),
-            Self::Decided(of) => (DECIDED, of.0),
-            Self::Release(of) => (RELEASE, of.0),
-            Self::Released(of) => (RELEASED, of.0),
+            Self::Decide(kind, of) => (kind.as_str(), of.to_string()),
+            Self::Decided(of) => (DECIDED, of.to_string()),
+            Self::Release(of) => (RELEASE, of.to_string()),
+            Self::Released(of) => (RELEASED, of.to_string()),
         }
     }
 }
@@ -203,7 +203,7 @@ impl Address {
         address.at(&words_id(kind.as_str(), task))
     }
 
-    pub fn releasing(&self, task: TaskId, claim: ClaimId) -> String {
+    pub fn releasing(&self, task: TaskId, claim: ShownClaim) -> String {
         let address = Self {
             picked: Some(task),
             opened: None,
@@ -320,7 +320,7 @@ impl Address {
         }
         if let Some(act) = self.act {
             let (name, of) = act.as_pair();
-            add(name, &of.to_string());
+            add(name, &of);
         }
         for fold in &self.unfolded {
             add("unfolded", &fold.to_string());
@@ -368,6 +368,8 @@ pub fn fold_id(fold: TaskId) -> String {
 
 #[cfg(test)]
 mod tests {
+    use brig_domain::HeldUp;
+
     use super::*;
 
     #[test]
@@ -495,10 +497,20 @@ mod tests {
     #[test]
     fn a_release_names_its_claim_and_takes_the_place_of_a_decision() {
         let address = Address::from_query(View::InProgress, "task=7&send-back=12");
-        let link = address.releasing(TaskId(7), ClaimId(3));
-        assert_eq!(link, "/in-progress?task=7&release=3#release-7-text");
+        let claim = ShownClaim {
+            id: ClaimId(3),
+            held_up: HeldUp {
+                stuck: Some(12),
+                silent_since_ms: Some(900_000),
+            },
+        };
+        let link = address.releasing(TaskId(7), claim);
+        assert_eq!(
+            link,
+            "/in-progress?task=7&release=3.12.900000#release-7-text"
+        );
         let address = Address::from_link(&link).unwrap();
-        assert_eq!(address.act, Some(Act::Release(ClaimId(3))));
+        assert_eq!(address.act, Some(Act::Release(claim)));
         let back = address.putting_off(RELEASE);
         assert_eq!(back, "/in-progress?task=7#open-release");
         assert_eq!(address.doing_nothing(), "/in-progress?task=7#panel");

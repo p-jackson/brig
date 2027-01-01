@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use brig_domain::{
-    ClaimId, HistoryFilter, NewTasks, ProjectName, ProjectRename, TaskAndReason, TaskEdit,
+    HistoryFilter, NewTasks, ProjectName, ProjectRename, ShownClaim, TaskAndReason, TaskEdit,
     TaskFilter, TaskId,
 };
 use jiff::Timestamp;
@@ -191,13 +191,13 @@ impl Coordinator {
     }
 
     /// Releases a Task for the Operator at the board: ends the Claim that the page showed, and
-    /// records it. Refused when another Claim is the current one, and when its Worker is neither
-    /// stuck nor silent. Once begun this runs to its end, also when the caller stops waiting for
-    /// it.
+    /// records it. Refused when another Claim is the current one, and when nothing of what the page
+    /// showed holds its Worker up any more, whatever holds it up now. Once begun this runs to its
+    /// end, also when the caller stops waiting for it.
     pub async fn release_claim(
         self: &Arc<Self>,
         release: &TaskAndReason,
-        claim: ClaimId,
+        claim: ShownClaim,
     ) -> Result<(), ChangeError> {
         let (coordinator, release) = (Arc::clone(self), release.clone());
         to_its_end(async move {
@@ -222,7 +222,7 @@ impl Coordinator {
     pub async fn claim(
         &self,
         task: TaskId,
-        claim: ClaimId,
+        claim: ShownClaim,
     ) -> Result<Option<PastClaim>, ReadError> {
         Ok(self.store.claim(task, claim).await?)
     }

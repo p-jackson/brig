@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE stuck_reasons SET ended_at_ms = ?1, ended_by = ?2\n         WHERE claim_id = ?3 AND ended_at_ms IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "802b15f0ee7d3de1c55c193d48c76eb29223d5a1a62dfbf03e70634d8589b473"
+}

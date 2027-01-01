@@ -9,49 +9,29 @@ use crate::address::Address;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::status::whole_minutes;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pane {
-    NotKnownYet,
-    None,
-    Open,
-    Looping,
-}
-
-impl Pane {
-    const fn of(standing: PaneStanding, are_known: bool) -> Self {
-        match standing {
-            PaneStanding::PaneOpen => Self::Open,
-            PaneStanding::Looping => Self::Looping,
-            PaneStanding::NoPane if are_known => Self::None,
-            PaneStanding::NoPane => Self::NotKnownYet,
-        }
-    }
-
-    pub const fn in_words(self) -> &'static str {
-        match self {
-            Self::NotKnownYet => "pane not known yet",
-            Self::None => "no pane",
-            Self::Open => "pane open",
-            Self::Looping => "pane open, looping",
-        }
+pub const fn pane_in_words(pane: PaneStanding) -> &'static str {
+    match pane {
+        PaneStanding::NotKnownYet => "pane not known yet",
+        PaneStanding::NoPane => "no pane",
+        PaneStanding::PaneOpen => "pane open",
+        PaneStanding::Looping => "pane open, looping",
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Holder {
-    pub pane: Pane,
+    pub pane: PaneStanding,
     pub port_taken: Option<u16>,
     pub silent: Option<String>,
 }
 
 impl Holder {
     pub async fn of(coordinator: &Coordinator, task: TaskId) -> Result<Option<Self>, StoreError> {
-        let are_known = coordinator.are_panes_known();
         let workers = coordinator.workers().await?;
         let mut workers = workers.into_iter();
         let holder = workers.find(|worker| worker.task == Some(task));
         Ok(holder.map(|worker| Self {
-            pane: Pane::of(worker.pane, are_known),
+            pane: worker.pane,
             port_taken: port_taken(&worker),
             silent: silent(&worker),
         }))
@@ -77,7 +57,7 @@ struct Row {
     name: String,
     does: Does,
     port_taken: Option<u16>,
-    pane: Option<Pane>,
+    pane: Option<PaneStanding>,
     silent: Option<String>,
 }
 
@@ -89,7 +69,7 @@ enum Does {
 }
 
 impl Row {
-    fn of(worker: Worker, are_panes_known: bool) -> Self {
+    fn of(worker: Worker) -> Self {
         let does = match (worker.standing, worker.task, worker.idle_for) {
             (WorkerStanding::Pending, ..) => Does::Words("unfinished"),
             (WorkerStanding::Removed, ..) => Does::Words("being removed"),
@@ -101,7 +81,7 @@ impl Row {
         Self {
             does,
             port_taken: port_taken(&worker),
-            pane: can_have_a_pane.then(|| Pane::of(worker.pane, are_panes_known)),
+            pane: can_have_a_pane.then_some(worker.pane),
             silent: silent(&worker),
             name: worker.name,
         }
@@ -119,9 +99,8 @@ const fn changes_a_worker(update: Update) -> bool {
 
 async fn read(cx: &Cx, updates: &SignedInUpdates<'_>) -> Result<Vec<Row>> {
     let coordinator = coordinator(cx);
-    let are_known = coordinator.are_panes_known();
     let workers = updates.read(|| coordinator.workers()).await?;
-    let rows = workers.into_iter().map(|worker| Row::of(worker, are_known));
+    let rows = workers.into_iter().map(Row::of);
     Ok(rows.collect())
 }
 
@@ -163,7 +142,7 @@ pub async fn workers(cx: &Cx, address: Address) -> Result<impl View> {
                                         },
                                     }
                                     if let Some(pane) = row.pane {
-                                        <span class="dim">(pane.in_words())</span>
+                                        <span class="dim">(pane_in_words(pane))</span>
                                     }
                                     if let Some(port) = row.port_taken {
                                         <span class="trouble">"port " (port.to_string()) " taken"</span>
@@ -222,7 +201,7 @@ mod tests {
             name: "ada".into(),
             does,
             port_taken: None,
-            pane: Some(Pane::None),
+            pane: Some(PaneStanding::NoPane),
             silent: None,
         }
     }
@@ -231,26 +210,25 @@ mod tests {
     fn a_worker_says_what_it_does_and_whether_a_pane_is_open() {
         let idle = || row(Does::Idle("2m".into()));
         let live = worker(WorkerStanding::Live);
-        assert_eq!(Row::of(live.clone(), true), idle());
-        for (standing, are_known, pane) in [
-            (PaneStanding::NoPane, false, Pane::NotKnownYet),
-            (PaneStanding::PaneOpen, false, Pane::Open),
-            (PaneStanding::PaneOpen, true, Pane::Open),
-            (PaneStanding::Looping, true, Pane::Looping),
+        assert_eq!(Row::of(live.clone()), idle());
+        for pane in [
+            PaneStanding::NotKnownYet,
+            PaneStanding::PaneOpen,
+            PaneStanding::Looping,
         ] {
             let worker = Worker {
-                pane: standing,
+                pane,
                 ..live.clone()
             };
             let pane = Some(pane);
-            assert_eq!(Row::of(worker, are_known), Row { pane, ..idle() });
+            assert_eq!(Row::of(worker), Row { pane, ..idle() });
         }
         let taken = Row {
             port_taken: Some(24_801),
             ..idle()
         };
         let port = WorkerStanding::PortTaken(24_801);
-        assert_eq!(Row::of(worker(port), true), taken);
+        assert_eq!(Row::of(worker(port)), taken);
         for (standing, words) in [
             (WorkerStanding::Pending, "unfinished"),
             (WorkerStanding::Removed, "being removed"),
@@ -258,7 +236,7 @@ mod tests {
             let pane = None;
             let expected = row(Does::Words(words));
             let expected = Row { pane, ..expected };
-            assert_eq!(Row::of(worker(standing), true), expected);
+            assert_eq!(Row::of(worker(standing)), expected);
         }
     }
 
@@ -272,7 +250,7 @@ mod tests {
                 quiet_for,
                 ..worker(WorkerStanding::Live)
             };
-            Row::of(worker, true)
+            Row::of(worker)
         };
         for (quiet_for, words) in [
             (None, "has never checked in"),

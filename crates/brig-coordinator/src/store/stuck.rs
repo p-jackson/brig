@@ -10,7 +10,7 @@ use super::decisions::{approved, sent_back};
 use super::tasks::time_of;
 use crate::StuckReason;
 use crate::claims::{ClaimEnd, LostTask, WorkerCallError};
-use crate::waiting::Waited;
+use crate::waiting::{StuckEnd, Waited};
 
 const MOST_REASONS_OF_A_CLAIM: i64 = 100;
 
@@ -63,7 +63,7 @@ impl Store {
     ) -> Result<(), WorkerCallError> {
         let mut call = self.begin_call_about(task, worker, at).await?;
         let claim = holding(call.held.as_ref(), task)?.claim;
-        end_being_stuck(&mut call.transaction, claim, at).await?;
+        end_being_stuck(&mut call.transaction, claim, StuckEnd::Worker, at).await?;
         call.transaction.commit().await?;
         Ok(())
     }
@@ -131,12 +131,15 @@ impl Store {
 pub async fn end_being_stuck(
     connection: &mut SqliteConnection,
     claim: i64,
+    by: StuckEnd,
     at: Timestamp,
 ) -> Result<(), sqlx::Error> {
     let at = at.as_millisecond();
     query!(
-        "UPDATE stuck_reasons SET ended_at_ms = ?1 WHERE claim_id = ?2 AND ended_at_ms IS NULL",
+        "UPDATE stuck_reasons SET ended_at_ms = ?1, ended_by = ?2
+         WHERE claim_id = ?3 AND ended_at_ms IS NULL",
         at,
+        by,
         claim
     )
     .execute(connection)
@@ -149,8 +152,9 @@ pub async fn stuck_reasons(
     task: TaskId,
 ) -> Result<Vec<StuckReason>, sqlx::Error> {
     query!(
-        r#"SELECT stuck_reasons.claim_id, workers.name AS worker, stuck_reasons.text,
+        r#"SELECT stuck_reasons.id AS "id!", stuck_reasons.claim_id, workers.name AS worker, stuck_reasons.text,
                stuck_reasons.said_at_ms, stuck_reasons.ended_at_ms,
+               stuck_reasons.ended_by AS "ended_by: StuckEnd",
                claims.start_confirmed_at_ms IS NULL
                    OR stuck_reasons.said_at_ms < claims.start_confirmed_at_ms
                    AS "is_before_start!: bool"
@@ -161,12 +165,14 @@ pub async fn stuck_reasons(
     )
     .try_map(|row| {
         Ok(StuckReason {
+            id: row.id,
             claim: ClaimId(row.claim_id),
             worker: row.worker,
             at: Timestamp::from_millisecond(row.said_at_ms)
                 .map_err(|error| sqlx::Error::Decode(error.into()))?,
             text: row.text,
             ended_at: time_of(row.ended_at_ms)?,
+            ended_by: row.ended_by,
             is_before_start: row.is_before_start,
         })
     })

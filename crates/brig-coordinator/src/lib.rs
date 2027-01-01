@@ -89,5 +89,5 @@ pub use task::{
     TaskChange, TaskSummary,
 };
 pub use verdicts::Verdict;
-pub use waiting::StuckReason;
+pub use waiting::{StuckEnd, StuckReason};
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

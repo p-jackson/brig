@@ -544,12 +544,12 @@ pub enum ChangeError {
         /// The name of the Worker that holds it.
         worker: String,
     },
-    /// A Task was to be released at the board whose Worker is neither stuck nor silent.
+    /// A Task was to be released at the board when what the page showed does not hold its
+    /// Worker up any more.
     #[error(
-        "the Worker `{worker}` is neither stuck nor silent, so Task {task} is not released from \
-         the board"
+        "what held the Worker `{worker}` up is over, so Task {task} is not released from the board"
     )]
-    WorkerCarriesOn {
+    NoLongerHeldUp {
         /// The Task.
         task: TaskId,
         /// The name of the Worker that holds it.

@@ -29,6 +29,7 @@ use crate::claims::WorkerCallError;
 use crate::git::GitError;
 use crate::implementing::{not_fetched, refused};
 use crate::moves::Accepted;
+use crate::waiting::StuckEnd;
 
 impl Store {
     pub async fn make_move(
@@ -74,7 +75,7 @@ impl Store {
             if made.commit_to_keep().is_some() {
                 keep_commit(&mut call.transaction, id, at).await?;
             }
-            end_being_stuck(&mut call.transaction, held.claim, at).await?;
+            end_being_stuck(&mut call.transaction, held.claim, StuckEnd::Worker, at).await?;
             accepted_next = allowed.accepted_next;
         }
         let answer = last.filter(|_| is_repeated).and_then(|last| last.answer);

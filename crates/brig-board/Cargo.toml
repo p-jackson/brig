@@ -22,6 +22,7 @@ topcoat.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+brig-testkit.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 

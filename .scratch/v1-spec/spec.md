@@ -713,7 +713,7 @@ Two steps, always both, in this order:
 
 - **`brig worker remove <name> [--force]`** acts in the Coordinator first (revoke the token, close the port, release the Claim), then removes the Sandbox, which takes its scoped GitHub secret and network rule with it, and deletes the refs sbx leaves behind for it (`refs/sandboxes/<name>/`). It refuses when the Worker holds a Task unless forced, because unpushed work in the clone is lost. It succeeds if the Sandbox is already gone. The Worker's record is kept and its name is free again.
 - **`brig worker recreate <name> [--force]`** removes the Worker and adds it again with the same name, Repository and kits. It refuses while the Worker holds a Task unless forced, as `remove` does. The new Worker has a new token and port and takes the Repository's current kits, setup script and token command.
-- **`brig worker list`** shows each Worker with its Repository, its Task, its `brig-worker` version and kit hash, its last check-in, whether it is silent, how long it has been idle, its pane standing (no pane, pane open, or looping), and its Sandbox's state from sbx. It flags a Sandbox that is missing.
+- **`brig worker list`** shows each Worker with its Repository, its Task, its `brig-worker` version and kit hash, its last check-in, whether it is silent, how long it has been idle, its pane standing (no pane, pane open, looping, or not known yet [just after a restart](#stopping-and-restarting)), and its Sandbox's state from sbx. It flags a Sandbox that is missing.
 - **A Worker's standing** is one field from one function, shown by `brig worker list` (and its `--json`), `brig status` and the board: pending, which the list words as unfinished; port taken, with the port number; or live.
 - **Nothing is cleaned up automatically.** There is no idle timeout and no automatic removal. A Worker with no pane is a stopped Sandbox that costs only disk.
 
@@ -907,7 +907,7 @@ On a stop signal:
 3. Other calls get 5 seconds to finish.
 4. Every connection is dropped, silent ones included, and the process exits.
 
-- After a restart every pane reads "no pane" until its holder calls again, and the first caller holds.
+- After a restart every pane reads "not known yet" until its holder calls again, for 5 seconds at most, and "no pane" from then on. The board and `brig worker list` say the same. The first caller holds.
 - A restart repeats no Alert and gives every Worker a fresh 15 minutes before it counts as silent.
 - A Coordinator restart for an upgrade is invisible to a waiting Worker and costs a working one a pause, because `brig-worker` retries.
 
@@ -1415,7 +1415,8 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - **The Attachments, read as documents.** They are grouped into the whole Task and each Change, each with its label, first summary line and result. Opening one replaces the overview, with Previous, Next and a way back. A result in the table of Changes opens its document. Results from earlier rounds stay in the list, dimmed. Every document says who wrote it.
 - **Checks and Self-review results are presented as the Worker's own account.**
 - **Stuck.** Every stuck reason is kept with its time, and the panel shows the Worker's question and which Worker's pane to answer it in. With no pane open it gives `brig worker open <worker>` to copy.
-  - A reason is shown as plain text, with hidden characters written out, under the name of the Worker that wrote it. One given before the Worker confirmed its start says so, and that `brig-worker` itself gives one when its reset fails. It comes from inside the Sandbox either way, so Brig cannot tell the two apart.
+  - A reason is shown as plain text, with hidden characters written out, under the name of the Worker that wrote it. One given before the Worker confirmed its start says so, and that `brig-worker` writes one itself when its reset fails. It comes from inside the Sandbox either way, so Brig cannot tell the two apart.
+  - Each says what ended being stuck: the Worker carried on, or the Operator approved the Task or sent it back, after which the Worker itself may have done nothing.
 - **A Task's history** of host-side changes, each with its door.
 - **A Usage section.**
   - One row for each Stage with its Change, then the two buckets a Task can have (waiting for the Operator, and no Move followed), then a total.
@@ -1434,7 +1435,10 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 - **No guidance from the board.** The Operator answers a stuck Worker in its pane, or through `brig task guide`.
 - **Release,** for a stuck or silent Worker, after a warning that unpushed work is lost. It has an optional box for a reason.
   - It is not a Decision, and its box has the protection that a Decision's has. The warning is inside the button.
-  - **It names the Claim that the page showed.** The Coordinator refuses it once that Claim has ended, or when its Worker is neither stuck nor silent at that moment. `brig task release` keeps its own rules.
+  - **It names the Claim that the page showed, and what held its Worker up:** that time of being stuck, that silence, or both. The Coordinator refuses it in the same transaction once that Claim has ended, or once none of what was named holds the Worker up any more. Another question before the Worker carries on belongs to the same time of being stuck.
+  - **A Worker that carried on and is held up again is not released from a box that was open before.** The box stays shut, says so, and keeps what was written, until the Operator takes up the new state with a press of its own. It is the rule that a Decision follows for a newer Verdict.
+  - **A box says only what Brig knows.** A silence that a sleep or a restart hides is "not known yet" until the Worker checks in or counts as silent again, and the box then stands as before.
+  - `brig task release` keeps its own rules.
 
 ### Follow-ups
 
@@ -1453,7 +1457,6 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 ### Workers
 
 - Each Worker shows whether it has no pane, an open pane, or a loop, and how long it has been idle. They stand in one list under the kanbans of In progress, with the Task each one holds, and there a Worker is also marked as unfinished, being removed or "port taken".
-- For the first 5 seconds after the Coordinator started the board says that the pane is not known yet, because every holder is still calling again.
 - **Silent** is shown on the card and in the panel.
 
 ### Links

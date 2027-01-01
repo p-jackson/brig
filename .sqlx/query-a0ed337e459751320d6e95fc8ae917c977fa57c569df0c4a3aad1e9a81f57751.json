@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT workers.name AS worker, claims.lost_as AS \"lost_as: ClaimEnd\"\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.id = ?1 AND claims.task_id = ?2",
+  "query": "SELECT workers.name AS worker, claims.lost_as AS \"lost_as: ClaimEnd\",\n                   coalesce(workers.last_check_in_at_ms <> ?3, 0) AS \"has_checked_in!: bool\"\n               FROM claims JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.id = ?1 AND claims.task_id = ?2",
   "describe": {
     "columns": [
       {
@@ -24,15 +24,22 @@
             "name": "lost_as"
           }
         }
+      },
+      {
+        "name": "has_checked_in!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 3
     },
     "nullable": [
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "ed9c558e32b6dc685396bff011e52cc38aad92895bbe3d4bc0d15cd6caefe960"
+  "hash": "a0ed337e459751320d6e95fc8ae917c977fa57c569df0c4a3aad1e9a81f57751"
 }

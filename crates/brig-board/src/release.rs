@@ -1,5 +1,7 @@
-use brig_coordinator::{ChangeError, Claim, ClaimEnd, PastClaim, Task, Unknown};
-use brig_domain::{ClaimId, TaskAndReason, TaskId};
+use brig_coordinator::{
+    ChangeError, Claim, ClaimEnd, PastClaim, StuckEnd, StuckReason, Task, Unknown,
+};
+use brig_domain::{ClaimId, HeldUp, ShownClaim, TaskAndReason, TaskId};
 use brig_proto::host::ReleaseTaskRequest;
 use serde::Deserialize;
 use topcoat::Result;
@@ -15,13 +17,14 @@ use crate::address::{Act, Address, RELEASE, RELEASED, View as BoardView, open_id
 use crate::decisions::{NOT_THIS_BOX, in_words, sends};
 use crate::seal::seal_of;
 use crate::session::{coordinator, logged};
+use crate::stuck::held_up_by;
 
 const LOSES: &str = "Unpushed work is lost";
 
 #[derive(Deserialize)]
 struct Sent {
     task: i64,
-    claim: i64,
+    claim: String,
     seal: Option<String>,
     text: String,
     at: String,
@@ -29,11 +32,14 @@ struct Sent {
 
 #[route(POST "/release")]
 async fn release(cx: &Cx, Form(sent): Form<Sent>) -> Result<Response> {
-    let (task, claim) = (TaskId(sent.task), ClaimId(sent.claim));
+    let task = TaskId(sent.task);
+    let Ok(claim) = sent.claim.parse::<ShownClaim>() else {
+        return StatusCode::BAD_REQUEST.into_response(cx);
+    };
     let address = Address::from_link(&sent.at);
     let mut address = address.unwrap_or(Address::of(BoardView::InProgress));
     address.picked = Some(task);
-    if sent.seal != Some(seal_of(cx, RELEASE, task, claim.0)) {
+    if sent.seal != Some(seal_of(cx, RELEASE, task, claim)) {
         return (StatusCode::CONFLICT, NOT_THIS_BOX).into_response(cx);
     }
     let text = sent.text.replace("\r\n", "\n");
@@ -48,49 +54,103 @@ async fn release(cx: &Cx, Form(sent): Form<Sent>) -> Result<Response> {
         }
     };
     match coordinator(cx).release_claim(&release, claim).await {
-        Ok(()) => see_other(address.released(claim)).into_response(cx),
+        Ok(()) => see_other(address.released(claim.id)).into_response(cx),
         Err(
             ChangeError::TaskNotClaimed { .. }
             | ChangeError::NotTheCurrentClaim { .. }
-            | ChangeError::WorkerCarriesOn { .. }
+            | ChangeError::NoLongerHeldUp { .. }
             | ChangeError::Unknown(Unknown::Task(_)),
         ) => see_other(address.releasing(task, claim)).into_response(cx),
         Err(error) => Ok(logged(Err(error))?),
     }
 }
 
-fn why_not(claim: ClaimId, named: &PastClaim, current: Option<&Claim>) -> Option<String> {
-    let worker = &named.worker;
-    let why = match (current, named.lost_as) {
-        (Some(current), _) if current.id == claim => {
-            if current.is_stuck || current.is_worker_silent {
-                return None;
-            }
-            format!("{worker} has carried on since you opened this box. Nothing was released")
-        }
-        (_, Some(ClaimEnd::Released)) => format!("This Task was released from {worker} already"),
-        (_, Some(ClaimEnd::Cancelled)) => "This Task was cancelled".into(),
-        (_, Some(ClaimEnd::Rejected)) => "This Task was rejected".into(),
-        (_, None) => format!("{worker} completed this Task"),
-    };
-    let newer = current.filter(|current| current.id != claim);
-    Some(newer.map_or_else(
-        || format!("{why}."),
-        |newer| {
-            format!(
-                "{why}. {} holds it now, under a new Claim, which this box does not release.",
-                newer.worker
-            )
-        },
-    ))
+pub const fn shown(claim: &Claim) -> ShownClaim {
+    ShownClaim {
+        id: claim.id,
+        held_up: claim.held_up,
+    }
 }
 
-fn box_name(task: TaskId, claim: ClaimId) -> String {
+pub fn with_nothing_shown(id: ClaimId) -> ShownClaim {
+    ShownClaim {
+        id,
+        held_up: HeldUp::default(),
+    }
+}
+
+fn what_is_over(opened: HeldUp, named: &PastClaim, reasons: &[StuckReason]) -> String {
+    let worker = &named.worker;
+    let since = "since you opened this box";
+    let Some(stuck) = opened.stuck else {
+        return if named.has_checked_in {
+            format!("{worker} has checked in {since}")
+        } else {
+            format!(
+                "{worker} has not checked in {since}, but it is not known yet whether it is still \
+                 silent: the machine slept or the Coordinator started again, so {worker} is given \
+                 its time to check in once more"
+            )
+        };
+    };
+    let reason = reasons.iter().find(|reason| reason.id == stuck);
+    match reason.and_then(|reason| reason.ended_by) {
+        Some(StuckEnd::Worker) => format!("{worker} has carried on {since}"),
+        Some(StuckEnd::Approval) => format!(
+            "You approved this Task {since}, and {worker} has not counted as stuck from then on"
+        ),
+        Some(StuckEnd::SendBack) => format!(
+            "You sent this Task back {since}, and {worker} has not counted as stuck from then on"
+        ),
+        None => format!("{worker} does not count as stuck any more"),
+    }
+}
+
+fn what_ended_it(named: &PastClaim, newer: Option<&str>) -> String {
+    let worker = &named.worker;
+    let why = match named.lost_as {
+        Some(ClaimEnd::Released) => format!("This Task was released from {worker} already."),
+        Some(ClaimEnd::Cancelled) => "This Task was cancelled.".into(),
+        Some(ClaimEnd::Rejected) => "This Task was rejected.".into(),
+        None => format!("{worker} completed this Task."),
+    };
+    match newer {
+        None => why,
+        Some(newer) => format!(
+            "{why} {newer} holds it now, under a new Claim, which this box does not release."
+        ),
+    }
+}
+
+fn why_not(opened: ShownClaim, named: &PastClaim, task: &Task) -> Option<String> {
+    let current = task.summary.claim.as_ref();
+    let Some(current) = current.filter(|current| current.id == opened.id) else {
+        return Some(what_ended_it(named, current.map(|newer| &*newer.worker)));
+    };
+    if opened.held_up.still_stands(current.held_up) {
+        return None;
+    }
+    let over = what_is_over(opened.held_up, named, &task.stuck_reasons);
+    let now = held_up_by(current).map_or_else(String::new, |now| {
+        format!(
+            " {} {now} now, which this box was not opened for.",
+            named.worker
+        )
+    });
+    Some(format!("{over}. Nothing was released.{now}"))
+}
+
+fn box_name(task: TaskId, claim: ShownClaim) -> String {
     format!("{RELEASE}-{task} for Claim {claim}")
 }
 
 #[component]
-pub async fn offer(cx: &Cx, task: TaskId, claim: ClaimId, address: &Address) -> Result<impl View> {
+pub async fn offer(
+    cx: &Cx,
+    task: TaskId,
+    claim: ShownClaim,
+    address: &Address,
+) -> Result<impl View> {
     let link = address.releasing(task, claim);
     Ok(view! {
         <p class="choice">
@@ -112,14 +172,16 @@ pub async fn offer(cx: &Cx, task: TaskId, claim: ClaimId, address: &Address) -> 
 pub async fn open(
     cx: &Cx,
     task: &Task,
-    claim: ClaimId,
+    claim: ShownClaim,
     named: &PastClaim,
     address: &Address,
 ) -> Result<impl View> {
     let id = task.summary.id;
     let current = task.summary.claim.as_ref();
-    let why = why_not(claim, named, current);
+    let why = why_not(claim, named, task);
     let is_current = why.is_none();
+    let newer = current.filter(|claim| !is_current && !claim.held_up.is_nothing());
+    let newer = newer.map(shown);
     let is_approved = is_current && current.is_some_and(|claim| claim.approved.is_some());
     let words = words_id(RELEASE, id);
     let changed = format!("{words}-changed");
@@ -130,7 +192,7 @@ pub async fn open(
             id=(format!("{RELEASE}-{id}"))
             data-box=(box_name(id, claim))
         >
-            <input type="hidden" name="seal" value=(seal_of(cx, RELEASE, id, claim.0))>
+            <input type="hidden" name="seal" value=(seal_of(cx, RELEASE, id, claim))>
             <input type="hidden" name="task" value=(id.to_string())>
             <input type="hidden" name="claim" value=(claim.to_string())>
             <input type="hidden" name="at" value=(address.at_the_panel())>
@@ -164,6 +226,18 @@ pub async fn open(
                     short: is_current.then(|| LOSES.to_owned()),
                 )
                 " "
+                if let Some(newer) = newer {
+                    <a
+                        class="button"
+                        id=(format!("{words}-newer"))
+                        data-opens=(box_name(id, newer))
+                        (link_attrs(cx, address.releasing(id, newer), PrefetchMode::Never))
+                    >
+                        "Release as it stands now\u{2026} "
+                        <span class="warning">(LOSES)</span>
+                    </a>
+                    " "
+                }
                 <a
                     class="button"
                     id=(format!("{words}-back"))
@@ -198,6 +272,7 @@ mod tests {
 
     use brig_coordinator::{Change, Door, HostSideChange};
     use brig_domain::HistoryFilter;
+    use jiff::Timestamp;
     use topcoat::router::{Method, header};
 
     use super::*;
@@ -227,12 +302,12 @@ mod tests {
             claimed.unwrap().unwrap();
         }
 
-        async fn claim(&self) -> i64 {
+        async fn claim(&self) -> ShownClaim {
             let task = self.pages.coordinator.task(TaskId(self.task)).await;
-            task.unwrap().summary.claim.unwrap().id.0
+            shown(&task.unwrap().summary.claim.unwrap())
         }
 
-        async fn release(&self, claim: i64, rest: &str) -> Answer {
+        async fn release(&self, claim: ShownClaim, rest: &str) -> Answer {
             let task = self.task;
             let seal = self.pages.seal(RELEASE, task, claim);
             let body = format!("task={task}&claim={claim}&seal={seal}&{rest}");
@@ -257,14 +332,14 @@ mod tests {
         for (text, reason) in [("It+is%0D%0Agone", Some("It is\ngone")), ("+", None)] {
             on_pages(async |pages| {
                 let held = Held::by_ada(pages).await;
-                let (task, claim) = (held.task, held.claim().await);
                 held.pages.time.pass(UNTIL_SILENT);
+                let (task, claim) = (held.task, held.claim().await);
                 let page = held.pages.read(&format!("/in-progress?task={task}")).await;
                 assert!(page.contains("Worker ada is silent"), "{page}");
                 assert!(page.contains(LOSES), "{page}");
                 assert!(!page.contains("action=\"/release\""), "{page}");
                 let answer = held.release(claim, &format!("text={text}&at=/tasks")).await;
-                let to = format!("/tasks?task={task}&released={claim}#released");
+                let to = format!("/tasks?task={task}&released={}#released", claim.id);
                 assert_leads_to(&answer, &to);
                 let [released] = &held.releases().await[..] else {
                     panic!("there is one release");
@@ -300,11 +375,13 @@ mod tests {
                 |claim| format!("/in-progress?task={task}&release={claim}#release-{task}-text");
             assert_leads_to(&held.release(claim, "text=&at=").await, &box_of(claim));
             held.pages.time.pass(UNTIL_SILENT);
+            assert_leads_to(&held.release(claim, "text=&at=").await, &box_of(claim));
+            let claim = held.claim().await;
             held.release(claim, "text=&at=").await;
             held.claims().await;
             held.pages.time.pass(UNTIL_SILENT);
             assert_leads_to(&held.release(claim, "text=&at=").await, &box_of(claim));
-            assert_ne!(held.claim().await, claim);
+            assert_ne!(held.claim().await.id, claim.id);
             assert_eq!(held.releases().await.len(), 1);
         })
         .await;
@@ -314,14 +391,15 @@ mod tests {
     async fn a_release_needs_its_own_seal_and_a_reason_of_a_reasons_length() {
         on_pages(async |pages| {
             let held = Held::by_ada(pages).await;
-            let (task, claim) = (held.task, held.claim().await);
             held.pages.time.pass(UNTIL_SILENT);
+            let (task, claim) = (held.task, held.claim().await);
             let pages = &held.pages;
             for seal in [
                 String::new(),
                 pages.seal("reject", task, claim),
                 pages.seal(RELEASE, task + 1, claim),
-                pages.seal(RELEASE, task, claim + 1),
+                pages.seal(RELEASE, task, claim.id),
+                pages.seal(RELEASE, task, with_nothing_shown(claim.id)),
             ] {
                 let body = format!("task={task}&claim={claim}&seal={seal}&text=&at=");
                 let answer = pages.post("/release", &body).await;
@@ -336,7 +414,8 @@ mod tests {
                 "",
                 "task=1&text=&at=",
                 "task=1&claim=one&text=&at=",
-                "task=1&claim=1&at=",
+                "task=1&claim=1&text=&at=",
+                "task=1&claim=1..&at=",
             ] {
                 let answer = pages.post("/release", body).await;
                 assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{body}");
@@ -350,44 +429,70 @@ mod tests {
     async fn no_address_opens_the_box_or_says_that_something_was_released() {
         on_pages(async |pages| {
             let held = Held::by_ada(pages).await;
-            let (task, claim) = (held.task, held.claim().await);
             held.pages.time.pass(UNTIL_SILENT);
+            let (task, claim) = (held.task, held.claim().await);
             for query in [
                 format!("release={claim}"),
-                format!("release={}", claim + 1),
-                format!("released={}", claim + 1),
+                format!("release={}", with_nothing_shown(ClaimId(99))),
+                "released=99".into(),
             ] {
                 let link = format!("/in-progress?task={task}&{query}");
                 let answer = held.pages.ask(Method::GET, &link).await;
                 assert_leads_to(&answer, &format!("/in-progress?task={task}#panel"));
             }
-            let link = format!("/in-progress?task={task}&released={claim}");
+            let link = format!("/in-progress?task={task}&released={}", claim.id);
             let page = held.pages.read(&link).await;
             assert!(!page.contains("Released from"), "{page}");
         })
         .await;
     }
 
+    #[tokio::test]
+    async fn a_silence_that_a_sleep_hides_is_not_taken_for_a_sign_of_life() {
+        on_pages(async |pages| {
+            let held = Held::by_ada(pages).await;
+            held.pages.time.pass(UNTIL_SILENT);
+            let opened = held.claim().await;
+            let link = format!("/in-progress?task={}&release={opened}", held.task);
+            let page = held.pages.read_in_use(&link).await;
+            assert!(page.contains("data-sends"), "{page}");
+
+            held.pages.time.sleep(UNTIL_SILENT);
+            let page = held.pages.read_in_use(&link).await;
+            assert!(page.contains("ada has not checked in since"), "{page}");
+            assert!(
+                page.contains("not known yet whether it is still silent"),
+                "{page}"
+            );
+            assert!(!page.contains("data-sends"), "{page}");
+
+            held.pages.time.pass(UNTIL_SILENT);
+            let page = held.pages.read_in_use(&link).await;
+            assert!(page.contains("data-sends"), "{page}");
+
+            held.claims().await;
+            let page = held.pages.read_in_use(&link).await;
+            assert!(page.contains("ada has checked in since"), "{page}");
+            assert!(!page.contains("-newer"), "{page}");
+
+            held.pages.time.pass(UNTIL_SILENT);
+            let page = held.pages.read_in_use(&link).await;
+            assert!(page.contains("ada is silent now, which this box"), "{page}");
+            assert!(page.contains("-newer"), "{page}");
+            assert!(!page.contains("data-sends"), "{page}");
+        })
+        .await;
+    }
+
     #[test]
-    fn a_box_that_cannot_be_sent_says_why() {
+    fn a_box_says_what_ended_the_claim_it_was_opened_for() {
         let named = |lost_as| PastClaim {
             worker: "ada".into(),
             lost_as,
+            has_checked_in: false,
         };
-        let held = |id, is_stuck| Claim {
-            id: ClaimId(id),
-            worker: "grace".into(),
-            is_stuck,
-            ..crate::standing::tests::claim(None, None)
-        };
-        let why = |lost_as, current: Option<&Claim>| why_not(ClaimId(3), &named(lost_as), current);
-        assert_eq!(why(None, Some(&held(3, true))), None);
-        for (lost_as, current, expected) in [
-            (
-                None,
-                Some(held(3, false)),
-                "ada has carried on since you opened this box. Nothing was released.",
-            ),
+        let why = |lost_as, newer: Option<&str>| what_ended_it(&named(lost_as), newer);
+        for (lost_as, newer, expected) in [
             (
                 Some(ClaimEnd::Released),
                 None,
@@ -398,12 +503,54 @@ mod tests {
             (None, None, "ada completed this Task."),
             (
                 Some(ClaimEnd::Released),
-                Some(held(4, true)),
+                Some("grace"),
                 "This Task was released from ada already. grace holds it now, under a new Claim, \
                  which this box does not release.",
             ),
         ] {
-            assert_eq!(why(lost_as, current.as_ref()).as_deref(), Some(expected));
+            assert_eq!(why(lost_as, newer), expected);
+        }
+    }
+
+    #[test]
+    fn a_box_names_what_ended_being_stuck() {
+        let named = PastClaim {
+            worker: "ada".into(),
+            lost_as: None,
+            has_checked_in: true,
+        };
+        let opened = HeldUp {
+            stuck: Some(7),
+            silent_since_ms: None,
+        };
+        for (ended_by, expected) in [
+            (
+                Some(StuckEnd::Worker),
+                "ada has carried on since you opened this box",
+            ),
+            (
+                Some(StuckEnd::Approval),
+                "You approved this Task since you opened this box, and ada has not counted as \
+                 stuck from then on",
+            ),
+            (
+                Some(StuckEnd::SendBack),
+                "You sent this Task back since you opened this box, and ada has not counted as \
+                 stuck from then on",
+            ),
+            (None, "ada does not count as stuck any more"),
+        ] {
+            let reason = StuckReason {
+                id: 7,
+                claim: ClaimId(3),
+                worker: "ada".into(),
+                at: Timestamp::UNIX_EPOCH,
+                text: "Which key?".into(),
+                ended_at: Some(Timestamp::UNIX_EPOCH),
+                ended_by,
+                is_before_start: false,
+            };
+            assert_eq!(what_is_over(opened, &named, &[reason]), expected);
         }
     }
 }
