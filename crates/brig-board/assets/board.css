@@ -316,8 +316,7 @@ code {
 
 .outside {
   display: inline-block;
-  max-width: 100%;
-  overflow-wrap: anywhere;
+  line-height: 24px;
 }
 
 .outside::after {
@@ -439,8 +438,8 @@ code {
   display: flex;
   flex-wrap: wrap;
   gap: 0 14px;
-  margin-top: -4px;
-  padding: 0 12px 7px calc(66px + var(--indent, 0px));
+  margin-top: -6px;
+  padding: 0 12px 4px calc(66px + var(--indent, 0px));
   overflow-wrap: anywhere;
 }
 
@@ -576,6 +575,7 @@ aside h3 {
 .fields {
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
+  align-items: baseline;
   gap: 4px 10px;
 }
 
@@ -1234,6 +1234,10 @@ button .warning,
 
 .history ins {
   text-decoration: none;
+}
+
+.history del .outside {
+  text-decoration: underline line-through;
 }
 
 #status {

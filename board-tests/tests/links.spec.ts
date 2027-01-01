@@ -220,17 +220,83 @@ test.describe("with Tickets and pull requests", () => {
     await expect(panel(page)).toContainText("Find out why webhooks arrive late");
   });
 
-  test("the links fit a window of any width", async ({ home, page }) => {
+  test("a Ticket that was replaced is struck through, link or not", async ({ home, page }) => {
     const url = await starts(home, page);
-    for (const view of ["in-progress", "tasks"]) {
-      await openLive(page, `${url}/${view}`);
+    const add = ["task", "add", "--project", "shop", "--kind", "report", "--title", "Look"];
+    await home.brig(...add, "--description", "- Look", "--ticket", "SHOP-9");
+    await home.brig("task", "edit", "5", "--ticket", "corner-shop/shop#9", "--title", "Look again");
+    await openLive(page, `${url}/tasks?task=5`);
+    const history = panel(page).locator(".history");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(history.locator("del", { hasText: "Look" })).toHaveCSS(
+        "text-decoration-line",
+        "line-through",
+      );
+      await expect(outside(history.locator("del"))).toHaveCSS(
+        "text-decoration-line",
+        "underline line-through",
+      );
+      await expect(outside(history.locator("ins"))).toHaveCSS("text-decoration-line", "underline");
+    }
+  });
+
+  test("links under each other are each tall enough to hit", async ({ home, page }) => {
+    const url = await starts(home, page);
+    for (const path of ["in-progress", "in-progress?task=3", "tasks", "tasks?task=1", "follow-ups"]) {
+      await openLive(page, `${url}/${path}`);
+      for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        const boxes = await outside(page).evaluateAll((links) =>
+          links
+            .map((link) => link.getBoundingClientRect())
+            .filter(({ width }) => width > 0)
+            .map(({ x, y, right, bottom, height }) => ({ x, y, right, bottom, height })),
+        );
+        const about = `${path} in ${width.toString()}px`;
+        expect(boxes, about).not.toHaveLength(0);
+        for (const [index, box] of boxes.entries()) {
+          expect(box.height, about).toBeGreaterThanOrEqual(24);
+          const isOver = boxes
+            .slice(index + 1)
+            .some(
+              (other) =>
+                box.x < other.right &&
+                other.x < box.right &&
+                box.y < other.bottom - 0.5 &&
+                other.y < box.bottom - 0.5,
+            );
+          expect(isOver, about).toBe(false);
+        }
+      }
+    }
+  });
+
+  test("the links fit a window of any width, however long they are", async ({ home, page }) => {
+    const url = await starts(home, page);
+    const repository = `${"o".repeat(39)}/${"r".repeat(100)}`;
+    const long = `${repository}#4294967295`;
+    const add = ["task", "add", "--project", "shop", "--kind", "report", "--title", "Look"];
+    await home.brig(...add, "--description", "- Look", "--ticket", long);
+    const plan = await home.attach(3, "plan", "- A plan", "joan");
+    await home.work("joan", "plan", "--task", "3", "--plan", plan.toString());
+    const report = await home.attach(3, "report", "- A report", "joan");
+    await home.work("joan", "report", "--task", "3", "--report", report.toString());
+    await home.work("joan", "next");
+    for (const path of ["in-progress", "in-progress?task=5", "tasks", "tasks?task=1", "follow-ups"]) {
+      await openLive(page, `${url}/${path}`);
+      await page.locator('a[href*="/pull/"]').evaluateAll((links, long) => {
+        for (const link of links) link.firstChild?.replaceWith(long);
+      }, long);
+      await expect(page.getByText(long).first()).toBeAttached();
       for (const width of [320, 390, 600, 901, 1280]) {
         await page.setViewportSize({ width, height: 800 });
-        const over = await page.locator("main").evaluate((main) => [
-          main.scrollWidth - main.clientWidth,
-          ...[...main.querySelectorAll("li")].map((item) => item.scrollWidth - item.clientWidth),
-        ]);
-        expect(Math.max(...over), `${view} in ${width.toString()}px`).toBe(0);
+        const over = await page.locator("main, #panel").evaluateAll((parts) =>
+          parts
+            .flatMap((part) => [part, ...part.querySelectorAll("li, dd, .origin + p")])
+            .map((part) => part.scrollWidth - part.clientWidth),
+        );
+        expect(Math.max(...over), `${path} in ${width.toString()}px`).toBe(0);
       }
     }
   });
