@@ -95,7 +95,7 @@ pub use task::{
     TaskChange, TaskSummary,
 };
 pub use usage::{DroppedUsage, RecordedUsage, TaskUsage, UsageUnderClaim};
-pub use usage_updates::TaskUsageUpdates;
+pub use usage_updates::{LastTaskUsage, TaskUsageUpdates};
 pub use verdicts::Verdict;
 pub use waiting::{StuckEnd, StuckReason};
 pub use workers::{RegisterWorkerError, Registration, RemovedWorker, Worker, WorkerStanding};

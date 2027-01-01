@@ -18,7 +18,7 @@ use topcoat::view::{ViewExt, view};
 use crate::page::head_of_every_page;
 
 const COOKIE_SECONDS: u32 = 400 * 24 * 60 * 60;
-pub const BEFORE_ASKING_AGAIN: Duration = Duration::from_secs(1);
+const BEFORE_ASKING_AGAIN: Duration = Duration::from_secs(1);
 const ASSETS_PATH: &str = "/_topcoat/assets/";
 const SIGNED_OUT_PATH: &str = "/";
 const ASKED_FROM: &str = "sec-fetch-site";

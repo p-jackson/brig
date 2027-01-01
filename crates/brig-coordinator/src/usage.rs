@@ -115,11 +115,8 @@ impl Coordinator {
         let added = self.store.add_usage(worker, usage, arrived_at, most).await;
         if let Err(error) = self.tell_of_usage(worker, usage).await {
             let error: &dyn Error = &error;
-            tracing::warn!(
-                error,
-                worker,
-                "could not tell the board of a Worker's Usage"
-            );
+            tracing::warn!(error, worker, "could not tell whose Usage came in");
+            self.feed.usage.all_may_have_changed();
         }
         for failed in added? {
             tracing::warn!(worker, failed, "began to drop some of a Worker's Usage");

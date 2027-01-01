@@ -1,3 +1,5 @@
+import { appendFile } from "node:fs/promises";
+
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, type Home, openLive, test } from "./coordinator.ts";
@@ -15,6 +17,23 @@ async function opens(home: Home, page: Page, task: number): Promise<string> {
   await openLive(page, at(url, task));
   return url;
 }
+
+const brokenWords = (page: Page): Promise<string[]> =>
+  page.locator("#usage-table th[scope=row]").evaluateAll((names) => {
+    const broken: string[] = [];
+    for (const name of names) {
+      const texts = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+      for (let text = texts.nextNode(); text !== null; text = texts.nextNode()) {
+        for (const { index, 0: word } of (text.textContent ?? "").matchAll(/[^\s-]+/g)) {
+          const range = document.createRange();
+          range.setStart(text, index);
+          range.setEnd(text, index + word.length);
+          if (range.getClientRects().length > 1) broken.push(word);
+        }
+      }
+    }
+    return broken;
+  });
 
 const requestsIn = async (page: Page): Promise<number> =>
   Number(await total(page).getByRole("cell").first().textContent());
@@ -118,7 +137,7 @@ test.describe("a Task with Usage in every Stage", () => {
         await openLive(page, at(url, task));
         await page.evaluate((zoom) => {
           if (zoom === 1) return;
-          for (const element of document.querySelectorAll<HTMLElement>("#usage, #usage ~ *, #usage ~ * *")) {
+          for (const element of document.querySelectorAll<HTMLElement>("#used, #used *")) {
             element.style.fontSize = `${(13 * zoom).toString()}px`;
           }
         }, zoom);
@@ -138,6 +157,7 @@ test.describe("a Task with Usage in every Stage", () => {
           return [...columns.values()].map((ends) => ends.size);
         });
         expect(ends).toEqual([1, 1, 1, 1, 1, 1]);
+        if (task === 1) expect(await brokenWords(page)).toEqual([]);
       }
     }
     await page.setViewportSize({ width: 320, height: 800 });
@@ -160,6 +180,36 @@ test.describe("a Task with Usage in every Stage", () => {
   });
 });
 
+test.describe("a Project with Tasks that are folded away", () => {
+  test.use({ scenario: "usage-by-stage" });
+
+  test("an opened fold stays open while Usage comes in all the time", async ({ home, page }) => {
+    const config = `${home.path}/config.toml`;
+    await appendFile(config, "fold_ended_after_days = 1\n");
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await openLive(page, `${url}/tasks?task=4`);
+    const fold = page.getByRole("link", { name: /ended more than/ }).last();
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#task-1")).toBeVisible();
+    await page.evaluate(() => {
+      const row = document.getElementById("task-1");
+      new MutationObserver(() => {
+        if (document.getElementById("task-1") !== row) {
+          document.documentElement.dataset["redrawn"] = "";
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    const from = await requestsIn(page);
+    await home.spend("ada", { exports: 12, rows: 3, pause: 300 });
+    await expect.poll(() => requestsIn(page)).toBe(from + 36);
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#task-1")).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute("data-redrawn");
+  });
+});
+
 test.describe("a Task in progress", () => {
   test.use({ scenario: "held-task" });
 
@@ -174,9 +224,7 @@ test.describe("a Task in progress", () => {
       const changes: string[] = [];
       Object.assign(window, { changes });
       const ofUsage = (node: Node): boolean => {
-        const heading = document.getElementById("usage");
-        if (heading === null) return false;
-        return Boolean(heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return document.getElementById("used")?.contains(node) ?? false;
       };
       new MutationObserver((records) => {
         for (const { target } of records) {
@@ -233,14 +281,14 @@ test.describe("a Task in progress", () => {
 test.describe("a Task that waits for the Operator", () => {
   test.use({ scenario: "verdicts" });
 
-  const steadily = (home: Home): Promise<string> =>
-    home.spend("shop-2", { exports: 20, rows: 3, pause: 300, model: "model-{}" });
+  const steadily = (home: Home, model: string): Promise<string> =>
+    home.spend("shop-2", { exports: 20, rows: 3, pause: 300, model });
 
   test("one press approves while Usage comes in all the time", async ({ home, page }) => {
     await opens(home, page, 2);
     await listens(home, "shop-2", 2);
     await page.getByRole("link", { name: /^Approve\u2026/ }).click();
-    const sends = steadily(home);
+    const sends = steadily(home, "model-{}");
     await expect.poll(() => requestsIn(page).catch(() => 0)).toBeGreaterThan(0);
     await expect(button(page)).toHaveAttribute("aria-disabled", "false");
     const before = await requestsIn(page);
@@ -263,12 +311,13 @@ test.describe("a Task that waits for the Operator", () => {
   test("what is being written, selected and read stays as it is", async ({ home, page }) => {
     await opens(home, page, 2);
     await home.spend("shop-2", { rows: 3 });
+    await expect(panel(page)).toContainText("shop-2, no pane");
     await page.setViewportSize({ width: 700, height: 500 });
     await page.getByRole("link", { name: /^Send back\u2026/ }).click();
     const text = page.getByRole("textbox");
     await text.fill("- Round half");
     await expect(text).toBeFocused();
-    const sends = steadily(home);
+    const sends = steadily(home, "claude-sonnet-5-6");
     const from = await requestsIn(page);
     for (const word of " a cent up, as the till does".split(/(?<=,)/)) {
       await text.pressSequentially(word, { delay: 60 });
