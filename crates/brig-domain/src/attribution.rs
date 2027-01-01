@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
+use std::time::Duration;
 
 use brig_proto::host;
 use jiff::Timestamp;
@@ -8,8 +9,10 @@ use jiff::Timestamp;
 use crate::words::words;
 use crate::{ChangeKey, ClaimId, Move, TaskId, UsageRow};
 
+const MILLISECOND: Duration = Duration::from_millis(1);
 const OWN_SKILL: &str = "brig-work";
 const MOST_NAMED: usize = 20;
+const MOST_NAMED_IN_ALL: usize = 10_000;
 
 /// What the Usage of a request went on: a Stage, or one of the three buckets beside them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,6 +87,10 @@ impl SpentOn {
             round: None,
         }
     }
+
+    fn is_line_of(&self, other: &Self) -> bool {
+        self.place == other.place && self.change == other.change
+    }
 }
 
 /// An accepted Move, as far as it ties requests to a Stage.
@@ -110,8 +117,8 @@ struct Span {
 }
 
 /// A Claim as the requests made under it see it: one stretch of time for each Move, one for each
-/// wait for the Operator, and the rest. A request in the same millisecond as what ends a stretch
-/// belongs to that stretch, because a Worker calls only after the request that told it to.
+/// wait for the Operator, and the rest. What counts is when a request began, because that is before
+/// every call it made. One that began in the same millisecond as what ends a stretch is after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaimInTime {
     /// The Claim.
@@ -174,7 +181,7 @@ impl ClaimInTime {
         self
     }
 
-    /// What a request at this time, when the Worker held the Task, went on.
+    /// What a request that began at this time, when the Worker held the Task, went on.
     #[must_use]
     pub fn spent_on(&self, at: Timestamp) -> SpentOn {
         let span = self.spans.get(self.ended_before(at));
@@ -182,51 +189,81 @@ impl ClaimInTime {
     }
 
     fn ended_before(&self, at: Timestamp) -> usize {
-        self.spans.partition_point(|span| span.until < at)
+        self.spans.partition_point(|span| span.until <= at)
     }
 
     fn is_held_at(&self, at: Timestamp) -> bool {
-        self.claimed_at < at && self.ended_at.is_none_or(|ended_at| at <= ended_at)
+        self.claimed_at <= at && self.ended_at.is_none_or(|ended_at| at < ended_at)
     }
 
-    /// The part of a time when the Coordinator was down that is inside this Claim, and what its
-    /// Usage would have gone on. The Coordinator accepts nothing while it is down, so it is all one
-    /// Stage or bucket, and was still up when the one before ended.
+    /// The times when the Coordinator was down under this Claim, by what their Usage would have gone
+    /// on and in the order of the first of each. They are given in the order they were in. The
+    /// Coordinator accepts nothing while it is down, so each is all in one Stage or bucket, and it
+    /// was still up when the one before ended.
     #[must_use]
-    pub fn missed_in(&self, down: &Downtime) -> Option<MissedUsage> {
-        if !self.is_held_at(down.until) {
+    pub fn missed(&self, downtimes: &[Downtime]) -> Vec<MissedUsage> {
+        let mut all: Vec<MissedUsage> = Vec::new();
+        for missed in downtimes.iter().filter_map(|down| self.missed_in(down)) {
+            match all
+                .iter_mut()
+                .find(|it| it.spent_on.is_line_of(&missed.spent_on))
+            {
+                None => all.push(missed),
+                Some(it) => {
+                    it.times += 1;
+                    it.from = it.from.min(missed.from);
+                    it.until = it.until.max(missed.until);
+                }
+            }
+        }
+        all
+    }
+
+    fn missed_in(&self, down: &Downtime) -> Option<MissedUsage> {
+        let last = down.until - MILLISECOND;
+        if !self.is_held_at(last) {
             return None;
         }
-        let before = self.ended_before(down.until).checked_sub(1);
+        let before = self.ended_before(last).checked_sub(1);
         let began_at = before
             .and_then(|last| self.spans.get(last))
             .map_or(self.claimed_at, |span| span.until.max(self.claimed_at));
         Some(MissedUsage {
             from: down.from.max(began_at),
             until: down.until,
-            spent_on: self.spent_on(down.until),
+            times: 1,
+            spent_on: self.spent_on(last),
         })
     }
 }
 
 /// Everything one Worker ever claimed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClaimsOfWorker(Vec<ClaimInTime>);
+pub struct ClaimsOfWorker(Vec<(ClaimInTime, Timestamp)>);
 
 impl ClaimsOfWorker {
     /// Takes the Claims in any order.
     #[must_use]
     pub fn new(mut claims: Vec<ClaimInTime>) -> Self {
         claims.sort_by_key(|claim| (claim.claimed_at, claim.id.0));
-        Self(claims)
+        let mut latest_end = Timestamp::MIN;
+        let claims = claims.into_iter().map(|claim| {
+            latest_end = latest_end.max(claim.ended_at.unwrap_or(Timestamp::MAX));
+            (claim, latest_end)
+        });
+        Self(claims.collect())
     }
 
-    /// The Claim the Worker held at this time: the last it had taken before, if that had not ended.
+    /// The Claim the Worker held at this time: of those that had not ended, the last it had taken.
+    /// There is more than one only after the host's clock was set back.
     #[must_use]
     pub fn held_at(&self, at: Timestamp) -> Option<&ClaimInTime> {
-        let taken = self.0.partition_point(|claim| claim.claimed_at < at);
-        let last = self.0.get(taken.checked_sub(1)?)?;
-        last.is_held_at(at).then_some(last)
+        let taken = self.0.partition_point(|(claim, _)| claim.claimed_at <= at);
+        let taken = self.0.get(..taken)?.iter().rev();
+        let mut may_hold = taken.take_while(|&&(_, latest_end)| at < latest_end);
+        may_hold
+            .find(|(claim, _)| claim.is_held_at(at))
+            .map(|(claim, _)| claim)
     }
 }
 
@@ -261,13 +298,16 @@ impl Downtime {
     }
 }
 
-/// A time inside a Stage or a bucket when the Coordinator was down, so that Usage may be missing.
+/// The times inside a Stage or a bucket when the Coordinator was down, so that Usage may be missing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissedUsage {
-    /// The earliest it can have begun.
+    /// The earliest the first can have begun.
     pub from: Timestamp,
-    /// When it ended.
+    /// When the Coordinator started again after the last. Claude Code takes a while longer to reach
+    /// it again.
     pub until: Timestamp,
+    /// How many there were.
+    pub times: u64,
     /// What the Usage would have gone on.
     pub spent_on: SpentOn,
 }
@@ -305,19 +345,42 @@ impl Spent {
         *self.models.entry((row.model, row.effort)).or_default() += 1;
     }
 
-    /// The models that ran, those of the most requests first and at most 20 of them, and how many
-    /// more there were.
+    /// At most this many of the models that ran, those of the most requests first, and how many more
+    /// there were.
     #[must_use]
-    pub fn most_used_models(&self) -> (Vec<(&ModelAndEffort, u64)>, usize) {
+    pub fn most_used_models(&self, most: usize) -> (Vec<(&ModelAndEffort, u64)>, usize) {
         let mut models: Vec<_> = self
             .models
             .iter()
             .map(|(name, &count)| (name, count))
             .collect();
         models.sort_by_key(|&(_, requests)| Reverse(requests));
-        let more = models.len().saturating_sub(MOST_NAMED);
-        models.truncate(MOST_NAMED);
+        let more = models.len().saturating_sub(most);
+        models.truncate(most);
         (models, more)
+    }
+
+    /// The same as it is sent, with at most this many models.
+    #[must_use]
+    pub fn to_proto(&self, most: usize) -> host::UsageSpent {
+        let (models, more_models) = self.most_used_models(most);
+        let models = models.into_iter();
+        host::UsageSpent {
+            requests: self.requests,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            cache_write_tokens: self.cache_write_tokens,
+            estimate_usd_micros: self.estimate_usd_micros,
+            models: models
+                .map(|((model, effort), requests)| host::UsageOfModel {
+                    model: model.clone(),
+                    effort: effort.clone(),
+                    requests,
+                })
+                .collect(),
+            more_models: more_models as u64,
+        }
     }
 }
 
@@ -359,8 +422,7 @@ pub struct UsageLine {
 /// The reviews of a Self-review, and what it took beside them. They add up to its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewsInUsage<'a> {
-    /// What each review took, by the name of its skill and in the order of the names. At most 20,
-    /// those of the most requests.
+    /// What each review took, by the name of its skill and in the order of the names.
     pub reviews: Vec<(&'a str, &'a Spent)>,
     /// How many more there were. What they took is in `rest`.
     pub more: usize,
@@ -394,9 +456,10 @@ impl UsageLine {
         parts.chain([&self.outside_reviews]).collect()
     }
 
-    /// Its reviews. None when no request in it was a review's.
+    /// Its reviews, of which at most this many are named: those of the most requests. None when no
+    /// request in it was a review's.
     #[must_use]
-    pub fn reviews(&self) -> Option<ReviewsInUsage<'_>> {
+    pub fn reviews(&self, most: usize) -> Option<ReviewsInUsage<'_>> {
         if self.reviews.is_empty() {
             return None;
         }
@@ -406,7 +469,7 @@ impl UsageLine {
             .map(|(name, it)| (&**name, it))
             .collect();
         reviews.sort_by_key(|(_, spent)| Reverse(spent.requests));
-        let more = reviews.split_off(reviews.len().min(MOST_NAMED));
+        let more = reviews.split_off(reviews.len().min(most));
         reviews.sort_by_key(|&(name, _)| name);
         let rest = more.iter().map(|&(_, spent)| spent);
         Some(ReviewsInUsage {
@@ -415,6 +478,56 @@ impl UsageLine {
             rest: rest.chain([&self.outside_reviews]).collect(),
         })
     }
+
+    /// The same as it is sent, with at most this many reviews, and at most as many models for it, for
+    /// each of them and for the rest.
+    #[must_use]
+    pub fn to_proto(&self, most: usize) -> host::UsageLine {
+        let reviews = self.reviews(most);
+        let more = reviews.as_ref().map_or(0, |reviews| reviews.more);
+        host::UsageLine {
+            place: host::UsagePlace::from(self.place).into(),
+            change: self.change.as_ref().map(ToString::to_string),
+            spent: Some(self.spent().to_proto(most)),
+            rest: reviews.as_ref().map(|reviews| reviews.rest.to_proto(most)),
+            reviews: reviews
+                .into_iter()
+                .flat_map(|reviews| reviews.reviews)
+                .map(|(skill_name, spent)| host::UsageOfReview {
+                    skill_name: skill_name.into(),
+                    spent: Some(spent.to_proto(most)),
+                })
+                .collect(),
+            more_reviews: more as u64,
+        }
+    }
+
+    fn most_names(&self, most: usize) -> usize {
+        let reviews = self.reviews.values();
+        let models = reviews.clone().chain([&self.outside_reviews]);
+        let models: usize = models.map(|spent| spent.models.len()).sum();
+        let of_sum = models.min(most);
+        if self.reviews.is_empty() {
+            return of_sum;
+        }
+        let mut names: Vec<_> = reviews
+            .map(|spent| 1 + spent.models.len().min(most))
+            .collect();
+        names.sort_unstable_by_key(|&names| Reverse(names));
+        2 * of_sum + names.iter().take(most).sum::<usize>()
+    }
+}
+
+/// How many reviews and models each sum of these lines can name, so that an answer that holds them
+/// all stays short: 20, or fewer when that would be more than 10,000 names in all. A Worker chooses
+/// both kinds of name, and can use a new one for every request.
+#[must_use]
+pub fn most_to_name<'a>(lines: &(impl Iterator<Item = &'a UsageLine> + Clone)) -> usize {
+    let is_short = |&most: &usize| {
+        let names = lines.clone().map(|line| line.most_names(most));
+        names.sum::<usize>() <= MOST_NAMED_IN_ALL
+    };
+    (0..=MOST_NAMED).rev().find(is_short).unwrap_or_default()
 }
 
 /// The Usage of one Claim.
@@ -445,7 +558,7 @@ impl UsageOfClaim {
 
     /// Adds a request made while the Worker held the Task under this Claim.
     pub fn add(&mut self, row: UsageRow) {
-        let SpentOn { place, change, .. } = self.claim.spent_on(row.requested_at);
+        let SpentOn { place, change, .. } = self.claim.spent_on(row.began_at());
         let mut lines = self.lines.iter_mut();
         if let Some(line) = lines.find(|line| line.place == place && line.change == change) {
             line.add(row);
@@ -467,56 +580,12 @@ impl UsageOfClaim {
     }
 }
 
-impl From<&UsageLine> for host::UsageLine {
-    fn from(line: &UsageLine) -> Self {
-        let reviews = line.reviews();
-        let more = reviews.as_ref().map_or(0, |reviews| reviews.more);
-        Self {
-            place: host::UsagePlace::from(line.place).into(),
-            change: line.change.as_ref().map(ToString::to_string),
-            spent: Some((&line.spent()).into()),
-            rest: reviews.as_ref().map(|reviews| (&reviews.rest).into()),
-            reviews: reviews
-                .into_iter()
-                .flat_map(|reviews| reviews.reviews)
-                .map(|(skill_name, spent)| host::UsageOfReview {
-                    skill_name: skill_name.into(),
-                    spent: Some(spent.into()),
-                })
-                .collect(),
-            more_reviews: more as u64,
-        }
-    }
-}
-
-impl From<&Spent> for host::UsageSpent {
-    fn from(spent: &Spent) -> Self {
-        let (models, more_models) = spent.most_used_models();
-        let models = models.into_iter();
-        Self {
-            requests: spent.requests,
-            input_tokens: spent.input_tokens,
-            output_tokens: spent.output_tokens,
-            cache_read_tokens: spent.cache_read_tokens,
-            cache_write_tokens: spent.cache_write_tokens,
-            estimate_usd_micros: spent.estimate_usd_micros,
-            models: models
-                .map(|((model, effort), requests)| host::UsageOfModel {
-                    model: model.clone(),
-                    effort: effort.clone(),
-                    requests,
-                })
-                .collect(),
-            more_models: more_models as u64,
-        }
-    }
-}
-
 impl From<MissedUsage> for host::MissedUsage {
     fn from(missed: MissedUsage) -> Self {
         Self {
             from_ms: missed.from.as_millisecond(),
             until_ms: missed.until.as_millisecond(),
+            times: missed.times,
             place: host::UsagePlace::from(missed.spent_on.place).into(),
             change: missed.spent_on.change.map(|key| key.to_string()),
         }
@@ -603,7 +672,7 @@ mod tests {
             output_tokens: 2 * number,
             cache_read_tokens: 100_000_000,
             cache_write_tokens: 3 * number,
-            duration_ms: 1,
+            duration_ms: 0,
             estimate_usd_micros: 1_000_000_000 - number,
         }
     }
@@ -625,34 +694,34 @@ mod tests {
             accepted(Move::Opened, "", 90),
         ]);
         let expected = [
-            (1, "plan"),
-            (10, "plan"),
-            (11, "implement api"),
-            (20, "implement api"),
-            (21, "checks api"),
-            (31, "implement api"),
-            (41, "checks api"),
-            (51, "self-review api"),
-            (61, "verdict"),
-            (70, "verdict"),
-            (71, "open"),
-            (90, "open"),
+            (0, "plan"),
+            (9, "plan"),
+            (10, "implement api"),
+            (19, "implement api"),
+            (20, "checks api"),
+            (30, "implement api"),
+            (40, "checks api"),
+            (50, "self-review api"),
+            (60, "verdict"),
+            (69, "verdict"),
+            (70, "open"),
+            (89, "open"),
         ];
         check(&claim, &expected);
-        assert_eq!(claim.spent_on(at(30)).round, Some(1));
-        assert_eq!(claim.spent_on(at(31)).round, None);
-        assert_eq!(claim.spent_on(at(50)).round, Some(2));
+        assert_eq!(claim.spent_on(at(29)).round, Some(1));
+        assert_eq!(claim.spent_on(at(30)).round, None);
+        assert_eq!(claim.spent_on(at(49)).round, Some(2));
     }
 
     #[test]
     fn what_follows_the_last_move_of_a_claim_has_no_move() {
         for ended_at in [None, Some(50)] {
             let held = claim(1, 0, ended_at);
-            check(&held, &[(1, "no-move-followed"), (50, "no-move-followed")]);
+            check(&held, &[(0, "no-move-followed"), (49, "no-move-followed")]);
             let planned = held.with_moves([accepted(Move::Plan, "", 10)]);
-            check(&planned, &[(10, "plan"), (11, "no-move-followed")]);
+            check(&planned, &[(9, "plan"), (10, "no-move-followed")]);
             let to_open = planned.with_moves([accepted(Move::Verdict, "", 10)]);
-            check(&to_open, &[(10, "verdict"), (11, "no-move-followed")]);
+            check(&to_open, &[(9, "verdict"), (10, "no-move-followed")]);
         }
     }
 
@@ -660,23 +729,23 @@ mod tests {
     fn a_report_takes_everything_after_its_plan() {
         let moves = [accepted(Move::Plan, "", 10), accepted(Move::Report, "", 50)];
         let claim = claim(1, 0, Some(50)).with_moves(moves);
-        check(&claim, &[(10, "plan"), (11, "report"), (50, "report")]);
+        check(&claim, &[(9, "plan"), (10, "report"), (49, "report")]);
     }
 
     #[test]
     fn a_verdict_to_review_first_waits_until_its_decision() {
         let waits = claim(1, 0, None).with_moves([asked(10, None)]);
         let waiting = "waiting-for-operator";
-        check(&waits, &[(10, "verdict"), (11, waiting), (99, waiting)]);
+        check(&waits, &[(9, "verdict"), (10, waiting), (99, waiting)]);
         let released = claim(1, 0, Some(30)).with_moves([asked(10, None)]);
-        check(&released, &[(30, waiting)]);
+        check(&released, &[(29, waiting)]);
         let rejected = claim(1, 0, Some(30)).with_moves([asked(10, Some(30))]);
-        check(&rejected, &[(11, waiting), (30, waiting)]);
+        check(&rejected, &[(10, waiting), (29, waiting)]);
         let answered = claim(1, 0, None).with_moves([asked(10, Some(20))]);
-        check(&answered, &[(20, waiting), (21, "no-move-followed")]);
+        check(&answered, &[(19, waiting), (20, "no-move-followed")]);
         let approved = [asked(10, Some(20)), accepted(Move::Opened, "", 30)];
         let approved = claim(1, 0, Some(30)).with_moves(approved);
-        check(&approved, &[(20, waiting), (21, "open"), (30, "open")]);
+        check(&approved, &[(19, waiting), (20, "open"), (29, "open")]);
     }
 
     #[test]
@@ -691,20 +760,20 @@ mod tests {
             accepted(Move::Opened, "", 80),
         ]);
         let expected = [
-            (20, waiting),
-            (21, "implement api"),
-            (31, "verdict"),
-            (41, waiting),
-            (51, "plan"),
-            (61, "verdict"),
-            (66, waiting),
-            (71, "open"),
+            (19, waiting),
+            (20, "implement api"),
+            (30, "verdict"),
+            (40, waiting),
+            (50, "plan"),
+            (60, "verdict"),
+            (65, waiting),
+            (70, "open"),
         ];
         check(&claim, &expected);
     }
 
     #[test]
-    fn a_worker_holds_a_task_from_after_it_was_taken_until_the_claim_ended() {
+    fn a_worker_holds_a_task_from_when_it_was_taken_until_the_claim_ended() {
         let claims = ClaimsOfWorker::new(vec![
             claim(3, 30, None),
             claim(1, 10, Some(20)),
@@ -713,14 +782,14 @@ mod tests {
         let held = |millisecond| claims.held_at(at(millisecond)).map(|claim| claim.id.0);
         let expected = [
             (0, None),
-            (10, None),
-            (11, Some(1)),
-            (20, Some(1)),
-            (21, Some(2)),
-            (25, Some(2)),
-            (26, None),
-            (30, None),
-            (31, Some(3)),
+            (9, None),
+            (10, Some(1)),
+            (19, Some(1)),
+            (20, Some(2)),
+            (24, Some(2)),
+            (25, None),
+            (29, None),
+            (30, Some(3)),
             (99, Some(3)),
         ];
         for (millisecond, expected) in expected {
@@ -740,6 +809,13 @@ mod tests {
         assert_eq!(held(35), Some(2));
         assert_eq!(held(45), None);
         assert_eq!(held(55), Some(3));
+        assert_eq!(held(950), Some(3));
+        let open = ClaimsOfWorker::new(vec![claim(1, 900, Some(950)), claim(2, 30, None)]);
+        let held = |millisecond| open.held_at(at(millisecond)).map(|claim| claim.id.0);
+        assert_eq!(
+            [held(899), held(900), held(950)],
+            [Some(2), Some(1), Some(2)]
+        );
         let moves = [
             accepted(Move::Plan, "", 900),
             accepted(Move::Implement, "api", 20),
@@ -798,6 +874,49 @@ mod tests {
         assert_eq!(missed(85, 95), None);
     }
 
+    #[test]
+    fn the_downtimes_of_one_stage_and_change_are_counted_together() {
+        let claim = claim(1, 0, None).with_moves([
+            accepted(Move::Implement, "api", 100),
+            accepted(Move::Implement, "page", 200),
+            accepted(Move::Implement, "api", 300),
+        ]);
+        let down = |from| Downtime {
+            from: at(from),
+            until: at(from + 1),
+        };
+        let downtimes = [10, 20, 150, 250, 310].map(down);
+        let missed = claim.missed(&downtimes).into_iter().map(|missed| {
+            let (from, until) = (missed.from, missed.until);
+            let change = missed.spent_on.change.map(|key| key.to_string());
+            let times = (from.as_millisecond(), until.as_millisecond());
+            (times, missed.times, change)
+        });
+        let expected = [
+            ((10, 251), 3, Some("api".to_owned())),
+            ((150, 151), 1, Some("page".to_owned())),
+            ((310, 311), 1, None),
+        ];
+        assert_eq!(missed.collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn a_request_goes_by_when_it_began() {
+        let moves = [
+            accepted(Move::Plan, "", 1_000),
+            accepted(Move::Implement, "api", 2_000),
+        ];
+        let mut usage = UsageOfClaim::of(claim(1, 0, None).with_moves(moves));
+        for (ended_at, duration_ms) in [(1_100, 200), (1_100, 100), (2_500, 1_501), (2_100, 0)] {
+            usage.add(UsageRow {
+                duration_ms,
+                ..row(ended_at, None)
+            });
+        }
+        let counted = usage.lines().iter().map(|line| line.spent().requests);
+        assert_eq!(counted.collect::<Vec<_>>(), [2, 1, 0, 1]);
+    }
+
     fn names(usage: &UsageOfClaim) -> Vec<String> {
         let lines = usage.lines().iter();
         let name = |line: &UsageLine| match &line.change {
@@ -839,8 +958,8 @@ mod tests {
         let mut usage = UsageOfClaim::of(claim(1, 0, None).with_moves(moves));
         usage.add(row(5, Some("code-review")));
         usage.add(row(12, None));
-        assert_eq!(usage.lines()[0].reviews(), None);
-        assert_eq!(usage.lines()[1].reviews(), None);
+        assert_eq!(usage.lines()[0].reviews(20), None);
+        assert_eq!(usage.lines()[1].reviews(20), None);
         for (millisecond, skill) in [
             (13, "security-review"),
             (14, "brig-work"),
@@ -852,7 +971,7 @@ mod tests {
         let [_, line, ..] = usage.lines() else {
             panic!("there are fewer lines");
         };
-        let reviews = line.reviews().unwrap();
+        let reviews = line.reviews(20).unwrap();
         let counted = reviews.reviews.iter();
         let counted: Vec<_> = counted.map(|(name, it)| (*name, it.requests)).collect();
         assert_eq!(counted, [("code-review", 2), ("security-review", 1)]);
@@ -874,14 +993,23 @@ mod tests {
             }
         }
         let line = &usage.lines()[0];
-        let reviews = line.reviews().unwrap();
+        let reviews = line.reviews(20).unwrap();
         assert_eq!((reviews.reviews.len(), reviews.more), (20, 3));
         assert_eq!(reviews.rest.requests, 3);
         assert!(reviews.reviews.iter().all(|(_, spent)| spent.requests == 2));
         let spent = line.spent();
-        let (models, more) = spent.most_used_models();
+        let (models, more) = spent.most_used_models(20);
         assert_eq!((models.len(), more), (20, 3));
         assert!(models.iter().all(|&(_, requests)| requests == 2));
+        assert_eq!(most_to_name(&[line, line].into_iter()), 20);
+        let many = std::iter::repeat_n(line, 300);
+        let most = most_to_name(&many);
+        let names = |most| {
+            many.clone()
+                .map(|line| line.most_names(most))
+                .sum::<usize>()
+        };
+        assert!(names(most) <= MOST_NAMED_IN_ALL && names(most + 1) > MOST_NAMED_IN_ALL);
     }
 
     #[derive(Debug, Clone)]
@@ -982,7 +1110,7 @@ mod tests {
                     .iter()
                     .filter(|(claim, ..)| {
                         let ended_at = claim.ended_at.unwrap_or(Timestamp::MAX);
-                        claim.claimed_at < at(now) && at(now) <= ended_at
+                        claim.claimed_at <= at(now) && at(now) < ended_at
                     })
                     .collect();
                 let held = of_worker.held_at(at(now));
@@ -992,7 +1120,7 @@ mod tests {
                     outside.add(row);
                     continue;
                 };
-                let next = events.iter().find(|(ended_at, _)| *ended_at >= now);
+                let next = events.iter().find(|(ended_at, _)| *ended_at > now);
                 let expected = next.map_or(SpentOn::bucket(*rest), |(_, it)| it.clone());
                 prop_assert_eq!(claim.spent_on(at(now)), expected.clone());
                 let change = expected.change.map_or(String::new(), |key| key.to_string());
@@ -1009,7 +1137,7 @@ mod tests {
                     let change = line.change.as_ref().map_or(String::new(), ToString::to_string);
                     let key = (of_claim.claim.id.0, line.place, change);
                     prop_assert_eq!(&spent, &by_hand.remove(&key).unwrap_or_default());
-                    if let Some(reviews) = line.reviews() {
+                    if let Some(reviews) = line.reviews(20) {
                         let parts = reviews.reviews.iter().map(|&(_, spent)| spent);
                         prop_assert_eq!(parts.chain([&reviews.rest]).collect::<Spent>(), spent);
                     }

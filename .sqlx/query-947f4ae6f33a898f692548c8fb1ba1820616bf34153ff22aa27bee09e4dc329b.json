@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT claims.id AS claim_id, usage_rows.worker_id, requested_at_ms, model, effort,\n                   skill_name, input_tokens AS \"input_tokens: u32\",\n                   output_tokens AS \"output_tokens: u32\",\n                   cache_read_tokens AS \"cache_read_tokens: u32\",\n                   cache_write_tokens AS \"cache_write_tokens: u32\",\n                   estimate_usd_micros AS \"estimate_usd_micros: u32\"\n               FROM claims CROSS JOIN usage_rows ON usage_rows.worker_id = claims.worker_id\n                   AND requested_at_ms > claimed_at_ms\n                   AND requested_at_ms <= coalesce(ended_at_ms, 9223372036854775807)\n               WHERE claims.task_id = ?1",
+  "query": "SELECT claims.id AS claim_id, usage_rows.worker_id, requested_at_ms, model, effort,\n                   skill_name, input_tokens AS \"input_tokens: u32\",\n                   output_tokens AS \"output_tokens: u32\",\n                   cache_read_tokens AS \"cache_read_tokens: u32\",\n                   cache_write_tokens AS \"cache_write_tokens: u32\",\n                   estimate_usd_micros AS \"estimate_usd_micros: u32\",\n                   duration_ms AS \"duration_ms: u32\"\n               FROM claims CROSS JOIN usage_rows ON usage_rows.worker_id = claims.worker_id\n                   AND began_at_ms >= claimed_at_ms\n                   AND began_at_ms < coalesce(ended_at_ms, 9223372036854775807)\n               WHERE claims.task_id = ?1",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "estimate_usd_micros"
           }
         }
+      },
+      {
+        "name": "duration_ms: u32",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "usage_rows",
+            "name": "duration_ms"
+          }
+        }
       }
     ],
     "parameters": {
@@ -139,8 +150,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "4c9a541fb669c24a6ebec820be5b84168cbc67e92f142028ed2bbe4f305df633"
+  "hash": "947f4ae6f33a898f692548c8fb1ba1820616bf34153ff22aa27bee09e4dc329b"
 }

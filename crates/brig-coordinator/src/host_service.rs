@@ -6,7 +6,7 @@ use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
     MatchedPath, NewGuidance, NewRejection, NewRepository, NewSendBack, NewTasks, NewWorker,
     PaneHold, ProjectName, ProjectRename, RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason,
-    TaskEdit, TaskFilter, TaskId, UsageFilter, WorkerName, WorkerRemoval,
+    TaskEdit, TaskFilter, TaskId, UsageFilter, WorkerName, WorkerRemoval, most_to_name,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -1002,26 +1002,30 @@ impl From<RecordedUsage> for host::UsageRow {
 
 impl From<TaskUsage> for GetTaskUsageResponse {
     fn from(usage: TaskUsage) -> Self {
-        let total = (&usage.total()).into();
+        let lines = usage.claims.iter().flat_map(|claim| claim.usage.lines());
+        let most = most_to_name(&lines);
+        let total = usage.total().to_proto(most);
+        let claims = usage.claims.into_iter();
         Self {
-            claims: usage.claims.into_iter().map(Into::into).collect(),
+            claims: claims.map(|claim| claim.into_proto(most)).collect(),
             total: Some(total),
         }
     }
 }
 
-impl From<UsageUnderClaim> for host::UsageOfClaim {
-    fn from(of_claim: UsageUnderClaim) -> Self {
-        let claim = of_claim.usage.claim();
-        Self {
-            worker_id: of_claim.worker_id,
-            worker: of_claim.worker,
-            brig_worker_version: of_claim.brig_worker_version,
-            kit_hash: of_claim.kit_hash,
+impl UsageUnderClaim {
+    fn into_proto(self, most: usize) -> host::UsageOfClaim {
+        let claim = self.usage.claim();
+        let lines = self.usage.lines().iter();
+        host::UsageOfClaim {
+            worker_id: self.worker_id,
+            worker: self.worker,
+            brig_worker_version: self.brig_worker_version,
+            kit_hash: self.kit_hash,
             claimed_at_ms: claim.claimed_at.as_millisecond(),
             ended_at_ms: claim.ended_at.map(Timestamp::as_millisecond),
-            lines: of_claim.usage.lines().iter().map(Into::into).collect(),
-            missed: of_claim.missed.into_iter().map(Into::into).collect(),
+            lines: lines.map(|line| line.to_proto(most)).collect(),
+            missed: self.missed.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1303,7 +1307,9 @@ fn check(request: &http::Request<Body>) -> Result<(), Status> {
 
 #[cfg(test)]
 mod tests {
-    use brig_domain::VerdictId;
+    use brig_domain::{
+        AcceptedMove, ClaimId, ClaimInTime, Downtime, Move, UsageOfClaim, UsageRow, VerdictId,
+    };
     use brig_proto::host::Nothing;
     use brig_proto::host::edit_repository_request::WatchedPathEdit;
     use brig_proto::host::edit_task_request::NewDescription;
@@ -1318,6 +1324,82 @@ mod tests {
     use super::*;
     use crate::server::tests::{Served, register_repository};
     use crate::{Clock, Config};
+
+    fn worst_usage_under(id: i64) -> UsageUnderClaim {
+        let at = |millisecond| Timestamp::from_millisecond(millisecond).unwrap();
+        let mut ends = (1..).map(|minute| at(minute * 60_000));
+        let mut moves = Vec::new();
+        for change in 0..48 {
+            for kind in [Move::Implement, Move::Checks, Move::SelfReview] {
+                moves.push(AcceptedMove {
+                    kind,
+                    change: Some(format!("c{change:031}").try_into().unwrap()),
+                    round: Some(1),
+                    accepted_at: ends.next().unwrap(),
+                    asks_for_review: false,
+                    decided_at: None,
+                });
+            }
+        }
+        let ended_at = Some(at(145 * 60_000));
+        let claim = ClaimInTime::new(ClaimId(id), TaskId(1), at(0), ended_at).with_moves(moves);
+        let downtimes: Vec<_> = (0..14_400)
+            .map(|number| Downtime {
+                from: at(number * 600),
+                until: at(number * 600 + 1),
+            })
+            .collect();
+        let missed = claim.missed(&downtimes);
+        let mut usage = UsageOfClaim::of(claim);
+        for number in 0..20_000 {
+            usage.add(UsageRow {
+                requested_at: at(number * 430),
+                session_id: String::new(),
+                request_id: String::new(),
+                model: format!("m{number:063}"),
+                effort: Some(format!("e{number:063}")),
+                speed: String::new(),
+                source: String::new(),
+                skill_name: Some(format!("s{:063}", number / 3)),
+                agent_name: None,
+                input_tokens: 100_000_000,
+                output_tokens: 100_000_000,
+                cache_read_tokens: 100_000_000,
+                cache_write_tokens: 100_000_000,
+                duration_ms: 0,
+                estimate_usd_micros: 1_000_000_000,
+            });
+        }
+        UsageUnderClaim {
+            worker_id: id,
+            worker: "w".repeat(48),
+            brig_worker_version: "v".repeat(64),
+            kit_hash: "0".repeat(64),
+            usage,
+            missed,
+        }
+    }
+
+    #[test]
+    fn a_tasks_usage_fits_in_a_message_whatever_workers_sent() {
+        for (claims, most_named) in [(1, 20), (2, 13), (8, 3)] {
+            let claims: Vec<_> = (1..=claims).map(worst_usage_under).collect();
+            let requests = 20_000 * claims.len() as u64;
+            let usage = GetTaskUsageResponse::from(TaskUsage { claims });
+            let length = usage.encoded_len();
+            assert!(length < 4 * 1024 * 1024, "{length} bytes");
+            let total = usage.total.unwrap();
+            assert_eq!(total.requests, requests);
+            assert_eq!(total.input_tokens, requests * 100_000_000);
+            assert_eq!(total.models.len(), most_named);
+            assert_eq!(total.more_models, 20_000 - most_named as u64);
+            let lines = usage.claims.iter().flat_map(|claim| &claim.lines);
+            let counted = lines.map(|line| line.spent.as_ref().unwrap().requests);
+            assert_eq!(counted.sum::<u64>(), requests);
+            let missed = usage.claims.iter().flat_map(|claim| &claim.missed);
+            assert!(missed.clone().count() <= 145 * usage.claims.len());
+        }
+    }
 
     #[tokio::test]
     async fn get_status_answers_with_this_build() {

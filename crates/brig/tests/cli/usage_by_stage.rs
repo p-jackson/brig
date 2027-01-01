@@ -20,11 +20,11 @@ fn a_task_worked_twice_shows_every_stage_and_bucket() {
         .code(0)
         .stdout_eq(str![[r#"
                             REQUESTS  INPUT  OUTPUT  CACHE READ  CACHE WRITE  ESTIMATE  MODELS
-Worker ada, from 2026-12-29 01:02:00 to 2026-12-29 01:06:00
+Worker ada (id 1), from 2026-12-29 01:02:00 to 2026-12-29 01:06:00
   plan                             1      2      62       20000        30000  0.120002  claude-sonnet-5-6 medium
   waiting for the Operator         0      0       0           0            0  0.000000
   no Move followed                 1      2      63       20000        30000  0.120003  claude-sonnet-5-6 medium
-Worker ada, from 2026-12-29 01:06:00 to 2026-12-29 02:03:00
+Worker ada (id 2), from 2026-12-29 01:06:00 to 2026-12-29 02:03:00
   plan                             1      2      64       20000        30000  0.120004  claude-sonnet-5-6 medium
   implement api                    3      6     199       60000        90000  0.360019  claude-sonnet-5-6 medium
   implement page                   1      2      74       20000        30000  0.120014  claude-sonnet-5-6 medium
@@ -45,7 +45,9 @@ Worker ada, from 2026-12-29 01:06:00 to 2026-12-29 02:03:00
 Total                             20     40    1430      400000       600000  2.400230  claude-sonnet-5-6 medium, claude-haiku-4-5
 
 These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
-The Coordinator was down for some or all of the time from 2026-12-29 01:10:00 to 2026-12-29 01:31:00, in implement api of Worker ada: Usage may be missing
+Not counted: what a Worker sent once it no longer held the Task, such as its closing answer
+The Coordinator was down between 2026-12-29 01:10:00 and 2026-12-29 01:31:00, in implement api of Worker ada (id 2)
+Usage may be missing from then, and from some time after each start, until Claude Code reached the Coordinator again
 
 "#]])
         .stderr_eq("");
@@ -69,6 +71,63 @@ Worker grace, from 2026-12-29 02:05:00 to 2026-12-29 02:09:00
 Total                              2      4     223       40000        60000  0.240103  claude-sonnet-5-6 medium
 
 These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
+Not counted: what a Worker sent once it no longer held the Task, such as its closing answer
+
+"#]])
+        .stderr_eq("");
+}
+
+#[test]
+fn a_task_opened_unread_waits_for_no_one_and_keeps_the_request_that_opened_it() {
+    let home = home_with_every_stage().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    home.brig(["usage", "show", "3"])
+        .env("TZ", "Pacific/Auckland")
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+                            REQUESTS  INPUT  OUTPUT  CACHE READ  CACHE WRITE  ESTIMATE  MODELS
+Worker ada, from 2026-12-29 02:09:00 to 2026-12-29 02:13:00
+  plan                             0      0       0           0            0  0.000000
+  implement age                    1      2     121       20000        30000  0.120061  claude-sonnet-5-6 medium
+  checks age                       0      0       0           0            0  0.000000
+  self-review age                  0      0       0           0            0  0.000000
+  verdict                          0      0       0           0            0  0.000000
+  open                             2      4     245       40000        60000  0.240125  claude-sonnet-5-6 medium
+  waiting for the Operator         0      0       0           0            0  0.000000
+  no Move followed                 0      0       0           0            0  0.000000
+Total                              3      6     366       60000        90000  0.360186  claude-sonnet-5-6 medium
+
+These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
+Not counted: what a Worker sent once it no longer held the Task, such as its closing answer
+
+"#]])
+        .stderr_eq("");
+}
+
+#[test]
+fn a_task_that_may_be_opened_and_is_not_yet_waits_for_no_one() {
+    let home = home_with_every_stage().unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    home.brig(["usage", "show", "4"])
+        .env("TZ", "Pacific/Auckland")
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+                            REQUESTS  INPUT  OUTPUT  CACHE READ  CACHE WRITE  ESTIMATE  MODELS
+Worker ada, from 2026-12-29 02:16:00 and still at it
+  plan                             0      0       0           0            0  0.000000
+  implement limit                  1      2     125       20000        30000  0.120065  claude-sonnet-5-6 medium
+  checks limit                     0      0       0           0            0  0.000000
+  self-review limit                0      0       0           0            0  0.000000
+  verdict                          0      0       0           0            0  0.000000
+  waiting for the Operator         0      0       0           0            0  0.000000
+  no Move followed                 1      2     126       20000        30000  0.120066  claude-sonnet-5-6 medium
+Total                              2      4     251       40000        60000  0.240131  claude-sonnet-5-6 medium
+
+These are the Workers' own figures. The estimate is in US dollars at list price and is not a charge
+The Coordinator was down between 2026-12-29 02:20:00 and [..], in no Move followed of Worker ada
+Usage may be missing from then, and from some time after each start, until Claude Code reached the Coordinator again
 
 "#]])
         .stderr_eq("");
@@ -256,6 +315,12 @@ req_21,2,web,1,brig,open,,,VERSION,000000000000000000000000000000000000000000000
 req_22,2,,,brig,no-task-held,,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
 req_51,3,research,2,,plan,,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
 req_52,3,research,2,,report,,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
+req_61,2,web,3,brig,implement,age,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
+req_62,2,web,3,brig,open,,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
+req_63,2,web,3,brig,open,,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
+req_64,2,,,brig,no-task-held,,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
+req_65,2,web,4,brig,implement,limit,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
+req_66,2,web,4,brig,no-move-followed,,,VERSION,0000000000000000000000000000000000000000000000000000000000000000
 
 "#]]
     );
@@ -265,10 +330,8 @@ req_52,3,research,2,,report,,,VERSION,000000000000000000000000000000000000000000
         rows.cloned().collect::<Vec<_>>()
     };
     assert_eq!(exported(&home, &["--task", "1"]).unwrap(), of_task("1"));
-    assert_eq!(
-        exported(&home, &["--project", "web"]).unwrap(),
-        of_task("1")
-    );
+    let of_web = [of_task("1"), of_task("3"), of_task("4")].concat();
+    assert_eq!(exported(&home, &["--project", "web"]).unwrap(), of_web);
     assert_eq!(
         exported(&home, &["--project", "research"]).unwrap(),
         of_task("2")

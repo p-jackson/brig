@@ -46,6 +46,7 @@ pub use attachment::{AttachmentId, AttachmentLabel, FollowUpFilter, NewAttachmen
 pub use attribution::{
     AcceptedMove, ClaimInTime, ClaimsOfWorker, CoordinatorRun, Downtime, MissedUsage,
     ModelAndEffort, ReviewsInUsage, Spent, SpentOn, UsageLine, UsageOfClaim, UsagePlace,
+    most_to_name,
 };
 pub use batch::{NewTasks, TaskKey};
 pub use board_secret::{BoardSecret, BoardSecretHash};
