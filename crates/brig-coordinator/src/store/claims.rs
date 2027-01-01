@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 
-use brig_domain::{ClaimId, RiskLevel, TaskId, TaskKind, TaskState, WorkStanding};
+use brig_domain::{RiskLevel, ShownClaim, TaskId, TaskKind, TaskState, WorkStanding};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
@@ -191,14 +191,20 @@ impl Store {
         .map_err(StoreError::Read)
     }
 
-    pub async fn claim(&self, task: TaskId, id: ClaimId) -> Result<Option<PastClaim>, StoreError> {
+    pub async fn claim(
+        &self,
+        task: TaskId,
+        shown: ShownClaim,
+    ) -> Result<Option<PastClaim>, StoreError> {
         query_as!(
             PastClaim,
-            r#"SELECT workers.name AS worker, claims.lost_as AS "lost_as: ClaimEnd"
+            r#"SELECT workers.name AS worker, claims.lost_as AS "lost_as: ClaimEnd",
+                   coalesce(workers.last_check_in_at_ms <> ?3, 0) AS "has_checked_in!: bool"
                FROM claims JOIN workers ON workers.id = claims.worker_id
                WHERE claims.id = ?1 AND claims.task_id = ?2"#,
-            id.0,
-            task.0
+            shown.id.0,
+            task.0,
+            shown.held_up.silent_since_ms
         )
         .fetch_optional(&self.pool)
         .await

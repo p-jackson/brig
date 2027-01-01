@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, type Home, openLive, test } from "./coordinator.ts";
+import { expect, type Home, openLive, test as withAHome } from "./coordinator.ts";
 import { at, card, changed, panel, postsOf, said, sealOf, slowly, wordsOf } from "./verdicts.ts";
 
 const MINUTE = 60;
@@ -45,11 +45,11 @@ async function opensTheBox(page: Page): Promise<void> {
   await expect(button(page)).toHaveAttribute("aria-disabled", "false");
 }
 
-async function withAPane(
-  home: Home,
-  name: string,
-  ...args: string[]
-): Promise<{ readonly pane: ChildProcess; readonly close: () => Promise<void> }> {
+interface OpenPane {
+  readonly close: () => Promise<void>;
+}
+
+async function opensAPane(home: Home, name: string, args: readonly string[]): Promise<OpenPane> {
   const directory = join(home.path, "stand-ins");
   await mkdir(directory, { recursive: true });
   const sbx = join(directory, "sbx");
@@ -62,16 +62,28 @@ async function withAPane(
     env: { BRIG_HOME: home.path, PATH: `${directory}:/usr/bin:/bin` },
     stdio: "ignore",
   });
+  const exited = once(pane, "exit");
   return {
-    pane,
     close: async () => {
-      if (pane.exitCode !== null || pane.signalCode !== null) return;
-      const exited = once(pane, "exit");
-      pane.kill("SIGINT");
+      if (pane.exitCode === null && pane.signalCode === null) pane.kill("SIGINT");
       await exited;
     },
   };
 }
+
+const test = withAHome.extend<{
+  openPane: (name: string, ...args: string[]) => Promise<OpenPane>;
+}>({
+  openPane: async ({ home }, use) => {
+    const opened: OpenPane[] = [];
+    await use(async (name, ...args) => {
+      const pane = await opensAPane(home, name, args);
+      opened.push(pane);
+      return pane;
+    });
+    for (const pane of opened) await pane.close();
+  },
+});
 
 test.use({ scenario: "in-progress" });
 
@@ -233,7 +245,11 @@ test("a check-in redraws nothing", async ({ home, page }) => {
   expect(frames).toBe(0);
 });
 
-test("each Worker says what it does, and whether a pane is open on it", async ({ home, page }) => {
+test("each Worker says what it does, and whether a pane is open on it", async ({
+  home,
+  openPane,
+  page,
+}) => {
   const access = JSON.parse(
     await readFile(join(home.path, "access", "shop-2.json"), "utf8"),
   ) as { readonly BRIG_COORDINATOR_URL: string };
@@ -251,14 +267,14 @@ test("each Worker says what it does, and whether a pane is open on it", async ({
   await expect(worker(page, "shop-1")).toHaveText(/^\s*shop-1\s*holds #3\s*no pane\s*$/);
   await expect(worker(page, "grace")).toContainText("no pane");
 
-  const loop = await withAPane(home, "grace", "--loop");
+  const loop = await openPane("grace", "--loop");
   await expect(worker(page, "grace")).toContainText("pane open, looping");
   await loop.close();
   await expect(worker(page, "grace")).toContainText("no pane");
 
   await isStuck(home);
   await expect(section(page)).toContainText("No pane is open on it. This opens one:");
-  const pane = await withAPane(home, "shop-1");
+  const pane = await openPane("shop-1");
   await expect(section(page)).toContainText("That pane is open.");
   await expect(page.locator("#open-command")).toHaveCount(0);
   await expect(page.locator("#holder")).toHaveText("shop-1, pane open");
@@ -268,7 +284,6 @@ test("each Worker says what it does, and whether a pane is open on it", async ({
 
   await worker(page, "ada").getByRole("link", { name: "holds #2" }).click();
   await expect(panel(page)).toContainText("Task 2 in research");
-  await home.brig("worker", "remove", "mary").catch(() => "");
   other.close();
 });
 
@@ -308,7 +323,6 @@ test("a Task is released after a warning, and both tabs follow", async ({
   await expect(box(other)).toHaveValue("- From the second");
   await expect(button(other)).toHaveAttribute("aria-disabled", "true");
   await button(other).click({ force: true });
-  await home.work("shop-1", "next").catch(() => "");
   expect(await releasesOf(home)).toHaveLength(1);
 });
 
@@ -369,7 +383,7 @@ test("a silent Worker that checks in at the moment of the click keeps its Task",
   });
   await button(page).click();
   await expect(said(page)).toContainText("Task 3 was not released");
-  await expect(changed(page)).toContainText("shop-1 has carried on since you opened this box.");
+  await expect(changed(page)).toContainText("shop-1 has checked in since you opened this box.");
   expect(await releasesOf(home)).toEqual([]);
 });
 
@@ -401,6 +415,106 @@ test("a page left open does not release a later Claim of the same Task", async (
   await button(page).click();
   await expect(notice(page)).toBeVisible();
   expect(await releasesOf(home)).toHaveLength(2);
+});
+
+test("a Worker that is stuck again is released only once that is taken up", async ({
+  home,
+  page,
+}) => {
+  await onTheStuckTask(home, page);
+  await opensTheBox(page);
+  await box(page).fill("It went the wrong way");
+  await isStuck(home, "Or that one?");
+  await expect(section(page)).toContainText("Or that one?");
+  await expect(changed(page)).toBeEmpty();
+  await expect(button(page)).toHaveAttribute("aria-disabled", "false");
+
+  await resumes(home);
+  await expect(changed(page)).toHaveText(
+    "shop-1 has carried on since you opened this box. Nothing was released.",
+  );
+  await isStuck(home, "And now?");
+  await expect(changed(page)).toHaveText(
+    "shop-1 has carried on since you opened this box. Nothing was released. " +
+      "shop-1 is stuck now, which this box was not opened for.",
+  );
+  await expect(box(page)).toHaveValue("It went the wrong way");
+  await expect(box(page)).toBeFocused();
+  await expect(button(page)).toHaveAttribute("aria-disabled", "true");
+  await button(page).click({ force: true });
+  expect(await releasesOf(home)).toEqual([]);
+
+  const takesUp = page.getByRole("link", { name: /^Release as it stands now/ });
+  await expect(takesUp).toContainText(LOSES);
+  await takesUp.click();
+  await expect(takesUp).toHaveCount(0);
+  await expect(changed(page)).toBeEmpty();
+  await expect(box(page)).toBeFocused();
+  await expect(box(page)).toHaveValue("It went the wrong way");
+  await expect(button(page)).toHaveAttribute("aria-disabled", "false");
+  await button(page).click();
+  await expect(notice(page)).toBeVisible();
+  expect(await releasesOf(home)).toHaveLength(1);
+});
+
+test("a click is not taken when its Worker carried on and is stuck again at that moment", async ({
+  home,
+  page,
+}) => {
+  await onTheStuckTask(home, page);
+  await opensTheBox(page);
+  await page.route("**/release", async (route) => {
+    await resumes(home);
+    await isStuck(home, "And now?");
+    await route.continue();
+  });
+  await button(page).click();
+  await expect(said(page)).toContainText("Task 3 was not released");
+  await expect(changed(page)).toContainText("shop-1 is stuck now, which this box was not opened");
+  expect(await releasesOf(home)).toEqual([]);
+});
+
+test("a send-back that ends being stuck is not told as the Worker's own doing", async ({
+  home,
+  page,
+}) => {
+  const { url } = await home.startCoordinator();
+  await home.work("shop-4", "stuck", "--task", "6", "--reason", WHICH);
+  await home.signIn(page);
+  await openLive(page, at(url, 6));
+  await expect(panel(page)).toContainText("Waiting for you: review first and stuck, has a question");
+  await offer(page).click();
+  await expect(box(page)).toBeFocused();
+  await home.brig("task", "send-back", "6", "--message", "- Try again");
+  await expect(changed(page)).toHaveText(
+    "You sent this Task back since you opened this box, and shop-4 has not counted as stuck " +
+      "from then on. Nothing was released.",
+  );
+  await expect(page.locator("#stuck-reasons figcaption")).toContainText(
+    "It stopped counting as stuck when you sent the Task back, at",
+  );
+  await expect(panel(page)).not.toContainText("carried on");
+});
+
+test("after a sleep a box says that the silence is not known yet, and then stands again", async ({
+  home,
+  page,
+}) => {
+  const coordinator = await home.startCoordinatorWithSetClock();
+  await home.signIn(page);
+  coordinator.moveClock(16 * MINUTE);
+  await openLive(page, at(coordinator.url, 3));
+  await opensTheBox(page);
+  await box(page).fill("It went the wrong way");
+  coordinator.sleepClock(60 * MINUTE);
+  await expect(changed(page)).toContainText("shop-1 has not checked in since you opened this box");
+  await expect(changed(page)).toContainText("it is not known yet whether it is still silent");
+  await expect(button(page)).toHaveAttribute("aria-disabled", "true");
+  coordinator.moveClock(15 * MINUTE);
+  await expect(changed(page)).toBeEmpty();
+  await expect(box(page)).toHaveValue("It went the wrong way");
+  await button(page).click();
+  await expect(notice(page)).toBeVisible();
 });
 
 test("updates leave what is written, the focus and the button as they are", async ({
@@ -444,8 +558,10 @@ test("no address, reload or Back opens the box, and nothing is released by one",
   await page.goBack();
   await expect(button(page)).toHaveCount(0);
   await page.goForward();
-  await page.waitForTimeout(700);
-  if ((await button(page).count()) > 0) await button(page).click({ force: true });
+  await expect(page.locator(".unopened")).toBeVisible();
+  await expect(button(page)).toHaveAttribute("aria-disabled", "true");
+  await button(page).click({ force: true });
+  await expect(said(page)).toContainText("this box was not opened by a press in this page");
   await page.goto(`${url}/release?task=3&claim=1`);
   expect(await releasesOf(home)).toEqual([]);
 });
@@ -454,7 +570,11 @@ test("a press by a script, one that comes too early and a held key release nothi
   home,
   page,
 }) => {
+  await page.clock.install();
+  const posts = postsOf(page);
   await onTheStuckTask(home, page);
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(now + 60_000);
   await offer(page).click();
   await button(page).click({ force: true });
   await expect(said(page)).toContainText("Not sent");
@@ -462,13 +582,14 @@ test("a press by a script, one that comes too early and a held key release nothi
     button.click();
     button.form?.requestSubmit();
   });
+  await page.clock.runFor(1_000);
   await expect(button(page)).toHaveAttribute("aria-disabled", "false");
   await button(page).evaluate((button: HTMLButtonElement) => {
     button.click();
   });
-  await page.waitForTimeout(200);
-  expect(await releasesOf(home)).toEqual([]);
+  expect(posts).toHaveLength(0);
   await button(page).click();
+  await page.clock.resume();
   await expect(notice(page)).toBeVisible();
   expect(await releasesOf(home)).toHaveLength(1);
 });
@@ -484,13 +605,15 @@ test("the warning is in view with the button, in a small window and at a high zo
     [320, 256],
   ] as const) {
     await page.setViewportSize({ width, height });
-    await offer(page).scrollIntoViewIfNeeded();
+    await offer(page).locator(".warning").scrollIntoViewIfNeeded();
     await expect(offer(page).locator(".warning")).toBeInViewport({ ratio: 1 });
     await offer(page).click();
-    await button(page).scrollIntoViewIfNeeded();
+    await expect(box(page)).toBeFocused();
+    await button(page).locator(".warning").scrollIntoViewIfNeeded();
     await expect(button(page).locator(".warning")).toBeInViewport({ ratio: 1 });
     await expect(button(page).locator(".warning")).toHaveText(LOSES);
     await page.getByRole("link", { name: "Back", exact: true }).click();
+    await expect(offer(page)).toBeFocused();
   }
 });
 

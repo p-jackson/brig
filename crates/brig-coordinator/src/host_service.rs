@@ -517,7 +517,7 @@ fn code_of(error: &ChangeError) -> Code {
         | ChangeError::TaskEnded { .. }
         | ChangeError::TaskNotClaimed { .. }
         | ChangeError::NotTheCurrentClaim { .. }
-        | ChangeError::WorkerCarriesOn { .. }
+        | ChangeError::NoLongerHeldUp { .. }
         | ChangeError::TaskNotWaitingForReview { .. }
         | ChangeError::NotTheCurrentVerdict { .. }
         | ChangeError::NotBuilt { .. }
@@ -616,6 +616,7 @@ impl From<Worker> for host::Worker {
             WorkerStanding::Removed => host::WorkerStanding::Removed,
         };
         let pane = match worker.pane {
+            PaneStanding::NotKnownYet => host::PaneStanding::NotKnownYet,
             PaneStanding::NoPane => host::PaneStanding::NoPane,
             PaneStanding::PaneOpen => host::PaneStanding::PaneOpen,
             PaneStanding::Looping => host::PaneStanding::Looping,
@@ -1418,7 +1419,7 @@ mod tests {
             idle_ms: Some(0),
             standing: host::WorkerStanding::Live.into(),
             port: ada.port,
-            pane: host::PaneStanding::NoPane.into(),
+            pane: host::PaneStanding::NotKnownYet.into(),
             ..Default::default()
         };
         assert_eq!(listed.into_inner().workers, [expected]);

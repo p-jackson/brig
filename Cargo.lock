@@ -252,6 +252,7 @@ dependencies = [
  "brig-coordinator",
  "brig-domain",
  "brig-proto",
+ "brig-testkit",
  "getrandom 0.4.4",
  "hyper",
  "hyper-util",

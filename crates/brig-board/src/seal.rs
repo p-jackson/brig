@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::fmt::{Display, Write};
 
 use brig_domain::TaskId;
 use sha2::{Digest, Sha256};
@@ -16,7 +16,7 @@ impl Seals {
         Ok(Self(secret))
     }
 
-    pub fn of(&self, session: &str, act: &str, task: TaskId, of: i64) -> String {
+    pub fn of(&self, session: &str, act: &str, task: TaskId, of: impl Display) -> String {
         let sealed = format!("{session} {act} {task} {of}");
         let seal = Sha256::new().chain_update(self.0).chain_update(sealed);
         let mut digits = String::new();
@@ -27,7 +27,7 @@ impl Seals {
     }
 }
 
-pub fn seal_of(cx: &Cx, act: &str, task: TaskId, of: i64) -> String {
+pub fn seal_of(cx: &Cx, act: &str, task: TaskId, of: impl Display) -> String {
     let seals: &Seals = context(cx);
     seals.of(secret_of_the_session(cx), act, task, of)
 }

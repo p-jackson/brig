@@ -175,7 +175,7 @@ pub mod tests {
 
     use brig_domain::{
         AttachmentId, AttachmentLabel, BuiltChange, CheckedChange, ChecksResult, GivenReview,
-        GivenVerdict, HistoryFilter, Move, MoveValues, NewMove, NewWorker, Progress,
+        GivenVerdict, HeldUp, HistoryFilter, Move, MoveValues, NewMove, NewWorker, Progress,
         Recommendation, ReportedWork, ReviewResult, ReviewedChange, Reviewer, Stage, TaskFilter,
         TaskState,
     };
@@ -581,6 +581,7 @@ pub mod tests {
             causes: BTreeSet::new(),
             is_worker_silent: false,
             is_stuck: false,
+            held_up: HeldUp::default(),
             sent_back: None,
             approved: None,
             was_approval_dropped: false,

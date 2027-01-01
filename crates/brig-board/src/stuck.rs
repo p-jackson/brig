@@ -1,4 +1,4 @@
-use brig_coordinator::{Claim, PastClaim, StuckReason, Task};
+use brig_coordinator::{Claim, PaneStanding, PastClaim, StuckEnd, StuckReason, Task};
 use brig_domain::with_hidden_shown;
 use topcoat::Result;
 use topcoat::context::Cx;
@@ -6,8 +6,8 @@ use topcoat::view::{View, ViewExt, component, view};
 
 use crate::address::{Act, Address};
 use crate::panel::time;
-use crate::release::{offer, open};
-use crate::workers::{Holder, Pane};
+use crate::release::{offer, open, shown};
+use crate::workers::Holder;
 
 fn is_open(claim: Option<&Claim>, reason: &StuckReason) -> bool {
     reason.ended_at.is_none() && claim.is_some_and(|claim| claim.id == reason.claim)
@@ -19,7 +19,7 @@ fn question(task: &Task) -> Option<usize> {
     reasons.rposition(|reason| is_open(claim, reason))
 }
 
-const fn held_up_by(claim: &Claim) -> Option<&'static str> {
+pub const fn held_up_by(claim: &Claim) -> Option<&'static str> {
     match (claim.is_stuck, claim.is_worker_silent) {
         (true, true) => Some("is stuck and silent"),
         (true, false) => Some("is stuck"),
@@ -40,7 +40,7 @@ pub async fn held_up(
     let held_up = claim.and_then(|claim| Some((claim, held_up_by(claim)?)));
     let question = question(task).and_then(|at| Some((at, task.stuck_reasons.get(at)?)));
     let opened = match address.act {
-        Some(Act::Release(claim)) => named.map(|named| (claim, named)),
+        Some(Act::Release(shown)) => named.map(|named| (shown, named)),
         _ => None,
     };
     let silent = holder.and_then(|holder| holder.silent.as_deref());
@@ -67,7 +67,7 @@ pub async fn held_up(
                         )
                     }
                     if opened.is_none() {
-                        offer(task: task.summary.id, claim: claim.id, address: address)
+                        offer(task: task.summary.id, claim: shown(claim), address: address)
                     }
                 }
                 if let Some((claim, named)) = opened {
@@ -86,7 +86,10 @@ async fn where_to_answer(
     is_stuck: bool,
     holder: &Holder,
 ) -> Result<impl View> {
-    let is_offered = matches!(holder.pane, Pane::None | Pane::NotKnownYet);
+    let is_offered = matches!(
+        holder.pane,
+        PaneStanding::NoPane | PaneStanding::NotKnownYet
+    );
     Ok(view! {
         <p>
             if is_stuck {
@@ -99,10 +102,10 @@ async fn where_to_answer(
                 "."
             }
             match holder.pane {
-                Pane::Open => " That pane is open.",
-                Pane::Looping => " That pane is open, and loops.",
-                Pane::None => " No pane is open on it. This opens one:",
-                Pane::NotKnownYet => {
+                PaneStanding::PaneOpen => " That pane is open.",
+                PaneStanding::Looping => " That pane is open, and loops.",
+                PaneStanding::NoPane => " No pane is open on it. This opens one:",
+                PaneStanding::NotKnownYet => {
                     " The Coordinator has just started, so it is not known yet whether one is \
                      open. This opens one, unless there is one:"
                 },
@@ -123,6 +126,19 @@ async fn where_to_answer(
             </p>
         }
     })
+}
+
+const fn ended_by_in_words(end: Option<StuckEnd>) -> &'static str {
+    match end {
+        Some(StuckEnd::Worker) => ". It carried on at ",
+        Some(StuckEnd::Approval) => {
+            ". It stopped counting as stuck when you approved the Task, at "
+        }
+        Some(StuckEnd::SendBack) => {
+            ". It stopped counting as stuck when you sent the Task back, at "
+        }
+        None => ". It stopped counting as stuck at ",
+    }
 }
 
 #[component]
@@ -148,7 +164,7 @@ async fn said(
                 match (is_over, reason.ended_at) {
                     (None, _) => {},
                     (Some(_), Some(ended_at)) => {
-                        ". It carried on at "
+                        (ended_by_in_words(reason.ended_by))
                         time(at: ended_at)
                     },
                     (Some(true), None) => ". It had not carried on when its Claim ended",
@@ -157,8 +173,8 @@ async fn said(
                 if reason.is_before_start {
                     ". "
                     <code>"brig-worker"</code>
-                    " says so itself when the reset before a Task fails. Brig cannot tell that from \
-                     what the Worker writes"
+                    " writes a reason itself when the reset before a Task fails. Brig cannot tell \
+                     that from what the Worker writes"
                 }
                 "."
             </figcaption>

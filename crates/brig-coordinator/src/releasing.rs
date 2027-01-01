@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use brig_domain::{ClaimId, HistoryFilter, TaskAndReason, TaskId, TaskState};
+use brig_domain::{HistoryFilter, ShownClaim, TaskAndReason, TaskId, TaskState};
 use brig_proto::host::{Priority, ReleaseTaskRequest};
 use jiff::Timestamp;
 use tokio::task::yield_now;
@@ -45,13 +45,18 @@ impl Held {
         said.await.unwrap();
     }
 
-    async fn claim(&self) -> ClaimId {
+    async fn claim(&self) -> ShownClaim {
         claim(&self.served.coordinator, self.task).await
     }
 
-    async fn release(&self, claim: ClaimId) -> Result<(), ChangeError> {
+    async fn release(&self, claim: ShownClaim) -> Result<(), ChangeError> {
         let release = reasoned(self.task);
         self.served.coordinator.release_claim(&release, claim).await
+    }
+
+    async fn is_refused(&self, claim: ShownClaim) {
+        let refused = self.release(claim).await;
+        assert!(matches!(refused, Err(ChangeError::NoLongerHeldUp { .. })));
     }
 }
 
@@ -60,9 +65,13 @@ fn reasoned(id: i64) -> TaskAndReason {
     ReleaseTaskRequest { id, reason }.try_into().unwrap()
 }
 
-async fn claim(coordinator: &Coordinator, task: i64) -> ClaimId {
+async fn claim(coordinator: &Coordinator, task: i64) -> ShownClaim {
     let task = coordinator.task(TaskId(task)).await.unwrap();
-    task.summary.claim.unwrap().id
+    let claim = task.summary.claim.unwrap();
+    ShownClaim {
+        id: claim.id,
+        held_up: claim.held_up,
+    }
 }
 
 async fn releases(coordinator: &Coordinator, task: i64) -> Vec<(Door, Change)> {
@@ -105,6 +114,7 @@ async fn the_board_releases_the_task_of_a_stuck_or_a_silent_worker() {
         let past = PastClaim {
             worker: "ada".into(),
             lost_as: Some(ClaimEnd::Released),
+            has_checked_in: is_silent,
         };
         let id = TaskId(held.task);
         assert_eq!(coordinator.claim(id, claim).await.unwrap(), Some(past));
@@ -116,20 +126,61 @@ async fn the_board_releases_the_task_of_a_stuck_or_a_silent_worker() {
 async fn the_board_does_not_release_the_task_of_a_worker_that_carries_on() {
     let held = Held::by_ada().await;
     let coordinator = &held.served.coordinator;
-    let claim = held.claim().await;
     held.is_stuck().await;
+    let stuck = held.claim().await;
     let id = TaskId(held.task);
     coordinator.resume(held.ada, id).await.unwrap();
-    let refused = held.release(claim).await;
-    assert!(matches!(refused, Err(ChangeError::WorkerCarriesOn { .. })));
+    held.is_refused(stuck).await;
 
     held.time.pass(UNTIL_SILENT);
+    let silent = held.claim().await;
     coordinator.check_in(held.ada).await.unwrap();
-    let refused = held.release(claim).await;
-    assert!(matches!(refused, Err(ChangeError::WorkerCarriesOn { .. })));
-    assert_eq!(held.claim().await, claim);
+    held.is_refused(silent).await;
+    held.is_refused(held.claim().await).await;
+    assert_eq!(held.claim().await.id, stuck.id);
     assert_eq!(releases(coordinator, held.task).await, []);
     release(coordinator, held.task).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_worker_that_is_held_up_anew_is_not_released_for_what_held_it_up_before() {
+    let held = Held::by_ada().await;
+    let coordinator = &held.served.coordinator;
+    let id = TaskId(held.task);
+    held.is_stuck().await;
+    let first = held.claim().await;
+    let again = say_stuck(coordinator, held.ada, held.task, "Or that one?");
+    again.await.unwrap();
+    assert_eq!(held.claim().await, first, "it has not carried on");
+    coordinator.resume(held.ada, id).await.unwrap();
+    held.is_stuck().await;
+    let second = held.claim().await;
+    held.is_refused(first).await;
+
+    coordinator.resume(held.ada, id).await.unwrap();
+    held.time.pass(UNTIL_SILENT);
+    let silent = held.claim().await;
+    held.is_refused(second).await;
+    coordinator.check_in(held.ada).await.unwrap();
+    held.time.pass(UNTIL_SILENT);
+    held.is_refused(silent).await;
+    let silent_again = held.claim().await;
+    held.time.sleep(UNTIL_SILENT);
+    held.is_refused(silent_again).await;
+    held.time.pass(UNTIL_SILENT);
+    held.release(silent_again).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_silence_is_over_with_the_call_that_ends_it_before_the_worker_counts_as_heard() {
+    let held = Held::by_ada().await;
+    let coordinator = &held.served.coordinator;
+    held.time.pass(UNTIL_SILENT);
+    let silent = held.claim().await;
+    let at = coordinator.clock.now();
+    coordinator.store.check_in(held.ada, at).await.unwrap();
+    assert!(held.claim().await.held_up.silent_since_ms.is_some());
+    held.is_refused(silent).await;
 }
 
 #[tokio::test]
@@ -145,7 +196,7 @@ async fn the_board_releases_no_claim_but_the_one_it_showed() {
     assert_eq!(next(coordinator, held.ada).await, Some((held.task, true)));
     held.is_stuck().await;
     let second = held.claim().await;
-    assert_ne!(first, second);
+    assert_ne!(first.id, second.id);
     let refused = held.release(first).await;
     assert!(matches!(
         refused,
@@ -194,9 +245,10 @@ async fn a_task_that_waits_for_review_is_released_from_the_board_only_while_it_i
     let waits = claim(coordinator, building.task).await;
     let release = reasoned(building.task);
     let refused = coordinator.release_claim(&release, waits).await;
-    assert!(matches!(refused, Err(ChangeError::WorkerCarriesOn { .. })));
+    assert!(matches!(refused, Err(ChangeError::NoLongerHeldUp { .. })));
     let said = say_stuck(coordinator, building.worker, building.task, "Which key?");
     said.await.unwrap();
+    let waits = claim(coordinator, building.task).await;
     coordinator.release_claim(&release, waits).await.unwrap();
     let told = coordinator.resume(building.worker, TaskId(building.task));
     assert_eq!(

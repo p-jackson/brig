@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brig_domain::{
-    Cause, ChangeProgress, ChangeValues, ChecksResult, ClaimId, Examination, MatchedPath, Outcome,
-    Priority, Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind, TaskState,
+    Cause, ChangeProgress, ChangeValues, ChecksResult, ClaimId, Examination, HeldUp, MatchedPath,
+    Outcome, Priority, Progress, ReviewResult, Reviewer, RiskLevel, Stage, TaskId, TaskKind,
+    TaskState,
 };
 use jiff::Timestamp;
 
@@ -103,6 +104,8 @@ pub struct Claim {
     pub is_worker_silent: bool,
     /// Whether the Worker said that it is stuck and has not carried on since.
     pub is_stuck: bool,
+    /// Which time of being stuck and which silence those are.
+    pub held_up: HeldUp,
     /// The last time the Operator sent the Task back under it, when that ever was.
     pub sent_back: Option<SentBack>,
     /// What the Operator approved. None unless its last Move is a Verdict that was
@@ -121,6 +124,9 @@ pub struct PastClaim {
     /// How the host side ended it, when it did. None while it is held, and when the Worker
     /// completed the Task.
     pub lost_as: Option<ClaimEnd>,
+    /// Whether the Worker has checked in since the silence that was asked about. False when none
+    /// was.
+    pub has_checked_in: bool,
 }
 
 /// A Task in full.

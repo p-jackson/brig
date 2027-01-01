@@ -15,13 +15,13 @@ use crate::changes::table_of_changes;
 use crate::covered::short_commit;
 use crate::decisions::{DROPPED, decided, decision};
 use crate::history::entry_of;
-use crate::release::released;
+use crate::release::{released, with_nothing_shown};
 use crate::results::Moves;
 use crate::session::{SignedInUpdates, coordinator};
 use crate::standing::{Standing, is_held_up_by};
 use crate::stuck::{held_up, other_reasons};
 use crate::verdict::why_it_came;
-use crate::workers::Holder;
+use crate::workers::{Holder, pane_in_words};
 
 #[derive(PartialEq)]
 enum Shown {
@@ -120,8 +120,10 @@ async fn overview(cx: &Cx, address: &Address, picked: TaskId) -> Result<Overview
     let task = coordinator.task(picked).await?;
     let holder = Holder::of(coordinator, picked).await?;
     let named = match address.act {
-        Some(Act::Release(claim) | Act::Released(claim)) => {
-            coordinator.claim(picked, claim).await?
+        Some(Act::Release(shown)) => coordinator.claim(picked, shown).await?,
+        Some(Act::Released(claim)) => {
+            let shown = with_nothing_shown(claim);
+            coordinator.claim(picked, shown).await?
         }
         _ => None,
     };
@@ -367,7 +369,7 @@ async fn fields(
                     (&claim.worker)
                     if let Some(holder) = holder {
                         ", "
-                        (holder.pane.in_words())
+                        (pane_in_words(holder.pane))
                     }
                 </dd>
             }

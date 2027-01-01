@@ -21,6 +21,7 @@ use crate::address::{Act, Address, DECIDED, View as BoardView, open_id, words_id
 use crate::covered::{Coverage, not_offered, what_it_covers};
 use crate::history::entry_of;
 use crate::panel::through;
+use crate::release::with_nothing_shown;
 use crate::seal::seal_of;
 use crate::session::{coordinator, logged};
 use crate::verdict::command_of_review;
@@ -45,8 +46,10 @@ pub async fn only_on_what_there_is(cx: &Cx, address: &Address) -> Result<()> {
         Act::Decide(_, verdict) | Act::Decided(verdict) => {
             logged(coordinator.has_verdict(task, verdict).await)?
         }
-        Act::Release(claim) | Act::Released(claim) => {
-            logged(coordinator.claim(task, claim).await)?.is_some()
+        Act::Release(shown) => logged(coordinator.claim(task, shown).await)?.is_some(),
+        Act::Released(claim) => {
+            let shown = with_nothing_shown(claim);
+            logged(coordinator.claim(task, shown).await)?.is_some()
         }
     };
     if is_there {

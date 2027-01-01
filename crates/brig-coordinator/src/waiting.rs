@@ -12,6 +12,8 @@ use crate::{Coordinator, Update};
 /// What a Worker said when it could not carry on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StuckReason {
+    /// Its number.
+    pub id: i64,
     /// The Claim it was said under.
     pub claim: ClaimId,
     /// The name of the Worker.
@@ -20,11 +22,25 @@ pub struct StuckReason {
     pub at: Timestamp,
     /// The reason, as it was written.
     pub text: String,
-    /// When the Worker carried on, when it did. None also when the Claim ended first.
+    /// When the Worker stopped being stuck, when it did. None also when the Claim ended first.
     pub ended_at: Option<Timestamp>,
+    /// What ended its being stuck. None also when that was not kept yet at the time.
+    pub ended_by: Option<StuckEnd>,
     /// Whether it was said before the start on the Task was confirmed, as `brig-worker` does when
     /// the reset before a Task fails.
     pub is_before_start: bool,
+}
+
+/// What ended a Worker's being stuck while it held its Task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[sqlx(rename_all = "snake_case")]
+pub enum StuckEnd {
+    /// The Worker carried on: it said so, or a Move of its own was accepted.
+    Worker,
+    /// The Operator approved the Task. The Worker itself may have done nothing.
+    Approval,
+    /// The Operator sent the Task back. The Worker itself may have done nothing.
+    SendBack,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

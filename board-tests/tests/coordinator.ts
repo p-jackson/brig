@@ -42,6 +42,10 @@ export class Coordinator {
     this.process.stdin?.write(`${seconds.toString()}\n`);
   }
 
+  sleepClock(seconds: number): void {
+    this.process.stdin?.write(`sleep ${seconds.toString()}\n`);
+  }
+
   async kill(): Promise<void> {
     if (this.process.exitCode !== null || this.process.signalCode !== null) return;
     const exited = once(this.process, "exit");

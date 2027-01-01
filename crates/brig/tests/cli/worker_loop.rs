@@ -108,7 +108,7 @@ fn each_task_gets_a_session_of_its_own_and_none_runs_between_them() {
     open.signal(Signal::INT).unwrap();
     open.assert_ends(130, &WAITING.repeat(3), "").unwrap();
     assert_eq!(made(&stand_in).unwrap(), calls);
-    assert_eq!(pane_of_ada(&home).unwrap(), "no pane");
+    wait_for_pane(&home, "no pane").unwrap();
 }
 
 #[test]

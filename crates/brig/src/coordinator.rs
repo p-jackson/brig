@@ -3,7 +3,7 @@ use std::io::{self, IsTerminal};
 use anyhow::{Context, Result};
 use brig_board::Board;
 use brig_coordinator::{Clock, Paths};
-use tokio::runtime::Runtime;
+use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::embedded;
@@ -14,13 +14,17 @@ const BUILD_ASSETS: &str = if cfg!(debug_assertions) {
     "cargo xtask assets --release"
 };
 
+const STACK_OF_A_THREAD: usize = 8 * 1024 * 1024;
+
 pub fn run(paths: &Paths) -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(io::stderr)
         .log_internal_errors(false)
         .with_ansi(io::stderr().is_terminal())
         .init();
-    Runtime::new()?.block_on(async {
+    let mut runtime = Builder::new_multi_thread();
+    runtime.enable_all().thread_stack_size(STACK_OF_A_THREAD);
+    runtime.build()?.block_on(async {
         let mut interrupt = signal(SignalKind::interrupt())?;
         let mut terminate = signal(SignalKind::terminate())?;
         let stop = async {

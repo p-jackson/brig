@@ -44,7 +44,12 @@ impl Standing {
     }
 
     fn of_a_review(claim: &Claim) -> String {
-        format!("review first{}", silent_mark(claim))
+        let stuck = if claim.is_stuck {
+            " and stuck, has a question"
+        } else {
+            ""
+        };
+        format!("review first{stuck}{}", silent_mark(claim))
     }
 
     pub fn in_full(&self) -> String {
@@ -123,7 +128,7 @@ pub fn numbered(tasks: &[TaskId]) -> String {
 pub mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use brig_domain::{ClaimId, Priority, Progress, TaskKind};
+    use brig_domain::{ClaimId, HeldUp, Priority, Progress, TaskKind};
 
     use super::*;
 
@@ -142,6 +147,7 @@ pub mod tests {
             causes: BTreeSet::new(),
             is_worker_silent: false,
             is_stuck: false,
+            held_up: HeldUp::default(),
             sent_back: None,
             approved: None,
             was_approval_dropped: false,
@@ -193,6 +199,13 @@ pub mod tests {
         assert_eq!(in_words(&opening), "In progress: Opening");
         let waiting = task(TaskState::WaitingForReview, Some(claim(None, None)));
         assert_eq!(in_full(&waiting), "Waiting for you: review first");
+        let mut both = claim(None, None);
+        both.is_stuck = true;
+        let both = task(TaskState::WaitingForReview, Some(both));
+        assert_eq!(
+            in_full(&both),
+            "Waiting for you: review first and stuck, has a question"
+        );
     }
 
     #[test]

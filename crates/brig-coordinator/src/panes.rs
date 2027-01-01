@@ -15,6 +15,9 @@ const TIME_TO_HOLD_AGAIN: Duration = Duration::from_secs(5);
 /// Whether a pane is open on a Worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneStanding {
+    /// The Coordinator has just started, and has not heard yet from every pane that was open
+    /// before.
+    NotKnownYet,
     /// None is.
     NoPane,
     /// One is, and it runs one Session.
@@ -78,7 +81,12 @@ impl Panes {
     }
 
     pub fn standing(&self, worker: i64) -> PaneStanding {
-        PaneStanding::of(self.lock().get(&worker))
+        match PaneStanding::of(self.lock().get(&worker)) {
+            PaneStanding::NoPane if !self.are_known.load(Ordering::Relaxed) => {
+                PaneStanding::NotKnownYet
+            }
+            standing => standing,
+        }
     }
 
     fn hold(&self, worker: i64, caller: &Caller, is_looping: bool) -> Option<HeldPane<'_>> {
@@ -146,13 +154,6 @@ impl Drop for HeldPane<'_> {
 }
 
 impl Coordinator {
-    /// Whether every pane that is open is known. A Coordinator that has just started has not heard
-    /// yet from the panes that were open before, and until then none of them shows.
-    #[must_use]
-    pub fn are_panes_known(&self) -> bool {
-        self.panes.are_known.load(Ordering::Relaxed)
-    }
-
     pub(crate) async fn tell_when_panes_are_known(&self) -> ! {
         self.clock.sleep(TIME_TO_HOLD_AGAIN).await;
         self.panes.are_known.store(true, Ordering::Relaxed);
@@ -320,14 +321,14 @@ mod tests {
         assert!(ask(&mut second).await.is_err());
         assert!(!held.is_finished());
         held.abort();
-        while panes.standing(ada) != PaneStanding::NoPane {
+        while panes.standing(ada) != PaneStanding::NotKnownYet {
             yield_now().await;
         }
         ask(&mut second).await.unwrap();
         assert!(ask(&mut first).await.is_err());
 
         drop(second);
-        while panes.standing(ada) != PaneStanding::NoPane {
+        while panes.standing(ada) != PaneStanding::NotKnownYet {
             yield_now().await;
         }
         ask(&mut first).await.unwrap();
@@ -403,7 +404,7 @@ mod tests {
         let detail = Refusal::from_status(&refused).unwrap();
         assert_eq!(detail.reason(), RefusalReason::Stopping);
         let pane = served.coordinator.panes.standing(ada);
-        assert_eq!(pane, PaneStanding::NoPane);
+        assert_eq!(pane, PaneStanding::NotKnownYet);
         let mut another = connected(&served).await;
         ask(&mut another).await.unwrap();
     }
@@ -437,14 +438,14 @@ mod tests {
 
         drop(client);
         told(&mut updates).await;
-        assert_eq!(standing(), PaneStanding::NoPane);
+        assert_eq!(standing(), PaneStanding::NotKnownYet);
 
         let client = connected(&served).await;
         let held = hold(&served, &client, nothing).await;
         told(&mut updates).await;
         held.abort();
         told(&mut updates).await;
-        assert_eq!(standing(), PaneStanding::NoPane);
+        assert_eq!(standing(), PaneStanding::NotKnownYet);
     }
 
     #[tokio::test]
@@ -452,16 +453,18 @@ mod tests {
         let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
         let served = served(clock).await;
         let coordinator = Arc::clone(&served.coordinator);
+        let ada = live(&coordinator, "ada").await;
+        let standing = || coordinator.panes.standing(ada);
         let mut updates = coordinator.updates();
         let telling = Arc::clone(&coordinator);
         let telling = tokio::spawn(async move { telling.tell_when_panes_are_known().await });
         for _ in 0..10 {
             yield_now().await;
         }
-        assert!(!coordinator.are_panes_known());
+        assert_eq!(standing(), PaneStanding::NotKnownYet);
         time.pass(TIME_TO_HOLD_AGAIN);
         told(&mut updates).await;
-        assert!(coordinator.are_panes_known());
+        assert_eq!(standing(), PaneStanding::NoPane);
         telling.abort();
     }
 }

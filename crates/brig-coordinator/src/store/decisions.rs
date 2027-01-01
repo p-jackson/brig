@@ -18,6 +18,7 @@ use super::verdicts::verdict_on;
 use crate::claims::ClaimEnd;
 use crate::decisions::{AnsweredWorker, Approved, SentBack};
 use crate::silence::Silence;
+use crate::waiting::StuckEnd;
 use crate::waiting::Waits;
 use crate::{Change, ChangeError, Door};
 
@@ -54,7 +55,7 @@ impl Store {
             reason: None,
         };
         keep(&mut transaction, &answered, verdict, &decision, at, door).await?;
-        end_being_stuck(&mut transaction, answered.claim, at).await?;
+        end_being_stuck(&mut transaction, answered.claim, StuckEnd::Approval, at).await?;
         let change = Change::TaskApproved {
             task_id: task.0,
             verdict_id: verdict.0,
@@ -92,7 +93,7 @@ impl Store {
             reason: None,
         };
         keep(&mut transaction, &answered, verdict, &decision, at, door).await?;
-        end_being_stuck(&mut transaction, answered.claim, at).await?;
+        end_being_stuck(&mut transaction, answered.claim, StuckEnd::SendBack, at).await?;
         let change = Change::TaskSentBack {
             task_id: task.0,
             verdict_id: verdict.0,
