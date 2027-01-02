@@ -215,6 +215,11 @@ impl Store {
         &self.writing
     }
 
+    #[cfg(test)]
+    pub fn reading_pool(&self) -> &SqlitePool {
+        &self.reading
+    }
+
     pub async fn close(&self) {
         let _ = within_the_longest_wait(self.writing.acquire()).await;
         self.writing.close().await;

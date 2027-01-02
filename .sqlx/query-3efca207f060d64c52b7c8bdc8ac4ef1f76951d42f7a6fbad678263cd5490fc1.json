@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT worker_id, workers.name AS worker,\n                   workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\", kind, count, seen_count,\n                   first_at_ms, last_at_ms, call, reason, task_id, field\n               FROM refusals JOIN workers ON workers.id = refusals.worker_id",
+  "query": "SELECT worker_id, workers.name AS worker,\n               workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\", kind, count, seen_count,\n               first_at_ms, last_at_ms, call, reason, task_id, field\n           FROM refusals JOIN workers ON workers.id = refusals.worker_id",
   "describe": {
     "columns": [
       {
@@ -149,5 +149,5 @@
       true
     ]
   },
-  "hash": "45e793ac008cf442941e7e98cbcc42f80ec7f9b031d7c41ad793faacc1087c3c"
+  "hash": "3efca207f060d64c52b7c8bdc8ac4ef1f76951d42f7a6fbad678263cd5490fc1"
 }

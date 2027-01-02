@@ -9,9 +9,13 @@ use sqlx::{query, query_scalar};
 use super::Store;
 use super::changes::record_change;
 use super::claims::end_claim;
+use super::refusals::refusals;
 use super::repositories::repository_id;
 use crate::claims::ClaimEnd;
-use crate::{Change, ChangeError, Door, HoldPaneError, RemovedWorker, StoreError, Unknown};
+use crate::silence::Silence;
+use crate::{
+    Change, ChangeError, Door, HoldPaneError, RefusalRow, RemovedWorker, StoreError, Unknown,
+};
 
 pub struct StoredWorker {
     pub id: i64,
@@ -25,9 +29,24 @@ pub struct StoredWorker {
     pub is_confirmed: bool,
     pub is_removed: bool,
     pub last_check_in_at: Option<Timestamp>,
-    pub held_task: Option<TaskId>,
-    pub waits_for_review: bool,
+    pub held_task: Option<HeldTask>,
     pub idle_since: Option<Timestamp>,
+}
+
+pub struct HeldTask {
+    pub id: TaskId,
+    pub title: String,
+    pub project: String,
+    pub waits_for_review: bool,
+    pub is_stuck: bool,
+    pub waits_since: Option<Timestamp>,
+}
+
+impl StoredWorker {
+    pub fn is_silent(&self, silence: &Silence<'_>) -> bool {
+        let task = self.held_task.as_ref();
+        task.is_some_and(|task| !task.waits_for_review) && silence.is_silent(self.id)
+    }
 }
 
 struct Standing {
@@ -199,48 +218,79 @@ impl Store {
     }
 
     pub async fn workers(&self) -> Result<Vec<StoredWorker>, StoreError> {
-        query!(
-            r#"SELECT workers.id AS "id!", workers.name, repositories.name AS "repository_name?",
-                   token_hash AS "token_hash: [u8; 32]", port AS "port: u16", brig_worker_version,
-                   workers.kit_hash,
-                   workers.kits AS "kits: Json<Vec<String>>", confirmed_at_ms, last_check_in_at_ms,
-                   workers.removed_at_ms IS NOT NULL AS "is_removed!: bool",
-                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)
-                       AS "held_task: i64",
-                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE worker_id = workers.id)
-                       AS "waits_for_review!: bool",
-                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),
-                       confirmed_at_ms) AS "free_since_ms: i64"
-               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
-               WHERE name_freed_at_ms IS NULL
-               ORDER BY workers.name"#
-        )
-        .try_map(|row| {
-            let held_task = row.held_task.map(TaskId);
-            let free_since_ms = row
-                .free_since_ms
-                .filter(|_| held_task.is_none() && !row.is_removed);
-            Ok(StoredWorker {
-                id: row.id,
-                name: row.name,
-                repository_name: row.repository_name,
-                token_hash: TokenHash::from_bytes(row.token_hash),
-                port: row.port,
-                brig_worker_version: row.brig_worker_version,
-                kit_hash: row.kit_hash,
-                kits: row.kits.map(|kits| kits.0),
-                is_confirmed: row.confirmed_at_ms.is_some(),
-                is_removed: row.is_removed,
-                last_check_in_at: time(row.last_check_in_at_ms)?,
-                held_task,
-                waits_for_review: row.waits_for_review,
-                idle_since: time(free_since_ms)?,
-            })
-        })
-        .fetch_all(&self.reading)
-        .await
-        .map_err(StoreError::Read)
+        let workers = async { workers(&mut *self.reading.acquire().await?).await };
+        workers.await.map_err(StoreError::Read)
     }
+
+    pub async fn workers_and_refusals(
+        &self,
+    ) -> Result<(Vec<StoredWorker>, Vec<RefusalRow>), StoreError> {
+        let both = async {
+            let mut transaction = self.reading.begin().await?;
+            let workers = workers(&mut transaction).await?;
+            Ok((workers, refusals(&mut transaction).await?))
+        };
+        both.await.map_err(StoreError::Read)
+    }
+}
+
+async fn workers(connection: &mut SqliteConnection) -> Result<Vec<StoredWorker>, sqlx::Error> {
+    query!(
+        r#"SELECT workers.id AS "id!", workers.name, repositories.name AS "repository_name?",
+               token_hash AS "token_hash: [u8; 32]", port AS "port: u16",
+               workers.brig_worker_version,
+               workers.kit_hash,
+               workers.kits AS "kits: Json<Vec<String>>", confirmed_at_ms, last_check_in_at_ms,
+               workers.removed_at_ms IS NOT NULL AS "is_removed!: bool",
+               tasks.id AS "task_id?", tasks.title AS "title?", projects.name AS "project?",
+               (SELECT moves.accepted_at_ms
+                FROM claims_waiting_for_review AS waiting JOIN moves ON moves.id = verdict_id
+                WHERE waiting.claim_id = claims.id) AS "waits_for_review_since_ms?: i64",
+               (SELECT min(said_at_ms) FROM stuck_reasons
+                WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)
+                   AS "stuck_since_ms?: i64",
+               coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),
+                   confirmed_at_ms) AS "free_since_ms: i64"
+           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id
+               LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL
+               LEFT JOIN tasks ON tasks.id = claims.task_id
+               LEFT JOIN projects ON projects.id = tasks.project_id
+           WHERE name_freed_at_ms IS NULL
+           ORDER BY workers.name"#
+    )
+    .try_map(|row| {
+        let waits = [row.waits_for_review_since_ms, row.stuck_since_ms];
+        let waits_since = time(waits.into_iter().flatten().min())?;
+        let held = row.task_id.zip(row.title.zip(row.project));
+        let held_task = held.map(|(id, (title, project))| HeldTask {
+            id: TaskId(id),
+            title,
+            project,
+            waits_for_review: row.waits_for_review_since_ms.is_some(),
+            is_stuck: row.stuck_since_ms.is_some(),
+            waits_since,
+        });
+        let free_since_ms = row
+            .free_since_ms
+            .filter(|_| held_task.is_none() && !row.is_removed);
+        Ok(StoredWorker {
+            id: row.id,
+            name: row.name,
+            repository_name: row.repository_name,
+            token_hash: TokenHash::from_bytes(row.token_hash),
+            port: row.port,
+            brig_worker_version: row.brig_worker_version,
+            kit_hash: row.kit_hash,
+            kits: row.kits.map(|kits| kits.0),
+            is_confirmed: row.confirmed_at_ms.is_some(),
+            is_removed: row.is_removed,
+            last_check_in_at: time(row.last_check_in_at_ms)?,
+            held_task,
+            idle_since: time(free_since_ms)?,
+        })
+    })
+    .fetch_all(connection)
+    .await
 }
 
 fn time(at_ms: Option<i64>) -> Result<Option<Timestamp>, sqlx::Error> {

@@ -106,11 +106,11 @@ impl Filter {
     }
 
     pub fn admits(self, task: &TaskSummary) -> bool {
-        let is_stuck = task.claim.as_ref().is_some_and(|claim| claim.is_stuck);
+        let waits = task.waits_for_operator();
         match self {
             Self::All => true,
-            Self::WaitingForYou => task.state == TaskState::WaitingForReview || is_stuck,
-            Self::InProgress => task.state == TaskState::Claimed && !is_stuck,
+            Self::WaitingForYou => waits,
+            Self::InProgress => task.state == TaskState::Claimed && !waits,
             Self::Ready => task.state == TaskState::Ready,
             Self::Blocked => task.state == TaskState::Blocked,
             Self::Complete => task.state == TaskState::Complete,

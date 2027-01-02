@@ -7,6 +7,7 @@ mod coordinator;
 mod github_token;
 mod herdr;
 mod history;
+mod needs_you;
 mod one_file;
 mod project;
 mod refusal;

@@ -25,6 +25,7 @@ mod implementing;
 mod moves;
 #[cfg(test)]
 mod opening;
+mod overview;
 mod panes;
 mod paths;
 mod project;
@@ -74,6 +75,7 @@ pub use coordinator::Coordinator;
 pub use decisions::{Approved, Decided, SentBack};
 pub use feed::{Update, Updates};
 pub use follow_ups::FollowUp;
+pub use overview::{Overview, WaitingTask};
 pub use panes::{HoldPaneError, PaneStanding};
 pub use paths::{Paths, PathsError};
 pub use project::Project;

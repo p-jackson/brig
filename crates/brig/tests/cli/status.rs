@@ -1,9 +1,12 @@
 use std::os::unix::net::UnixListener;
 use std::{io, thread};
 
+use anyhow::Result;
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
-use brig_proto::host::{GetStatusRequest, GetStatusResponse};
-use brig_testkit::apart_from_the_desktop;
+use brig_proto::host::{
+    AlertCommandStanding, Counts, GetStatusRequest, GetStatusResponse, NeedsYou,
+};
+use brig_testkit::{BrigHome, apart_from_the_desktop};
 use snapbox::str;
 use tokio::runtime::Runtime;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -42,6 +45,109 @@ impl HostService for Refuses {
     }
 }
 
+pub struct WithTrouble {
+    pub is_read: bool,
+}
+
+#[tonic::async_trait]
+impl HostService for WithTrouble {
+    async fn get_status(
+        &self,
+        _: Request<GetStatusRequest>,
+    ) -> Result<Response<GetStatusResponse>, Status> {
+        let failure = if self.is_read {
+            "could not write to the database: the Coordinator's log says why"
+        } else {
+            "could not read the database: the Coordinator's log says why"
+        };
+        Ok(Response::new(GetStatusResponse {
+            version: "0.1.0".into(),
+            commit: "a-commit".into(),
+            protocol_version: 20,
+            uptime_ms: Some(61_000),
+            alert_command: AlertCommandStanding::Worked.into(),
+            needs_you: self.is_read.then(NeedsYou::default),
+            counts: self.is_read.then(Counts::default),
+            needs_you_failure: Some(failure.into()),
+            ..GetStatusResponse::default()
+        }))
+    }
+}
+
+pub fn serve(home: &BrigHome, service: impl HostService) -> Result<Runtime> {
+    std::fs::create_dir_all(home.paths().data_directory())?;
+    let runtime = Runtime::new()?;
+    let listener = {
+        let _context = runtime.enter();
+        tokio::net::UnixListener::bind(home.paths().socket())?
+    };
+    runtime.spawn(Server::builder().serve_with_incoming(
+        HostServiceServer::new(service),
+        UnixListenerStream::new(listener),
+    ));
+    Ok(runtime)
+}
+
+#[test]
+fn a_database_that_cannot_be_read_hides_nothing_else_and_exits_1() {
+    let home = new_home().unwrap();
+    let _serving = serve(&home, WithTrouble { is_read: false }).unwrap();
+    home.brig(["status"])
+        .assert()
+        .code(1)
+        .stdout_eq(str![[r#"
+Needs you: not known, because the Coordinator could not read the database: the Coordinator's log says why
+
+Version: [VERSION] (a-commit)
+Protocol version: 20
+Up for: 1m 1s
+Alerts: the command worked when it last ran
+Lead's skills: not installed: run `brig skill install`
+
+"#]])
+        .stderr_eq(str![[r#"
+error: the Coordinator could not read the database: the Coordinator's log says why
+
+"#]]);
+    home.brig(["status", "--json"])
+        .assert()
+        .code(1)
+        .stdout_eq(str![[r#"
+{
+  "reachable": true,
+  "needs_you_failure": "could not read the database: the Coordinator's log says why",
+  "version": "[VERSION]",
+  "commit": "a-commit",
+  "protocol_version": 20,
+  "uptime_ms": 61000,
+  "alert_command": "worked",
+  "lead_skills": "not_installed"
+}
+
+"#]]);
+}
+
+#[test]
+fn refusals_that_could_not_be_written_never_look_like_nothing() {
+    let home = new_home().unwrap();
+    let _serving = serve(&home, WithTrouble { is_read: true }).unwrap();
+    home.brig(["status"])
+        .assert()
+        .code(1)
+        .stdout_eq(str![[r#"
+Needs you:
+  The newest Refusals may be missing, because the Coordinator could not write to the database: the Coordinator's log says why
+
+Version: [VERSION] (a-commit)
+...
+
+"#]])
+        .stderr_eq(str![[r#"
+error: the Coordinator could not write to the database: the Coordinator's log says why
+
+"#]]);
+}
+
 #[test]
 fn a_running_coordinator_is_shown() {
     let home = new_home().unwrap();
@@ -50,11 +156,16 @@ fn a_running_coordinator_is_shown() {
         .assert()
         .code(0)
         .stdout_eq(str![[r#"
+Needs you: nothing
+
 Version: [VERSION] ([COMMIT])
 Protocol version: 20
 Up for: [..]s
 Alerts: none sent since the Coordinator started: `brig alert test` sends a sample
 Lead's skills: not installed: run `brig skill install`
+Waiting for you: 0
+Free Workers: none
+Refusals not seen: 0
 
 "#]])
         .stderr_eq("");
@@ -70,12 +181,27 @@ fn json_holds_the_same() {
         .stdout_eq(str![[r#"
 {
   "reachable": true,
+  "needs_you": {
+    "tasks": [],
+    "all_tasks": 0,
+    "silent_workers": [],
+    "all_silent_workers": 0,
+    "unavailable_workers": [],
+    "all_unavailable_workers": 0,
+    "unseen_refusals": 0
+  },
   "version": "[VERSION]",
   "commit": "[COMMIT]",
   "protocol_version": 20,
   "uptime_ms": [..],
   "alert_command": "not_run",
-  "lead_skills": "not_installed"
+  "lead_skills": "not_installed",
+  "counts": {
+    "waiting_for_you": 0,
+    "free_workers": [],
+    "all_free_workers": 0,
+    "unseen_refusals": 0
+  }
 }
 
 "#]])
@@ -160,14 +286,7 @@ error: could not reach the Coordinator: [..]
 #[test]
 fn a_refusal_exits_1() {
     let home = new_home().unwrap();
-    std::fs::create_dir(home.paths().data_directory()).unwrap();
-    let runtime = Runtime::new().unwrap();
-    let _context = runtime.enter();
-    let listener = tokio::net::UnixListener::bind(home.paths().socket()).unwrap();
-    runtime.spawn(Server::builder().serve_with_incoming(
-        HostServiceServer::new(Refuses),
-        UnixListenerStream::new(listener),
-    ));
+    let _serving = serve(&home, Refuses).unwrap();
     home.brig(["status"])
         .assert()
         .code(1)
@@ -179,20 +298,15 @@ error: the Coordinator refused: restart the Coordinator
 }
 
 #[test]
-fn a_coordinator_that_does_not_say_its_uptime_is_shown_without_one() {
+fn a_coordinator_of_an_older_build_is_shown_without_what_it_does_not_say() {
     let home = new_home().unwrap();
-    std::fs::create_dir(home.paths().data_directory()).unwrap();
-    let runtime = Runtime::new().unwrap();
-    let _context = runtime.enter();
-    let listener = tokio::net::UnixListener::bind(home.paths().socket()).unwrap();
-    runtime.spawn(Server::builder().serve_with_incoming(
-        HostServiceServer::new(WithoutUptime),
-        UnixListenerStream::new(listener),
-    ));
+    let _serving = serve(&home, WithoutUptime).unwrap();
     home.brig(["status"])
         .assert()
         .code(0)
         .stdout_eq(str![[r#"
+Needs you: not known, because the running Coordinator is of an older build: restart it
+
 Version: 0.0.9 (an-older-commit)
 Protocol version: 1
 Lead's skills: not installed: run `brig skill install`
@@ -204,14 +318,7 @@ Lead's skills: not installed: run `brig skill install`
 #[test]
 fn a_coordinator_that_does_not_know_a_command_has_to_be_restarted() {
     let home = new_home().unwrap();
-    std::fs::create_dir(home.paths().data_directory()).unwrap();
-    let runtime = Runtime::new().unwrap();
-    let _context = runtime.enter();
-    let listener = tokio::net::UnixListener::bind(home.paths().socket()).unwrap();
-    runtime.spawn(Server::builder().serve_with_incoming(
-        HostServiceServer::new(WithoutUptime),
-        UnixListenerStream::new(listener),
-    ));
+    let _serving = serve(&home, WithoutUptime).unwrap();
     home.brig(["project", "list"])
         .assert()
         .code(1)

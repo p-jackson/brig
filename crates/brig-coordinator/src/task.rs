@@ -7,6 +7,7 @@ use brig_domain::{
 };
 use jiff::Timestamp;
 
+use crate::overview::waits_for_operator;
 use crate::{Approved, Attachment, ClaimEnd, SentBack, StuckReason, Verdict};
 
 /// What came of adding Tasks.
@@ -68,6 +69,16 @@ pub struct TaskSummary {
     /// The pull requests it was completed with, those of the lowest Change first. Empty while it is
     /// not complete, and for a report Task.
     pub pull_requests: Vec<OpenedPullRequest>,
+}
+
+impl TaskSummary {
+    /// Whether it waits for the Operator: for their review, or because its Worker is stuck. A
+    /// Worker that is only silent asks nothing of them.
+    #[must_use]
+    pub fn waits_for_operator(&self) -> bool {
+        let is_stuck = self.claim.as_ref().is_some_and(|claim| claim.is_stuck);
+        waits_for_operator(self.state, is_stuck)
+    }
 }
 
 /// A pull request that a Task was completed with. GitHub was never asked about it.

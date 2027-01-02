@@ -4,10 +4,11 @@ use std::time::Duration;
 use anyhow::Result;
 use brig_coordinator::Paths;
 use brig_domain::in_words;
-use brig_proto::host::{self, ListWorkersRequest, PaneStanding, WorkerStanding};
+use brig_proto::host::{self, ListWorkersRequest, PaneStanding};
 use serde::Serialize;
 
 use crate::client::call;
+use crate::needs_you::{standing_as_a_word, standing_in_words};
 use crate::output::{local_time, print_json};
 use crate::sbx::{Listing, Sandbox, State};
 use crate::task::UNKNOWN;
@@ -78,13 +79,7 @@ pub fn list(paths: &Paths, json: bool) -> Result<()> {
 
 impl Worker {
     fn new(worker: host::Worker, listing: Option<&Listing>) -> Self {
-        let standing = match worker.standing() {
-            WorkerStanding::Pending => "pending",
-            WorkerStanding::PortTaken => "port_taken",
-            WorkerStanding::Live => "live",
-            WorkerStanding::Removed => "removed",
-            WorkerStanding::Unspecified => UNKNOWN,
-        };
+        let standing = standing_as_a_word(worker.standing());
         let pane = match worker.pane() {
             PaneStanding::NoPane => "no_pane",
             PaneStanding::PaneOpen => "pane_open",
@@ -120,12 +115,8 @@ impl Worker {
 
     fn write(&self, out: &mut impl Write) -> Result<()> {
         writeln!(out, "{}", self.name)?;
-        match self.standing {
-            "pending" => writeln!(out, "  Standing: unfinished")?,
-            "port_taken" => writeln!(out, "  Standing: port {} taken", self.port)?,
-            "removed" => writeln!(out, "  Standing: being removed")?,
-            standing => writeln!(out, "  Standing: {standing}")?,
-        }
+        let standing = standing_in_words(self.standing, self.port);
+        writeln!(out, "  Standing: {standing}")?;
         let repository = self.repository.as_deref().unwrap_or("none");
         writeln!(out, "  Repository: {repository}")?;
         match self.task_id {

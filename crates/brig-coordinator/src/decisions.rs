@@ -234,7 +234,7 @@ pub mod tests {
             approved.unwrap();
         }
 
-        async fn waits_with_all_built() -> (Self, [String; 2]) {
+        pub async fn waits_with_all_built() -> (Self, [String; 2]) {
             let building = Self::of(&["schema", "api"]).await;
             let schema = building.gets_through("schema", &[("a", "a\n")]).await;
             let api = building.commits(&[("b", "b\n")]);

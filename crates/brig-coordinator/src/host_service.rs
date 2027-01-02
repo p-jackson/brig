@@ -1,6 +1,7 @@
 use std::error::Error;
-use std::mem;
 use std::sync::Arc;
+use std::time::Duration;
+use std::{io, mem};
 
 use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
@@ -34,6 +35,7 @@ use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
 use jiff::Timestamp;
 use tokio::sync::watch;
+use tokio::time::timeout;
 use tonic::body::Body;
 use tonic::codegen::http;
 use tonic::{Code, Request, Response, Status};
@@ -45,11 +47,14 @@ use crate::{
     AddedTasks, AlertCommandStanding, Attachment, Change, ChangeError, CheckRepositoryError, Claim,
     Coordinator, DeleteLeftoverError, DependenciesNotInLine, Door, DroppedTaskChange, DroppedUsage,
     Edited, EditedRepository, EditedTask, FollowUp, HoldPaneError, HostSideChange, Leftover,
-    OpenBoardError, OpenReviewError, OpenedPullRequest, PaneStanding, Project, ReadError,
-    RecordedUsage, RefusalRow, RegisterWorkerError, RemovedWorker, Report, Repository, StuckReason,
-    Task, TaskChange, TaskSummary, TaskUsage, Unknown, UsageUnderClaim, Verdict, Worker,
-    WorkerStanding,
+    OpenBoardError, OpenReviewError, OpenedPullRequest, Overview, PaneStanding, Project, ReadError,
+    RecordedUsage, RefusalRow, RegisterWorkerError, RemovedWorker, Report, Repository, StoreError,
+    StuckReason, Task, TaskChange, TaskSummary, TaskUsage, Unknown, UsageUnderClaim, Verdict,
+    WaitingTask, Worker, WorkerStanding,
 };
+
+const MOST_NAMED: usize = 20;
+const LONGEST_WAIT_OF_STATUS: Duration = Duration::from_secs(3);
 
 pub struct Host {
     coordinator: Arc<Coordinator>,
@@ -63,8 +68,22 @@ impl HostService for Host {
         &self,
         _: Request<GetStatusRequest>,
     ) -> Result<Response<GetStatusResponse>, Status> {
+        let written = soon(self.coordinator.write_refusals(), StoreError::Write).await;
+        let read = soon(self.coordinator.overview(), StoreError::Read).await;
+        let (overview, failure) = match read {
+            Ok(overview) => (Some(overview), written.err()),
+            Err(error) => (None, Some(error)),
+        };
         let status = self.coordinator.status();
         Ok(Response::new(GetStatusResponse {
+            needs_you: overview.as_ref().map(Into::into),
+            counts: overview.as_ref().map(Into::into),
+            needs_you_failure: failure.map(|error| {
+                let failure = format!("{error}: the Coordinator's log says why");
+                let error: &dyn Error = &error;
+                tracing::warn!(error, "could not say all that needs the Operator");
+                failure
+            }),
             version: status.version.into(),
             commit: status.commit.into(),
             protocol_version: status.protocol_version,
@@ -651,6 +670,97 @@ fn failed(error: impl Error + Send + Sync + 'static) -> Status {
     answer
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a Clock that is set stands still, and a turn may never come"
+)]
+async fn soon<T>(
+    work: impl Future<Output = Result<T, StoreError>>,
+    failed: impl FnOnce(sqlx::Error) -> StoreError,
+) -> Result<T, StoreError> {
+    timeout(LONGEST_WAIT_OF_STATUS, work)
+        .await
+        .unwrap_or_else(|elapsed| Err(failed(io::Error::from(elapsed).into())))
+}
+
+fn first<T, S>(all: impl Iterator<Item = T>, send: impl Fn(T) -> S) -> (Vec<S>, u32) {
+    let mut named: Vec<_> = all.collect();
+    let count = in_32_bits(named.len());
+    named.truncate(MOST_NAMED);
+    (named.into_iter().map(send).collect(), count)
+}
+
+fn in_32_bits(count: usize) -> u32 {
+    count.try_into().unwrap_or(u32::MAX)
+}
+
+impl From<&Overview> for host::NeedsYou {
+    fn from(overview: &Overview) -> Self {
+        let (tasks, all_tasks) = first(overview.waiting.iter(), host::WaitingTask::from);
+        let (silent_workers, all_silent_workers) =
+            first(overview.silent_workers(), |worker| host::SilentWorker {
+                name: worker.name.clone(),
+                task_id: worker.task.map_or(0, |task| task.0),
+                last_check_in_at_ms: worker.last_check_in_at.map(Timestamp::as_millisecond),
+            });
+        let (unavailable_workers, all_unavailable_workers) =
+            first(overview.unavailable_workers(), |worker| {
+                host::UnavailableWorker {
+                    name: worker.name.clone(),
+                    standing: host::WorkerStanding::from(worker.standing).into(),
+                    port: worker.port.into(),
+                }
+            });
+        Self {
+            tasks,
+            all_tasks,
+            silent_workers,
+            all_silent_workers,
+            unavailable_workers,
+            all_unavailable_workers,
+            unseen_refusals: in_32_bits(overview.unseen_refusals),
+        }
+    }
+}
+
+impl From<&WaitingTask> for host::WaitingTask {
+    fn from(task: &WaitingTask) -> Self {
+        Self {
+            id: task.id.0,
+            title: task.title.clone(),
+            project: task.project.clone(),
+            state: host::TaskState::from(task.state).into(),
+            holder: task.worker.clone(),
+            is_stuck: task.is_stuck,
+            is_holder_silent: task.is_worker_silent,
+        }
+    }
+}
+
+impl From<&Overview> for host::Counts {
+    fn from(overview: &Overview) -> Self {
+        let (free_workers, all_free_workers) =
+            first(overview.free_workers(), |worker| worker.name.clone());
+        Self {
+            waiting_for_you: in_32_bits(overview.waiting.len()),
+            free_workers,
+            all_free_workers,
+            unseen_refusals: in_32_bits(overview.unseen_refusals),
+        }
+    }
+}
+
+impl From<WorkerStanding> for host::WorkerStanding {
+    fn from(standing: WorkerStanding) -> Self {
+        match standing {
+            WorkerStanding::Pending => Self::Pending,
+            WorkerStanding::PortTaken(_) => Self::PortTaken,
+            WorkerStanding::Live => Self::Live,
+            WorkerStanding::Removed => Self::Removed,
+        }
+    }
+}
+
 impl From<Project> for host::Project {
     fn from(project: Project) -> Self {
         Self { name: project.name }
@@ -659,12 +769,6 @@ impl From<Project> for host::Project {
 
 impl From<Worker> for host::Worker {
     fn from(worker: Worker) -> Self {
-        let standing = match worker.standing {
-            WorkerStanding::Pending => host::WorkerStanding::Pending,
-            WorkerStanding::PortTaken(_) => host::WorkerStanding::PortTaken,
-            WorkerStanding::Live => host::WorkerStanding::Live,
-            WorkerStanding::Removed => host::WorkerStanding::Removed,
-        };
         let pane = match worker.pane {
             PaneStanding::NotKnownYet => host::PaneStanding::NotKnownYet,
             PaneStanding::NoPane => host::PaneStanding::NoPane,
@@ -684,7 +788,7 @@ impl From<Worker> for host::Worker {
                 .idle_for
                 .map(|idle| idle.as_millis().try_into().unwrap_or(u64::MAX)),
             is_listening: worker.is_listening,
-            standing: standing.into(),
+            standing: host::WorkerStanding::from(worker.standing).into(),
             port: worker.port.into(),
             pane: pane.into(),
         }
@@ -1308,7 +1412,8 @@ fn check(request: &http::Request<Body>) -> Result<(), Status> {
 #[cfg(test)]
 mod tests {
     use brig_domain::{
-        AcceptedMove, ClaimId, ClaimInTime, Downtime, Move, UsageOfClaim, UsageRow, VerdictId,
+        AcceptedMove, ClaimId, ClaimInTime, Downtime, Move, RefusalRowKind, TaskState,
+        UsageOfClaim, UsageRow, VerdictId,
     };
     use brig_proto::host::Nothing;
     use brig_proto::host::edit_repository_request::WatchedPathEdit;
@@ -1322,8 +1427,11 @@ mod tests {
     use tonic_prost::ProstCodec;
 
     use super::*;
-    use crate::server::tests::{Served, register_repository};
-    use crate::{Clock, Config};
+    use crate::claims::tests::execute;
+    use crate::clock::ClockHands;
+    use crate::refusals::{Detail, Recorder};
+    use crate::server::tests::{self, Served, register_repository};
+    use crate::{Clock, Config, Update};
 
     fn worst_usage_under(id: i64) -> UsageUnderClaim {
         let at = |millisecond| Timestamp::from_millisecond(millisecond).unwrap();
@@ -1401,6 +1509,75 @@ mod tests {
         }
     }
 
+    fn busy(number: i64, standing: WorkerStanding) -> Worker {
+        Worker {
+            name: format!("ada-{number}"),
+            repository_name: None,
+            brig_worker_version: "0.1.0".into(),
+            kit_hash: "0".repeat(64),
+            kits: None,
+            standing,
+            last_check_in_at: None,
+            quiet_for: None,
+            is_listening: false,
+            pane: PaneStanding::NoPane,
+            port: 24_801,
+            task: None,
+            is_silent: false,
+            idle_for: None,
+        }
+    }
+
+    #[test]
+    fn what_needs_the_operator_is_cut_to_the_first_20_of_each_kind_and_counted() {
+        let waiting = (1..=200).map(|id| WaitingTask {
+            id: TaskId(id),
+            title: "x".repeat(200),
+            project: "web".into(),
+            state: TaskState::WaitingForReview,
+            waits_since: None,
+            worker: format!("ada-{id}"),
+            is_stuck: false,
+            is_worker_silent: false,
+        });
+        let silent = (1..=30).map(|number| Worker {
+            task: Some(TaskId(number)),
+            is_silent: true,
+            ..busy(number, WorkerStanding::Live)
+        });
+        let taken = (31..=71).map(|number| busy(number, WorkerStanding::PortTaken(24_801)));
+        let free = (72..=92).map(|number| busy(number, WorkerStanding::Live));
+        let removed = [busy(93, WorkerStanding::Removed)];
+        let overview = Overview {
+            waiting: waiting.collect(),
+            workers: silent.chain(taken).chain(free).chain(removed).collect(),
+            unseen_refusals: 300,
+        };
+        let needs_you = host::NeedsYou::from(&overview);
+        let ids: Vec<_> = needs_you.tasks.iter().map(|task| task.id).collect();
+        assert_eq!(ids, (1..=20).collect::<Vec<_>>());
+        let named = [
+            needs_you.silent_workers.len(),
+            needs_you.unavailable_workers.len(),
+        ];
+        assert_eq!(named, [20, 20]);
+        let all = [
+            needs_you.all_tasks,
+            needs_you.all_silent_workers,
+            needs_you.all_unavailable_workers,
+            needs_you.unseen_refusals,
+        ];
+        assert_eq!(all, [200, 30, 41, 300]);
+        let counts = host::Counts::from(&overview);
+        assert_eq!(counts.free_workers.len(), 20);
+        let all = [
+            counts.waiting_for_you,
+            counts.all_free_workers,
+            counts.unseen_refusals,
+        ];
+        assert_eq!(all, [200, 21, 300]);
+    }
+
     #[tokio::test]
     async fn get_status_answers_with_this_build() {
         let served = Served::new(Clock::system()).await;
@@ -1413,6 +1590,84 @@ mod tests {
         assert_eq!(answer.version, crate::VERSION);
         assert_eq!(answer.commit, crate::COMMIT);
         assert_eq!(answer.protocol_version, PROTOCOL_VERSION);
+        assert_eq!(answer.needs_you, Some(host::NeedsYou::default()));
+        assert_eq!(answer.counts, Some(host::Counts::default()));
+    }
+
+    fn refuse(coordinator: &Arc<Coordinator>, worker: i64, kind: RefusalRowKind) {
+        let recorder = Recorder::new(Arc::clone(coordinator), worker);
+        recorder.record(kind, Detail::default());
+    }
+
+    async fn with_one_written_refusal() -> (Served, ClockHands, i64) {
+        let (time, clock) = Clock::set_at(Timestamp::UNIX_EPOCH);
+        let served = Served::new(clock).await;
+        let coordinator = &served.coordinator;
+        let ada = coordinator.register_worker(tests::new_worker("ada"), Door::Socket);
+        let ada = ada.await.unwrap().worker;
+        let mut updates = coordinator.updates();
+        refuse(coordinator, ada, RefusalRowKind::Identity);
+        while updates.next().await != Some(Update::Refusals) {}
+        (served, time, ada)
+    }
+
+    async fn status_of(served: &Served) -> GetStatusResponse {
+        let channel = served.host_channel().await;
+        let mut client = HostServiceClient::with_interceptor(channel, send_protocol_version);
+        let answer = client.get_status(GetStatusRequest {}).await;
+        answer.unwrap().into_inner()
+    }
+
+    #[tokio::test]
+    async fn get_status_counts_a_refusal_of_this_moment() {
+        let (served, _time, ada) = with_one_written_refusal().await;
+        refuse(&served.coordinator, ada, RefusalRowKind::NotAllowed);
+        let answer = status_of(&served).await;
+        assert_eq!(answer.needs_you.unwrap().unseen_refusals, 2);
+        assert_eq!(answer.needs_you_failure, None);
+    }
+
+    #[tokio::test]
+    async fn a_database_that_gives_no_turn_to_write_costs_get_status_only_the_newest_refusals() {
+        let (served, _time, ada) = with_one_written_refusal().await;
+        let pool = served.coordinator.store.pool();
+        let _lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        refuse(&served.coordinator, ada, RefusalRowKind::NotAllowed);
+        let answer = status_of(&served).await;
+        assert_eq!(answer.needs_you.unwrap().unseen_refusals, 1);
+        let failure = "could not write to the database: the Coordinator's log says why";
+        assert_eq!(answer.needs_you_failure.unwrap(), failure);
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this ends a test that nothing else would end"
+    )]
+    async fn get_status_waits_only_a_moment_for_a_turn_to_read() {
+        let served = Served::new(Clock::system()).await;
+        let pool = served.coordinator.store.reading_pool();
+        let mut held = Vec::new();
+        for _ in 0..pool.options().get_max_connections() {
+            held.push(pool.acquire().await.unwrap());
+        }
+        let answer = timeout(Duration::from_secs(15), status_of(&served)).await;
+        let answer = answer.unwrap();
+        assert_eq!(answer.needs_you, None);
+        assert!(answer.needs_you_failure.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_database_that_cannot_be_read_leaves_get_status_what_is_in_memory() {
+        let served = Served::new(Clock::system()).await;
+        execute(&served.coordinator, "ALTER TABLE refusals RENAME TO gone").await;
+        let answer = status_of(&served).await;
+        assert_eq!(answer.version, crate::VERSION);
+        assert!(answer.uptime_ms.is_some());
+        assert_ne!(answer.alert_command, 0);
+        assert_eq!((answer.needs_you, answer.counts), (None, None));
+        let failure = "could not read the database: the Coordinator's log says why";
+        assert_eq!(answer.needs_you_failure.unwrap(), failure);
     }
 
     #[tokio::test]

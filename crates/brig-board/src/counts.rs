@@ -1,5 +1,4 @@
-use brig_coordinator::{Update, Worker};
-use brig_domain::TaskFilter;
+use brig_coordinator::Update;
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::runtime::{PrefetchMode, connected, link_attrs};
@@ -22,14 +21,11 @@ const fn changes_a_count(update: Update) -> bool {
 
 async fn read(cx: &Cx, updates: &SignedInUpdates<'_>) -> Result<Counts> {
     let coordinator = coordinator(cx);
-    let everything = TaskFilter::default();
-    let tasks = updates.read(|| coordinator.tasks(&everything)).await?;
-    let workers = updates.read(|| coordinator.workers()).await?;
-    let waiting = |task: &&_| Filter::WaitingForYou.admits(task);
-    let free = workers.into_iter().filter(Worker::is_free);
+    let now = updates.read(|| coordinator.overview()).await?;
+    let free = now.free_workers();
     Ok(Counts {
-        waiting: tasks.iter().filter(waiting).count(),
-        free: free.map(|worker| worker.name).collect(),
+        waiting: now.waiting.len(),
+        free: free.map(|worker| worker.name.clone()).collect(),
     })
 }
 

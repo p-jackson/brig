@@ -51,18 +51,25 @@ If you can't point to where the Operator said it, ask.
 1. Run `brig status --json`. With exit status 3, tell the Operator that the Coordinator can't be reached, and what `error:` says. When it isn't running, they start it with `brig coordinator run`. Then stop: nothing else can be read.
    - `lead_skills` is `different` or `not_installed`: these instructions may not be the ones of this `brig`. Tell the Operator to run `brig skill install` and to start a new Session with you.
    - `alert_command` is `failed`: the last Alert didn't reach the Operator. `alert_failure` says why. With `off` they get none, which is their own setting: nothing is broken.
-2. It doesn't say yet what needs the Operator. Find that with `brig task list --json`, `brig worker list --json` and `brig refusal list --json`:
+   - There is a `needs_you_failure`, and the exit status is 1: the Coordinator couldn't use its database. Tell the Operator what it says. Without `needs_you` you don't know what needs them: say that, never that nothing does, and stop. With it, go on, and say that the newest Refusals may be missing.
+   - There is neither `needs_you` nor `needs_you_failure`: this Coordinator is older than this `brig`. Tell the Operator to restart it, and that you can't say yet what needs them.
+2. `needs_you` is what needs the Operator. Each list in it has at most the first 20. `all_tasks`, `all_silent_workers` and `all_unavailable_workers` say how many there are. When one is above 20, get the rest from step 3.
 
    | There is | It means |
    |---|---|
-   | a Task with `state` `waiting-for-review` | It waits for a Decision. See [below](#a-task-that-waits-for-review). |
-   | a Task with `is_stuck` true | See [below](#a-stuck-task). |
-   | a Task with `is_holder_silent` true | Its Worker hasn't been heard from for a while. The Operator looks at its pane. |
-   | a `blocked` Task with something in `cancelled_dependencies` | It stays blocked until that dependency is taken away or it is cancelled too. |
-   | a Worker with `standing` `pending` or `port_taken` | It was never finished, or another program has its port. It gets no Task. |
-   | a Refusal with `group` `boundary` and `is_seen` false | A Worker asked for what it may not have. The Operator marks it as seen on the board. |
+   | a Task in `tasks` with `state` `waiting-for-review` | It waits for a Decision. See [below](#a-task-that-waits-for-review). |
+   | a Task in `tasks` with `is_stuck` true | See [below](#a-stuck-task). It may wait for a Decision too. |
+   | a Worker in `silent_workers` | It hasn't been heard from for a while, and it holds the Task in `task_id`. The Operator looks at its pane. |
+   | a Worker in `unavailable_workers` | It was never finished, or another program has its port: `standing` is `pending` or `port_taken`. It gets no Task. |
+   | an `unseen_refusals` above 0 | A Worker asked for what it may not have. The Operator marks it as seen on the board. |
 
-Tell the Operator first what needs them, each with the Task's number and title. If nothing does, say so. A `ready` Task is taken by a Worker that has no `task_id` and whose `pane` is `looping`: one of its Repository, or any when the Task has no `repository`. If there is none, say so: a Worker has to finish first, or the Operator has to open one.
+3. These are not there:
+   - The title of a silent Worker's Task: in `brig task list --json`, by its `id`.
+   - The rest of a list with more than 20: in `brig task list --json`, the Tasks with `state` `waiting-for-review` or `is_stuck` true. In `brig worker list --json`, the Workers with `is_silent` true, or `standing` `pending` or `port_taken`.
+   - Which Refusals are not seen: in `brig refusal list --json`, the ones with `group` `boundary` and `is_seen` false.
+   - A `blocked` Task in `brig task list --json` with something in `cancelled_dependencies`. It stays blocked until that dependency is taken away or it is cancelled too.
+
+Tell the Operator first what needs them, each with the Task's number and title. If nothing does, say so. A `ready` Task is taken by a Worker that has no `task_id` in `brig worker list --json` and whose `pane` is `looping`: one of its Repository, or any when the Task has no `repository`. If there is none, say so: a Worker has to finish first, or the Operator has to open one.
 
 ### A stuck Task
 
@@ -100,7 +107,7 @@ Tell the Operator first what needs them, each with the Task's number and title. 
 
 | Command | What it gives |
 |---|---|
-| `brig status --json` | How the Coordinator is |
+| `brig status --json` | What needs the Operator, which Workers are free, and how the Coordinator is |
 | `brig project list --json` | The Projects |
 | `brig repo list --json` | The Repositories. One with no `github` takes only reports. |
 | `brig repo check <name>` | Whether its checkout is clean. No JSON. |

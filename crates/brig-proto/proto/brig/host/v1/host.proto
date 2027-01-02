@@ -5,7 +5,7 @@ package brig.host.v1;
 // What the host side may ask of the Coordinator. Served on the unix socket that
 // only the Operator's account can open.
 service HostService {
-  // Says which Coordinator is running and how it is.
+  // Says what needs the Operator, which Coordinator is running and how it is.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
   // Creates a Project. ALREADY_EXISTS when the name is taken.
   rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
@@ -183,6 +183,88 @@ message GetStatusResponse {
   AlertCommandStanding alert_command = 5;
   // Why the Alert command did not work. Present only when it failed.
   optional string alert_failure = 6;
+  // What needs the Operator. Absent when it could not be read, and from a Coordinator
+  // built before this field was.
+  NeedsYou needs_you = 7;
+  // The counts that every view of the board shows, read at the same moment. Absent
+  // when needs_you is.
+  Counts counts = 8;
+  // What the Coordinator could not do with its database. Without needs_you, what needs
+  // the Operator could not be read. With it, the newest Refusals may be missing from it
+  // and from the counts, because they could not be written.
+  optional string needs_you_failure = 9;
+}
+
+// What needs the Operator. Each list holds at most the first 20, and the number
+// after it says how many there are in all. Nothing in it is a Worker's own words.
+message NeedsYou {
+  // The Tasks that wait for the Operator, longest first: for a review, because their
+  // Worker is stuck, or both.
+  repeated WaitingTask tasks = 1;
+  // How many wait.
+  uint32 all_tasks = 2;
+  // The silent Workers, by name.
+  repeated SilentWorker silent_workers = 3;
+  // How many are silent.
+  uint32 all_silent_workers = 4;
+  // The Workers that are not confirmed and those whose port is taken, by name.
+  repeated UnavailableWorker unavailable_workers = 5;
+  // How many of them there are.
+  uint32 all_unavailable_workers = 6;
+  // How many rows of Refusals of the boundary group the Operator has not seen.
+  uint32 unseen_refusals = 7;
+}
+
+// A Task that waits for the Operator.
+message WaitingTask {
+  // Its id.
+  int64 id = 1;
+  // Its title.
+  string title = 2;
+  // The name of its Project.
+  string project = 3;
+  // Where it stands: waiting for review, or claimed when its Worker is only stuck.
+  TaskState state = 4;
+  // The name of the Worker that holds it.
+  string holder = 5;
+  // Whether that Worker said that it is stuck and has not carried on since.
+  bool is_stuck = 6;
+  // Whether that Worker is silent.
+  bool is_holder_silent = 7;
+}
+
+// A Worker that holds a Task and that the Coordinator has not heard from for the time
+// its configuration sets.
+message SilentWorker {
+  // Its name.
+  string name = 1;
+  // The id of the Task it holds.
+  int64 task_id = 2;
+  // When the Coordinator last accepted a call from it, in milliseconds since the
+  // Unix epoch. Absent when it never has.
+  optional int64 last_check_in_at_ms = 3;
+}
+
+// A Worker that can take no Task until the Operator does something about it.
+message UnavailableWorker {
+  // Its name.
+  string name = 1;
+  // Why: pending, or its port is taken.
+  WorkerStanding standing = 2;
+  // Its port on 127.0.0.1.
+  uint32 port = 3;
+}
+
+// The counts that every view of the board shows.
+message Counts {
+  // How many Tasks wait for the Operator.
+  uint32 waiting_for_you = 1;
+  // The names of the first 20 Workers that are free: they can work and hold no Task.
+  repeated string free_workers = 2;
+  // How many are free.
+  uint32 all_free_workers = 3;
+  // How many rows of Refusals of the boundary group the Operator has not seen.
+  uint32 unseen_refusals = 4;
 }
 
 // How the command that sends the Alerts did when it last ran.

@@ -10,6 +10,7 @@ use brig_domain::{NewWorker, TaskId, WorkerName, WorkerRemoval, WorkerToken};
 use jiff::Timestamp;
 
 use crate::coordinator::Coordinator;
+use crate::silence::Silence;
 use crate::store::StoredWorker;
 use crate::worker_port::{WorkerPort, listen_on_free_port};
 use crate::{ChangeError, Door, PaneStanding, StoreError, Update};
@@ -245,31 +246,32 @@ impl Coordinator {
     pub async fn workers(&self) -> Result<Vec<Worker>, StoreError> {
         let workers = self.store.workers().await?;
         let silence = self.silence();
+        let workers = workers.into_iter();
+        let workers = workers.map(|worker| self.as_it_is(worker, &silence));
+        Ok(workers.collect())
+    }
+
+    pub(crate) fn as_it_is(&self, worker: StoredWorker, silence: &Silence<'_>) -> Worker {
         let since = |at| {
             let time = silence.now.duration_since(at);
             time.try_into().unwrap_or_default()
         };
-        Ok(workers
-            .into_iter()
-            .map(|worker| Worker {
-                standing: self.standing(&worker),
-                is_listening: self.waits.is_held(worker.id),
-                pane: self.panes.standing(worker.id),
-                is_silent: worker.held_task.is_some()
-                    && !worker.waits_for_review
-                    && silence.is_silent(worker.id),
-                idle_for: worker.idle_since.map(since),
-                quiet_for: worker.last_check_in_at.map(since),
-                task: worker.held_task,
-                port: worker.port,
-                name: worker.name,
-                repository_name: worker.repository_name,
-                brig_worker_version: worker.brig_worker_version,
-                kit_hash: worker.kit_hash,
-                kits: worker.kits,
-                last_check_in_at: worker.last_check_in_at,
-            })
-            .collect())
+        Worker {
+            standing: self.standing(&worker),
+            is_listening: self.waits.is_held(worker.id),
+            pane: self.panes.standing(worker.id),
+            is_silent: worker.is_silent(silence),
+            idle_for: worker.idle_since.map(since),
+            quiet_for: worker.last_check_in_at.map(since),
+            task: worker.held_task.map(|task| task.id),
+            port: worker.port,
+            name: worker.name,
+            repository_name: worker.repository_name,
+            brig_worker_version: worker.brig_worker_version,
+            kit_hash: worker.kit_hash,
+            kits: worker.kits,
+            last_check_in_at: worker.last_check_in_at,
+        }
     }
 
     fn standing(&self, worker: &StoredWorker) -> WorkerStanding {
