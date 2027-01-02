@@ -74,7 +74,7 @@ impl From<Checked> for ChecksResult {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SelfReview {
+pub struct SelfReview {
     review: Vec<Entry>,
 }
 

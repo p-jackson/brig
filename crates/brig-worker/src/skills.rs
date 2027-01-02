@@ -2,10 +2,16 @@ use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
 
+use brig_proto::worker::SensitiveArea;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
+use serde::de::DeserializeOwned;
 
 use crate::Cli;
+use crate::changes::{Call, Plan, area_in_words, listed_area};
+use crate::moves::SelfReview;
+use crate::opened::Opened;
+use crate::verdict::Verdict;
 
 const SKILLS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -13,7 +19,9 @@ const SKILLS: &str = concat!(
 );
 const PROGRAM: &str = "brig-worker";
 const FENCE: &str = "```";
-const OTHER_PROGRAMS: [&str; 5] = ["[", "curl", "echo", "gh", "sleep"];
+const TOML: &str = "toml";
+const OTHER_PROGRAMS: [&str; 6] = ["[", "curl", "echo", "gh", "git", "sleep"];
+const REVIEWS: [&str; 3] = ["/code-review", "/security-review", "/brig-review-interface"];
 const ABOUT_THE_ACCOUNT: &str = "Use any skill or connector the work needs. Hand work in only \
     through `brig-worker`. Leave nothing on the account that outlasts the Session: no published \
     artifact or document, no cloud scheduled task.";
@@ -21,6 +29,7 @@ const ABOUT_THE_ACCOUNT: &str = "Use any skill or connector the work needs. Hand
 #[derive(Debug, Default, PartialEq)]
 struct Written {
     fenced: Vec<String>,
+    toml: Vec<String>,
     spans: Vec<String>,
     prose: Vec<String>,
     is_program_apart: bool,
@@ -36,17 +45,26 @@ impl Written {
             match &mut fenced {
                 None if is_fence => {
                     written.add_paragraph(&std::mem::take(&mut paragraph));
-                    fenced = Some(String::new());
+                    let (indent, fence) = line.split_at(line.len() - line.trim_start().len());
+                    let language = fence.trim_start_matches('`').trim();
+                    fenced = Some((indent, language, String::new()));
                 }
                 None if line.trim().is_empty() => {
                     written.add_paragraph(&std::mem::take(&mut paragraph));
                 }
                 None => paragraph = format!("{paragraph} {}", line.trim()),
-                Some(code) if is_fence => {
-                    written.fenced.push(std::mem::take(code));
+                Some((_, language, code)) if is_fence => {
+                    let blocks = match *language {
+                        TOML => &mut written.toml,
+                        _ => &mut written.fenced,
+                    };
+                    blocks.push(std::mem::take(code));
                     fenced = None;
                 }
-                Some(code) => *code = format!("{code}{line}\n"),
+                Some((indent, _, code)) => {
+                    let line = line.strip_prefix(*indent).unwrap_or(line);
+                    *code = format!("{code}{line}\n");
+                }
             }
         }
         assert_eq!(fenced, None, "a block of code has no end");
@@ -89,7 +107,7 @@ fn commands(markdown: &str) -> Result<Vec<Vec<String>>, String> {
     }
     for span in &written.spans {
         let first = span.split_whitespace().next().unwrap_or_default();
-        if names_a_flag(span) && !is_program(first) {
+        if names_a_flag(span) && !is_program(first) && !REVIEWS.contains(&first) {
             return Err(format!("`{span}` is a command without its program"));
         }
         if span != PROGRAM {
@@ -114,6 +132,28 @@ fn commands(markdown: &str) -> Result<Vec<Vec<String>>, String> {
         }
     }
     Ok(found)
+}
+
+fn files(markdown: &str) -> Result<Vec<&'static str>, String> {
+    let written = Written::in_markdown(markdown);
+    let files = written.toml.iter().map(|file| {
+        let file = with_numbers_for_placeholders(file);
+        let kinds = [
+            ("plan", is_file_of::<Plan>(&file)),
+            ("judgement-call", is_file_of::<Call>(&file)),
+            ("self-review", is_file_of::<SelfReview>(&file)),
+            ("verdict", is_file_of::<Verdict>(&file)),
+            ("opened", is_file_of::<Opened>(&file)),
+        ];
+        let kind = kinds.into_iter().find(|(_, is_one)| *is_one);
+        let (kind, _) = kind.ok_or_else(|| format!("no command takes this file:\n{file}"))?;
+        Ok(kind)
+    });
+    files.collect()
+}
+
+fn is_file_of<T: DeserializeOwned>(text: &str) -> bool {
+    toml::from_str::<T>(text).is_ok()
 }
 
 fn names_a_flag(text: &str) -> bool {
@@ -161,6 +201,10 @@ fn after_the_document(here: &str) -> Result<&str, String> {
 }
 
 fn check(words: &[String]) -> Result<(), String> {
+    let mut areas = words.windows(2).filter(|pair| pair[0] == "--area");
+    if let Some([_, area]) = areas.find(|pair| listed_area(&pair[1]).is_none()) {
+        return Err(format!("`{area}` is not a Sensitive Area"));
+    }
     match Cli::try_parse_from(iter::once(PROGRAM).chain(words.iter().map(String::as_str))) {
         Err(error) if error.kind() != ErrorKind::DisplayHelp => {
             Err(format!("{PROGRAM} {}: {error}", words.join(" ")))
@@ -256,11 +300,52 @@ fn every_command_the_skills_name_is_one_this_program_takes() {
         let commands = commands(&text).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
         found.extend(commands);
     }
-    for needed in [
-        "next", "wait", "stuck", "resume", "attach", "plan", "report",
-    ] {
-        assert!(found.iter().any(|words| words[0] == needed), "{needed}");
+    for command in Cli::command().get_subcommands() {
+        let name = command.get_name();
+        let is_found = found.iter().any(|words| words[0] == name);
+        let is_for_others = ["hello", "check-in"].contains(&name);
+        assert_ne!(is_found, is_for_others, "{name}");
     }
+}
+
+#[test]
+fn every_file_the_skills_show_is_one_this_program_reads() {
+    let mut found = Vec::new();
+    for path in files_under(Path::new(SKILLS)) {
+        let text = fs::read_to_string(&path).unwrap();
+        let files = files(&text).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        found.extend(files);
+    }
+    for needed in ["plan", "judgement-call", "self-review", "verdict", "opened"] {
+        assert!(found.contains(&needed), "{needed}");
+    }
+}
+
+#[test]
+fn a_file_that_this_program_does_not_read_is_found_out() {
+    for toml in [
+        "kind = \"design\"\nchosen = \"a\"",
+        "kind = \"design\"\nchosen = \"a\"\nrejected = \"b\"\nwhy = \"c\"",
+        "[[change]]\nkey = \"api\"\nrisk = \"severe\"\ninterface = false",
+        "[[review]]\nreviewer = \"code\"\nresult = \"fail\"\nattachment = 1",
+        "recommendation = \"review\"\nreasons = 1\n[[change]]\nkey = \"api\"\nread = true",
+    ] {
+        assert!(files(&format!("```toml\n{toml}\n```")).is_err(), "{toml}");
+    }
+}
+
+#[test]
+fn the_skill_names_every_sensitive_area_in_the_order_of_the_list() {
+    let text = fs::read_to_string(Path::new(SKILLS).join("brig-work/sensitive-areas.md")).unwrap();
+    let named: Vec<_> = text
+        .lines()
+        .filter_map(|line| Some(line.split_once("** (`")?.1.split_once('`')?.0))
+        .collect();
+    let listed: Vec<_> = (1..)
+        .map_while(|number| SensitiveArea::try_from(number).ok())
+        .map(area_in_words)
+        .collect();
+    assert_eq!(named, listed);
 }
 
 #[test]
@@ -287,6 +372,10 @@ fn a_command_is_found_however_it_is_written() {
             "tasks",
         ),
         (
+            "- Do:\n\n  ```\n  gh api a <<'END'\n  nxt\n  END\n  brig-worker tasks\n  ```",
+            "tasks",
+        ),
+        (
             "```\nbrig-worker stuck --task 1 --reason \"$(cat <<'END'\nIt's\nEND\n)\"\n```",
             "stuck --task 1 --reason $(cat <<'END'\nIt's\nEND\n)",
         ),
@@ -305,6 +394,8 @@ fn a_command_that_this_program_does_not_take_is_found_out() {
         "`brig-worker wait --task 1 --held 5`",
         "`brig-worker wait --task 1 --hold 541`",
         "`brig-worker attach --task 1 --label note a.md`",
+        "`brig-worker declare --task 1 --change api --area monny`",
+        "`/code-reviewer --include-nits`",
         "`brig-worker next`, then `brig-worker nxt`",
         "```\nbrig-worker next\nbrig-worker wait --held 5\n```",
         "```\nbrig-worker next; brig-worker nxt\n```",

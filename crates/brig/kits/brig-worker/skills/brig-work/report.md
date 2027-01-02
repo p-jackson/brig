@@ -4,7 +4,7 @@ It ends in a written report. The Lead, the agent that plans with the Operator, r
 
 There are three Stages: plan, investigate, report. `Accepted next: plan` means that the plan is still to be handed in. `Accepted next: report` means that it is in, and that you are in investigate until you hand in the report.
 
-Work in the directory the Session started in. With a repository that is a clone, on no branch, at the newest commit of `origin`'s default branch. You may write and run code to find something out. Push nothing and open nothing. If the Task asks you to hand in a commit or push a branch, say that you are stuck: these instructions don't cover it yet.
+Work in the directory the Session started in. With a repository that is a clone, on no branch, at the newest commit of `origin`'s default branch. You may write and run code to find something out. Open nothing, and push nothing but a [prototype](#prototype) that the Task's description asks for.
 
 ## 1. Plan
 
@@ -66,4 +66,29 @@ Accepting the report ends the Task, and the Session may be closed at once. So th
    brig-worker report --task <task> --report <attachment>
    ```
 
+   With a [prototype](#prototype) it takes more. It can't be added afterwards.
+
    It answers `Task <number> is complete`. Stop there. It also names `brig-worker next`, which is for a new Session.
+
+## Prototype
+
+Code that the report rests on can go with it. This needs a repository.
+
+- **A commit** is kept on the Operator's machine, and nothing is pushed for it. Hand one in when the description asks for the code, or when the report can't be followed without it. Commit in the clone, on no branch, only what belongs to it and never a file that git ignores. Write its id into `~/brig-notes/<task>/findings.md` and into the report.
+
+  ```
+  brig-worker report --task <task> --report <attachment> --commit <commit>
+  ```
+
+  The Coordinator fetches the commit during the call, so allow 600000 ms.
+- **A branch** is pushed only when the Task's description asks for one. Name it as it says, or else `brig/<task>-prototype`, and never the default branch. Look first, with `git ls-remote origin refs/heads/<branch>`:
+  - It prints nothing: push it.
+  - It prints your commit: an earlier Session pushed it. Go on.
+  - It prints another commit: choose another name. Never force a push.
+
+  ```
+  git push origin <commit>:refs/heads/<branch>
+  brig-worker report --task <task> --report <attachment> --commit <commit> --branch <branch>
+  ```
+
+  If the network failed, try the push again twice, a minute apart. If it is refused, say that you are stuck, with what it printed. Never go round a hook, and never ask for the Operator's own GitHub token.

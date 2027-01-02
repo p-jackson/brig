@@ -33,7 +33,7 @@ any of them: it hands them to whoever works on what depends on this Task.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Opened {
+pub struct Opened {
     change: Vec<Entry>,
 }
 
