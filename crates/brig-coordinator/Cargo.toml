@@ -13,7 +13,7 @@ brig-proto.workspace = true
 getrandom.workspace = true
 http-body.workspace = true
 jiff.workspace = true
-rustix = { workspace = true, features = ["process", "time"] }
+rustix = { workspace = true, features = ["fs", "process", "time"] }
 serde.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

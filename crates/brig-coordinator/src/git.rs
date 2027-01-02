@@ -18,6 +18,7 @@ use crate::checkout::{git_in, path_of};
 use crate::implementing::EarlierBuild;
 use crate::packs::{
     FetchedPack, ObjectStore, PackName, files_in, ids_in_file, modified_at, put_back_what_is_aside,
+    renew,
 };
 use crate::review_worktree::is_gone;
 use crate::{ChangeSize, Clock};
@@ -59,11 +60,12 @@ const DIFF: [&str; 6] = [
     "--ignore-submodules=none",
 ];
 
-const HARMLESS_EXTENSIONS: [(&str, &[u8]); 3] = [
-    ("extensions.partialClone", b""),
+const HARMLESS_EXTENSIONS: [(&str, &[u8]); 2] = [
     ("extensions.preciousObjects", b"false"),
     ("extensions.refStorage", b"files"),
 ];
+const OF_A_PARTIAL_CLONE: &str =
+    r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
 const FETCH: [&str; 8] = [
     "fetch",
     "--quiet",
@@ -222,6 +224,7 @@ impl<'a> RegisteredCheckout<'a> {
         room: u64,
     ) -> Result<FetchedCommit<'a>, FetchError> {
         let quarantine = self.within(LONGEST_SMALL_STEP, self.quarantine()).await?;
+        let begun = self.clock.moment().passed();
         let fetch = quarantine.fetch(worker, task, head, room);
         let fetched = self.within(LONGEST_FETCH, fetch).await;
         let bytes = quarantine.bytes().map_err(GitError::from)?;
@@ -229,13 +232,22 @@ impl<'a> RegisteredCheckout<'a> {
             return Err(FetchError::TooManyBytes);
         }
         fetched?;
-        let leave_out = quarantine.leave_out_what_the_checkout_has(room);
-        let left_out = self.within(LONGEST_SMALL_STEP, leave_out).await;
+        let passed = self.clock.moment().passed().saturating_sub(begun);
+        let left_out = if passed + LONGEST_SMALL_STEP > LONGEST_FETCH {
+            Err(GitError::Failed("the fetch left too little time".into()))
+        } else {
+            let leave_out = quarantine.leave_out_what_the_checkout_has(room);
+            self.within(LONGEST_SMALL_STEP, leave_out).await
+        };
         if let Err(error) = &left_out {
             tracing::warn!(%task, %error, "a fetched pack will stay in the checkout for good");
         }
+        let bytes = match left_out {
+            Ok(()) => quarantine.bytes().map_err(GitError::from)?,
+            Err(_) => bytes,
+        };
         Ok(FetchedCommit {
-            bytes: quarantine.bytes().map_err(GitError::from)?,
+            bytes,
             holds_only_what_is_new: left_out.is_ok(),
             quarantine,
         })
@@ -323,10 +335,16 @@ impl<'a> RegisteredCheckout<'a> {
                 may_be_looked_through &=
                     set.found_nothing() || set.answer()?.trim_ascii_end() == harmless;
             }
+            let mut git = self.git();
+            git.args(["config", "--get-regexp", OF_A_PARTIAL_CLONE]);
+            let set = finish(git, &b""[..], LONGEST_LISTING).await?;
+            let objects = self.objects().await?;
+            may_be_looked_through &= (set.found_nothing() || set.answer()?.is_empty())
+                && files_in(&objects.join("pack"), "promisor")?.is_empty();
             Ok(ObjectStore {
                 checkout: self.path,
                 git_directory: self.path_to(&["--git-common-dir"]).await?,
-                objects: self.objects().await?,
+                objects,
                 may_be_looked_through,
             })
         };
@@ -458,14 +476,18 @@ impl<'a> Quarantine<'a> {
         let mut git = safe_git(self.checkout);
         git.args(["cat-file", "--batch-check=%(objectname)", "--buffer"]);
         let looked_up = answer(git, ids.as_bytes(), usize::MAX - 1).await?;
-        let new: String = String::from_utf8_lossy(&looked_up)
-            .lines()
-            .filter_map(|line| line.strip_suffix(" missing"))
-            .flat_map(|id| [id, "\n"])
-            .collect();
-        if new.len() == ids.len() {
+        let looked_up = String::from_utf8_lossy(&looked_up);
+        let (mut new, mut held) = (String::new(), Vec::new());
+        for line in looked_up.lines() {
+            match line.strip_suffix(" missing") {
+                Some(id) => new.extend([id, "\n"]),
+                None => held.push(line),
+            }
+        }
+        if held.is_empty() {
             return Ok(());
         }
+        renew(&self.objects, held).await?;
         let smaller = self.path.join("new");
         fs::create_dir(&smaller)?;
         if !new.is_empty() {
@@ -475,7 +497,7 @@ impl<'a> Quarantine<'a> {
             let git = with_files_of_at_most(&git, room);
             answer(git, new.as_bytes(), LONGEST_ANSWER).await?;
         }
-        fs::remove_dir_all(&packs)?;
+        fs::rename(&packs, self.path.join("old"))?;
         Ok(fs::rename(smaller, packs)?)
     }
 
