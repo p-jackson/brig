@@ -14,7 +14,6 @@ use crate::review_worktree::{
 };
 use crate::store::{KeptCommit, StoredWorktree, ToReview};
 use crate::tidy_up::TidyUpError;
-use crate::workers::to_its_end;
 use crate::{Change, Coordinator, Door, StoreError, Unknown, Update};
 
 /// A Task's work, laid out in a worktree for the Operator to read.
@@ -247,12 +246,11 @@ impl Coordinator {
     ///
     /// Once begun this runs to its end, also when the caller stops waiting for it.
     pub async fn open_review(self: &Arc<Self>, task: TaskId) -> Result<Review, OpenReviewError> {
-        let coordinator = Arc::clone(self);
-        to_its_end(async move {
+        self.to_its_end(move |coordinator| async move {
             let alone = coordinator.reviewing.alone(task).await;
             let review = coordinator.lay_out(task).await;
             drop(alone);
-            coordinator.feed.tell(Update::Leftovers);
+            coordinator.tell(Update::Leftovers);
             coordinator.tidy_up_worktrees(Some(task)).await;
             let review = review?;
             coordinator.store.to_review(task).await?;
@@ -291,10 +289,9 @@ impl Coordinator {
         id: i64,
         door: Door,
     ) -> Result<DeletedLeftover, DeleteLeftoverError> {
-        let coordinator = Arc::clone(self);
-        to_its_end(async move {
+        self.to_its_end(move |coordinator| async move {
             let (task, remaining_ref) = coordinator.delete(id, door).await?;
-            coordinator.feed.tell(Update::Task(task));
+            coordinator.tell(Update::Task(task));
             coordinator.tidy_up_refs(Some(task)).await;
             coordinator.tidy_up_worktrees(Some(task)).await;
             coordinator.packs_to_tidy.notify_one();
@@ -321,7 +318,7 @@ impl Coordinator {
         }
     }
 
-    async fn lay_out(&self, task: TaskId) -> Result<Review, OpenReviewError> {
+    async fn lay_out(self: &Arc<Self>, task: TaskId) -> Result<Review, OpenReviewError> {
         let wanted = self.store.to_review(task).await?;
         if let Some(leftover) = wanted.kept_as
             && is_gone(&wanted.checkout)
@@ -415,7 +412,7 @@ impl Coordinator {
     }
 
     async fn find(
-        &self,
+        self: &Arc<Self>,
         task: TaskId,
         before: &StoredWorktree,
         wanted: &ToReview,
@@ -599,7 +596,7 @@ impl Coordinator {
         }
     }
 
-    pub(crate) async fn tidy_up_worktrees_when_told(&self) {
+    pub(crate) async fn tidy_up_worktrees_when_told(self: &Arc<Self>) {
         loop {
             self.worktrees_to_tidy.notified().await;
             self.tidy_up_worktrees(None).await;
@@ -607,7 +604,7 @@ impl Coordinator {
         }
     }
 
-    pub(crate) async fn tidy_up_worktrees(&self, task: Option<TaskId>) {
+    pub(crate) async fn tidy_up_worktrees(self: &Arc<Self>, task: Option<TaskId>) {
         let tasks = match self.store.tasks_with_worktrees_to_tidy(task).await {
             Ok(tasks) => tasks,
             Err(error) => {
@@ -627,7 +624,7 @@ impl Coordinator {
         }
     }
 
-    async fn tidy_up_worktree(&self, task: TaskId) -> Result<(), StoreError> {
+    async fn tidy_up_worktree(self: &Arc<Self>, task: TaskId) -> Result<(), StoreError> {
         let stored = self.store.review_worktree_of(task).await?;
         let Some(over) = stored.filter(|stored| stored.is_over) else {
             return Ok(());
@@ -658,20 +655,32 @@ impl Coordinator {
         });
         let at = self.clock.now();
         if is_gone {
-            self.store.record_deleted_worktree(over.id, at).await?;
-            if over.leftover.is_some() {
-                self.feed.tell(Update::Leftovers);
-            }
+            let deleted = self.to_its_end(move |coordinator| async move {
+                let store = &coordinator.store;
+                store.record_deleted_worktree(over.id, at).await?;
+                if over.leftover.is_some() {
+                    coordinator.tell(Update::Leftovers);
+                }
+                Ok::<_, StoreError>(())
+            });
+            deleted.await?;
         } else if over.leftover.is_none() {
             self.keep_as_leftover(over.id, at).await?;
         }
         Ok(())
     }
 
-    async fn keep_as_leftover(&self, worktree: i64, at: Timestamp) -> Result<i64, StoreError> {
-        let leftover = self.store.keep_as_leftover(worktree, at).await?;
-        self.feed.tell(Update::Leftovers);
-        Ok(leftover)
+    async fn keep_as_leftover(
+        self: &Arc<Self>,
+        worktree: i64,
+        at: Timestamp,
+    ) -> Result<i64, StoreError> {
+        self.to_its_end(move |coordinator| async move {
+            let leftover = coordinator.store.keep_as_leftover(worktree, at).await?;
+            coordinator.tell(Update::Leftovers);
+            Ok(leftover)
+        })
+        .await
     }
 }
 

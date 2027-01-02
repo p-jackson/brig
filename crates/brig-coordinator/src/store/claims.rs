@@ -50,11 +50,11 @@ impl Store {
         Ok(())
     }
 
-    pub async fn next_task(
+    pub async fn find_next_task(
         &self,
         worker: i64,
         silence: &Silence<'_>,
-    ) -> Result<Option<NextTask>, WorkerCallError> {
+    ) -> Result<(Option<NextTask>, SqliteTransaction<'static>), WorkerCallError> {
         let at = silence.now;
         let mut call = self.begin_call(worker, at).await?;
         let (id, is_newly_claimed) = if let Some(held) = &call.held {
@@ -66,17 +66,16 @@ impl Store {
             (id, true)
         } else {
             ask_again(&mut call.transaction, call.worker, at).await?;
-            call.transaction.commit().await?;
-            return Ok(None);
+            return Ok((None, call.transaction));
         };
         let task = task(&mut call.transaction, silence, id)
             .await?
             .ok_or(sqlx::Error::RowNotFound)?;
-        call.transaction.commit().await?;
-        Ok(Some(NextTask {
+        let next = NextTask {
             task,
             is_newly_claimed,
-        }))
+        };
+        Ok((Some(next), call.transaction))
     }
 
     pub async fn confirm_start(

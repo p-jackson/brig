@@ -8,7 +8,6 @@ use brig_proto::host::GetTaskUsageResponse;
 use tokio::sync::{RwLock, watch};
 
 use crate::clock::Moment;
-use crate::workers::to_its_end;
 use crate::{Coordinator, ReadError, Unknown};
 
 const SHORTEST_REST: Duration = Duration::from_secs(1);
@@ -112,41 +111,42 @@ impl Followed {
         task: TaskId,
         number: u64,
     ) -> Reading {
-        let (it, coordinator) = (Arc::clone(self), Arc::clone(coordinator));
-        to_its_end(async move {
-            let _turn = it.one_at_a_time.lock().await;
-            let last = it.last().clone();
-            if let Some(last) = last.as_ref().filter(|last| last.number > number) {
-                return last.clone();
-            }
-            let _may_read = coordinator.feed.usage.hold.read().await;
-            let of = *it.changes.borrow();
-            let began = coordinator.clock.moment().awake;
-            let read = coordinator.task_usage(task).await;
-            let done = coordinator.clock.moment();
-            let (usage, failures) = match read {
-                Ok(usage) => (LastTaskUsage::Read(Arc::new(usage.into())), 0),
-                Err(ReadError::Unknown(Unknown::Task(_))) => (LastTaskUsage::NoSuchTask, 0),
-                Err(error) => {
-                    let error: &dyn Error = &error;
-                    let failures = last.as_ref().map_or(0, |last| last.failures) + 1;
-                    tracing::error!(error, %task, failures, "could not read a Task's Usage");
-                    let before = last.as_ref().and_then(|last| last.usage.figures());
-                    (LastTaskUsage::Failed(before), failures)
+        let it = Arc::clone(self);
+        coordinator
+            .to_its_end(move |coordinator| async move {
+                let _turn = it.one_at_a_time.lock().await;
+                let last = it.last().clone();
+                if let Some(last) = last.as_ref().filter(|last| last.number > number) {
+                    return last.clone();
                 }
-            };
-            let reading = Reading {
-                number: last.map_or(0, |last| last.number) + 1,
-                of,
-                usage,
-                failures,
-                done,
-                rest: rest_after(done.awake.saturating_sub(began), failures),
-            };
-            *it.last() = Some(reading.clone());
-            reading
-        })
-        .await
+                let _may_read = coordinator.feed.usage.hold.read().await;
+                let of = *it.changes.borrow();
+                let began = coordinator.clock.moment().awake;
+                let read = coordinator.task_usage(task).await;
+                let done = coordinator.clock.moment();
+                let (usage, failures) = match read {
+                    Ok(usage) => (LastTaskUsage::Read(Arc::new(usage.into())), 0),
+                    Err(ReadError::Unknown(Unknown::Task(_))) => (LastTaskUsage::NoSuchTask, 0),
+                    Err(error) => {
+                        let error: &dyn Error = &error;
+                        let failures = last.as_ref().map_or(0, |last| last.failures) + 1;
+                        tracing::error!(error, %task, failures, "could not read a Task's Usage");
+                        let before = last.as_ref().and_then(|last| last.usage.figures());
+                        (LastTaskUsage::Failed(before), failures)
+                    }
+                };
+                let reading = Reading {
+                    number: last.map_or(0, |last| last.number) + 1,
+                    of,
+                    usage,
+                    failures,
+                    done,
+                    rest: rest_after(done.awake.saturating_sub(began), failures),
+                };
+                *it.last() = Some(reading.clone());
+                reading
+            })
+            .await
     }
 }
 

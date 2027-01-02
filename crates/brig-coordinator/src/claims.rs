@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use brig_domain::TaskId;
 use brig_proto::worker::{Refusal, RefusalReason};
 
 use crate::coordinator::Coordinator;
+use crate::to_its_end::ToItsEnd;
 use crate::{StoreError, Task, TaskSummary, Update};
 
 /// The Task a Worker is to work on.
@@ -114,18 +117,14 @@ impl Coordinator {
     }
 
     /// Answers a Worker that asks what to work on: the Task it holds, or else one that is newly
-    /// claimed for it, or none when there is nothing it may claim.
-    pub async fn next_task(&self, worker: i64) -> Result<Option<NextTask>, WorkerCallError> {
-        self.listening.hear(worker);
-        let silence = self.silence();
-        let next = self
-            .answer(worker, self.store.next_task(worker, &silence))
-            .await?;
-        if let Some(next) = next.as_ref().filter(|next| next.is_newly_claimed) {
-            self.waits.look_again();
-            self.feed.tell(Update::Task(next.task.summary.id));
-        }
-        Ok(next)
+    /// claimed for it, or none when there is nothing it may claim. Nothing is claimed for a caller
+    /// that stops waiting before that is stored. Once it is, this runs to its end.
+    pub async fn next_task(
+        self: &Arc<Self>,
+        worker: i64,
+    ) -> Result<Option<NextTask>, WorkerCallError> {
+        self.to_its_end(move |coordinator| async move { coordinator.claim_next(worker).await })
+            .await
     }
 
     pub(crate) async fn confirm_start(
@@ -163,6 +162,28 @@ impl Coordinator {
             self.store.task_in_held_project(worker, id, &silence),
         )
         .await
+    }
+}
+
+impl ToItsEnd {
+    pub async fn claim_next(&self, worker: i64) -> Result<Option<NextTask>, WorkerCallError> {
+        self.listening.hear(worker);
+        let silence = self.silence();
+        let found = self.store.find_next_task(worker, &silence);
+        let Some(found) = self.while_awaited(found).await else {
+            return Ok(None);
+        };
+        let next = self.answer(worker, async {
+            let (next, change) = found?;
+            change.commit().await?;
+            Ok(next)
+        });
+        let next = next.await?;
+        if let Some(next) = next.as_ref().filter(|next| next.is_newly_claimed) {
+            self.let_waits_look_again();
+            self.tell(Update::Task(next.task.summary.id));
+        }
+        Ok(next)
     }
 }
 
@@ -227,7 +248,7 @@ pub mod tests {
     }
 
     pub async fn add(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         project: &str,
         priority: Priority,
         depends_on: &[i64],
@@ -247,7 +268,7 @@ pub mod tests {
     }
 
     pub async fn add_in(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         repository: &str,
         kind: host::TaskKind,
         priority: Priority,
@@ -278,7 +299,7 @@ pub mod tests {
         registered.worker
     }
 
-    pub async fn next(coordinator: &Coordinator, worker: i64) -> Option<(i64, bool)> {
+    pub async fn next(coordinator: &Arc<Coordinator>, worker: i64) -> Option<(i64, bool)> {
         let next = coordinator.next_task(worker).await.unwrap();
         next.map(|next| (next.task.summary.id.0, next.is_newly_claimed))
     }
@@ -296,7 +317,7 @@ pub mod tests {
             .collect()
     }
 
-    pub async fn start(coordinator: &Coordinator, worker: i64) -> i64 {
+    pub async fn start(coordinator: &Arc<Coordinator>, worker: i64) -> i64 {
         let (task, is_newly_claimed) = next(coordinator, worker).await.unwrap();
         assert!(is_newly_claimed);
         let confirmed = coordinator.confirm_start(worker, TaskId(task)).await;
@@ -370,13 +391,13 @@ pub mod tests {
         attachments
     }
 
-    pub async fn release(coordinator: &Coordinator, id: i64) -> Result<(), ChangeError> {
+    pub async fn release(coordinator: &Arc<Coordinator>, id: i64) -> Result<(), ChangeError> {
         let reason = Some("Start over".into());
         let release = ReleaseTaskRequest { id, reason }.try_into().unwrap();
         coordinator.release_task(&release, Door::Socket).await
     }
 
-    pub async fn cancel(coordinator: &Coordinator, id: i64) -> Result<(), ChangeError> {
+    pub async fn cancel(coordinator: &Arc<Coordinator>, id: i64) -> Result<(), ChangeError> {
         let reason = Some("Not needed".into());
         let cancel = CancelTaskRequest { id, reason }.try_into().unwrap();
         coordinator.cancel_task(&cancel, Door::Board).await
@@ -1020,7 +1041,10 @@ pub mod tests {
         assert_eq!(after.unwrap(), recorded);
     }
 
-    async fn edit(coordinator: &Coordinator, edit: EditTaskRequest) -> Result<(), ChangeError> {
+    async fn edit(
+        coordinator: &Arc<Coordinator>,
+        edit: EditTaskRequest,
+    ) -> Result<(), ChangeError> {
         let edit = edit.try_into().unwrap();
         coordinator.edit_task(&edit, Door::Board).await
     }

@@ -199,13 +199,17 @@ pub fn worker_holding_a_pull_request_task(paths: &Paths) -> Result<LiveWorker> {
     })
 }
 
-pub async fn add_task(coordinator: &Coordinator, task: NewTask) -> Result<i64> {
+pub async fn add_task(coordinator: &Arc<Coordinator>, task: NewTask) -> Result<i64> {
     let tasks = AddTasksRequest { tasks: vec![task] }.try_into()?;
     let added = coordinator.add_tasks(&tasks, Door::Socket).await?;
     Ok(added.ids.first().context("no Task was added")?.0)
 }
 
-async fn hand_over(coordinator: &Coordinator, worker: &LiveWorker, task: NewTask) -> Result<()> {
+async fn hand_over(
+    coordinator: &Arc<Coordinator>,
+    worker: &LiveWorker,
+    task: NewTask,
+) -> Result<()> {
     coordinator
         .create_project(&"web".parse()?, Door::Socket)
         .await?;
@@ -246,7 +250,7 @@ pub fn build_while_it_runs(
 }
 
 pub async fn register_a_fixture(
-    coordinator: &Coordinator,
+    coordinator: &Arc<Coordinator>,
     paths: &Paths,
     name: &str,
 ) -> Result<RepositoryName> {
@@ -255,7 +259,7 @@ pub async fn register_a_fixture(
 }
 
 pub async fn register_a_fixture_of(
-    coordinator: &Coordinator,
+    coordinator: &Arc<Coordinator>,
     paths: &Paths,
     name: &str,
     origin: &str,

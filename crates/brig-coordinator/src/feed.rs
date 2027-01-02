@@ -4,6 +4,7 @@ use brig_domain::TaskId;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::to_its_end::ToItsEnd;
 use crate::usage_updates::FollowedUsage;
 
 const KEPT_FOR_A_SLOW_READER: usize = 64;
@@ -36,6 +37,13 @@ pub enum Update {
     Leftovers,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Unstored {
+    Status,
+    Silence,
+    Panes,
+}
+
 /// The feed of updates from the moment it was asked for.
 #[derive(Debug)]
 pub struct Updates(broadcast::Receiver<Update>);
@@ -49,6 +57,11 @@ impl Updates {
             Err(RecvError::Lagged(_)) => None,
             Err(RecvError::Closed) => pending().await,
         }
+    }
+
+    #[cfg(test)]
+    pub fn at_once(&mut self) -> Option<Update> {
+        self.0.try_recv().ok()
     }
 
     /// Passes over every update that is there already. For a reader that is about to read again,
@@ -76,11 +89,19 @@ impl Feed {
         Updates(self.updates.subscribe())
     }
 
-    pub fn tell(&self, update: Update) {
+    pub fn tell(&self, update: Update, _: &ToItsEnd) {
         if let Update::Task(task) = update {
             self.usage.may_have_changed(task);
         }
         let _ = self.updates.send(update);
+    }
+
+    pub fn tell_unstored(&self, unstored: Unstored) {
+        let _ = self.updates.send(match unstored {
+            Unstored::Status => Update::Status,
+            Unstored::Silence => Update::Silence,
+            Unstored::Panes => Update::Panes,
+        });
     }
 }
 
@@ -105,7 +126,7 @@ mod tests {
     use crate::{Clock, Door};
 
     fn told(updates: &mut Updates) -> Vec<Update> {
-        let mut told: Vec<_> = from_fn(|| updates.0.try_recv().ok()).collect();
+        let mut told: Vec<_> = from_fn(|| updates.at_once()).collect();
         told.retain(|update| *update != Update::Silence);
         told
     }
@@ -274,11 +295,11 @@ mod tests {
         let feed = Feed::new();
         let mut updates = feed.follow();
         for _ in 0..=KEPT_FOR_A_SLOW_READER {
-            feed.tell(Update::Status);
+            feed.tell_unstored(Unstored::Status);
         }
         assert_eq!(updates.next().await, None);
         updates.skip_to_now();
-        feed.tell(Update::Project);
-        assert_eq!(told(&mut updates), [Update::Project]);
+        feed.tell_unstored(Unstored::Panes);
+        assert_eq!(told(&mut updates), [Update::Panes]);
     }
 }

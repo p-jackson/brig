@@ -13,7 +13,7 @@ pub struct Tables {
     everything: String,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Rows(BTreeMap<(String, String), String>);
 
 #[derive(Debug)]

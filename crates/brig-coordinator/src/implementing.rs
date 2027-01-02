@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use brig_domain::{
     AttachmentId, ChangeKey, CommitId, MatchedPath, MoveValues, NewMove, Progress, TaskId,
     VerdictId,
@@ -7,6 +9,7 @@ use brig_proto::worker::{self, Refusal, RefusalReason};
 use crate::claims::WorkerCallError;
 use crate::git::{FetchError, GitError, RegisteredCheckout};
 use crate::store::Source;
+use crate::to_its_end::ToItsEnd;
 use crate::{Coordinator, Update};
 
 pub enum Begun {
@@ -40,24 +43,33 @@ pub struct Implemented {
 
 impl Coordinator {
     pub(crate) async fn implement(
-        &self,
+        self: &Arc<Self>,
         worker: i64,
         made: NewMove,
     ) -> Result<Implemented, WorkerCallError> {
-        let task = made.task;
-        let implemented = self.answer(worker, Box::pin(self.fetch_and_accept(worker, made)));
-        let implemented = implemented.await?;
-        self.waits.look_again();
-        self.feed.tell(Update::Task(task));
-        Ok(implemented)
+        self.to_its_end(move |coordinator| async move {
+            let task = made.task;
+            let implemented = Box::pin(coordinator.fetch_and_accept(worker, made));
+            let implemented = coordinator.answer(worker, implemented).await?;
+            coordinator.let_waits_look_again();
+            coordinator.tell(Update::Task(task));
+            Ok(implemented)
+        })
+        .await
     }
+}
 
+impl ToItsEnd {
     async fn fetch_and_accept(
         &self,
         worker: i64,
         made: NewMove,
     ) -> Result<Implemented, WorkerCallError> {
         let task = made.task;
+        let earlier = self.fetches.what_is_fetched_is_done_with(worker);
+        if self.while_awaited(earlier).await.is_none() {
+            return Err(RefusalReason::NotFetched.into());
+        }
         let begun = self.store.begin_implement(worker, &made, self.clock.now());
         let found = match begun.await? {
             Begun::Accepted(implemented) => return Ok(implemented),
@@ -67,7 +79,7 @@ impl Coordinator {
             return Err(RefusalReason::MoveOutOfOrder.into());
         };
         let (change, head) = (built.change.clone(), built.head.clone());
-        let Some(_alone) = self.fetches.begin(worker) else {
+        let Some(alone) = self.fetches.begin(worker) else {
             let reason = RefusalReason::NotFetched;
             return Err(refused(task, reason, &found.accepted_next));
         };
@@ -86,10 +98,14 @@ impl Coordinator {
             let refusal = refusal.accepting(found.accepted_next.iter().copied());
             WorkerCallError::from(refusal).about(task)
         };
-        let fetched = fetched.await.map_err(|error| match error {
+        let Some(fetched) = self.while_awaited(fetched).await else {
+            return Err(refusing(RefusalReason::NotFetched.into()));
+        };
+        let fetched = fetched.map_err(|error| match error {
             FetchError::BaseHoldsAnotherChange(other) => refusing(base_holds(&other, builds)),
             error => refusing(reason_for(task, &error).into()),
         })?;
+        alone.is_fetched();
         let (claim, bytes) = (found.source.claim, fetched.head.bytes);
         self.store.count_fetched(claim, bytes).await?;
         let let_out = fetched.head.let_out();
@@ -221,7 +237,11 @@ pub mod tests {
         }
 
         pub async fn a_report() -> Self {
-            Self::a_task_of(served(Clock::system()).await, TaskKind::Report, &[]).await
+            Self::a_report_at(Clock::system()).await
+        }
+
+        pub async fn a_report_at(clock: Clock) -> Self {
+            Self::a_task_of(served(clock).await, TaskKind::Report, &[]).await
         }
 
         async fn a_task_of(served: Served, kind: TaskKind, changes: &[&str]) -> Self {
@@ -437,7 +457,7 @@ pub mod tests {
         waited.await.unwrap();
     }
 
-    fn is_alive(process: &str) -> bool {
+    pub fn is_alive(process: &str) -> bool {
         Command::new("kill")
             .args(["-0", process])
             .status()

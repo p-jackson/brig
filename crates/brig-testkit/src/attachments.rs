@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 use brig_coordinator::{Clock, Coordinator, Door, Paths};
 use brig_domain::NewGuidance;
@@ -48,7 +50,7 @@ pub fn attachments(paths: &Paths) -> Result<()> {
     })
 }
 
-async fn add(coordinator: &Coordinator, title: &str) -> Result<i64> {
+async fn add(coordinator: &Arc<Coordinator>, title: &str) -> Result<i64> {
     let task = NewTask {
         project: "web".into(),
         kind: TaskKind::Report.into(),
@@ -59,7 +61,7 @@ async fn add(coordinator: &Coordinator, title: &str) -> Result<i64> {
     add_task(coordinator, task).await
 }
 
-async fn guide(coordinator: &Coordinator, id: i64, text: &str) -> Result<()> {
+async fn guide(coordinator: &Arc<Coordinator>, id: i64, text: &str) -> Result<()> {
     let text = text.into();
     let guidance = NewGuidance::checked(AddGuidanceRequest { id, text }, MOST_BYTES)?;
     coordinator.add_guidance(&guidance, Door::Socket).await?;

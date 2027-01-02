@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use brig_domain::NewDeclaration;
 
 use crate::claims::WorkerCallError;
@@ -5,15 +7,18 @@ use crate::{Coordinator, TaskChange, Update};
 
 impl Coordinator {
     pub(crate) async fn declare(
-        &self,
+        self: &Arc<Self>,
         worker: i64,
-        declaration: &NewDeclaration,
+        declaration: NewDeclaration,
     ) -> Result<TaskChange, WorkerCallError> {
-        let at = self.clock.now();
-        let declared = self.answer(worker, self.store.declare(worker, declaration, at));
-        let declared = declared.await?;
-        self.feed.tell(Update::Task(declaration.task));
-        Ok(declared)
+        self.to_its_end(move |coordinator| async move {
+            let at = coordinator.clock.now();
+            let declared = coordinator.store.declare(worker, &declaration, at);
+            let declared = coordinator.answer(worker, declared).await?;
+            coordinator.tell(Update::Task(declaration.task));
+            Ok(declared)
+        })
+        .await
     }
 }
 
@@ -40,7 +45,7 @@ pub mod tests {
     use crate::{Clock, Task};
 
     pub async fn declare(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         worker: i64,
         task_id: i64,
         change: &str,
@@ -54,7 +59,7 @@ pub mod tests {
         };
         add(&mut request);
         let declaration = request.try_into().unwrap();
-        let declared = coordinator.declare(worker, &declaration).await;
+        let declared = coordinator.declare(worker, declaration).await;
         declared.map(|change| change.values)
     }
 
@@ -337,7 +342,7 @@ pub mod tests {
                 change: change.map(Into::into),
             };
             let attachment = NewAttachment::checked(request, 100).unwrap();
-            coordinator.add_attachment(ada, &attachment).await
+            coordinator.add_attachment(ada, attachment).await
         };
         let refused = add(Some("api")).await;
         assert_eq!(reason(refused), RefusalReason::NoSuchChange);

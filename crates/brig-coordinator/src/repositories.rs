@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use brig_domain::{GitHubRepository, NewRepository, RepositoryEdit, RepositoryName, WatchedPaths};
 
@@ -66,24 +67,30 @@ fn place(github: Option<&GitHubRepository>) -> String {
 }
 
 impl Coordinator {
-    /// Checks a checkout, registers it as a Repository and records it.
+    /// Checks a checkout, registers it as a Repository and records it. Once the checkout is checked
+    /// this runs to its end, also when the caller stops waiting for it.
     pub async fn add_repository(
-        &self,
+        self: &Arc<Self>,
         repository: &NewRepository,
         door: Door,
     ) -> Result<(), ChangeError> {
         let checkout = checkout::check(Path::new(&repository.path)).await?;
-        self.store
-            .add_repository(repository, &checkout, self.clock.now(), door)
-            .await?;
-        self.feed.tell(Update::Repositories);
-        Ok(())
+        let repository = repository.clone();
+        self.to_its_end(move |coordinator| async move {
+            let (store, at) = (&coordinator.store, coordinator.clock.now());
+            let added = store.add_repository(&repository, &checkout, at, door);
+            added.await?;
+            coordinator.tell(Update::Repositories);
+            Ok(())
+        })
+        .await
     }
 
     /// Edits a Repository and records what changed. A path that is given is checked as at
-    /// registration. An edit that changes nothing is not recorded.
+    /// registration. An edit that changes nothing is not recorded. Once the path is checked this runs
+    /// to its end, also when the caller stops waiting for it.
     pub async fn edit_repository(
-        &self,
+        self: &Arc<Self>,
         edit: &RepositoryEdit,
         door: Door,
     ) -> Result<(), ChangeError> {
@@ -91,24 +98,32 @@ impl Coordinator {
             None => None,
             Some(path) => Some(checkout::check(Path::new(path)).await?),
         };
-        self.store
-            .edit_repository(edit, checkout.as_ref(), self.clock.now(), door)
-            .await?;
-        self.feed.tell(Update::Repositories);
-        Ok(())
+        let edit = edit.clone();
+        self.to_its_end(move |coordinator| async move {
+            let (store, at) = (&coordinator.store, coordinator.clock.now());
+            let edited = store.edit_repository(&edit, checkout.as_ref(), at, door);
+            edited.await?;
+            coordinator.tell(Update::Repositories);
+            Ok(())
+        })
+        .await
     }
 
-    /// Removes a Repository that nothing uses and records it. Its name is free again.
+    /// Removes a Repository that nothing uses and records it. Its name is free again. Once begun this
+    /// runs to its end, also when the caller stops waiting for it.
     pub async fn remove_repository(
-        &self,
+        self: &Arc<Self>,
         name: &RepositoryName,
         door: Door,
     ) -> Result<(), ChangeError> {
-        self.store
-            .remove_repository(name, self.clock.now(), door)
-            .await?;
-        self.feed.tell(Update::Repositories);
-        Ok(())
+        let name = name.clone();
+        self.to_its_end(move |coordinator| async move {
+            let at = coordinator.clock.now();
+            coordinator.store.remove_repository(&name, at, door).await?;
+            coordinator.tell(Update::Repositories);
+            Ok(())
+        })
+        .await
     }
 
     /// Every Repository that is not removed, by name.
