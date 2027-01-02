@@ -2,14 +2,38 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 
 use anyhow::{Context, Result};
-use brig_testkit::commit;
+use brig_testkit::{Written, built_program, commit};
+use snapbox::cmd::OutputAssert;
 use snapbox::str;
 
 use crate::implement::Builder;
 use crate::opened::pull_request;
 use crate::verdict::verdict_on;
 
+const THE_LEADS_SKILL: &str = include_str!("../../../brig/skills/brig/SKILL.md");
+
 impl Builder {
+    fn answers_as_the_lead(&self, command: &str, verdict: &str) -> Result<OutputAssert> {
+        let shown = Written::in_markdown(THE_LEADS_SKILL)?.fenced;
+        let mut shown = shown.iter().filter(|code| code.contains(command));
+        let shown = shown.next().context("the skill does not show it")?;
+        let filled = shown
+            .replace("<task>", "1")
+            .replace("<verdict>", verdict)
+            .replace("<text>", "Name the cache");
+        let brig = built_program("brig", "brig")?;
+        let beside = brig.parent().context("it is in no directory")?;
+        let home = &self.agent.home;
+        let lead = home
+            .command("sh")
+            .env("BRIG_HOME", home.path())
+            .env("HOME", home.path())
+            .args(["-c", "PATH=\"$0:$PATH\"; eval \"$1\""])
+            .arg(beside)
+            .arg(filled);
+        Ok(lead.assert())
+    }
+
     fn waits_for_review() -> Result<(Self, [String; 2])> {
         let (builder, commits) = Self::has_high_risk_and_no_checks_on_api()?;
         let accepted = builder.recommends(&verdict_on(&commits, "review-first"));
@@ -173,6 +197,36 @@ Causes:
 ...
 Verdict 8: review-first, by brig-1
   Cause: sent-back, the whole Task, found by the Coordinator
+...
+"#]]);
+}
+
+#[test]
+fn the_lead_answers_only_the_verdict_that_the_operator_read() {
+    let (builder, commits) = Builder::waits_for_review().unwrap();
+    for command in ["send-back", "reject"] {
+        let other = builder.answers_as_the_lead(command, "5").unwrap();
+        other.code(1).stdout_eq("").stderr_eq("");
+    }
+    let sent_back = builder.answers_as_the_lead("send-back", "6").unwrap();
+    sent_back.code(0).stdout_eq(str![[r#"
+Sent back: Verdict 6, by brig-1
+...
+"#]]);
+    builder.attach("evidence").unwrap();
+    builder.uploads().unwrap();
+    builder.implements("api", "8", &[]).code(0);
+    builder.attaches("verdict-reasons", "- Named\n").unwrap();
+    let again = verdict_on(&commits, "review-first").replace("reasons = 6", "reasons = 9");
+    builder.recommends(&again).unwrap().code(0);
+
+    let replaced = builder.answers_as_the_lead("reject", "6").unwrap();
+    replaced.code(1).stdout_eq("").stderr_eq("");
+    let listed = builder.brig(&["task", "list", "--state", "waiting-for-review"]);
+    listed.stdout_eq("1  waiting-for-review[..]\n");
+    let rejected = builder.answers_as_the_lead("reject", "8").unwrap();
+    rejected.code(0).stdout_eq(str![[r#"
+Rejected: Verdict 8, by brig-1
 ...
 "#]]);
 }
