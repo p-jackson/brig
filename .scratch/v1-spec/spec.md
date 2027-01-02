@@ -629,7 +629,7 @@ Steps, in order:
 - `user.name` and `user.email` copied from the host, so commits are authored by the Operator.
 - For a `github.com` origin, a URL rewrite to HTTPS, whatever form the checkout's remote has. git needs no credential helper: the sbx proxy adds the credential.
 - `rerere.enabled`.
-- `gc.autoDetach` off. git's automatic maintenance otherwise runs on in the background after a commit, and removes empty directories under `objects/` while the next command is about to write into one. That command then fails. Now the maintenance is over when the commit is.
+- `gc.autoDetach` off. git's automatic maintenance otherwise runs on in the background after a commit, and removes empty directories under `objects/` while the next command is about to write into one. That command then fails. Now the maintenance is over when the commit is. That orders one command after another and no more: a git command that overlaps the commit, from a second worktree of the clone for example, can still fail this way. The maintenance also counts against the time limit of the commit. Turning it off altogether would leave a long-lived clone that is never repacked.
 
 **The Sandbox's user-level Claude settings file.** It already exists, with sbx's own hooks and permission settings, and Brig merges into it:
 

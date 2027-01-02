@@ -384,6 +384,7 @@ mod tests {
             .current_dir(directory)
             .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
             .args(["-c", "protocol.file.allow=always"])
+            .args(["-c", "maintenance.auto=false"])
             .args(arguments)
             .status();
         assert!(status.unwrap().success(), "{arguments:?}");

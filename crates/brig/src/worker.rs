@@ -567,7 +567,9 @@ fn git_setting(key: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use brig_testkit::{fixture_checkout, git, leave_packs_that_git_would_merge, packs_in};
+    use std::fs;
+
+    use brig_testkit::fixture_checkout;
 
     use super::*;
 
@@ -583,17 +585,35 @@ mod tests {
     }
 
     #[test]
-    fn the_maintenance_of_a_commit_in_a_sandbox_is_over_when_the_commit_is() {
+    fn a_commit_in_a_sandbox_is_told_to_wait_for_its_maintenance() {
         let directory = tempfile::tempdir().unwrap();
-        let clone = directory.path();
-        fixture_checkout(clone, "nowhere").unwrap();
-        leave_packs_that_git_would_merge(clone).unwrap();
-        git(clone, ["config", "--unset", "gc.autoDetach"]).unwrap();
-        let set = [&["config"], &MAINTENANCE_ENDS_WITH_ITS_COMMAND[..]].concat();
-        git(clone, set).unwrap();
-        let commit = ["-c", "maintenance.auto=true", "commit", "--allow-empty"];
-        let commit = [&commit[..], &["--quiet", "--message", "Empty"]].concat();
-        git(clone, commit).unwrap();
-        assert!(packs_in(clone).unwrap() < 3);
+        fixture_checkout(directory.path(), "nowhere").unwrap();
+        let trace = directory.path().join("trace");
+        let run = |arguments: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(directory.path())
+                .args(arguments)
+                .env("GIT_CONFIG_GLOBAL", directory.path().join("settings"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_TRACE", &trace)
+                .status();
+            assert!(status.unwrap().success(), "{arguments:?}");
+        };
+        for setting in [
+            ["user.name", "Ada"],
+            ["user.email", "ada@example.com"],
+            MAINTENANCE_ENDS_WITH_ITS_COMMAND,
+        ] {
+            run(&[&["config", "--global"], &setting[..]].concat());
+        }
+        run(&["commit", "--quiet", "--allow-empty", "--message", "Empty"]);
+        let trace = fs::read_to_string(trace).unwrap();
+        let told: Vec<_> = trace
+            .lines()
+            .filter(|line| line.contains("run_command: git maintenance run --auto"))
+            .collect();
+        assert!(!told.is_empty(), "{trace}");
+        let waits = |line: &&str| line.ends_with(" --no-detach");
+        assert!(told.iter().all(waits), "{told:?}");
     }
 }
