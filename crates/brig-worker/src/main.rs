@@ -9,6 +9,8 @@ mod next;
 mod notes;
 mod opened;
 mod sandbox;
+#[cfg(test)]
+mod skills;
 mod tasks;
 mod verdict;
 mod waiting;

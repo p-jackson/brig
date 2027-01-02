@@ -265,6 +265,8 @@ Next: brig worker open research-1
         "brig-worker.dockerfile",
         "bin/brig-worker",
         "skills/brig-work/SKILL.md",
+        "skills/brig-work/report.md",
+        "skills/brig-work/ticket.md",
         "skills/brig-review-interface/SKILL.md",
     ] {
         assert!(Path::new(kit).join(file).is_file(), "{file}");
