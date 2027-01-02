@@ -27,7 +27,7 @@ use crate::{ChangeSize, Clock};
 
 pub const LONGEST_FETCH: Duration = Duration::from_secs(60);
 const LONGEST_READ: Duration = Duration::from_secs(20);
-const LONGEST_SMALL_STEP: Duration = Duration::from_secs(3);
+pub const LONGEST_SMALL_STEP: Duration = Duration::from_secs(3);
 const LONGEST_LISTING: usize = 8 * 1024 * 1024;
 const LONGEST_ANSWER: usize = 64 * 1024;
 const MOST_CHARACTERS_LOGGED: usize = 1_000;
@@ -464,14 +464,14 @@ impl<'a> Quarantine<'a> {
         head: &CommitId,
     ) -> Result<(), GitError> {
         let empty = self.path.join("proof");
-        let mut git = self.programs_off.git_in(self.checkout);
-        git.args(["init", "--quiet", "--bare", "--template="])
-            .arg("--object-format=sha1")
-            .arg(&empty);
-        answer(git, &b""[..], LONGEST_ANSWER).await?;
+        make_empty_repository(&empty)?;
+        let mut git = safe_git(&empty);
+        git.arg("--git-dir").arg(&empty);
+        let seen_from_it = ProgramsOff::in_the_settings_read_by(git).await?;
+        let programs_off = self.programs_off.clone().and_all(seen_from_it);
         let upload = format!("remote.{remote}.uploadpack");
         let upload_pack = self.setting(&upload).await?;
-        let mut git = self.programs_off.git_in(&empty);
+        let mut git = programs_off.git_in(&empty);
         git.arg("--git-dir").arg(&empty);
         git.arg("-c").arg(format!("remote.{remote}.url={url}"));
         if let Some(program) = upload_pack {
@@ -767,6 +767,15 @@ pub fn new_name(prefix: &str) -> io::Result<String> {
 pub fn is_named(name: &str, prefix: &str) -> bool {
     let bits = name.strip_prefix(prefix);
     bits.is_some_and(|bits| bits.len() == 16 && bits.chars().all(|bit| bit.is_ascii_hexdigit()))
+}
+
+fn make_empty_repository(path: &Path) -> io::Result<()> {
+    for directory in ["objects", "refs"] {
+        fs::create_dir_all(path.join(directory))?;
+    }
+    fs::write(path.join("HEAD"), "ref: refs/heads/main\n")?;
+    let settings = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
+    fs::write(path.join("config"), settings)
 }
 
 fn delete_if_abandoned(quarantine: &Path) -> io::Result<()> {

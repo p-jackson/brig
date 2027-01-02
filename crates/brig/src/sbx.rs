@@ -6,10 +6,11 @@ use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use brig_coordinator::git_in;
+use brig_coordinator::{git_in, git_without_hooks_in};
 use brig_domain::sandbox_name;
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::runtime::Runtime;
 
 use crate::answer::{answer_apart, checked};
 
@@ -92,7 +93,7 @@ impl Sandbox {
         if found.stdout.is_empty() {
             return Ok(());
         }
-        let mut command = git_in(checkout);
+        let mut command = Runtime::new()?.block_on(git_without_hooks_in(checkout))?;
         command.args(["update-ref", "--no-deref", "--stdin"]);
         let (deleted, written) =
             given(&mut command, &found.stdout).context("could not start `git`")?;
