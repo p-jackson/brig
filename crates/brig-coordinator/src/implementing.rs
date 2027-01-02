@@ -908,6 +908,93 @@ pub mod tests {
         assert!(!ran.exists());
     }
 
+    impl Building {
+        fn ran(&self) -> PathBuf {
+            self.directory.path().join("ran")
+        }
+
+        fn hook(&self, name: &[u8]) -> Vec<u8> {
+            let events = ["reference-transaction", "post-index-change", "pre-auto-gc"];
+            let events = events.map(|event| format!("\tevent = {event}\n")).concat();
+            let ran = self.ran();
+            let command = format!("\tcommand = \"touch '{}'; exit 1\"\n", ran.display());
+            let name = [b"[hook \"", name, b"\"]\n"].concat();
+            [&name, events.as_bytes(), command.as_bytes()].concat()
+        }
+
+        fn adds_settings(&self, text: &[u8]) {
+            let file = self.checkout().join(".git/config");
+            let text = [&fs::read(&file).unwrap(), text].concat();
+            fs::write(file, text).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hook_in_the_settings_of_the_checkout_neither_runs_nor_stops_a_move() {
+        let building = Building::of(&["schema"]).await;
+        let git_directory = building.checkout().join(".git");
+        for name in [
+            &b"plain"[..],
+            b"",
+            b"Two words",
+            b"a.b.",
+            b"x=y",
+            b"q\\\"q\\\\",
+            b"\xff\xc3",
+            b"*",
+        ] {
+            building.adds_settings(&building.hook(name));
+        }
+        building.adds_settings(b"[include]\n\tpath = included\n");
+        fs::write(git_directory.join("included"), building.hook(b"included")).unwrap();
+        building.adds_settings(b"[extensions]\n\tworktreeConfig = true\n");
+        let of_worktree = git_directory.join("config.worktree");
+        fs::write(of_worktree, building.hook(b"of a worktree")).unwrap();
+
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        assert_eq!(building.refs().len(), 1);
+        building.implement_first(&building.start).await.unwrap();
+        cancel(building.coordinator(), building.task).await.unwrap();
+        assert_eq!(building.refs(), [""; 0]);
+        assert!(!building.ran().exists());
+    }
+
+    #[tokio::test]
+    async fn a_hook_that_is_set_while_a_move_is_fetched_does_not_run() {
+        let building = Building::of(&["schema"]).await;
+        if git(&building.checkout(), &["version"]).contains(" 2.54.") {
+            return;
+        }
+        let late = building.directory.path().join("late");
+        fs::write(&late, building.hook(b"late")).unwrap();
+        building.sandbox_runs(
+            "cat \"$HERE/late\" >> \"$HERE/checkout/.git/config\"\n\
+             exec git upload-pack \"$SANDBOX\"",
+        );
+        let head = building.commits(&[("a", "a\n")]);
+        building.implement_first(&head).await.unwrap();
+        assert_eq!(building.refs().len(), 1);
+        assert!(!building.ran().exists());
+    }
+
+    #[tokio::test]
+    async fn a_move_is_to_be_tried_again_when_the_hooks_cannot_be_listed() {
+        let building = Building::of(&["schema"]).await;
+        let file = building.checkout().join(".git/config");
+        let before = fs::read(&file).unwrap();
+        building.adds_settings(&building.hook(b"first"));
+        building.adds_settings("[hook \"long\"]\n\tjobs = 1\n".repeat(80_000).as_bytes());
+        let head = building.commits(&[("a", "a\n")]);
+        let refused = building.implement_first(&head).await;
+        assert_eq!(reason(refused), RefusalReason::NotFetched);
+        assert_eq!(building.refs(), [""; 0]);
+        assert_eq!(building.objects_of_failed_fetches(), 0);
+        assert!(!building.ran().exists());
+        fs::write(&file, before).unwrap();
+        building.implement_first(&head).await.unwrap();
+    }
+
     #[tokio::test]
     async fn what_git_would_not_check_out_safely_is_not_fetched() {
         let building = Building::of(&["schema"]).await;

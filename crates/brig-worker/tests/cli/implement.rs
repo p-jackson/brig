@@ -256,6 +256,33 @@ Attachments:
 }
 
 #[test]
+fn a_hook_that_the_operator_set_for_all_repositories_neither_runs_nor_stops_a_move() {
+    let builder = Builder::with_a_plan().unwrap();
+    let (home, checkout) = (&builder.agent.home, builder.checkout());
+    let (clone, ran) = (&builder.agent.clone, home.path().join("ran"));
+    let hook = format!(
+        "[hook \"My own.hook\"]\n\tevent = reference-transaction\n\tcommand = \"touch '{}'; exit 1\"\n",
+        ran.display()
+    );
+    fs::write(home.git_settings(), hook).unwrap();
+    let fetched = commit(clone, &[("a", "1\n")]).unwrap();
+    let held = commit(clone, &[("a", "2\n")]).unwrap();
+    let base = ["--base", &builder.start, "--head"];
+    for (head, evidence) in [(&fetched, "2"), (&held, "3")] {
+        builder.attach("evidence").unwrap();
+        builder.uploads().unwrap();
+        let more = [&base[..], &[head]].concat();
+        builder.implements("schema", evidence, &more).code(0);
+        assert_eq!(builder.hidden_refs().unwrap(), "refs/brig/1/schema\n");
+        let from = clone.to_str().unwrap();
+        git(&checkout, ["fetch", "--quiet", from, &held]).unwrap();
+    }
+    builder.brig(&["task", "cancel", "1"]);
+    assert_eq!(builder.hidden_refs().unwrap(), "");
+    assert!(!ran.exists());
+}
+
+#[test]
 fn an_implement_move_that_is_not_one_is_refused() {
     let builder = Builder::with_a_plan().unwrap();
     builder.attach("evidence").unwrap();
