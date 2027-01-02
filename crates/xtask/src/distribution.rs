@@ -56,6 +56,7 @@ fn clear(directory: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
     use super::*;
@@ -69,6 +70,14 @@ mod tests {
             .find(|program| program.is_file())
             .unwrap();
         let installed = put_into(&directory, &sleep).unwrap();
+        let mode = fs::metadata(&installed).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111);
+        let copied_by_another_process = home.path().join("sleep");
+        run(Command::new("cp")
+            .arg(&sleep)
+            .arg(&copied_by_another_process))
+        .unwrap();
+        fs::rename(copied_by_another_process, &installed).unwrap();
         let mut running = Command::new(&installed)
             .arg("60")
             .stdin(Stdio::null())

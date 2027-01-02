@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,7 +37,7 @@ use super::requests::Request;
 use super::stored::{Difference, Files, Rows, Tables, changed_files, files};
 use super::strategy::Workers;
 use crate::claims::tests::{live, live_in, pending, served};
-use crate::implementing::tests::git;
+use crate::implementing::tests::{git, write_program};
 use crate::server::tests::{Served, register_repository};
 use crate::worker_service::Caller;
 use crate::{ChangeError, Clock, ClockHands, Door};
@@ -147,8 +146,7 @@ fn make_checkouts(directory: &Path) {
     make_sandbox(&sandbox);
     let sbx = directory.join("sbx");
     let script = format!("#!/bin/sh\nexec git upload-pack '{}'\n", sandbox.display());
-    fs::write(&sbx, script).unwrap();
-    fs::set_permissions(&sbx, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&sbx, &script);
     for (repository, name) in REPOSITORIES.iter().enumerate() {
         let from = sandbox.to_str().unwrap();
         let clone = ["clone", "--quiet", "--no-local", "--no-tags", "--template="];

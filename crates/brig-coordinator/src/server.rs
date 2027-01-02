@@ -411,9 +411,17 @@ pub mod tests {
 
     async fn assert_closes(mut connection: impl AsyncRead + Unpin) {
         let mut left = Vec::new();
-        let at_once = Duration::from_secs(1);
-        let closed = timeout(at_once, connection.read_to_end(&mut left)).await;
-        assert!(closed.is_ok());
+        let mut closed = std::pin::pin!(connection.read_to_end(&mut left));
+        let (paused_at, asked) = (Instant::now(), std::time::Instant::now());
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut closed => break,
+                () = tokio::task::yield_now() => {}
+            }
+            assert!(asked.elapsed() < Duration::from_secs(20), "it stays open");
+        }
+        assert_eq!(paused_at.elapsed(), Duration::ZERO);
     }
 
     #[tokio::test]

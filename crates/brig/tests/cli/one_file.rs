@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::process::Command;
 
 use brig_testkit::{BrigHome, Signal, one_live_worker};
 use snapbox::str;
@@ -33,7 +34,11 @@ fn assets_of(page: &str) -> Vec<&str> {
 fn the_one_brig_copied_alone_has_everything_it_needs() {
     let elsewhere = tempfile::tempdir().unwrap();
     let program = elsewhere.path().join("brig");
-    fs::copy(built_program(), &program).unwrap();
+    let copied = Command::new("cp")
+        .arg(built_program())
+        .arg(&program)
+        .status();
+    assert!(copied.unwrap().success());
     let home = BrigHome::new(program).unwrap();
 
     let coordinator = home.start_coordinator().unwrap();

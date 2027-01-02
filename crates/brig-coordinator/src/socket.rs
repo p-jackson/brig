@@ -35,7 +35,7 @@ const BACKLOG: u32 = 1024;
 
 pub struct SocketHold {
     socket: PathBuf,
-    _lock: File,
+    lock: File,
 }
 
 impl SocketHold {
@@ -61,10 +61,7 @@ impl SocketHold {
                 source,
             })?;
         match lock {
-            Some(lock) => Ok(Self {
-                socket,
-                _lock: lock,
-            }),
+            Some(lock) => Ok(Self { socket, lock }),
             None => Err(SocketError::Held(socket)),
         }
     }
@@ -90,6 +87,9 @@ impl Drop for SocketHold {
         if let Err(error) = remove_socket(&self.socket) {
             tracing::warn!(%error, "could not remove the socket file");
         }
+        if let Err(error) = self.lock.unlock() {
+            tracing::warn!(%error, "could not let go of the lock file");
+        }
     }
 }
 
@@ -106,5 +106,22 @@ fn remove_socket(path: &Path) -> io::Result<()> {
         Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(path),
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_is_being_started_does_not_hold_the_socket_after_the_coordinator() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        let hold = SocketHold::take(&paths).unwrap();
+        let _inherited = hold.lock.try_clone().unwrap();
+        let second = SocketHold::take(&paths);
+        assert!(matches!(second, Err(SocketError::Held(_))));
+        drop(hold);
+        SocketHold::take(&paths).unwrap();
     }
 }

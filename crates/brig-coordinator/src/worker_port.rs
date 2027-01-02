@@ -71,7 +71,7 @@ mod tests {
     use super::*;
 
     async fn three_free_ports() -> u16 {
-        for first in (20_000..30_000).step_by(3) {
+        for first in (25_000..30_000).step_by(3) {
             let ports = [first, first + 1, first + 2];
             let mut held = Vec::new();
             for port in ports {

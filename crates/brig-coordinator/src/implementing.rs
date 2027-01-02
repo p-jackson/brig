@@ -182,6 +182,16 @@ pub mod tests {
         pub start: String,
     }
 
+    pub fn write_program(path: &Path, text: &str) {
+        let by_another_process = r#"printf %s "$1" > "$0" && chmod 755 "$0""#;
+        let written = Command::new("sh")
+            .args(["-c", by_another_process])
+            .arg(path)
+            .arg(text)
+            .status();
+        assert!(written.unwrap().success());
+    }
+
     pub fn git(directory: &Path, arguments: &[&str]) -> String {
         let output = Command::new("git")
             .current_dir(directory)
@@ -282,8 +292,7 @@ pub mod tests {
             let (program, sandbox) = (self.directory.path().join("sbx"), self.sandbox());
             let (here, sandbox) = (self.directory.path().display(), sandbox.display());
             let script = format!("#!/bin/sh\nHERE='{here}'\nSANDBOX='{sandbox}'\n{script}\n");
-            fs::write(&program, script).unwrap();
-            fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+            write_program(&program, &script);
             let upload = format!("{} upload", program.display());
             let setting = "remote.sandbox-brig-ada.uploadpack";
             git(&self.checkout(), &["config", setting, &upload]);
@@ -1187,8 +1196,7 @@ pub mod tests {
             "#!/bin/sh\ntest $1 = prepared || exit 0\ntouch '{}'\nexec sleep 1000\n",
             begun.display()
         );
-        fs::write(&hook, script).unwrap();
-        fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
+        write_program(&hook, &script);
 
         let mut update = Command::new("git");
         update

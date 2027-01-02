@@ -1,9 +1,9 @@
-use std::fs::{self, Permissions};
+use std::fs;
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::Command;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use brig_testkit::{Answer, BrigHome, RunningCoordinator, SbxStandIn, fixture_checkout, git};
 use snapbox::str;
 
@@ -87,8 +87,14 @@ impl Registered {
 }
 
 fn write_script(script: &PathBuf, text: &str) -> Result<()> {
-    fs::write(script, text)?;
-    Ok(fs::set_permissions(script, Permissions::from_mode(0o755))?)
+    let by_another_process = r#"printf %s "$1" > "$0" && chmod 755 "$0""#;
+    let written = Command::new("sh")
+        .args(["-c", by_another_process])
+        .arg(script)
+        .arg(text)
+        .status()?;
+    ensure!(written.success(), "could not write {}", script.display());
+    Ok(())
 }
 
 fn in_sandbox<'a>(words: &[&'a str]) -> Vec<&'a str> {

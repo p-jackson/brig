@@ -269,7 +269,7 @@ pub mod tests {
         let paths = Paths::under(home);
         let opened = home.join("opened");
         let config = format!(
-            "alert_command = []\nbrowser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]\n{settings}"
+            "worker_ports = \"os\"\nalert_command = []\nbrowser_command = [\"sh\", \"-c\", {BROWSER:?}, {opened:?}]\n{settings}"
         );
         fs::write(paths.config_file(), config).unwrap();
         with_coordinator(&paths, clock, async |coordinator| {

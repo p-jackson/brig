@@ -102,7 +102,7 @@ export const test = base.extend<{ scenario: string; home: Home; violations: stri
 
   home: async ({ scenario }, use) => {
     const path = await mkdtemp(join(tmpdir(), "brig-board-"));
-    await run(join(PROGRAMS, "scenario"), [scenario, path]);
+    await run(join(PROGRAMS, "scenario"), [scenario, path, process.pid.toString()]);
     const started: Coordinator[] = [];
     const start = async (program: string, ...args: string[]) => {
       const coordinator = await Coordinator.start(path, program, ...args);
