@@ -29,7 +29,13 @@ All three must hold:
 2. **There was a real alternative.** The Worker names what it chose and what it rejected. If it cannot name the rejected option, it is not one.
 3. **It outlasts the Change.** Undoing it later would mean changing more than this pull request: a first-of-its-kind structure, a new persisted or wire format, a new boundary between modules, or a behaviour users will notice and could reasonably have expected otherwise.
 
-- **Declare** the kind, which is product or design, what was chosen and what was rejected, one sentence each of at most 500 bytes.
+- **Declare** the kind, which is product or design, what was chosen and what was rejected, one sentence each of at most 500 bytes. With the plan it goes in `plan.toml`. Later it goes in a file of its own, named with `brig-worker declare --task <task> --change <key> --judgement-call <file>`:
+
+  ```toml
+  kind = "product"
+  chosen = "One sentence."
+  rejected = "One sentence."
+  ```
 - **None is the normal answer.** Hard, clever or large work is not a Judgement Call by that fact.
 - **In doubt, don't declare one.** Mention the choice in the plan or the evidence, so that it can go in the Verdict's reasons.
 - **Data:** a change of the database schema is a Sensitive Area. A new persisted or wire format is a design Judgement Call. A field added to an existing format is neither.
