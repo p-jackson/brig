@@ -54,6 +54,8 @@ pub enum Cause {
     SentBack,
     /// The Task was approved before under the same Claim, and a later Move dropped the approval.
     ApprovalDropped,
+    /// The base of the lowest Change could not be checked against `origin`.
+    BaseNotChecked,
 }
 
 words!(Cause {
@@ -67,6 +69,7 @@ words!(Cause {
     NotThrough = "not-through",
     SentBack = "sent-back",
     ApprovalDropped = "approval-dropped",
+    BaseNotChecked = "base-not-checked",
 });
 
 impl Cause {
@@ -75,7 +78,11 @@ impl Cause {
     pub const fn is_found_by_coordinator(self) -> bool {
         matches!(
             self,
-            Self::WatchedPath | Self::NotThrough | Self::SentBack | Self::ApprovalDropped
+            Self::WatchedPath
+                | Self::NotThrough
+                | Self::SentBack
+                | Self::ApprovalDropped
+                | Self::BaseNotChecked
         )
     }
 
@@ -390,6 +397,9 @@ impl ChangeProgress {
         if self.stage().is_some() {
             causes.insert(Cause::NotThrough);
         }
+        if self.commits.as_ref().is_some_and(|it| it.is_base_unchecked) {
+            causes.insert(Cause::BaseNotChecked);
+        }
         causes
     }
 }
@@ -479,7 +489,7 @@ mod tests {
             chosen: "Two".into(),
             rejected: "One".into(),
         };
-        let declared: [(Cause, Alter<'_>); 6] = [
+        let declared: [(Cause, Alter<'_>); 7] = [
             (Cause::HighRisk, &|change| {
                 change.values.risk_level = RiskLevel::High;
             }),
@@ -494,6 +504,9 @@ mod tests {
             }),
             (Cause::WatchedPath, &|change| change.is_watched = true),
             (Cause::NotThrough, &|change| change.checks = None),
+            (Cause::BaseNotChecked, &|change| {
+                change.commits.as_mut().unwrap().is_base_unchecked = true;
+            }),
         ];
         for (cause, change) in declared {
             let mut above = through("api");

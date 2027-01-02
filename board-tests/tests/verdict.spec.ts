@@ -80,6 +80,25 @@ test("each cause says what it is about and who gave it", async ({ home, page }) 
   await expect(page.getByRole("article")).toContainText("Three tests of the charge still fail");
 });
 
+test.describe("with a base that could not be checked", () => {
+  test.use({ scenario: "unchecked-base" });
+
+  test("the cause names the base and says what it may hide", async ({ home, page }) => {
+    const { url } = await home.startCoordinator();
+    await home.signIn(page);
+    await openLive(page, at(url, 1));
+    const base = (await shown(home, 1)).changes[0]?.base ?? "";
+    expect(base).toHaveLength(40);
+    expect(await wordsOf(page.locator(".causes > li"))).toEqual([
+      "The base could not be checked, Change price-with-tax found by the Coordinator" +
+        `The base is ${base}` +
+        "Brig found it neither on the default branch of origin, as far as the checkout knows it, " +
+        "nor at the end of a dependency's pull request. A pull request may bring in commits " +
+        "below it, and no diff here shows them.",
+    ]);
+  });
+});
+
 test("the table of Changes says what still counts and what never ran", async ({ home, page }) => {
   const { url } = await home.startCoordinator();
   await home.signIn(page);

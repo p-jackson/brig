@@ -21,7 +21,7 @@ use crate::ports::{PORTS_OF_ONE_HOME, leave_worker_ports_to, worker_ports};
 use crate::refusals::refusals;
 use crate::usage::usage;
 use crate::usage_by_stage::usage_by_stage;
-use crate::verdicts::verdicts;
+use crate::verdicts::{unchecked_base, verdicts};
 
 const OPENED: &str = "opened";
 const ALERTS: &str = "alerts";
@@ -78,6 +78,7 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
         "usage" => usage(paths),
         "usage-by-stage" => usage_by_stage(paths),
         "verdicts" => verdicts(paths),
+        "unchecked-base" => unchecked_base(paths),
         "held-task" => held_task(paths),
         "held-pull-request-task" => worker_holding_a_pull_request_task(paths).map(drop),
         _ => bail!("there is no scenario named {name}"),

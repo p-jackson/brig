@@ -33,8 +33,8 @@ The file is TOML and holds what this Worker recommends, and a table for each Cha
 
 The Coordinator finds the other causes itself: a high Risk Level, a Sensitive Area or a Judgement \
 Call that was declared, a Watched Path that matched, a Change that is not through, that the \
-Operator sent the Task back before, and that an approval of the Operator's was dropped by a later \
-Move. What was declared and what matched count for a Change that a \
+Operator sent the Task back before, that an approval of the Operator's was dropped by a later \
+Move, and that the base of the lowest Change could not be checked against `origin`. What was declared and what matched count for a Change that a \
 later plan dropped too, which has no table here. `open` is \
 refused while there is any cause, and the refusal lists them all. `review-first` is refused when \
 there is none. It can be made once the lowest Change that is not through is built, and the ones \

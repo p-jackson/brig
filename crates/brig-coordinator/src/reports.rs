@@ -49,7 +49,7 @@ impl Coordinator {
         self.store.record_packs(source.claim, &packs).await?;
         let keep = checkout.keep(task, OF_A_REPORT, commit);
         let store = &self.store;
-        Box::pin(store.make_move_and(worker, made, self.clock.now(), keep)).await
+        Box::pin(store.make_move_and(worker, made, self.clock.now(), None, keep)).await
     }
 }
 

@@ -255,7 +255,9 @@ impl RefusalReason {
                 "the plans for the Task have had as many Changes in all as they may: keep to those \
                  of the last one, or say you are stuck"
             }
-            Self::BaseHoldsAnotherChange => "the base holds commits of another Change",
+            Self::BaseHoldsAnotherChange => {
+                "the base holds commits that an earlier implement Move gave to a Change"
+            }
             Self::ChangeNotOpened => "every Change the Verdict named needs its pull request",
             Self::HeadNotJudged => {
                 "the pull request has to end at the commit the Verdict named for the Change"

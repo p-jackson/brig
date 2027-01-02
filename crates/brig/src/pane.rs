@@ -39,6 +39,10 @@ impl Pane {
         Ok((pane, answer))
     }
 
+    pub fn client(&self) -> Client {
+        self.client.clone()
+    }
+
     pub async fn hold_again(&mut self) -> Result<HoldPaneResponse> {
         self.hold_until_answered(None).await
     }

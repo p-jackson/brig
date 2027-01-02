@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT base AS \"start!\" FROM checked_bases WHERE claim_id = ?1 AND was_found = 1\n           UNION\n           SELECT later.head FROM task_dependencies\n               JOIN tasks ON tasks.id = task_dependencies.task_id\n               JOIN tasks AS dependencies ON dependencies.id = dependency_id\n                   AND dependencies.repository_id = tasks.repository_id\n               JOIN claims ON claims.task_id = dependency_id\n               JOIN moves ON moves.claim_id = claims.id\n               JOIN pull_requests ON pull_requests.move_id = moves.id\n               JOIN pull_requests AS later ON later.url = pull_requests.url\n           WHERE task_dependencies.task_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "start!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checked_bases",
+            "name": "base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "285fc9ba5d4f7dae4d1f6569bbb93fe88b5d3889beac436b053b34592f48dbdc"
+}

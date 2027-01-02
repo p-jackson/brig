@@ -1072,6 +1072,10 @@ enum Cause {
   CAUSE_SENT_BACK = 9;
   // The Coordinator knows that a Move under this Claim dropped the Operator's approval.
   CAUSE_APPROVAL_DROPPED = 10;
+  // The Coordinator found the base of the lowest Change neither on the default branch
+  // of `origin` nor at the head of a pull request of a dependency. What it knows of
+  // `origin` may be old.
+  CAUSE_BASE_NOT_CHECKED = 11;
 }
 
 // What a Worker recommends to do with the Changes of its Task.
@@ -1291,8 +1295,8 @@ enum RefusalReason {
   REFUSAL_REASON_CHANGE_DROPPED = 48;
   // The plans of the Claim have had as many Changes in all as they may.
   REFUSAL_REASON_TOO_MANY_CHANGES = 49;
-  // The base of the first Change holds commits that an implement Move gave to another
-  // Change of the Claim, which no Change's own diff would show.
+  // The base of the first Change holds commits that an earlier implement Move of the
+  // Claim gave to a Change, its own or another, which no Change's own diff would show.
   REFUSAL_REASON_BASE_HOLDS_ANOTHER_CHANGE = 50;
   // A Change the Verdict named has no pull request in the call.
   REFUSAL_REASON_CHANGE_NOT_OPENED = 51;

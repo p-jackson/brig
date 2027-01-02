@@ -36,12 +36,19 @@ pub fn wait_until(what: &str, mut is_so: impl FnMut() -> Result<bool>) -> Result
 }
 
 pub fn open_ada(home: &BrigHome, stand_in: &SbxStandIn) -> Command {
+    open_worker(home, stand_in, "ada")
+}
+
+pub fn open_worker(home: &BrigHome, stand_in: &SbxStandIn, name: &str) -> Command {
     let mut command = apart_from_the_desktop(env!("CARGO_BIN_EXE_brig"));
     command
-        .args(["worker", "open", "ada"])
+        .args(["worker", "open", name])
         .envs(stand_in.environment())
         .env("BRIG_HOME", home.path())
-        .env("HOME", home.path());
+        .env("HOME", home.path())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ALLOW_PROTOCOL", "file");
     command
 }
 

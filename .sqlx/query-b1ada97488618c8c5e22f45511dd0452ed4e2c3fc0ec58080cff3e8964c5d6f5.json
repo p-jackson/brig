@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT change_key AS \"change!\", base AS \"base!\", head AS \"head!\" FROM moves\n           WHERE claim_id = ?1 AND kind = ?2 AND change_key IS NOT ?3 ORDER BY id DESC",
+  "query": "SELECT change_key AS \"change!\", base AS \"base!\", head AS \"head!\" FROM moves\n           WHERE claim_id = ?1 AND kind = ?2 ORDER BY id DESC",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 2
     },
     "nullable": [
       true,
@@ -46,5 +46,5 @@
       true
     ]
   },
-  "hash": "ea67705f92942c26394560b02a2c14f4644c094fcb61986494751ff96aff26ea"
+  "hash": "b1ada97488618c8c5e22f45511dd0452ed4e2c3fc0ec58080cff3e8964c5d6f5"
 }

@@ -16,6 +16,7 @@ use sqlx::{query, query_scalar};
 
 use super::Store;
 use super::attachments::readable_attachment;
+use super::bases::{CheckedBase, record_checked_base};
 use super::claims::{Held, end_claim, holding};
 use super::decisions::{approved, approved_commits, sent_back, was_approval_dropped};
 use super::implementing::{base_of, below_is_not_implemented};
@@ -37,8 +38,10 @@ impl Store {
         worker: i64,
         made: &NewMove,
         at: Timestamp,
+        checked: Option<&CheckedBase>,
     ) -> Result<Accepted, WorkerCallError> {
-        self.make_move_and(worker, made, at, async { Ok(()) }).await
+        let keep = async { Ok(()) };
+        self.make_move_and(worker, made, at, checked, keep).await
     }
 
     pub async fn make_move_and(
@@ -46,6 +49,7 @@ impl Store {
         worker: i64,
         made: &NewMove,
         at: Timestamp,
+        checked: Option<&CheckedBase>,
         keep: impl Future<Output = Result<(), GitError>>,
     ) -> Result<Accepted, WorkerCallError> {
         let mut call = self.begin_call_about(made.task, worker, at).await?;
@@ -62,6 +66,10 @@ impl Store {
             let changes = changes_of_claim(&mut call.transaction, held.claim).await?;
             is_repeated = is_repeated
                 && about(&changes, made).is_some_and(|change| change.still_counts(reviewed));
+        }
+        if let Some(checked) = checked.filter(|checked| checked.claim == held.claim) {
+            let (base, was_found) = (&checked.base, checked.was_found);
+            record_checked_base(&mut call.transaction, held.claim, base, was_found).await?;
         }
         let mut accepted_next = Vec::new();
         if !is_repeated {

@@ -6,6 +6,8 @@ mod board_listener;
 mod board_sessions;
 mod call_rate;
 mod changes;
+#[cfg(test)]
+mod checked_bases;
 mod checkout;
 mod claims;
 mod clock;
@@ -17,6 +19,8 @@ mod coordinator;
 mod decisions;
 mod declarations;
 mod feed;
+#[cfg(test)]
+mod fetched_origin;
 mod follow_ups;
 mod gate;
 mod git;
@@ -76,6 +80,7 @@ pub use coordinator::Coordinator;
 pub use decisions::{Approved, Decided, SentBack};
 pub use feed::{Update, Updates};
 pub use follow_ups::FollowUp;
+pub use git::{FetchOriginError, OF_ORIGIN, fetch_origin_for};
 pub use overview::{Overview, WaitingTask};
 pub use panes::{HoldPaneError, PaneStanding};
 pub use paths::{Paths, PathsError};

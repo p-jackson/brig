@@ -11,7 +11,11 @@ import { expect, type Home } from "./coordinator.ts";
 
 interface Shown {
   readonly verdict: { readonly id: number };
-  readonly changes: readonly { readonly key: string; readonly head: string }[];
+  readonly changes: readonly {
+    readonly key: string;
+    readonly base: string;
+    readonly head: string;
+  }[];
 }
 
 export const panel = (page: Page): Locator => page.getByRole("complementary", { name: "Picked Task" });

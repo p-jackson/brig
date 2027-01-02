@@ -19,6 +19,7 @@ mod verdicts;
 mod worker;
 
 pub use alerts::{refuse_real_alerts, stand_in_for_alert_command};
+pub use all_tasks::a_sandbox_commits;
 pub use browser::stand_in_for_browser;
 pub use checkout::{
     SANDBOX_UPLOAD, add_remote_of_sandbox, commit, fixture_checkout, git, head,

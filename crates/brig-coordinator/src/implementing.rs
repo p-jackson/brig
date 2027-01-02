@@ -5,7 +5,7 @@ use brig_domain::{
 use brig_proto::worker::{self, Refusal, RefusalReason};
 
 use crate::claims::WorkerCallError;
-use crate::git::{FetchError, GitError, RegisteredCheckout};
+use crate::git::{FetchError, GitError, LowestChange, RegisteredCheckout};
 use crate::store::Source;
 use crate::{Coordinator, Update};
 
@@ -27,8 +27,19 @@ pub struct ToFetch {
     pub source: Source,
     pub base: CommitId,
     pub is_lowest: bool,
+    pub known_starts: Vec<CommitId>,
     pub builds_of_others: Vec<EarlierBuild>,
+    pub own_builds: Vec<EarlierBuild>,
     pub accepted_next: Vec<worker::Move>,
+}
+
+impl ToFetch {
+    pub fn base_holds(&self, held: &EarlierBuild) -> Refusal {
+        let builds = self.own_builds.iter().chain(&self.builds_of_others);
+        let refusal = Refusal::from(RefusalReason::BaseHoldsAnotherChange).naming("base");
+        let refusal = refusal.of_change(held.change.as_str());
+        refusal.with_base(base_below(&held.base, builds).as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,22 +83,25 @@ impl Coordinator {
             return Err(refused(task, reason, &found.accepted_next));
         };
         let checkout = RegisteredCheckout::at(&self.clock, &found.source.checkout);
-        let (base, builds) = (&found.base, &found.builds_of_others[..]);
-        let not_below = if found.is_lowest { builds } else { &[] };
+        let lowest = LowestChange {
+            known_starts: &found.known_starts,
+            builds_of_others: &found.builds_of_others,
+            own_builds: &found.own_builds,
+        };
         let fetched = checkout.fetch(
             &found.source.worker_name,
             task,
-            base,
+            &found.base,
             &head,
             found.source.room,
-            not_below,
+            found.is_lowest.then_some(&lowest),
         );
         let refusing = |refusal: Refusal| {
             let refusal = refusal.accepting(found.accepted_next.iter().copied());
             WorkerCallError::from(refusal).about(task)
         };
         let fetched = fetched.await.map_err(|error| match error {
-            FetchError::BaseHoldsAnotherChange(other) => refusing(base_holds(&other, builds)),
+            FetchError::BaseHoldsAChange(earlier) => refusing(found.base_holds(&earlier)),
             error => refusing(reason_for(task, &error).into()),
         })?;
         let (claim, bytes) = (found.source.claim, fetched.head.bytes);
@@ -111,14 +125,11 @@ pub fn refused(
     WorkerCallError::from(refusal).about(task)
 }
 
-pub fn base_holds(held: &EarlierBuild, builds: &[EarlierBuild]) -> Refusal {
-    let refusal = Refusal::from(RefusalReason::BaseHoldsAnotherChange).naming("base");
-    let refusal = refusal.of_change(held.change.as_str());
-    refusal.with_base(base_below(&held.base, builds).as_str())
-}
-
-pub fn base_below<'a>(base: &'a CommitId, builds: &'a [EarlierBuild]) -> &'a CommitId {
-    let mut left: Vec<_> = builds.iter().collect();
+pub fn base_below<'a>(
+    base: &'a CommitId,
+    builds: impl IntoIterator<Item = &'a EarlierBuild>,
+) -> &'a CommitId {
+    let mut left: Vec<_> = builds.into_iter().collect();
     let mut base = base;
     while let Some(ends_there) = left.iter().position(|build| build.head == *base) {
         base = &left.remove(ends_there).base;
@@ -130,7 +141,7 @@ pub fn reason_for(task: TaskId, error: &FetchError) -> RefusalReason {
     match error {
         FetchError::HeadNotACommit => RefusalReason::HeadNotACommit,
         FetchError::BaseNotAnAncestor => RefusalReason::BaseNotAnAncestor,
-        FetchError::BaseHoldsAnotherChange(_) => RefusalReason::BaseHoldsAnotherChange,
+        FetchError::BaseHoldsAChange(_) => RefusalReason::BaseHoldsAnotherChange,
         FetchError::TooLarge => RefusalReason::ChangeTooLarge,
         FetchError::TooManyBytes => RefusalReason::TooManyBytes,
         FetchError::Git(error) => not_fetched(task, error),
@@ -173,6 +184,8 @@ pub mod tests {
     use crate::server::tests::{Served, register_repository};
     use crate::{ChangeSize, Clock, Config, Door, ImplementedChange};
 
+    pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+    pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
     const NOWHERE: &str = "0000000000000000000000000000000000000000";
 
     pub struct Building {
@@ -235,6 +248,8 @@ pub mod tests {
                 directory.path(),
                 &["clone", "--quiet", "checkout", "sandbox"],
             );
+            git(&checkout, &["update-ref", ORIGIN_MAIN, "HEAD"]);
+            git(&checkout, &["symbolic-ref", ORIGIN_HEAD, ORIGIN_MAIN]);
             sqlx::query("UPDATE repositories SET path = ?1")
                 .bind(checkout.to_str().unwrap())
                 .execute(coordinator.store.pool())
@@ -374,6 +389,7 @@ pub mod tests {
             let refs = git(&self.checkout(), &["for-each-ref", format]);
             refs.lines()
                 .filter(|line| !line.starts_with("refs/heads/main "))
+                .filter(|line| !line.starts_with("refs/remotes/origin/"))
                 .map(Into::into)
                 .collect()
         }
@@ -434,7 +450,7 @@ pub mod tests {
         waited.await.unwrap();
     }
 
-    fn is_alive(process: &str) -> bool {
+    pub fn is_alive(process: &str) -> bool {
         Command::new("kill")
             .args(["-0", process])
             .status()
@@ -487,6 +503,7 @@ pub mod tests {
                 lines_removed: 0,
             }),
             is_due_again: false,
+            is_base_unchecked: false,
             watched_paths: expected,
         };
         assert_eq!(building.changes().await, [Some(schema), None]);
@@ -1062,7 +1079,8 @@ pub mod tests {
         } = building;
         let served = served.restart(async || {}).await;
         let checkout = directory.path().join("checkout");
-        let refs = || names(&git(&checkout, &["for-each-ref"])).len();
+        let hidden = ["for-each-ref", "refs/heads", "refs/brig"];
+        let refs = || names(&git(&checkout, &hidden)).len();
         assert_eq!(refs(), 2);
         served.coordinator.tidy_up_after_the_last_run().await;
         assert_eq!(refs(), 1);

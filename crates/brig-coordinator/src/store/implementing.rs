@@ -9,6 +9,7 @@ use sqlx::sqlite::SqliteConnection;
 use sqlx::types::Json;
 
 use super::Store;
+use super::bases::{known_starts, record_checked_base};
 use super::claims::{Held, holding};
 use super::decisions::sent_back;
 use super::moves::{LastMove, after_a_send_back, check, insert, last_move, undecodable};
@@ -18,7 +19,7 @@ use super::stuck::end_being_stuck;
 use crate::claims::WorkerCallError;
 use crate::git::{Fetched, GitError};
 use crate::implementing::{
-    Begun, EarlierBuild, Implemented, ToFetch, base_below, base_holds, not_fetched, refused,
+    Begun, EarlierBuild, Implemented, ToFetch, base_below, not_fetched, refused,
 };
 use crate::waiting::StuckEnd;
 
@@ -39,14 +40,20 @@ impl Store {
         }
         let allowed = check(&mut call.transaction, held, last.as_ref(), made).await?;
         let source = source_of(&mut call.transaction, held, worker).await?;
-        let builds = builds_of_others(&mut call.transaction, held.claim, made).await?;
+        let builds = builds(&mut call.transaction, held.claim).await?;
+        let (own_builds, builds_of_others) = builds
+            .into_iter()
+            .partition(|build| Some(&build.change) == made.change());
+        let known_starts = known_starts(&mut call.transaction, held.claim, held.task).await?;
         let sent_back = sent_back(&mut call.transaction, held.claim).await?;
         Ok(Begun::ToFetch(ToFetch {
             feedback: sent_back.map(|sent_back| sent_back.feedback),
             verdict: last.as_ref().and_then(LastMove::standing_verdict),
             source: source.ok_or(sqlx::Error::RowNotFound)?,
             is_lowest: allowed.is_lowest,
-            builds_of_others: builds,
+            known_starts,
+            builds_of_others,
+            own_builds,
             base: allowed.base.ok_or(sqlx::Error::RowNotFound)?,
             accepted_next: allowed.accepted_next,
         }))
@@ -111,6 +118,9 @@ impl Store {
         let matched = watched.matched_in(&fetched.files).map_err(undecodable)?;
         let id = insert(&mut call.transaction, made, claim, None, &[], at).await?;
         record(&mut call.transaction, claim, built, fetched).await?;
+        if let Some(was_found) = fetched.was_base_found {
+            record_checked_base(&mut call.transaction, claim, &found.base, was_found).await?;
+        }
         for path in &matched {
             record_match(&mut call.transaction, claim, &built.change, path, id).await?;
         }
@@ -130,7 +140,7 @@ fn is_not_on_what_was_below(found: &ToFetch) -> Result<(), Box<Refusal>> {
     let below = builds.iter().find(|build| build.head == found.base);
     match below {
         Some(below) if *base_below(&found.base, builds) != found.base => {
-            let refusal = base_holds(below, builds);
+            let refusal = found.base_holds(below);
             Err(Box::new(
                 refusal.accepting(found.accepted_next.iter().copied()),
             ))
@@ -139,19 +149,16 @@ fn is_not_on_what_was_below(found: &ToFetch) -> Result<(), Box<Refusal>> {
     }
 }
 
-async fn builds_of_others(
+async fn builds(
     connection: &mut SqliteConnection,
     claim: i64,
-    made: &NewMove,
 ) -> Result<Vec<EarlierBuild>, sqlx::Error> {
-    let change = made.change().map(ChangeKey::as_str);
     let implement = Move::Implement.as_str();
     query!(
         r#"SELECT change_key AS "change!", base AS "base!", head AS "head!" FROM moves
-           WHERE claim_id = ?1 AND kind = ?2 AND change_key IS NOT ?3 ORDER BY id DESC"#,
+           WHERE claim_id = ?1 AND kind = ?2 ORDER BY id DESC"#,
         claim,
-        implement,
-        change
+        implement
     )
     .try_map(|row| {
         Ok(EarlierBuild {

@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT claims.id AS \"id!\", task_id, checkout AS \"checkout!\"\n               FROM claims\n                   JOIN workers ON workers.id = claims.worker_id\n               WHERE worker_id = ?1 AND ended_at_ms IS NULL AND checkout IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "task_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "claims",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "name": "checkout!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "checkout"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "cb4658b9a136aa83c64cfcfe7be9e2f19056ccae412a3a39d05f3dac04ecfc32"
+}

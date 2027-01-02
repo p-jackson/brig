@@ -7,7 +7,8 @@ use brig_domain::{
     AttachmentId, DefaultWatchedPath, FollowUpFilter, GitHubRepository, HistoryFilter, Malformed,
     MatchedPath, NewGuidance, NewRejection, NewRepository, NewSendBack, NewTasks, NewWorker,
     PaneHold, ProjectName, ProjectRename, RepositoryEdit, RepositoryName, RiskLevel, TaskAndReason,
-    TaskEdit, TaskFilter, TaskId, UsageFilter, WorkerName, WorkerRemoval, most_to_name,
+    TaskEdit, TaskFilter, TaskId, UncheckedBaseWait, UsageFilter, WorkerName, WorkerRemoval,
+    most_to_name,
 };
 use brig_proto::host::host_service_server::{HostService, HostServiceServer};
 use brig_proto::host::{
@@ -29,7 +30,8 @@ use brig_proto::host::{
     RejectRequest, RejectResponse, ReleaseTaskRequest, ReleaseTaskResponse,
     RemoveRepositoryRequest, RemoveRepositoryResponse, RemoveWorkerRequest, RemoveWorkerResponse,
     RenameProjectRequest, RenameProjectResponse, SendBackRequest, SendBackResponse,
-    TestAlertRequest, TestAlertResponse, WorkerConfirmed, WorkerRegistered, host_side_change,
+    TestAlertRequest, TestAlertResponse, WaitForUncheckedBaseRequest, WaitForUncheckedBaseResponse,
+    WorkerConfirmed, WorkerRegistered, host_side_change,
 };
 use brig_proto::worker::{Refusal, RefusalReason};
 use brig_proto::{PROTOCOL_VERSION, has_supported_protocol_version};
@@ -202,6 +204,21 @@ impl HostService for Host {
         Ok(Response::new(HoldPaneResponse {
             standing: host::WorkStanding::from(standing).into(),
             task_id: task.map(|task| task.0),
+        }))
+    }
+
+    async fn wait_for_unchecked_base(
+        &self,
+        request: Request<WaitForUncheckedBaseRequest>,
+    ) -> Result<Response<WaitForUncheckedBaseResponse>, Status> {
+        let wait: UncheckedBaseWait = checked(request)?;
+        let answer = self.coordinator.wait_for_unchecked_base(&wait);
+        let answer = hold(self.stopped.clone(), answer).await?;
+        let unchecked = answer.map_err(not_held)?;
+        Ok(Response::new(WaitForUncheckedBaseResponse {
+            task_id: unchecked.task.0,
+            base: unchecked.base.to_string(),
+            checkout: unchecked.checkout.to_string_lossy().into_owned(),
         }))
     }
 
@@ -939,6 +956,7 @@ impl From<TaskChange> for host::Change {
     fn from(change: TaskChange) -> Self {
         let implemented = change.implemented;
         let is_due_again = implemented.as_ref().is_some_and(|it| it.is_due_again);
+        let is_base_unchecked = implemented.as_ref().is_some_and(|it| it.is_base_unchecked);
         let (base, head, watched_paths) = match implemented {
             None => (None, None, Vec::new()),
             Some(it) => (Some(it.base), Some(it.head), it.watched_paths),
@@ -950,6 +968,7 @@ impl From<TaskChange> for host::Change {
             base,
             head,
             is_due_again,
+            is_base_unchecked,
             watched_paths: watched_paths.into_iter().map(on_the_wire).collect(),
             stage: change.stage.map(|stage| host::Stage::from(stage).into()),
             checks: change.checks.map(|checks| host::LatestChecks {

@@ -1,5 +1,6 @@
 mod alerts;
 mod attachments;
+mod bases;
 mod board_sessions;
 mod changes;
 mod claims;
@@ -38,6 +39,7 @@ use changes::within_the_longest_wait;
 
 use crate::Paths;
 
+pub use bases::{CheckedBase, UncheckedBase};
 pub use packs::RecordedPack;
 pub use reports::{BegunReport, Source};
 pub use repositories::check_setup_script;
@@ -496,7 +498,7 @@ pub mod tests {
                 }),
                 attachment: Some(id),
             };
-            let accepted = store.make_move(1, &checks, at(4)).await.unwrap();
+            let accepted = store.make_move(1, &checks, at(4), None).await.unwrap();
             assert_eq!(accepted.round, Some(u32::try_from(added.len()).unwrap()));
             let stage = accepted.progress.and_then(|progress| progress.stage);
             assert_eq!(stage, Some(Stage::SelfReview));
@@ -577,7 +579,7 @@ pub mod tests {
             }],
         };
         let opened = request.try_into().unwrap();
-        let accepted = store.make_move(1, &opened, at(4)).await.unwrap();
+        let accepted = store.make_move(1, &opened, at(4), None).await.unwrap();
         assert_eq!(accepted.progress, None);
         let summary = task().await.summary;
         assert_eq!(summary.state, TaskState::Complete);

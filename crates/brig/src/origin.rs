@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use anyhow::{Context, Error, Result, bail};
-use brig_coordinator::git_in;
+use brig_coordinator::{OF_ORIGIN, git_in};
 use brig_proto::host::GitHubRepository;
 
 const SSH_FORMS: [&str; 2] = ["git@github.com:", "ssh://git@github.com/"];
@@ -43,6 +43,7 @@ fn move_forward(checkout: &Path) -> Result<()> {
     let fetch = ["fetch", "--quiet", "--no-recurse-submodules"];
     git(checkout, &[&fetch[..], &["origin", &to_fetch]].concat())?;
     git(checkout, &["remote", "set-head", "origin", branch])?;
+    git(checkout, &["update-ref", "--no-deref", "-d", OF_ORIGIN])?;
     let checked_out = git(checkout, &["rev-parse", "--symbolic-full-name", "HEAD"])?;
     if checked_out == branch_here {
         git(checkout, &["merge", "--quiet", "--ff-only", &newest])?;
@@ -212,6 +213,18 @@ mod tests {
             let status = git(&fixture.checkout, &["status", "--porcelain"]).unwrap();
             assert_eq!(status, "");
         }
+    }
+
+    #[test]
+    fn what_brig_fetched_of_an_older_origin_is_forgotten() {
+        let fixture = Fixture::new();
+        run(&fixture.checkout, &["update-ref", OF_ORIGIN, "HEAD"]);
+        commit(&fixture.upstream, "new");
+        assert_eq!(update(&fixture.checkout), None);
+        assert_eq!(
+            git(&fixture.checkout, &["for-each-ref", "refs/brig"]).unwrap(),
+            ""
+        );
     }
 
     #[test]

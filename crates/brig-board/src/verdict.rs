@@ -26,6 +26,7 @@ enum Details<'a> {
     Calls(&'a [JudgementCall]),
     Paths(&'a [MatchedPath], usize),
     Stage(Stage, bool),
+    Base(&'a str),
 }
 
 fn shown<'a>(task: &'a Task, verdict: &'a Verdict) -> Vec<Shown<'a>> {
@@ -71,6 +72,10 @@ impl<'a> Details<'a> {
                 let stage = planned.and_then(|change| change.stage);
                 stage.map_or(Self::None, |stage| Self::Stage(stage, is_due_again))
             }
+            Cause::BaseNotChecked => {
+                let base = built.map(|built| built.base.as_str());
+                base.map_or(Self::None, Self::Base)
+            }
             Cause::HighRisk
             | Cause::CriterionNotMet
             | Cause::FindingOpen
@@ -99,6 +104,7 @@ pub const fn cause_in_words(cause: Cause) -> &'static str {
         Cause::NotThrough => "Not through",
         Cause::SentBack => "You sent this Task back before",
         Cause::ApprovalDropped => "Your approval was dropped",
+        Cause::BaseNotChecked => "The base could not be checked",
     }
 }
 
@@ -237,6 +243,15 @@ async fn one_cause(cx: &Cx, cause: Shown<'_>, worker: &str) -> Result<impl View>
                         if *is_due_again {
                             ". Due again: what is below it has changed"
                         }
+                    </p>
+                },
+                Details::Base(base) => {
+                    <p>"The base is " <code>(*base)</code></p>
+                    <p>
+                        "Brig found it neither on the default branch of " <code>"origin"</code> ", \
+                         as far as the checkout knows it, nor at the end of a dependency's pull \
+                         request. A pull request may bring in commits below it, and no diff here \
+                         shows them."
                     </p>
                 },
             }

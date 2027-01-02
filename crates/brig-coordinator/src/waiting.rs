@@ -80,6 +80,11 @@ impl Waits {
         self.changes.send_replace(());
     }
 
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.changes.receiver_count()
+    }
+
     pub fn changes(&self) -> watch::Receiver<()> {
         self.changes.subscribe()
     }

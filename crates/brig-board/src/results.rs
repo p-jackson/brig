@@ -271,6 +271,7 @@ pub mod tests {
                 head: "b".repeat(40),
                 size: None,
                 is_due_again,
+                is_base_unchecked: false,
                 watched_paths: Vec::new(),
             }),
             stage: None,

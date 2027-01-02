@@ -79,9 +79,14 @@ impl CallingWorker {
         };
         let summary = task.and_then(|task| task.summary);
         let task_id = summary.context("the Task has no summary")?.id;
+        self.starts(task_id).await?;
+        Ok(task_id)
+    }
+
+    pub async fn starts(&mut self, task_id: i64) -> Result<()> {
         let start = ConfirmStartRequest { task_id };
         self.moves.confirm_start(start).await?;
-        Ok(task_id)
+        Ok(())
     }
 
     pub async fn plans(&mut self, task_id: i64, changes: &[&str]) -> Result<()> {
@@ -161,6 +166,10 @@ impl CallingWorker {
 
     pub async fn builds(&mut self, task_id: i64, base: &str, head: &str) -> Result<()> {
         self.plans(task_id, &[CHANGE]).await?;
+        self.implements(task_id, CHANGE, Some(base), head).await
+    }
+
+    pub async fn builds_again(&mut self, task_id: i64, base: &str, head: &str) -> Result<()> {
         self.implements(task_id, CHANGE, Some(base), head).await
     }
 
