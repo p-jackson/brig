@@ -47,6 +47,15 @@ impl Left {
         sqlx::query(sql).bind(gone_at).execute(pool).await.unwrap();
     }
 
+    async fn has_another_worker_at(&self, checkout: &Path) {
+        let made =
+            "INSERT INTO workers (name, checkout, token_hash, port, brig_worker_version, kit_hash)
+             SELECT 'bob', ?1, zeroblob(32), 1, brig_worker_version, kit_hash FROM workers LIMIT 1";
+        let made = sqlx::query(made).bind(checkout.to_str().unwrap());
+        let pool = self.building.coordinator().store.pool();
+        made.execute(pool).await.unwrap();
+    }
+
     async fn reached(&self) -> usize {
         let coordinator = self.building.coordinator();
         let checkout = self.building.checkout();
@@ -218,7 +227,7 @@ async fn every_pack_of_a_claim_goes_at_once() {
 
 type Step = fn(&Left);
 
-const NEEDS: [(&str, Step, Step); 33] = [
+const NEEDS: [(&str, Step, Step); 39] = [
     (
         "a branch",
         |left| drop(left.git(&["branch", "x", &left.head])),
@@ -390,19 +399,47 @@ const NEEDS: [(&str, Step, Step); 33] = [
     ),
     (
         "a submodule that borrows objects",
+        |left| borrows(left, &in_git(left, "modules/a/b")),
+        forget_modules,
+    ),
+    (
+        "a submodule named objects that borrows objects",
+        |left| borrows(left, &in_git(left, "modules/objects")),
+        forget_modules,
+    ),
+    (
+        "a submodule in a directory named objects that borrows objects",
+        |left| borrows(left, &in_git(left, "modules/vendor/objects/a")),
+        forget_modules,
+    ),
+    (
+        "a submodule behind a link",
         |left| {
-            let module = in_git(left, "modules/a/b");
-            fs::create_dir_all(&module).unwrap();
-            git(&module, &["init", "--quiet", "--bare"]);
-            let objects = format!("{}\n", left.objects().display());
-            write(&module.join("objects/info/alternates"), &objects);
+            fs::create_dir(in_git(left, "modules")).unwrap();
+            let elsewhere = left.building.directory.path();
+            std::os::unix::fs::symlink(elsewhere, in_git(left, "modules/a")).unwrap();
         },
-        |left| fs::remove_dir_all(in_git(left, "modules")).unwrap(),
+        forget_modules,
+    ),
+    (
+        "submodules behind a link that leads nowhere",
+        |left| std::os::unix::fs::symlink("nowhere", in_git(left, "modules")).unwrap(),
+        |left| fs::remove_file(in_git(left, "modules")).unwrap(),
+    ),
+    (
+        "an older clone that is partial",
+        |left| drop(left.git(&["config", "extensions.partialClone", "origin"])),
+        |left| drop(left.git(&["config", "--unset", "extensions.partialClone"])),
     ),
     (
         "a clone that is partial",
-        |left| drop(left.git(&["config", "extensions.partialClone", "origin"])),
-        |left| drop(left.git(&["config", "--unset", "extensions.partialClone"])),
+        |left| drop(left.git(&["config", "remote.a.b.promisor", "true"])),
+        |left| drop(left.git(&["config", "--remove-section", "remote.a.b"])),
+    ),
+    (
+        "a pack of a clone that was partial",
+        |left| write(&left.objects().join("pack/pack-x.promisor"), ""),
+        |left| fs::remove_file(left.objects().join("pack/pack-x.promisor")).unwrap(),
     ),
     (
         "a pack index that can't be read",
@@ -523,6 +560,17 @@ async fn a_pack_stays_while_anything_in_the_checkout_needs_it() {
     left.tidies().await;
     assert_eq!(left.packs(), [""; 0]);
     left.is_whole();
+}
+
+fn borrows(left: &Left, module: &Path) {
+    fs::create_dir_all(module).unwrap();
+    git(module, &["init", "--quiet", "--bare"]);
+    let objects = format!("{}\n", left.objects().display());
+    write(&module.join("objects/info/alternates"), &objects);
+}
+
+fn forget_modules(left: &Left) {
+    fs::remove_dir_all(in_git(left, "modules")).unwrap();
 }
 
 fn in_git(left: &Left, name: &str) -> PathBuf {
@@ -830,14 +878,7 @@ async fn the_packs_stay_while_a_sandbox_of_the_checkout_exists() {
     let link = left.building.directory.path().join("link");
     std::os::unix::fs::symlink(left.building.checkout(), &link).unwrap();
     let pool = left.building.coordinator().store.pool();
-    let made =
-        "INSERT INTO workers (name, checkout, token_hash, port, brig_worker_version, kit_hash)
-                SELECT 'bob', ?1, zeroblob(32), 1, brig_worker_version, kit_hash FROM workers LIMIT 1";
-    sqlx::query(made)
-        .bind(link.to_str().unwrap())
-        .execute(pool)
-        .await
-        .unwrap();
+    left.has_another_worker_at(&link).await;
     let freed = "UPDATE workers SET removed_at_ms = 1, name_freed_at_ms = 1 WHERE name = ?1";
     sqlx::query(freed).bind("ada").execute(pool).await.unwrap();
     assert!(!left.would_go().await);
@@ -917,6 +958,217 @@ async fn a_pack_that_may_hold_what_the_checkout_had_is_not_recorded() {
     let left = Left::new(building, head, hands);
     assert_eq!(left.packs().len(), 1);
     assert_eq!(left.recorded().await, [""; 0]);
+}
+
+async fn with_an_old_copy_of_what_is_fetched() -> (Building, String, PathBuf) {
+    let building = Building::of(&["schema"]).await;
+    let checkout = building.checkout();
+    write(&checkout.join("mine"), "mine\n");
+    let mine = git(&checkout, &["hash-object", "-w", "mine"]);
+    let objects = checkout.join(".git/objects");
+    let loose = objects.join(&mine[..2]).join(&mine[2..]);
+    age(&loose);
+    (building, mine, loose)
+}
+
+fn age(path: &Path) {
+    let month = Duration::from_hours(30 * 24);
+    let modified_at = path.metadata().unwrap().modified().unwrap();
+    let file = File::open(path).unwrap();
+    file.set_modified(modified_at - month).unwrap();
+}
+
+async fn implements_it_as(building: Building, meanwhile: impl Fn(&Path)) -> Left {
+    building.commits(&[("x", "mine\n")]);
+    let head = building.commits(&[("x", "other\n")]);
+    let objects = building.checkout().join(".git/objects");
+    let quarantine = || {
+        let entries = fs::read_dir(&objects).unwrap();
+        let mut paths = entries.map(|entry| entry.unwrap().path());
+        paths.find(|path| path.to_str().unwrap().contains(QUARANTINE) && path.join("new").exists())
+    };
+    let ((), implemented) = tokio::join!(
+        async {
+            until(|| quarantine().is_some()).await;
+            meanwhile(&quarantine().unwrap());
+        },
+        building.implement_first(&head)
+    );
+    implemented.unwrap();
+    let (hands, _) = Clock::set_at(Clock::system().now());
+    Left::new(building, head, hands)
+}
+
+#[tokio::test]
+async fn an_old_object_that_a_move_relies_on_outlives_a_prune_meanwhile() {
+    let (building, mine, loose) = with_an_old_copy_of_what_is_fetched().await;
+    let checkout = building.checkout();
+    let prune = |_: &Path| drop(git(&checkout, &["prune", "--expire=2.weeks.ago"]));
+    let left = implements_it_as(building, prune).await;
+    left.is_whole();
+    assert!(loose.exists());
+    assert_eq!(left.recorded().await.len(), 1);
+    let index = ids_in_file(&left.pack("idx")).await.unwrap();
+    assert!(!index.hold(mine.as_bytes()));
+}
+
+#[tokio::test]
+async fn an_old_pack_that_a_move_relies_on_is_renewed() {
+    let (building, mine, loose) = with_an_old_copy_of_what_is_fetched().await;
+    let list = building.directory.path().join("list");
+    write(&list, &format!("{mine}\n"));
+    let packed = format!(
+        "alias.x=!git pack-objects -q .git/objects/pack/pack < '{}'",
+        list.display()
+    );
+    let name = git(&building.checkout(), &["-c", &packed, "x"]);
+    let packs = building.checkout().join(".git/objects/pack");
+    let pack = packs.join(format!("pack-{name}.pack"));
+    age(&pack);
+    let old = modified_at(&pack).unwrap();
+    let old_loose = modified_at(&loose).unwrap();
+    let left = implements_it_as(building, |_| {}).await;
+    assert!(modified_at(&pack).unwrap() > old + Duration::from_hours(29 * 24));
+    assert_eq!(modified_at(&loose).unwrap(), old_loose);
+    assert_eq!(left.packs().len(), 2);
+    assert_eq!(left.recorded().await.len(), 1);
+    left.is_whole();
+}
+
+#[tokio::test]
+async fn a_move_does_not_rely_on_a_copy_that_it_can_not_protect() {
+    for is_borrowed in [false, true] {
+        let (building, mine, loose) = with_an_old_copy_of_what_is_fetched().await;
+        let (checkout, objects) = (
+            building.checkout(),
+            building.checkout().join(".git/objects"),
+        );
+        let theirs = building.directory.path().join("theirs");
+        if is_borrowed {
+            let place = theirs.join(&mine[..2]);
+            fs::create_dir_all(&place).unwrap();
+            fs::rename(&loose, place.join(&mine[2..])).unwrap();
+            let borrowed = format!("{}\n", theirs.display());
+            write(&objects.join("info/alternates"), &borrowed);
+        } else {
+            git(&checkout, &["repack", "--quiet", "--cruft", "-d"]);
+            assert!(!loose.exists());
+            assert_eq!(files_in(&objects.join("pack"), "mtimes").unwrap().len(), 1);
+        }
+        building.commits(&[("x", "mine\n")]);
+        let head = building.commits(&[("x", "other\n")]);
+        building.implement_first(&head).await.unwrap();
+        let (hands, _) = Clock::set_at(Clock::system().now());
+        let left = Left::new(building, head, hands);
+        assert_eq!(left.recorded().await, [""; 0]);
+        if is_borrowed {
+            fs::remove_file(objects.join("info/alternates")).unwrap();
+            fs::remove_dir_all(theirs).unwrap();
+        } else {
+            for index in files_in(&objects.join("pack"), "mtimes").unwrap() {
+                for extension in ["idx", "pack", "rev", "mtimes"] {
+                    fs::remove_file(index.with_extension(extension)).unwrap();
+                }
+            }
+        }
+        left.is_whole();
+        left.git(&["cat-file", "-e", &mine]);
+    }
+}
+
+#[tokio::test]
+async fn a_claim_is_not_charged_for_a_file_that_git_left_half_written() {
+    let (building, _, _) = with_an_old_copy_of_what_is_fetched().await;
+    git(&building.checkout(), &["config", "pack.window", "odd"]);
+    let half = "x".repeat(100_000);
+    let left = implements_it_as(building, |quarantine| {
+        write(&quarantine.join("pack/tmp_pack_x"), &half);
+    })
+    .await;
+    assert_eq!(left.recorded().await, [""; 0]);
+    let moved_in: u64 = ["pack", "idx", "rev"]
+        .iter()
+        .map(|extension| left.pack(extension).metadata().unwrap().len())
+        .sum();
+    let sql = "SELECT fetched_bytes FROM claims";
+    let pool = left.building.coordinator().store.pool();
+    let charged: i64 = sqlx::query_scalar(sql).fetch_one(pool).await.unwrap();
+    assert_eq!(u64::try_from(charged).unwrap(), moved_in);
+    left.is_whole();
+}
+
+#[tokio::test]
+async fn nothing_is_left_out_when_the_fetch_left_too_little_time() {
+    for (fetch_took, recorded) in [(57, 1), (58, 0)] {
+        let (hands, clock) = Clock::set_at(Clock::system().now());
+        let building = Building::planning(clock, &["schema"]).await;
+        let head = building.commits(&[("a", "a\n")]);
+        building.sandbox_runs(
+            "touch \"$HERE/began\"; while [ ! -e \"$HERE/go\" ]; do sleep 0.01; done
+            shift; exec git upload-pack \"$SANDBOX\"",
+        );
+        let here = building.directory.path();
+        let ((), implemented) = tokio::join!(
+            async {
+                until(|| here.join("began").exists()).await;
+                hands.pass(Duration::from_secs(fetch_took));
+                write(&here.join("go"), "");
+            },
+            building.implement_first(&head)
+        );
+        implemented.unwrap();
+        let left = Left::new(building, head, hands);
+        assert_eq!(left.packs().len(), 1);
+        assert_eq!(left.recorded().await.len(), recorded);
+        left.is_whole();
+    }
+}
+
+#[tokio::test]
+async fn git_makes_a_partial_clone_that_is_not_looked_through() {
+    let building = Building::of(&["schema"]).await;
+    let here = building.directory.path();
+    git(
+        &building.checkout(),
+        &["config", "uploadpack.allowFilter", "true"],
+    );
+    let url = format!("file://{}", building.checkout().display());
+    let (whole, partial) = (here.join("whole"), here.join("partial"));
+    git(here, &["clone", "--quiet", &url, "whole"]);
+    git(
+        here,
+        &["clone", "--quiet", "--filter=blob:none", &url, "partial"],
+    );
+    for (clone, may_be) in [(&whole, true), (&partial, false)] {
+        let clock = Clock::system();
+        let store = RegisteredCheckout::at(&clock, clone).object_store().await;
+        assert_eq!(store.unwrap().may_be_looked_through, may_be);
+    }
+    for pack in files_in(&partial.join(".git/objects/pack"), "promisor").unwrap() {
+        fs::remove_file(pack).unwrap();
+    }
+    let clock = Clock::system();
+    let store = RegisteredCheckout::at(&clock, &partial)
+        .object_store()
+        .await;
+    assert!(!store.unwrap().may_be_looked_through);
+}
+
+#[tokio::test]
+async fn a_worker_whose_checkout_is_missing_keeps_all_packs_and_is_named_once_a_look() {
+    let left = Left::ended().await;
+    left.has_another_worker_at(Path::new("/nowhere/at/all"))
+        .await;
+    let log = left.building.directory.path().join("log");
+    let logged = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(File::create(&log).unwrap());
+    let logs = tracing::subscriber::set_default(logged.finish());
+    assert!(!left.building.coordinator().tidy_up_packs().await);
+    drop(logs);
+    let log = fs::read_to_string(log).unwrap();
+    assert_eq!(log.matches("/nowhere/at/all").count(), 1, "{log}");
+    assert_eq!(left.packs().len(), 1);
 }
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::ffi::OsStr;
@@ -10,9 +11,10 @@ use std::time::Duration;
 
 use brig_domain::CommitId;
 use jiff::Timestamp;
+use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_NOW, utimensat};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
-use tokio::task::spawn_blocking;
+use tokio::task::{spawn_blocking, yield_now};
 
 use crate::git::{
     GitError, LOCK, QUARANTINE, RegisteredCheckout, converse, is_named, new_name, safe_git, within,
@@ -151,6 +153,9 @@ impl Coordinator {
                 return false;
             }
         };
+        if !recorded.is_empty() {
+            self.say_which_checkouts_are_missing().await;
+        }
         let mut look_again_soon = false;
         for of_one in recorded.chunk_by(|one, next| one.checkout == next.checkout) {
             let Some(RecordedPack { checkout, .. }) = of_one.first() else {
@@ -226,6 +231,20 @@ impl Coordinator {
             .forget_packs(&records.collect::<Vec<_>>())
             .await?;
         Ok(Tidied::Done)
+    }
+
+    async fn say_which_checkouts_are_missing(&self) {
+        let checkouts = self.store.checkouts_with_sandboxes().await;
+        for checkout in checkouts.unwrap_or_default() {
+            if let Err(error) = fs::canonicalize(&checkout) {
+                let checkout = checkout.display();
+                tracing::warn!(
+                    %checkout,
+                    %error,
+                    "the checkout of a Worker can't be found, so no pack is deleted in any checkout"
+                );
+            }
+        }
     }
 
     async fn may_be_borrowed_from(&self, checkout: &Path) -> Result<bool, PacksError> {
@@ -433,10 +452,14 @@ impl ObjectStore<'_> {
     }
 
     fn refuse_when_a_submodule_may_borrow(&self) -> Result<(), PacksError> {
-        let mut waiting = vec![self.git_directory.join("modules")];
+        let modules = self.git_directory.join("modules");
+        if modules.is_symlink() {
+            return Err(odd(&modules).into());
+        }
+        let mut waiting = vec![modules];
         while let Some(directory) = waiting.pop() {
             let alternates = directory.join("objects/info/alternates");
-            if alternates.exists() {
+            if alternates.try_exists()? {
                 return Err(odd(&alternates).into());
             }
             let entries = match fs::read_dir(&directory) {
@@ -445,8 +468,12 @@ impl ObjectStore<'_> {
             };
             for entry in entries {
                 let entry = entry?;
-                if entry.file_type()?.is_dir() && entry.file_name() != "objects" {
-                    waiting.push(entry.path());
+                let (path, kind) = (entry.path(), entry.file_type()?);
+                if kind.is_symlink() && !path.is_file() {
+                    return Err(odd(&path).into());
+                }
+                if kind.is_dir() {
+                    waiting.push(path);
                 }
             }
         }
@@ -669,6 +696,56 @@ async fn ids_of_pack(packs: &Path, name: &PackName) -> Result<Ids, GitError> {
         return Err(odd(&pack));
     }
     ids_in(&bytes).ok_or_else(|| odd(&index))
+}
+
+pub async fn renew(objects: &Path, mut ids: Vec<&str>) -> Result<(), GitError> {
+    let mut indexes = files_in(&objects.join("pack"), "idx")?;
+    let holds_unreachable = |index: &Path| index.with_extension("mtimes").exists();
+    indexes.sort_by_cached_key(|index| {
+        let size = index.metadata().map_or(0, |index| index.len());
+        (holds_unreachable(index), Reverse(size))
+    });
+    for index in indexes {
+        let pack = index.with_extension("pack");
+        if ids.is_empty() {
+            return Ok(());
+        }
+        if !pack.exists() {
+            continue;
+        }
+        let in_pack = ids_in_file(&index).await?;
+        let before = ids.len();
+        ids.retain(|id| !in_pack.hold(id.as_bytes()));
+        if ids.len() == before {
+            continue;
+        }
+        if holds_unreachable(&index) {
+            let odd = "git may soon delete an object that was fetched again";
+            return Err(GitError::Failed(odd.into()));
+        }
+        renew_file(&pack)?;
+        index.metadata()?;
+    }
+    for id in ids {
+        let (start, rest) = id.split_at_checked(2).ok_or_else(|| odd(objects))?;
+        renew_file(&objects.join(start).join(rest))?;
+        yield_now().await;
+    }
+    Ok(())
+}
+
+fn renew_file(path: &Path) -> io::Result<()> {
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: UTIME_NOW,
+    };
+    let times = Timestamps {
+        last_access: now,
+        last_modification: now,
+    };
+    utimensat(CWD, path, &times, AtFlags::empty())?;
+    path.metadata()?;
+    Ok(())
 }
 
 pub async fn ids_in_file(index: &Path) -> Result<Ids, GitError> {
