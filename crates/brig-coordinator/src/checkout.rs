@@ -334,8 +334,8 @@ async fn git(directory: &Path, arguments: &[&str]) -> Result<Vec<u8>, CheckoutEr
     }
 }
 
-/// A `git` that works on the checkout at a directory, whatever the environment says. The arguments
-/// that say what to do are still to be added.
+/// A `git` that works on the checkout at a directory, whatever the environment says, and starts no
+/// maintenance there. The arguments that say what to do are still to be added.
 #[must_use]
 pub fn git_in(directory: &Path) -> process::Command {
     let mut command = process::Command::new("git");
@@ -343,7 +343,8 @@ pub fn git_in(directory: &Path) -> process::Command {
         command.env_remove(variable);
     }
     command
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+        .args(["-c", "maintenance.auto=false", "-C"])
         .arg(directory);
     command
 }
