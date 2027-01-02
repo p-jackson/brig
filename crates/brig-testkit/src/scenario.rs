@@ -17,7 +17,7 @@ use crate::browser::browser_command;
 use crate::checkout::fixture_checkout;
 use crate::follow_ups::follow_ups;
 use crate::in_progress::in_progress;
-use crate::ports::{PORTS_OF_ONE_PROCESS, worker_ports};
+use crate::ports::{PORTS_OF_ONE_HOME, leave_worker_ports_to, worker_ports};
 use crate::refusals::refusals;
 use crate::usage::usage;
 use crate::usage_by_stage::usage_by_stage;
@@ -84,10 +84,15 @@ pub fn build_scenario(name: &str, paths: &Paths) -> Result<()> {
     }
 }
 
+pub fn build_scenario_for(holder: Option<u32>, name: &str, home: &Path) -> Result<()> {
+    build_scenario(name, &Paths::under(home))?;
+    leave_worker_ports_to(holder, home)
+}
+
 pub fn empty(paths: &Paths) -> Result<()> {
     let file = paths.config_file();
     let home = file.parent().context("the configuration has no home")?;
-    let ports = worker_ports(&home.canonicalize()?)?;
+    let ports = worker_ports(home)?;
     let (first, last) = ports.into_inner();
     let browser = browser_command(&opened_in(paths))?;
     let alerts = alert_command(&alerts_in(paths))?;
@@ -150,7 +155,7 @@ fn free_workers(paths: &Paths) -> Result<()> {
     runtime.block_on(with_coordinator(paths, clock, async |coordinator| {
         let taken = coordinator.workers().await?.len();
         let names = ["accounts-and-invoices", "basket-and-checkout"];
-        for name in names.iter().take(usize::from(PORTS_OF_ONE_PROCESS) - taken) {
+        for name in names.iter().take(usize::from(PORTS_OF_ONE_HOME) - taken) {
             live_worker(coordinator, name, None).await?;
         }
         Ok(())
