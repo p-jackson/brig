@@ -63,8 +63,8 @@ impl Column {
         Self::Opening,
     ];
 
-    const fn of(claim: &Claim) -> Self {
-        if claim.is_stuck {
+    fn of(task: &TaskSummary, claim: &Claim) -> Self {
+        if task.waits_for_operator() {
             return Self::WaitingForYou;
         }
         match claim.progress.stage {
@@ -134,7 +134,7 @@ impl Card {
         let stage = claim.progress.stage;
         Self {
             id: task.id,
-            column: Column::of(claim),
+            column: Column::of(task, claim),
             title: task.title.clone(),
             place: Place::of(claim),
             waits: stage.is_none().then(|| why_it_waits(&claim.causes)),

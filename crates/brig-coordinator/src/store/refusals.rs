@@ -2,6 +2,7 @@ use brig_domain::{RefusalRowKind, TaskId};
 use brig_proto::worker::RefusalReason;
 use jiff::Timestamp;
 use sqlx::query;
+use sqlx::sqlite::SqliteConnection;
 
 use super::Store;
 use crate::refusals::Unwritten;
@@ -45,33 +46,8 @@ impl Store {
     }
 
     pub async fn refusals(&self) -> Result<Vec<RefusalRow>, StoreError> {
-        query!(
-            r#"SELECT worker_id, workers.name AS worker,
-                   workers.removed_at_ms IS NOT NULL AS "is_removed!: bool", kind, count, seen_count,
-                   first_at_ms, last_at_ms, call, reason, task_id, field
-               FROM refusals JOIN workers ON workers.id = refusals.worker_id"#
-        )
-        .try_map(|row| {
-            Ok(RefusalRow {
-                worker_id: row.worker_id,
-                worker: row.worker,
-                is_removed: row.is_removed,
-                kind: kind(&row.kind)?,
-                count: row.count.unsigned_abs(),
-                first_at: time(row.first_at_ms)?,
-                last_at: time(row.last_at_ms)?,
-                is_seen: row.seen_count == row.count,
-                call: row.call,
-                reason: row
-                    .reason
-                    .and_then(|reason| RefusalReason::from_str_name(&reason)),
-                task: row.task_id.map(TaskId),
-                field: row.field,
-            })
-        })
-        .fetch_all(&self.reading)
-        .await
-        .map_err(StoreError::Read)
+        let refusals = async { refusals(&mut *self.reading.acquire().await?).await };
+        refusals.await.map_err(StoreError::Read)
     }
 
     pub async fn mark_refusals_seen(&self, shown: &[ShownRefusals]) -> Result<bool, StoreError> {
@@ -94,6 +70,35 @@ impl Store {
         transaction.commit().await?;
         Ok(is_changed)
     }
+}
+
+pub async fn refusals(connection: &mut SqliteConnection) -> Result<Vec<RefusalRow>, sqlx::Error> {
+    query!(
+        r#"SELECT worker_id, workers.name AS worker,
+               workers.removed_at_ms IS NOT NULL AS "is_removed!: bool", kind, count, seen_count,
+               first_at_ms, last_at_ms, call, reason, task_id, field
+           FROM refusals JOIN workers ON workers.id = refusals.worker_id"#
+    )
+    .try_map(|row| {
+        Ok(RefusalRow {
+            worker_id: row.worker_id,
+            worker: row.worker,
+            is_removed: row.is_removed,
+            kind: kind(&row.kind)?,
+            count: row.count.unsigned_abs(),
+            first_at: time(row.first_at_ms)?,
+            last_at: time(row.last_at_ms)?,
+            is_seen: row.seen_count == row.count,
+            call: row.call,
+            reason: row
+                .reason
+                .and_then(|reason| RefusalReason::from_str_name(&reason)),
+            task: row.task_id.map(TaskId),
+            field: row.field,
+        })
+    })
+    .fetch_all(connection)
+    .await
 }
 
 fn kind(text: &str) -> Result<RefusalRowKind, sqlx::Error> {

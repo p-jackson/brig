@@ -1021,7 +1021,7 @@ What each does is set out where it belongs in this spec. The points that belong 
 - **`OpenBoard`** asks the Coordinator to open the Operator's browser itself and answers only "opened". When the command fails within 3 seconds the answer says so, without the link. One that is still running by then counts as opened. **`EndBoardSessions`** ends every board session.
 - **`ListTasks`** takes the two-week fold as a filter.
 - **`ListRefusals`** can be read by the Lead; marking Refusals seen is board-only.
-- **`GetStatus`** gives the version and commit, the protocol version, how long the Coordinator has been up, whether the Alert command last worked, and the counts every board view shows.
+- **`GetStatus`** gives what needs the Operator, the version and commit, the protocol version, how long the Coordinator has been up, whether the Alert command last worked, and the counts every board view shows. What needs the Operator and the counts are read at one moment. The waiting Tasks and the free Workers come from the function the board's header reads through. The board's count of unseen Refusals is a read of its own, with the same rule for a row, and can be about a second behind.
 
 ### 7.3 Our own code in front of the services
 
@@ -1268,8 +1268,16 @@ The last column says what the Lead's skills allow: freely, only on the Operator'
 
 ### 8.5 `brig status`
 
-- **A first section, "Needs you":** Tasks waiting for review, stuck Tasks, silent Workers, the count of unseen Refusals, and Workers that are pending or whose port is taken.
+- **A first section, "Needs you":** Tasks waiting for review, stuck Tasks, silent Workers, the count of unseen Refusals, and Workers that are pending or whose port is taken. When there is none of these, it says "nothing".
+  - A Task stands in it once, also when it waits for review and its Worker is stuck. These Tasks are the ones the board counts as waiting for the Operator. An approved Task that is not yet opened is none of them.
+  - A silent Worker is listed as a Worker, which the board doesn't count as waiting. When it is stuck too, its Task is listed as well.
+  - Each list has at most the first 20, the Task that has waited longest or the first name first, and says how many more there are and which command shows them.
+  - It names a Task by its number, title and Project and a Worker by its name, all of them the host side's own words, and nothing else of the Task.
+  - A `blocked` Task with a cancelled dependency is not in it, as the board doesn't count it. `brig task list` shows it.
 - **Then:** the version and commit, how long the Coordinator has been up, whether the Alert command last worked, whether the installed Lead's skills differ from the ones in the binary, and the counts every board view shows.
+- **The counts** are how many Tasks wait for the Operator, which Workers are free, by name and at most 20, and how many rows of Refusals are not seen.
+- **A Coordinator of an older build** that speaks the same protocol version doesn't say what needs the Operator. Then "Needs you" says that it is not known.
+- **When the database can't be read or written** the command still prints the rest, which the Coordinator holds in memory, and exits 1. "Needs you" then says that it is not known and why, and never "nothing". When only the newest Refusals could not be written, it lists what could be read and says that those may be missing. The Coordinator tries each of the two for at most 3 seconds.
 - **When the Coordinator is not running** it says so, still prints the version and the skills check, and exits 3.
 
 ### 8.6 Setup

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n                   token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\", brig_worker_version,\n                   workers.kit_hash,\n                   workers.kits AS \"kits: Json<Vec<String>>\", confirmed_at_ms, last_check_in_at_ms,\n                   workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n                   (SELECT task_id FROM claims WHERE worker_id = workers.id AND ended_at_ms IS NULL)\n                       AS \"held_task: i64\",\n                   EXISTS (SELECT 1 FROM claims_waiting_for_review WHERE worker_id = workers.id)\n                       AS \"waits_for_review!: bool\",\n                   coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                       confirmed_at_ms) AS \"free_since_ms: i64\"\n               FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               WHERE name_freed_at_ms IS NULL\n               ORDER BY workers.name",
+  "query": "SELECT workers.id AS \"id!\", workers.name, repositories.name AS \"repository_name?\",\n               token_hash AS \"token_hash: [u8; 32]\", port AS \"port: u16\",\n               workers.brig_worker_version,\n               workers.kit_hash,\n               workers.kits AS \"kits: Json<Vec<String>>\", confirmed_at_ms, last_check_in_at_ms,\n               workers.removed_at_ms IS NOT NULL AS \"is_removed!: bool\",\n               tasks.id AS \"task_id?\", tasks.title AS \"title?\", projects.name AS \"project?\",\n               (SELECT moves.accepted_at_ms\n                FROM claims_waiting_for_review AS waiting JOIN moves ON moves.id = verdict_id\n                WHERE waiting.claim_id = claims.id) AS \"waits_for_review_since_ms?: i64\",\n               (SELECT min(said_at_ms) FROM stuck_reasons\n                WHERE claim_id = claims.id AND stuck_reasons.ended_at_ms IS NULL)\n                   AS \"stuck_since_ms?: i64\",\n               coalesce((SELECT max(ended_at_ms) FROM claims WHERE worker_id = workers.id),\n                   confirmed_at_ms) AS \"free_since_ms: i64\"\n           FROM workers LEFT JOIN repositories ON repositories.id = workers.repository_id\n               LEFT JOIN claims ON claims.worker_id = workers.id AND claims.ended_at_ms IS NULL\n               LEFT JOIN tasks ON tasks.id = claims.task_id\n               LEFT JOIN projects ON projects.id = tasks.project_id\n           WHERE name_freed_at_ms IS NULL\n           ORDER BY workers.name",
   "describe": {
     "columns": [
       {
@@ -116,30 +116,63 @@
       {
         "name": "is_removed!: bool",
         "ordinal": 10,
-        "type_info": "Integer",
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
-        "name": "held_task: i64",
+        "name": "task_id?",
         "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "claims",
-            "name": "task_id"
+            "table": "tasks",
+            "name": "id"
           }
         }
       },
       {
-        "name": "waits_for_review!: bool",
+        "name": "title?",
         "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "project?",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "waits_for_review_since_ms?: i64",
+        "ordinal": 14,
         "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "accepted_at_ms"
+          }
+        }
+      },
+      {
+        "name": "stuck_since_ms?: i64",
+        "ordinal": 15,
+        "type_info": "Null",
         "origin": "Expression"
       },
       {
         "name": "free_since_ms: i64",
-        "ordinal": 13,
-        "type_info": "Integer",
+        "ordinal": 16,
+        "type_info": "Null",
         "origin": "Expression"
       }
     ],
@@ -147,21 +180,24 @@
       "Right": 0
     },
     "nullable": [
-      false,
-      false,
-      true,
-      false,
+      null,
       false,
       false,
       false,
-      true,
-      true,
-      true,
+      false,
+      false,
       false,
       true,
+      true,
+      true,
+      null,
+      null,
       false,
-      true
+      false,
+      false,
+      null,
+      null
     ]
   },
-  "hash": "be9e43281d9d1becfd986b0bda4c267137e7ea59fc47355953cab23140abfae3"
+  "hash": "6114b95a1b1d208db64be573fc263989153fc1f3eea202d0630ed944c128dcc1"
 }

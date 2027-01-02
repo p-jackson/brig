@@ -299,6 +299,13 @@ impl Driven {
         let everything = TaskFilter::default();
         let tasks = self.served.coordinator.tasks(&everything).await.unwrap();
         assert_eq!(tasks.len(), world.tasks.len());
+        let now = self.served.coordinator.overview().await.unwrap();
+        let waiting = now.waiting.into_iter();
+        let mut waiting: Vec<_> = waiting.map(|task| (task.id, task.worker)).collect();
+        waiting.sort();
+        let listed = tasks.iter().filter(|task| task.waits_for_operator());
+        let listed = listed.map(|task| (task.id, task.claim.clone().unwrap().worker));
+        assert_eq!(waiting, listed.collect::<Vec<_>>());
         for task in tasks {
             check_summary(world, &task.into());
         }

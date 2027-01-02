@@ -13,6 +13,7 @@ mod github_token;
 mod herdr;
 mod history;
 mod leftover;
+mod needs_you;
 mod origin;
 mod output;
 mod pane;
@@ -105,7 +106,7 @@ enum Command {
     },
     #[command(subcommand, about = "Install the Lead's skills")]
     Skill(SkillCommand),
-    #[command(about = "Show how the Coordinator is")]
+    #[command(about = "Show what needs you, and how the Coordinator is")]
     Status(Output),
     #[command(subcommand, about = "Add, edit, end and read Tasks")]
     Task(TaskCommand),
