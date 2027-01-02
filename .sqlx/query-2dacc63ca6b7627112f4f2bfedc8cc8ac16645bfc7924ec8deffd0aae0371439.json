@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT checkout AS \"checkout!\" FROM workers\n               WHERE name_freed_at_ms IS NULL AND checkout IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "checkout!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "checkout"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "2dacc63ca6b7627112f4f2bfedc8cc8ac16645bfc7924ec8deffd0aae0371439"
+}

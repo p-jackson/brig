@@ -138,6 +138,7 @@ mod tests {
         let path = building.lays_out().await.unwrap();
         let (hands, _) = Clock::set_at(Clock::system().now());
         let left = Left::new(building, commit, hands);
+        left.has_sandboxes(false).await;
         assert!(!left.would_go().await);
         let [leftover] = &left.building.all_leftovers().await[..] else {
             panic!("there is not one Leftover");

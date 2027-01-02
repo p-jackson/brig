@@ -32,14 +32,13 @@ const FEWEST_DIGITS: usize = 7;
 const IDS_AT_ONCE: usize = 1024;
 const OF_A_PACK: [&str; 3] = ["pack", "rev", "idx"];
 const WITHOUT_ROOTS: [&str; 5] = ["hooks", "info/refs", "lfs", "modules", "objects"];
+const AT_WORK: [&str; 3] = ["rebase-apply", "rebase-merge", "sequencer"];
+const START_OF_AN_INDEX_OF_FILES: &[u8] = b"DIRC";
+const START_OF_A_SHARED_INDEX: &str = "sharedindex.";
 const INDEX_START: [u8; 8] = [0xff, b't', b'O', b'c', 0, 0, 0, 2];
-const COUNT_AT: usize = 8 + 255 * 4;
+const COUNT_IN_VERSION_1_AT: usize = 255 * 4;
+const COUNT_AT: usize = 8 + COUNT_IN_VERSION_1_AT;
 const IDS_AT: usize = COUNT_AT + 4;
-const WALK_SETTINGS: [&str; 3] = [
-    "core.commitGraph=false",
-    "core.multiPackIndex=false",
-    "core.warnAmbiguousRefs=false",
-];
 const WALK: [&str; 7] = [
     "rev-list",
     "--objects",
@@ -111,10 +110,10 @@ pub struct ObjectStore<'a> {
     pub checkout: &'a Path,
     pub git_directory: PathBuf,
     pub objects: PathBuf,
-    pub is_precious: bool,
+    pub may_be_looked_through: bool,
 }
 
-struct Ids(Vec<[u8; ID_BYTES]>);
+pub struct Ids(Vec<[u8; ID_BYTES]>);
 
 struct Candidate {
     modified_at_ms: i64,
@@ -186,10 +185,10 @@ impl Coordinator {
         }
         let registered = RegisteredCheckout::at(&self.clock, checkout);
         let store = registered.object_store().await?;
-        if store.is_precious {
+        put_back_what_is_aside(&store.objects)?;
+        if !store.may_be_looked_through || self.may_be_borrowed_from(checkout).await? {
             return Ok(Tidied::Done);
         }
-        put_back_what_is_aside(&store.objects)?;
         let begun = self.fetches.begun();
         let (mut candidates, gone) = self.candidates(&store, recorded).await?;
         if !gone.is_empty() {
@@ -215,6 +214,9 @@ impl Coordinator {
         if !needed.is_empty() {
             return Ok(Tidied::LookAgainSoon);
         }
+        if self.may_be_borrowed_from(checkout).await? {
+            return Ok(Tidied::Done);
+        }
         aside.delete()?;
         let packs = candidates.len();
         let checkout = checkout.display();
@@ -224,6 +226,13 @@ impl Coordinator {
             .forget_packs(&records.collect::<Vec<_>>())
             .await?;
         Ok(Tidied::Done)
+    }
+
+    async fn may_be_borrowed_from(&self, checkout: &Path) -> Result<bool, PacksError> {
+        let here = fs::canonicalize(checkout)?;
+        let of_sandboxes = self.store.checkouts_with_sandboxes().await?;
+        let mut of_sandboxes = of_sandboxes.iter().map(fs::canonicalize);
+        Ok(of_sandboxes.any(|place| place.map_or(true, |place| place == here)))
     }
 
     async fn candidates(
@@ -360,6 +369,7 @@ impl ObjectStore<'_> {
                 return Err(PacksError::Busy(lock));
             }
         }
+        self.refuse_when_a_submodule_may_borrow()?;
         let mut waiting = vec![self.git_directory.clone()];
         while let Some(directory) = waiting.pop() {
             let entries = match fs::read_dir(&directory) {
@@ -367,12 +377,18 @@ impl ObjectStore<'_> {
                 entries => entries?,
             };
             for entry in entries {
-                let path = entry?.path();
+                let entry = entry?;
+                let path = entry.path();
                 let inside = path.strip_prefix(&self.git_directory);
                 if inside.is_ok_and(|inside| WITHOUT_ROOTS.iter().any(|it| inside == *it)) {
                     continue;
                 }
-                refuse_when_busy(&path)?;
+                let name = entry.file_name();
+                let is_at_work = name == "gc.pid" || AT_WORK.iter().any(|it| name == *it);
+                let is_busy = is_at_work && self.is_of_a_worktree(&directory);
+                if is_busy || path.extension() == Some(OsStr::new("lock")) {
+                    return Err(PacksError::Busy(path));
+                }
                 let is_a_link = path.is_symlink();
                 let found = match fs::metadata(&path) {
                     Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -391,10 +407,46 @@ impl ObjectStore<'_> {
                         return Err(GitError::Failed(odd).into());
                     }
                     let text = read(&path).await?.unwrap_or_default();
+                    if text.starts_with(START_OF_AN_INDEX_OF_FILES) && !self.git_reads(&path) {
+                        return Err(odd(&path).into());
+                    }
                     let words = text.split(|byte| !byte.is_ascii_hexdigit());
                     for word in words.filter(|word| word.len() >= FEWEST_DIGITS) {
                         add_holders(needed, candidates, word);
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn is_of_a_worktree(&self, directory: &Path) -> bool {
+        directory == self.git_directory
+            || directory.parent() == Some(&self.git_directory.join("worktrees"))
+    }
+
+    fn git_reads(&self, index: &Path) -> bool {
+        let name = index.file_name().unwrap_or_default().to_string_lossy();
+        let directory = index.parent().unwrap_or(index);
+        name.starts_with(START_OF_A_SHARED_INDEX)
+            || name == "index" && self.is_of_a_worktree(directory)
+    }
+
+    fn refuse_when_a_submodule_may_borrow(&self) -> Result<(), PacksError> {
+        let mut waiting = vec![self.git_directory.join("modules")];
+        while let Some(directory) = waiting.pop() {
+            let alternates = directory.join("objects/info/alternates");
+            if alternates.exists() {
+                return Err(odd(&alternates).into());
+            }
+            let entries = match fs::read_dir(&directory) {
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                entries => entries?,
+            };
+            for entry in entries {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() && entry.file_name() != "objects" {
+                    waiting.push(entry.path());
                 }
             }
         }
@@ -409,22 +461,22 @@ impl ObjectStore<'_> {
         let mut git = self.walk(aside);
         git.args(WALK);
         let tell = async |stdin: &mut ChildStdin| {
-            for index in files_in(&self.objects.join("pack"), "idx")? {
-                let name = PackName::of_file(&index);
-                if name.is_some_and(|name| candidates.contains_key(&name)) {
-                    continue;
-                }
-                let ids = read(&index).await?.and_then(|bytes| ids_in(&bytes));
-                let ids = ids.ok_or_else(|| odd(&index))?;
-                for some in ids.0.chunks(IDS_AT_ONCE) {
-                    let lines: String = some.iter().map(line_of).collect();
-                    stdin.write_all(lines.as_bytes()).await?;
-                }
-            }
             for start in 0..=u8::MAX {
                 let start = format!("{start:02x}");
                 let lines = loose_ids(&self.objects, &start)?;
                 stdin.write_all(lines.as_bytes()).await?;
+            }
+            for index in files_in(&self.objects.join("pack"), "idx")? {
+                let name = PackName::of_file(&index);
+                let is_a_candidate = name.is_some_and(|name| candidates.contains_key(&name));
+                let has_no_pack = !index.with_extension("pack").exists() && index.exists();
+                if is_a_candidate || has_no_pack {
+                    continue;
+                }
+                for some in ids_in_file(&index).await?.0.chunks(IDS_AT_ONCE) {
+                    let lines: String = some.iter().map(line_of).collect();
+                    stdin.write_all(lines.as_bytes()).await?;
+                }
             }
             Ok(())
         };
@@ -442,9 +494,6 @@ impl ObjectStore<'_> {
 
     fn walk(&self, aside: Option<&Path>) -> process::Command {
         let mut git = safe_git(self.checkout);
-        for setting in WALK_SETTINGS {
-            git.args(["-c", setting]);
-        }
         git.env("GIT_GRAFT_FILE", "/dev/null");
         if let Some(aside) = aside {
             git.env("GIT_OBJECT_DIRECTORY", aside);
@@ -547,6 +596,10 @@ fn put_back(objects: &Path, aside: &Path) -> io::Result<()> {
 }
 
 impl Ids {
+    pub fn lines(&self) -> String {
+        self.0.iter().map(line_of).collect()
+    }
+
     fn hold(&self, digits: &[u8]) -> bool {
         let mut least = [0; ID_BYTES];
         if digits.len() > 2 * ID_BYTES {
@@ -618,14 +671,32 @@ async fn ids_of_pack(packs: &Path, name: &PackName) -> Result<Ids, GitError> {
     ids_in(&bytes).ok_or_else(|| odd(&index))
 }
 
+pub async fn ids_in_file(index: &Path) -> Result<Ids, GitError> {
+    let ids = read(index).await?.and_then(|bytes| ids_in(&bytes));
+    ids.ok_or_else(|| odd(index))
+}
+
 fn ids_in(index: &[u8]) -> Option<Ids> {
     if !index.starts_with(&INDEX_START) {
-        return None;
+        return ids_in_version_1(index);
     }
     let count = number(index.get(COUNT_AT..IDS_AT)?)?;
     let end = count.checked_mul(ID_BYTES)?.checked_add(IDS_AT)?;
     let (ids, _) = index.get(IDS_AT..end)?.as_chunks();
     ids.is_sorted().then(|| Ids(ids.to_vec()))
+}
+
+fn ids_in_version_1(index: &[u8]) -> Option<Ids> {
+    let starts_at = COUNT_IN_VERSION_1_AT + 4;
+    let count = number(index.get(COUNT_IN_VERSION_1_AT..starts_at)?)?;
+    let end = count.checked_mul(4 + ID_BYTES)?.checked_add(starts_at)?;
+    let (entries, _) = index.get(starts_at..end)?.as_chunks::<{ 4 + ID_BYTES }>();
+    let ids = entries
+        .iter()
+        .filter_map(|entry| entry.last_chunk().copied());
+    let ids: Vec<_> = ids.collect();
+    let is_whole = index.len() == end + 2 * ID_BYTES && ids.is_sorted();
+    is_whole.then_some(Ids(ids))
 }
 
 fn chunk<'a>(file: &'a [u8], kind: &[u8], table_at: usize, wanted: &[u8]) -> Option<&'a [u8]> {
@@ -655,7 +726,7 @@ fn extensions_of(packs: &Path, name: &PackName) -> io::Result<BTreeSet<String>> 
     Ok(extensions)
 }
 
-fn files_in(directory: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
+pub fn files_in(directory: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(directory) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
@@ -665,14 +736,6 @@ fn files_in(directory: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
         .collect::<io::Result<Vec<_>>>()?;
     files.retain(|file| file.extension() == Some(OsStr::new(extension)));
     Ok(files)
-}
-
-fn refuse_when_busy(path: &Path) -> Result<(), PacksError> {
-    let is_a_lock = path.extension() == Some(OsStr::new("lock")) || path.ends_with("gc.pid");
-    if is_a_lock {
-        return Err(PacksError::Busy(path.into()));
-    }
-    Ok(())
 }
 
 async fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
