@@ -64,6 +64,11 @@ impl BrigHome {
         &self.paths
     }
 
+    #[must_use]
+    pub fn git_settings(&self) -> PathBuf {
+        self.root.join("gitconfig")
+    }
+
     pub fn brig(
         &self,
         arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
@@ -122,7 +127,7 @@ impl BrigHome {
         refuse_real_alerts(&self.paths)?;
         let child = command
             .env("BRIG_HOME", &self.root)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_GLOBAL", self.git_settings())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .stdout(Stdio::piped())
             .stderr(stderr)

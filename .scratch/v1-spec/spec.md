@@ -829,6 +829,9 @@ The Coordinator runs git against a Repository's registered checkout, and nothing
 - **Never branches,** and nothing is fetched into the Operator's own working repository.
 - **The fetch works only while the Sandbox runs.** The Worker's request is in flight at that moment, so it does.
 - **Path check.** It lists the paths a Change's own diff touches and matches them against the Watched Paths.
+- **No hook runs,** neither one in a hooks directory nor one that git's settings name (`hook.<name>`, since git 2.54), whoever configured it. This holds for all git that the Coordinator runs.
+  - Git has no switch for all configured hooks, so the Coordinator lists the names, once for each Move or tidy-up and before each such command in a review worktree, and switches each off. It also switches off every event that its commands can set off, which git knows since 2.55. So a hook that is configured after the names were listed doesn't run either, except with git 2.54.
+  - When the names can't be listed, no git that could run a hook is started. A Move is then refused as "try again" before anything is fetched, and a tidy-up is left for the next start.
 - **Review worktrees.** `brig review <task>` (`OpenReview`) makes one worktree for each Task, at the head of its topmost built Change, with a detached HEAD, under `~/.local/share/brig/review/<task>`.
   - The answer gives the path and each Change's key, base and head, so `git diff <base>..<head>` shows one Change alone. The hidden refs are readable from inside the worktree.
   - Running it again moves the worktree to the newest reported commits, unless the Operator edited it. An edited one is left alone and the answer says so.

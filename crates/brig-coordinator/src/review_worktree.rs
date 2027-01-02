@@ -18,6 +18,7 @@ use crate::Clock;
 use crate::checkout::{entries, path_of};
 use crate::commands::{Settings, is_on_the_path};
 use crate::git::{GitError, answer, finish, safe_git, within};
+use crate::programs_off::ProgramsOff;
 
 const LONGEST_CHECK_OUT: Duration = Duration::from_mins(5);
 const LONGEST_LOOK: Duration = Duration::from_secs(20);
@@ -670,58 +671,12 @@ impl ReviewWorktree<'_> {
     }
 
     async fn git_in(&self, directory: &Path) -> Result<process::Command, GitError> {
-        let mut settings = programs_off(directory).await?;
-        settings.extend(SETTINGS.iter().filter_map(|setting| {
-            let (name, value) = setting.split_once('=')?;
-            Some((name.into(), value))
-        }));
-        let mut git = safe_git(directory);
+        let off = ProgramsOff::in_the_settings_of(directory).await?;
+        let mut git = off.and(&SETTINGS).git_in(directory);
         git.env("GIT_ATTR_NOSYSTEM", "1")
-            .env("GIT_ATTR_SOURCE", NO_ATTRIBUTES)
-            .env("GIT_CONFIG_COUNT", settings.len().to_string());
-        for (index, (name, value)) in settings.into_iter().enumerate() {
-            git.env(format!("GIT_CONFIG_KEY_{index}"), name)
-                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
-        }
+            .env("GIT_ATTR_SOURCE", NO_ATTRIBUTES);
         Ok(git)
     }
-}
-
-async fn programs_off(directory: &Path) -> Result<Vec<(OsString, &'static str)>, GitError> {
-    let mut git = safe_git(directory);
-    git.args(["config", "--null", "--name-only", "--get-regexp"])
-        .arg(r"^(filter|hook)\..*\.");
-    let configured = finish(git, &b""[..], LONGEST_ANSWER).await?;
-    let configured = if configured.found_nothing() {
-        Vec::new()
-    } else {
-        configured.answer()?
-    };
-    let programs: BTreeSet<&[u8]> = entries(&configured)
-        .filter_map(|name| {
-            let end = name.iter().rposition(|&byte| byte == b'.')?;
-            name.get(..end)
-        })
-        .collect();
-    let mut off = Vec::new();
-    for program in programs {
-        let settings: &[_] = if program.starts_with(b"hook.") {
-            &[(".enabled", "false")]
-        } else {
-            &[
-                (".clean", ""),
-                (".smudge", ""),
-                (".process", ""),
-                (".required", "false"),
-            ]
-        };
-        for &(name, value) in settings {
-            let mut full = OsStr::from_bytes(program).to_owned();
-            full.push(name);
-            off.push((full, value));
-        }
-    }
-    Ok(off)
 }
 
 fn size_of(entry: &[u8]) -> Option<u64> {

@@ -29,6 +29,7 @@ mod overview;
 mod packs;
 mod panes;
 mod paths;
+mod programs_off;
 mod project;
 #[cfg(test)]
 mod random_calls;

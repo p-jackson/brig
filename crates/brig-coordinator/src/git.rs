@@ -13,6 +13,7 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, wa
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::OnceCell;
 
 use crate::checkout::{git_in, path_of};
 use crate::implementing::EarlierBuild;
@@ -20,6 +21,7 @@ use crate::packs::{
     FetchedPack, ObjectStore, PackName, files_in, ids_in_file, modified_at, put_back_what_is_aside,
     renew,
 };
+use crate::programs_off::ProgramsOff;
 use crate::review_worktree::is_gone;
 use crate::{ChangeSize, Clock};
 
@@ -171,11 +173,16 @@ impl Drop for OneFetch<'_> {
 pub struct RegisteredCheckout<'a> {
     clock: &'a Clock,
     path: &'a Path,
+    programs_off: OnceCell<ProgramsOff>,
 }
 
 impl<'a> RegisteredCheckout<'a> {
     pub fn at(clock: &'a Clock, path: &'a Path) -> Self {
-        Self { clock, path }
+        Self {
+            clock,
+            path,
+            programs_off: OnceCell::new(),
+        }
     }
 
     pub async fn fetch(
@@ -269,11 +276,13 @@ impl<'a> RegisteredCheckout<'a> {
 
     pub async fn keep(&self, task: TaskId, name: &str, head: &CommitId) -> Result<(), GitError> {
         let name = format!("{}{name}", refs_of(task));
-        let mut git = self.git();
-        git.args(["update-ref", "--no-deref", &name, head.as_str()]);
-        let change = answer(git, &b""[..], LONGEST_ANSWER);
-        self.within(LONGEST_SMALL_STEP, change).await?;
-        Ok(())
+        let change = async {
+            let mut git = self.git().await?;
+            git.args(["update-ref", "--no-deref", &name, head.as_str()]);
+            answer(git, &b""[..], LONGEST_ANSWER).await?;
+            Ok(())
+        };
+        self.within(LONGEST_SMALL_STEP, change).await
     }
 
     pub async fn forget(&self, task: TaskId, but: &BTreeSet<String>) -> Result<(), GitError> {
@@ -282,7 +291,7 @@ impl<'a> RegisteredCheckout<'a> {
         }
         let prefix = refs_of(task);
         let change = async {
-            let mut git = self.git();
+            let mut git = self.git().await?;
             git.args(["for-each-ref", "--format=%(refname)", &prefix]);
             let listed = answer(git, &b""[..], MOST_LISTED_REFS).await?;
             let deleted: String = String::from_utf8_lossy(&listed)
@@ -296,7 +305,7 @@ impl<'a> RegisteredCheckout<'a> {
             if deleted.is_empty() {
                 return Ok(());
             }
-            let mut git = self.git();
+            let mut git = self.git().await?;
             git.args(["update-ref", "--no-deref", "--stdin"]);
             answer(git, deleted.as_bytes(), LONGEST_ANSWER).await?;
             Ok(())
@@ -312,13 +321,19 @@ impl<'a> RegisteredCheckout<'a> {
         within(self.clock, limit, work).await
     }
 
-    fn git(&self) -> process::Command {
-        safe_git(self.path)
+    async fn git(&self) -> Result<process::Command, GitError> {
+        Ok(self.programs_off().await?.git_in(self.path))
+    }
+
+    async fn programs_off(&self) -> Result<&ProgramsOff, GitError> {
+        let read = || ProgramsOff::in_the_settings_of(self.path);
+        self.programs_off.get_or_try_init(read).await
     }
 
     async fn quarantine(&self) -> Result<Quarantine<'a>, GitError> {
         let objects = self.objects().await?;
-        Ok(Quarantine::inside(self.path, &objects)?)
+        let programs_off = self.programs_off().await?.clone();
+        Ok(Quarantine::inside(self.path, &objects, programs_off)?)
     }
 
     async fn objects(&self) -> Result<PathBuf, GitError> {
@@ -329,13 +344,13 @@ impl<'a> RegisteredCheckout<'a> {
         let find = async {
             let mut may_be_looked_through = true;
             for (setting, harmless) in HARMLESS_EXTENSIONS {
-                let mut git = self.git();
+                let mut git = self.git().await?;
                 git.args(["config", "--get", setting]);
                 let set = finish(git, &b""[..], LONGEST_ANSWER).await?;
                 may_be_looked_through &=
                     set.found_nothing() || set.answer()?.trim_ascii_end() == harmless;
             }
-            let mut git = self.git();
+            let mut git = self.git().await?;
             git.args(["config", "--get-regexp", OF_A_PARTIAL_CLONE]);
             let set = finish(git, &b""[..], LONGEST_LISTING).await?;
             let objects = self.objects().await?;
@@ -352,7 +367,7 @@ impl<'a> RegisteredCheckout<'a> {
     }
 
     async fn path_to(&self, place: &[&str]) -> Result<PathBuf, GitError> {
-        let mut git = self.git();
+        let mut git = self.git().await?;
         git.args(["rev-parse", "--path-format=absolute"])
             .args(place);
         let path = answer(git, &b""[..], LONGEST_ANSWER).await?;
@@ -365,11 +380,12 @@ struct Quarantine<'a> {
     checkout: &'a Path,
     objects: PathBuf,
     path: PathBuf,
+    programs_off: ProgramsOff,
     _lock: File,
 }
 
 impl<'a> Quarantine<'a> {
-    fn inside(checkout: &'a Path, objects: &Path) -> io::Result<Self> {
+    fn inside(checkout: &'a Path, objects: &Path, programs_off: ProgramsOff) -> io::Result<Self> {
         let path = objects.join(new_name(QUARANTINE)?);
         fs::create_dir(&path)?;
         let lock = File::create(path.join(LOCK))?;
@@ -378,6 +394,7 @@ impl<'a> Quarantine<'a> {
             checkout,
             objects: objects.into(),
             path,
+            programs_off,
             _lock: lock,
         };
         fs::create_dir(quarantine.path.join("info"))?;
@@ -386,7 +403,7 @@ impl<'a> Quarantine<'a> {
     }
 
     fn git(&self) -> process::Command {
-        let mut git = safe_git(self.checkout);
+        let mut git = self.programs_off.git_in(self.checkout);
         git.env("GIT_OBJECT_DIRECTORY", &self.path);
         git
     }
@@ -447,14 +464,14 @@ impl<'a> Quarantine<'a> {
         head: &CommitId,
     ) -> Result<(), GitError> {
         let empty = self.path.join("proof");
-        let mut git = safe_git(self.checkout);
+        let mut git = self.programs_off.git_in(self.checkout);
         git.args(["init", "--quiet", "--bare", "--template="])
             .arg("--object-format=sha1")
             .arg(&empty);
         answer(git, &b""[..], LONGEST_ANSWER).await?;
         let upload = format!("remote.{remote}.uploadpack");
         let upload_pack = self.setting(&upload).await?;
-        let mut git = safe_git(&empty);
+        let mut git = self.programs_off.git_in(&empty);
         git.arg("--git-dir").arg(&empty);
         git.arg("-c").arg(format!("remote.{remote}.url={url}"));
         if let Some(program) = upload_pack {
@@ -473,7 +490,7 @@ impl<'a> Quarantine<'a> {
         for index in &fetched {
             ids.push_str(&ids_in_file(index).await?.lines());
         }
-        let mut git = safe_git(self.checkout);
+        let mut git = self.programs_off.git_in(self.checkout);
         git.args(["cat-file", "--batch-check=%(objectname)", "--buffer"]);
         let looked_up = answer(git, ids.as_bytes(), usize::MAX - 1).await?;
         let looked_up = String::from_utf8_lossy(&looked_up);
