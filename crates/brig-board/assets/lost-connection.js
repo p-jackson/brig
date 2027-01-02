@@ -5,6 +5,10 @@
   let current = null;
   let left = null;
   let hasTravelled = false;
+  let isLeftTooEarly = false;
+
+  const pageOf = ({ pathname, search }) => `${pathname}${search}`;
+  const isElsewhere = () => pageOf(location) !== document.body.dataset.address;
 
   const lose = () => {
     isLost = true;
@@ -48,22 +52,41 @@
     current.close();
   };
 
+  const ofWhatIsShown = (message) => {
+    const asked = JSON.parse(message);
+    if (asked.path !== pageOf(location)) return message;
+    return JSON.stringify({ ...asked, path: document.body.dataset.address });
+  };
+
   const stay = (event) => {
     if (isLost && event.target.closest("a[data-topcoat-link]")) event.preventDefault();
   };
 
+  const start = () => {
+    const [{ name }] = performance.getEntriesByType("navigation");
+    if (!isElsewhere() || pageOf(location) === pageOf(new URL(name))) return;
+    isLeftTooEarly = true;
+    location.reload();
+  };
+
   const wait = (event) => {
-    if (!isLost) return;
-    hasTravelled = true;
+    if (isLeftTooEarly) location.reload();
+    else if (isLost) hasTravelled = true;
+    else return;
     event.stopImmediatePropagation();
+    if (isElsewhere()) dispatchEvent(new Event("brig-left"));
   };
 
   const receive = (event) => {
     if (event.target === left) return;
     const { frame } = JSON.parse(event.data);
-    if (frame.t === "snapshot" || frame.t === "swap") regain();
+    const isDrawn = frame.t === "snapshot" || frame.t === "swap";
+    const isPassedOver = !isDrawn && hasTravelled && isElsewhere();
+    if (isPassedOver) event.stopImmediatePropagation();
+    if (isDrawn || isPassedOver) regain();
   };
 
+  document.addEventListener("DOMContentLoaded", start);
   document.addEventListener("click", stay, { capture: true });
   addEventListener("popstate", wait, { capture: true });
   addEventListener("brig-reconnect", reconnect);
@@ -75,6 +98,10 @@
       this.addEventListener("message", receive);
       this.addEventListener("close", end);
       current = this;
+    }
+
+    send(message) {
+      super.send(this === current ? ofWhatIsShown(message) : message);
     }
   };
 }

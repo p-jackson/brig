@@ -39,7 +39,6 @@
   let clicked = null;
 
   const page = () => `${location.pathname}${location.search}`;
-  let here = page();
   let spoken = { on: page(), words: "" };
 
   const writing = new Map();
@@ -479,9 +478,7 @@
   };
 
   const travel = () => {
-    if (page() === here) return;
-    here = page();
-    closeEvery();
+    if (page() !== document.body.dataset.address) closeEvery();
   };
 
   const select = (element) => {
@@ -576,12 +573,12 @@
   document.addEventListener("scroll", settle, { capture: true, passive: true });
   addEventListener("resize", settle);
   addEventListener("popstate", travel);
+  addEventListener("brig-left", closeEvery);
   addEventListener("blur", letGo);
   addEventListener("pagehide", closeEvery);
   document.addEventListener("click", copy);
   document.addEventListener("click", copyFollowUp);
   new MutationObserver(() => {
-    here = page();
     restore();
     settle({ isDrawn: true });
     speak();

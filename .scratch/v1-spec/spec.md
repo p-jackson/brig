@@ -1537,6 +1537,8 @@ From [Board](issues/11-board.md), [Coordinator interface: host half](issues/32-c
 
 A red banner gives the time of the last known state, the board turns grey, and every button that changes something is disabled. It comes from a small classic script placed before Topcoat's runtime that wraps `WebSocket`, because the runtime exposes nothing to observe. The runtime reconnects by itself at 1, 3, 7 and 15 seconds.
 
+**What is drawn and the address never part for good.** The Operator can go back or forward while the connection is lost, and the board follows once it is there again. The runtime remembers which address it has drawn, and does nothing when the Operator returns to that one. So a new connection first draws that address again, and only then goes to the one the Operator went to. Every page carries the address it was drawn for, and the script asks for that one. When that one gives no page any more, the board goes straight to where the Operator went. An Operator who goes back before the runtime has started gets the page loaded again. Going back or forward shuts an open box also while the connection is lost.
+
 ### Topcoat rules
 
 - **Topcoat 0.12.1, pinned exactly.**
