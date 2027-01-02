@@ -43,10 +43,37 @@ pub fn head(directory: &Path) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim_end().into())
 }
 
+pub fn leave_packs_that_git_would_merge(directory: &Path) -> Result<()> {
+    let before = head(directory)?;
+    git(directory, ["config", "gc.autoPackLimit", "1"])?;
+    git(directory, ["config", "gc.autoDetach", "false"])?;
+    for name in ["one", "two", "three"] {
+        commit(directory, &[(name, name)])?;
+        git(directory, ["repack", "--quiet", "-d"])?;
+    }
+    git(directory, ["reset", "--quiet", "--hard", &before])
+}
+
+pub fn packs_in(directory: &Path) -> Result<usize> {
+    let asked = ["rev-parse", "--path-format=absolute", "--git-path"];
+    let output = Command::new("git")
+        .current_dir(directory)
+        .args(asked)
+        .arg("objects/pack")
+        .output()?;
+    let path = String::from_utf8(output.stdout)?;
+    let mut packs = 0;
+    for file in fs::read_dir(path.trim_end())? {
+        packs += usize::from(file?.path().extension() == Some("pack".as_ref()));
+    }
+    Ok(packs)
+}
+
 pub fn git(directory: &Path, arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<()> {
     let output = Command::new("git")
         .current_dir(directory)
         .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+        .args(["-c", "maintenance.auto=false"])
         .args(arguments)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -55,4 +82,22 @@ pub fn git(directory: &Path, arguments: impl IntoIterator<Item = impl AsRef<OsSt
     let complaint = String::from_utf8_lossy(&output.stderr);
     ensure!(output.status.success(), "git failed: {complaint}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_starts_no_maintenance_that_could_disturb_the_next_command() {
+        let directory = tempfile::tempdir().unwrap();
+        fixture_checkout(directory.path(), "nowhere").unwrap();
+        leave_packs_that_git_would_merge(directory.path()).unwrap();
+        commit(directory.path(), &[("new", "new")]).unwrap();
+        assert_eq!(packs_in(directory.path()).unwrap(), 3);
+        let maintained = ["-c", "maintenance.auto=true", "commit", "--allow-empty"];
+        let quietly = ["--quiet", "--message", "Empty"];
+        git(directory.path(), [&maintained[..], &quietly].concat()).unwrap();
+        assert!(packs_in(directory.path()).unwrap() < 3);
+    }
 }

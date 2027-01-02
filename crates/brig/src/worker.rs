@@ -30,6 +30,7 @@ const HAS_NO_SSH_AGENT: &str =
     r#"[ -z "${SSH_AUTH_SOCK-}" ] && [ ! -S /tmp/sbx-ssh-agent/agent.sock ]"#;
 const PERMISSIONS: &str = "the Repository's GitHub token needs these permissions: Contents and Pull \
                            requests, each read and write";
+const MAINTENANCE_ENDS_WITH_ITS_COMMAND: [&str; 2] = ["gc.autoDetach", "false"];
 
 #[derive(Args)]
 pub struct Add {
@@ -326,6 +327,7 @@ impl Making<'_> {
             return Ok(());
         };
         set(&["rerere.enabled", "true"])?;
+        set(&MAINTENANCE_ENDS_WITH_ITS_COMMAND)?;
         if let Some(github) = &made.registered.github {
             for (key, address) in origin::rewrites_to_https(github, &made.addresses) {
                 set(&["--add", &key, &address])?;
@@ -565,6 +567,8 @@ fn git_setting(key: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use brig_testkit::{fixture_checkout, git, leave_packs_that_git_would_merge, packs_in};
+
     use super::*;
 
     #[test]
@@ -576,5 +580,20 @@ mod tests {
             command_that_adds("ada", Some("web"), &kits),
             r"brig worker add --repo web --name ada --kit org/one:1 --kit '/srv/ada'\''s kit' --kit '$(id)'"
         );
+    }
+
+    #[test]
+    fn the_maintenance_of_a_commit_in_a_sandbox_is_over_when_the_commit_is() {
+        let directory = tempfile::tempdir().unwrap();
+        let clone = directory.path();
+        fixture_checkout(clone, "nowhere").unwrap();
+        leave_packs_that_git_would_merge(clone).unwrap();
+        git(clone, ["config", "--unset", "gc.autoDetach"]).unwrap();
+        let set = [&["config"], &MAINTENANCE_ENDS_WITH_ITS_COMMAND[..]].concat();
+        git(clone, set).unwrap();
+        let commit = ["-c", "maintenance.auto=true", "commit", "--allow-empty"];
+        let commit = [&commit[..], &["--quiet", "--message", "Empty"]].concat();
+        git(clone, commit).unwrap();
+        assert!(packs_in(clone).unwrap() < 3);
     }
 }

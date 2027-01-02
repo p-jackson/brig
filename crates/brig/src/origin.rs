@@ -112,7 +112,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use brig_testkit::fixture_checkout;
+    use brig_testkit::{fixture_checkout, leave_packs_that_git_would_merge, packs_in};
     use tempfile::TempDir;
 
     use super::*;
@@ -255,6 +255,25 @@ mod tests {
         assert_eq!(update(&fixture.checkout), None);
         assert!(fixture.is_at_the_newest());
         assert!(fixture.checkout.join("sub/newer").exists());
+    }
+
+    #[test]
+    fn no_maintenance_is_started_in_the_checkout_or_its_submodules() {
+        let (fixture, _) = with_a_submodule();
+        let sub = fixture.checkout.join("sub");
+        for each in [&fixture.checkout, &sub] {
+            leave_packs_that_git_would_merge(each).unwrap();
+        }
+        let packs = || [&fixture.checkout, &sub].map(|each| packs_in(each).unwrap());
+        let before = packs();
+        move_submodule(&fixture.upstream);
+        run(
+            &fixture.upstream.join("sub"),
+            &["push", "--quiet", "origin", "HEAD:refs/heads/next"],
+        );
+        assert_eq!(update(&fixture.checkout), None);
+        assert!(sub.join("newer").exists());
+        assert_eq!(packs(), before);
     }
 
     #[test]

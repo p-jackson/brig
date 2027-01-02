@@ -20,7 +20,10 @@ mod worker;
 
 pub use alerts::{refuse_real_alerts, stand_in_for_alert_command};
 pub use browser::stand_in_for_browser;
-pub use checkout::{SANDBOX_UPLOAD, add_remote_of_sandbox, commit, fixture_checkout, git, head};
+pub use checkout::{
+    SANDBOX_UPLOAD, add_remote_of_sandbox, commit, fixture_checkout, git, head,
+    leave_packs_that_git_would_merge, packs_in,
+};
 pub use coordinator::run_coordinator_until_input_ends;
 pub use home::{BrigHome, CoordinatorWithSetClock, RunningCoordinator};
 pub use program::{apart_from_the_desktop, built_program};

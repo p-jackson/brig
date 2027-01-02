@@ -113,6 +113,7 @@ fn steps() -> Vec<Vec<&'static str>> {
         configure(&["user.name"]),
         configure(&["user.email"]),
         configure(&["rerere.enabled"]),
+        configure(&["gc.autoDetach"]),
         configure(&["--add", github, "git@github.com:"]),
         configure(&["--add", github, "ssh://git@github.com/"]),
         configure(&[
@@ -204,6 +205,7 @@ Next: brig worker open brig-1
             "user.name Ada Lovelace",
             "user.email ada@example.org",
             "rerere.enabled true",
+            "gc.autoDetach false",
             "--add url.https://github.com/.insteadOf git@github.com:",
             "--add url.https://github.com/.insteadOf ssh://git@github.com/",
             &format!("--add url.https://github.com/p-jackson/brig.git.insteadOf {ON_GITHUB}"),
@@ -211,8 +213,8 @@ Next: brig worker open brig-1
         ]
     );
     let reads_origin = in_sandbox(&["git", "-C", clone, "ls-remote", "origin", "HEAD"]);
-    assert_eq!(made[16], reads_origin);
-    assert_eq!(made.len(), 17);
+    assert_eq!(made[17], reads_origin);
+    assert_eq!(made.len(), 18);
     let told = fs::read_to_string(registered.script.with_extension("told")).unwrap();
     assert_eq!(
         told,
@@ -241,8 +243,8 @@ fn a_step_that_fails_leaves_no_sandbox_no_registration_and_no_refs() {
     for (step, named, after) in [
         (3, token, ""),
         (6, git_failed, ""),
-        (9, git_failed, ""),
-        (15, unread, permissions),
+        (10, git_failed, ""),
+        (16, unread, permissions),
     ] {
         git(&registered.checkout, ["update-ref", LEFT_BY_SBX, "HEAD"]).unwrap();
         let stand_in = SbxStandIn::new().unwrap();
@@ -250,7 +252,7 @@ fn a_step_that_fails_leaves_no_sandbox_no_registration_and_no_refs() {
         let said = "Write access to repository not granted.\nfatal: 403";
         stand_in.expect(&steps[step], &failing(said)).unwrap();
         expect_removal(&stand_in).unwrap();
-        let copied = if step > 11 { "Copying\n" } else { "" };
+        let copied = if step > 12 { "Copying\n" } else { "" };
         let command = steps[step][0];
         registered.add(&stand_in, &[]).code(1).stdout_eq("").stderr_eq(format!(
             "{copied}error: could not make the Worker brig-1: {named}: `sbx {command}` ended with \
@@ -277,7 +279,7 @@ fn a_setup_script_that_fails_fails_the_whole_command() {
     ] {
         write_script(&registered.script, text).unwrap();
         let stand_in = SbxStandIn::new().unwrap();
-        expect(&stand_in, &steps()[..13]).unwrap();
+        expect(&stand_in, &steps()[..14]).unwrap();
         expect_removal(&stand_in).unwrap();
         let output = registered.add(&stand_in, &[]).code(1).stdout_eq("");
         let said = String::from_utf8_lossy(&output.get_output().stderr).into_owned();

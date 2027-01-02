@@ -197,6 +197,7 @@ pub mod tests {
         let output = Command::new("git")
             .current_dir(directory)
             .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(["-c", "maintenance.auto=false"])
             .args(arguments)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()
