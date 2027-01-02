@@ -4,6 +4,7 @@ mod board;
 mod command_line;
 mod configuration;
 mod coordinator;
+mod fresh_origin;
 mod github_token;
 mod herdr;
 mod history;

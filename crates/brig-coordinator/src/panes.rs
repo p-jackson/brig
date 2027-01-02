@@ -4,10 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use brig_domain::{PaneHold, TaskId, WorkStanding, WorkerName};
+use brig_domain::{PaneHold, TaskId, UncheckedBaseWait, WorkStanding, WorkerName};
 
 use crate::connection::{Caller, Presence};
 use crate::feed::Feed;
+use crate::store::UncheckedBase;
 use crate::{Coordinator, StoreError, Unknown, Update};
 
 const TIME_TO_HOLD_AGAIN: Duration = Duration::from_secs(5);
@@ -183,10 +184,32 @@ impl Coordinator {
     }
 }
 
+impl Coordinator {
+    pub(crate) async fn wait_for_unchecked_base(
+        &self,
+        wait: &UncheckedBaseWait,
+    ) -> Result<UncheckedBase, HoldPaneError> {
+        let mut changes = self.waits.changes();
+        let worker = self.store.worker_to_open(&wait.name).await?;
+        loop {
+            let unchecked = self.store.unchecked_base(worker).await?;
+            let unchecked =
+                unchecked.filter(|it| it.was_looked_for && !wait.knows(it.task, &it.base));
+            if let Some(unchecked) = unchecked {
+                return Ok(unchecked);
+            }
+            let _ = changes.changed().await;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use brig_proto::host::host_service_client::HostServiceClient;
-    use brig_proto::host::{self, HoldPaneRequest, HoldPaneResponse, Priority};
+    use brig_proto::host::{
+        self, HoldPaneRequest, HoldPaneResponse, Priority, WaitForUncheckedBaseRequest,
+        WaitForUncheckedBaseResponse,
+    };
     use brig_proto::send_protocol_version;
     use brig_proto::worker::{Refusal, RefusalReason};
     use tokio::task::{JoinHandle, yield_now};
@@ -205,6 +228,7 @@ mod tests {
 
     type Interceptor = fn(Request<()>) -> Result<Request<()>, Status>;
     type Client = HostServiceClient<InterceptedService<Channel, Interceptor>>;
+    type Waiting = JoinHandle<Result<Response<WaitForUncheckedBaseResponse>, Status>>;
     type Held = JoinHandle<Result<Response<HoldPaneResponse>, Status>>;
 
     async fn connected(served: &Served) -> Client {
@@ -407,6 +431,42 @@ mod tests {
         assert_eq!(pane, PaneStanding::NotKnownYet);
         let mut another = connected(&served).await;
         ask(&mut another).await.unwrap();
+    }
+
+    fn wait_for_a_base(client: &Client, name: &str) -> Waiting {
+        let mut client = client.clone();
+        let request = WaitForUncheckedBaseRequest {
+            name: name.into(),
+            ..Default::default()
+        };
+        tokio::spawn(async move { client.wait_for_unchecked_base(request).await })
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_an_unchecked_base_of_an_unknown_worker_is_refused() {
+        let served = served(Clock::system()).await;
+        let client = connected(&served).await;
+        let refused = wait_for_a_base(&client, "grace").await.unwrap();
+        assert_eq!(refused.unwrap_err().code(), Code::NotFound);
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_an_unchecked_base_is_told_to_try_again_when_the_coordinator_stops() {
+        let served = served(Clock::system()).await;
+        live(&served.coordinator, "ada").await;
+        let client = connected(&served).await;
+        let waits = served.coordinator.waits.count();
+        let waiting = wait_for_a_base(&client, "ada");
+        while served.coordinator.waits.count() == waits {
+            assert!(!waiting.is_finished());
+            yield_now().await;
+        }
+        let served = served.restart(async || {}).await;
+        let refused = waiting.await.unwrap().unwrap_err();
+        assert_eq!(refused.code(), Code::Unavailable);
+        let detail = Refusal::from_status(&refused).unwrap();
+        assert_eq!(detail.reason(), RefusalReason::Stopping);
+        drop(served);
     }
 
     async fn told(updates: &mut Updates) {

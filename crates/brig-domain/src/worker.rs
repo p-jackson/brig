@@ -3,12 +3,13 @@ use std::str::FromStr;
 
 use brig_proto::host::{
     ConfirmWorkerRequest, HoldPaneRequest, RegisterWorkerRequest, RemoveWorkerRequest,
+    WaitForUncheckedBaseRequest,
 };
 
 use crate::name::{NotAName, checked_name};
 use crate::repository::kits;
 use crate::words::words;
-use crate::{Malformed, RepositoryName, TaskId};
+use crate::{CommitId, Malformed, RepositoryName, TaskId};
 
 pub const LONGEST_VERSION: usize = 48;
 pub const KIT_HASH_DIGITS: usize = 64;
@@ -132,6 +133,37 @@ impl PaneHold {
             .zip(task)
             .is_some_and(|(known, task)| known != task);
         self.known == Some(standing) && !is_another
+    }
+}
+
+/// A wait for a base of a Worker's Task that the Coordinator could not check.
+#[derive(Debug)]
+pub struct UncheckedBaseWait {
+    /// The Worker's name.
+    pub name: WorkerName,
+    /// The Task and the base that the caller knows of. Another of either ends the wait.
+    pub known: Option<(TaskId, CommitId)>,
+}
+
+impl UncheckedBaseWait {
+    /// Whether the caller knows of this base already, so that there is nothing to answer.
+    #[must_use]
+    pub fn knows(&self, task: TaskId, base: &CommitId) -> bool {
+        let known = self.known.as_ref();
+        known.is_some_and(|(known, its_base)| *known == task && its_base == base)
+    }
+}
+
+impl TryFrom<WaitForUncheckedBaseRequest> for UncheckedBaseWait {
+    type Error = Malformed;
+
+    fn try_from(request: WaitForUncheckedBaseRequest) -> Result<Self, Malformed> {
+        let base = request.known_base.as_deref();
+        let base = base.map(|base| CommitId::from_field("known_base", base));
+        Ok(Self {
+            name: WorkerName::from_field("name", &request.name)?,
+            known: request.known_task_id.map(TaskId).zip(base.transpose()?),
+        })
     }
 }
 

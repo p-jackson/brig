@@ -450,7 +450,7 @@ pub mod tests {
         waited.await.unwrap();
     }
 
-    fn is_alive(process: &str) -> bool {
+    pub fn is_alive(process: &str) -> bool {
         Command::new("kill")
             .args(["-0", process])
             .status()

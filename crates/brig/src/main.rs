@@ -9,6 +9,7 @@ mod client;
 mod coordinator;
 mod embedded;
 mod follow_up;
+mod fresh_origin;
 mod github_token;
 mod herdr;
 mod history;

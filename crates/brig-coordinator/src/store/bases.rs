@@ -10,6 +10,8 @@ use super::progress::changes_of_claim;
 
 pub struct UncheckedBase {
     pub claim: i64,
+    pub task: TaskId,
+    pub was_looked_for: bool,
     pub base: CommitId,
     pub checkout: PathBuf,
     pub known_starts: Vec<CommitId>,
@@ -22,19 +24,14 @@ pub struct CheckedBase {
 }
 
 impl Store {
-    pub async fn unchecked_base(
-        &self,
-        worker: i64,
-        task: TaskId,
-    ) -> Result<Option<UncheckedBase>, sqlx::Error> {
+    pub async fn unchecked_base(&self, worker: i64) -> Result<Option<UncheckedBase>, sqlx::Error> {
         let mut connection = self.reading.acquire().await?;
         let held = query!(
-            r#"SELECT claims.id AS "id!", checkout AS "checkout!" FROM claims
+            r#"SELECT claims.id AS "id!", task_id, checkout AS "checkout!"
+               FROM claims
                    JOIN workers ON workers.id = claims.worker_id
-               WHERE worker_id = ?1 AND task_id = ?2 AND ended_at_ms IS NULL
-                   AND checkout IS NOT NULL"#,
-            worker,
-            task.0
+               WHERE worker_id = ?1 AND ended_at_ms IS NULL AND checkout IS NOT NULL"#,
+            worker
         )
         .fetch_optional(&mut *connection)
         .await?;
@@ -48,9 +45,11 @@ impl Store {
         };
         Ok(Some(UncheckedBase {
             claim: held.id,
+            task: TaskId(held.task_id),
+            was_looked_for: lowest.was_base_looked_for,
             base: lowest.base,
             checkout: held.checkout.into(),
-            known_starts: known_starts(&mut connection, held.id, task).await?,
+            known_starts: known_starts(&mut connection, held.id, TaskId(held.task_id)).await?,
         }))
     }
 }

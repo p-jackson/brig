@@ -44,6 +44,12 @@ service HostService {
   // Worker is not confirmed, and UNAVAILABLE when the Coordinator is
   // stopping, after which the same call may be made again.
   rpc HoldPane(HoldPaneRequest) returns (HoldPaneResponse);
+  // Waits for a base that the Coordinator looked for and did not find, of the lowest
+  // Change of the Task a Worker holds, so that the caller can fetch `origin`. NOT_FOUND
+  // when there is no such Worker, FAILED_PRECONDITION when it is not confirmed, and
+  // UNAVAILABLE when the Coordinator is stopping, after which the same call may be made
+  // again.
+  rpc WaitForUncheckedBase(WaitForUncheckedBaseRequest) returns (WaitForUncheckedBaseResponse);
   // Registers a Repository, after the check that CheckRepository makes.
   // ALREADY_EXISTS when the name is taken, FAILED_PRECONDITION when the check
   // refuses the checkout, and INVALID_ARGUMENT when the setup script is missing
@@ -479,6 +485,26 @@ message HoldPaneResponse {
   WorkStanding standing = 1;
   // The Task it holds, when it holds one.
   optional int64 task_id = 2;
+}
+
+// The Worker to wait for, and what the caller was answered last.
+message WaitForUncheckedBaseRequest {
+  // Its name.
+  string name = 1;
+  // The Task of the last answer. Absent in the first call.
+  optional int64 known_task_id = 2;
+  // The base of the last answer. Absent in the first call.
+  optional string known_base = 3;
+}
+
+// A base that could not be checked. Never the one the caller knew for the same Task.
+message WaitForUncheckedBaseResponse {
+  // The Task the Worker holds.
+  int64 task_id = 1;
+  // The base, as the full id of a commit.
+  string base = 2;
+  // The path of the Worker's checkout, where the Coordinator looked for it.
+  string checkout = 3;
 }
 
 // The detail of a refused HoldPane that says another connection holds the pane.

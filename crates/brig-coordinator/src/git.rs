@@ -23,6 +23,10 @@ use crate::packs::{
 use crate::review_worktree::is_gone;
 use crate::{ChangeSize, Clock};
 
+mod origin;
+
+pub use origin::{FetchOriginError, OF_ORIGIN, fetch_origin_for};
+
 pub const LONGEST_FETCH: Duration = Duration::from_secs(60);
 const LONGEST_READ: Duration = Duration::from_secs(20);
 const LONGEST_SMALL_STEP: Duration = Duration::from_secs(3);
@@ -243,6 +247,9 @@ impl<'a> RegisteredCheckout<'a> {
     }
 
     async fn is_on_default_branch(&self, commit: &CommitId) -> Result<bool, GitError> {
+        if self.leads_to(OF_ORIGIN, commit).await? {
+            return Ok(true);
+        }
         let mut git = self.git();
         git.args(["symbolic-ref", "--quiet", HEAD_OF_ORIGIN]);
         let named = finish(git, &b""[..], LONGEST_ANSWER).await?;
@@ -503,7 +510,13 @@ impl<'a> Quarantine<'a> {
         git.arg("-c")
             .arg(format!("remote.{remote}.followRemoteHEAD=never"))
             .args(FETCH);
-        for known in ["heads", "remotes", "tags", &format!("brig/{task}")] {
+        for known in [
+            "heads",
+            "remotes",
+            "tags",
+            "brig/origin",
+            &format!("brig/{task}"),
+        ] {
             git.arg(format!("--negotiation-tip=refs/{known}/*"));
         }
         git.args([&remote, head.as_str()]);
@@ -771,7 +784,7 @@ impl<'a> Quarantine<'a> {
             .collect::<io::Result<_>>()?;
         files.retain(|file| {
             let extension = file.extension().and_then(|extension| extension.to_str());
-            matches!(extension, Some("pack" | "rev" | "idx"))
+            matches!(extension, Some("pack" | "rev" | "promisor" | "idx"))
         });
         files.sort_by_key(|file| file.extension().is_some_and(|extension| extension == "idx"));
         let packs = self.objects.join("pack");

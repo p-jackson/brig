@@ -10,6 +10,7 @@ use tokio::runtime::Runtime;
 use tokio::select;
 use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::fresh_origin::FreshOrigin;
 use crate::herdr::HerdrPane;
 use crate::output::warn;
 use crate::pane::{Pane, is_over};
@@ -32,6 +33,7 @@ struct Opened {
     terminal: Terminal,
     session: Option<Child>,
     is_lost: bool,
+    origin: FreshOrigin,
 }
 
 enum Ended {
@@ -62,6 +64,7 @@ pub fn open(paths: &Paths, name: &str, is_looping: bool) -> Result<()> {
             terminal: Terminal::save(),
             session: None,
             is_lost: false,
+            origin: FreshOrigin::default(),
         };
         let ended = select! {
             biased;
@@ -166,12 +169,14 @@ impl Opened {
         let session = self
             .session
             .insert(session.context("could not start `sbx`")?);
+        let _fetches = self.origin.keep(self.pane.client(), &self.worker);
         let mut pane = self.pane.clone();
         let mut over = Box::pin(self.pane.hold_until_over(&mut known));
         let lost = select! {
             ended = session.wait() => {
                 let lasted = started.elapsed();
                 self.terminal.restore();
+                self.origin.say_what_failed();
                 ended.context("could not wait for `sbx run`")?;
                 if self.terminal.is_gone() {
                     return Ok(Ended::WithItsTerminal);
@@ -226,6 +231,7 @@ impl Opened {
         }
         self.session = None;
         self.terminal.restore();
+        self.origin.say_what_failed();
     }
 
     async fn leave(&mut self) {

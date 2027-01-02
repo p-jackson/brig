@@ -102,5 +102,7 @@ pub use watched_path::{
 };
 pub use web_address::WebAddress;
 pub use words::NotAWord;
-pub use worker::{NewWorker, PaneHold, WorkStanding, WorkerName, WorkerRemoval, sandbox_name};
+pub use worker::{
+    NewWorker, PaneHold, UncheckedBaseWait, WorkStanding, WorkerName, WorkerRemoval, sandbox_name,
+};
 pub use worker_token::{TokenHash, WorkerToken};

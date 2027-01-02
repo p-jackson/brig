@@ -45,11 +45,12 @@ impl Coordinator {
         if made.kind() != Move::Verdict {
             return None;
         }
-        let found = self.store.unchecked_base(worker, made.task).await;
+        let found = self.store.unchecked_base(worker).await;
         let unchecked = found.unwrap_or_else(|error| {
             tracing::error!(%error, "could not read which base is not checked");
             None
-        })?;
+        });
+        let unchecked = unchecked.filter(|unchecked| unchecked.task == made.task)?;
         let checkout = RegisteredCheckout::at(&self.clock, &unchecked.checkout);
         let found = checkout.look_for(&unchecked.base, &unchecked.known_starts);
         Some(CheckedBase {

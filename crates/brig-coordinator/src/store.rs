@@ -39,7 +39,7 @@ use changes::within_the_longest_wait;
 
 use crate::Paths;
 
-pub use bases::CheckedBase;
+pub use bases::{CheckedBase, UncheckedBase};
 pub use packs::RecordedPack;
 pub use reports::{BegunReport, Source};
 pub use repositories::check_setup_script;
