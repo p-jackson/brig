@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO fetched_packs (claim_id, name, modified_at_ms) VALUES (?1, ?2, ?3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "64a6ec62b305f2bb33b9604c16899f37685479e3d229116fea1a0e06080238a6"
+}

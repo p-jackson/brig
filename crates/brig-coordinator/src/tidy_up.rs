@@ -25,9 +25,9 @@ impl Coordinator {
             Ok(checkouts) => {
                 for path in checkouts {
                     let checkout = RegisteredCheckout::at(&self.clock, &path);
-                    if let Err(error) = checkout.delete_abandoned_fetches().await {
+                    if let Err(error) = checkout.finish_what_was_cut_short().await {
                         let checkout = path.display();
-                        tracing::warn!(%checkout, %error, "could not delete abandoned fetches");
+                        tracing::warn!(%checkout, %error, "could not finish what was cut short in a checkout");
                     }
                 }
             }
@@ -39,6 +39,7 @@ impl Coordinator {
         self.tidy_up_refs(None).await;
         self.finish_worktrees_that_were_cut_short().await;
         self.tidy_up_worktrees(None).await;
+        self.packs_to_tidy.notify_one();
     }
 
     pub(crate) async fn tidy_up(&self, task: Option<TaskId>) {

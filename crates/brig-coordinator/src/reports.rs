@@ -42,10 +42,11 @@ impl Coordinator {
         self.store
             .count_fetched(source.claim, fetched.bytes)
             .await?;
-        fetched.let_out().map_err(|error| {
+        let packs = fetched.let_out().map_err(|error| {
             let reason = not_fetched(task, &error);
             refused(task, reason, &accepted_next)
         })?;
+        self.store.record_packs(source.claim, &packs).await?;
         let keep = checkout.keep(task, OF_A_REPORT, commit);
         let store = &self.store;
         Box::pin(store.make_move_and(worker, made, self.clock.now(), keep)).await
@@ -69,8 +70,9 @@ mod tests {
     use crate::claims::tests::{add_in, live_in, out_of_order, reason, release, start};
     use crate::git::MOST_FETCHED_FOR_A_CLAIM;
     use crate::implementing::tests::{Building, git, until};
+    use crate::packs::tests::Left;
     use crate::{
-        Change, DeleteLeftoverError, DeletedLeftover, Door, Edit, HostSideChange, Leftover,
+        Change, Clock, DeleteLeftoverError, DeletedLeftover, Door, Edit, HostSideChange, Leftover,
         OpenReviewError, RemainingRef, Update,
     };
 
@@ -125,6 +127,29 @@ mod tests {
             served.coordinator.tidy_up_after_the_last_run().await;
             Self { served, ..self }
         }
+    }
+
+    #[tokio::test]
+    async fn the_pack_of_a_kept_commit_goes_after_its_leftover_is_deleted() {
+        let building = Building::a_report().await;
+        let commit = building.commits(&[("a", "1\n")]);
+        building.hands_in(&commit).await.unwrap();
+        assert_eq!(building.state().await, TaskState::Complete);
+        let path = building.lays_out().await.unwrap();
+        let (hands, _) = Clock::set_at(Clock::system().now());
+        let left = Left::new(building, commit, hands);
+        assert!(!left.would_go().await);
+        let [leftover] = &left.building.all_leftovers().await[..] else {
+            panic!("there is not one Leftover");
+        };
+        fs::write(path.join("mine"), "mine\n").unwrap();
+        left.building.deletes_leftover(leftover.id).await.unwrap();
+        assert!(!left.would_go().await);
+        let [worktree] = &left.building.all_leftovers().await[..] else {
+            panic!("the edited worktree is not a Leftover");
+        };
+        left.building.deletes_leftover(worktree.id).await.unwrap();
+        assert!(left.would_go().await);
     }
 
     #[tokio::test]

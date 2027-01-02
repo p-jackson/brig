@@ -533,6 +533,9 @@ impl Driven {
                 let ends_it = is_a_move || matches!(request, Request::Resume(_));
                 is_accepted && ends_it && is_own_claim() && only(&["ended_at_ms", "ended_by"])
             }
+            ("fetched_packs", true) => {
+                is_own_claim() && matches!(request, Request::Implement(_) | Request::Report(_))
+            }
             ("watched_path_matches", _) => {
                 is_a_move && is_own_claim() && matches!(request, Request::Implement(_))
             }
