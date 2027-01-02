@@ -1260,7 +1260,7 @@ The last column says what the Lead's skills allow: freely, only on the Operator'
 - **It prints each key with the id it got**, then any of three warnings. It warns and does not refuse.
   - A Linear Ticket whose team has no stored secret with the matching variable name.
   - A Linear Ticket when sbx's policy does not allow `api.linear.app`.
-  - A Task that depends on two pull-request Tasks of one Repository that do not depend on each other.
+  - A pull-request Task that depends on two pull-request Tasks of its own Repository that do not depend on each other.
 - **A Task made from a Follow-up** is `brig task add --follow-up <id>`, which marks the Follow-up dealt with in the same act. A Follow-up is read with `brig task attachment <id>`.
 - **`brig task edit`** takes the same flags except `--project` and `--kind`.
 - **`brig task guide` and `brig task send-back`** take their text from `--message` or stdin.
@@ -1379,7 +1379,7 @@ Two, embedded in `brig` like the kits. `brig skill install` writes them to `~/.c
   - It proposes the Tasks in the chat as a short table: title, Task Kind, Repository, Ticket, dependencies, and a minimum Risk Level where it wants one.
   - It adds nothing until the Operator says so. Then it pipes the batch to `brig task add --file -` and reports each Task's id and any warning. Nothing is written to disk.
   - A Ticket is named and never copied in. When the Lead splits a Ticket into several Tasks, each description says which part the Task covers.
-  - Two pull-request Tasks of one Repository that a third depends on are put in a line.
+  - Two pull-request Tasks of one Repository are put in a line when a third pull-request Task of that Repository depends on both.
 
 ### 10.3 What the Lead may do
 
