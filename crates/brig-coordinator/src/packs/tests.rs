@@ -3,10 +3,12 @@ use std::time::SystemTime;
 
 use tokio::task::yield_now;
 
+use brig_domain::WorkerRemoval;
+
 use super::*;
 use crate::claims::tests::{cancel, release, start};
 use crate::implementing::tests::{Building, git, until};
-use crate::{Clock, ClockHands};
+use crate::{Clock, ClockHands, Door};
 
 pub struct Left {
     pub building: Building,
@@ -34,7 +36,26 @@ impl Left {
     async fn ended() -> Self {
         let left = Self::held().await;
         left.releases().await;
+        left.has_sandboxes(false).await;
         left
+    }
+
+    pub async fn has_sandboxes(&self, has: bool) {
+        let sql = "UPDATE workers SET removed_at_ms = ?1, name_freed_at_ms = ?1";
+        let pool = self.building.coordinator().store.pool();
+        let gone_at = (!has).then_some(1);
+        sqlx::query(sql).bind(gone_at).execute(pool).await.unwrap();
+    }
+
+    async fn reached(&self) -> usize {
+        let coordinator = self.building.coordinator();
+        let checkout = self.building.checkout();
+        let registered = RegisteredCheckout::at(&coordinator.clock, &checkout);
+        let store = registered.object_store().await.unwrap();
+        let recorded = coordinator.store.packs_to_tidy().await.unwrap();
+        let (candidates, _) = coordinator.candidates(&store, &recorded).await.unwrap();
+        assert_eq!(candidates.len(), 1);
+        store.reached(&candidates, None).await.unwrap().len()
     }
 
     async fn releases(&self) {
@@ -160,8 +181,11 @@ async fn the_packs_of_an_ended_task_go_and_no_other_object_does() {
         .collect();
     assert_eq!(others.len(), 1);
 
+    left.has_sandboxes(false).await;
     assert!(!left.would_go().await);
+    left.has_sandboxes(true).await;
     left.releases().await;
+    left.has_sandboxes(false).await;
     assert!(!left.tidies().await);
     assert_eq!(left.packs(), others);
     assert_eq!(left.recorded().await, [""; 0]);
@@ -182,6 +206,7 @@ async fn every_pack_of_a_claim_goes_at_once() {
     cancel(left.building.coordinator(), left.building.task)
         .await
         .unwrap();
+    left.has_sandboxes(false).await;
     left.tidies().await;
     assert_eq!(left.packs().len(), 1);
     left.is_whole();
@@ -193,7 +218,7 @@ async fn every_pack_of_a_claim_goes_at_once() {
 
 type Step = fn(&Left);
 
-const NEEDS: [(&str, Step, Step); 23] = [
+const NEEDS: [(&str, Step, Step); 33] = [
     (
         "a branch",
         |left| drop(left.git(&["branch", "x", &left.head])),
@@ -336,6 +361,86 @@ const NEEDS: [(&str, Step, Step); 23] = [
             fs::remove_file(in_git(left, "info/grafts")).unwrap();
             forget_unreachable(left);
         },
+    ),
+    (
+        "a pick that is waiting, with a very short id",
+        |left| {
+            let line = format!("pick {} y\n", &left.head[..5]);
+            write(&in_git(left, "sequencer/todo"), &line);
+        },
+        |left| fs::remove_dir_all(in_git(left, "sequencer")).unwrap(),
+    ),
+    (
+        "refs that only git can read",
+        |left| {
+            left.git(&["refs", "migrate", "--ref-format=reftable"]);
+            left.git(&["update-ref", "CHERRY_PICK_HEAD", &left.head]);
+        },
+        |left| {
+            left.git(&["update-ref", "-d", "CHERRY_PICK_HEAD"]);
+            left.git(&["refs", "migrate", "--ref-format=files"]);
+        },
+    ),
+    (
+        "an index that git doesn't know of",
+        |left| {
+            fs::copy(in_git(left, "index"), in_git(left, "mine.index")).unwrap();
+        },
+        |left| fs::remove_file(in_git(left, "mine.index")).unwrap(),
+    ),
+    (
+        "a submodule that borrows objects",
+        |left| {
+            let module = in_git(left, "modules/a/b");
+            fs::create_dir_all(&module).unwrap();
+            git(&module, &["init", "--quiet", "--bare"]);
+            let objects = format!("{}\n", left.objects().display());
+            write(&module.join("objects/info/alternates"), &objects);
+        },
+        |left| fs::remove_dir_all(in_git(left, "modules")).unwrap(),
+    ),
+    (
+        "a clone that is partial",
+        |left| drop(left.git(&["config", "extensions.partialClone", "origin"])),
+        |left| drop(left.git(&["config", "--unset", "extensions.partialClone"])),
+    ),
+    (
+        "a pack index that can't be read",
+        |left| {
+            write(&left.objects().join("pack/pack-x.idx"), "odd");
+            write(&left.objects().join("pack/pack-x.pack"), "odd");
+        },
+        |left| {
+            fs::remove_file(left.objects().join("pack/pack-x.idx")).unwrap();
+            fs::remove_file(left.objects().join("pack/pack-x.pack")).unwrap();
+        },
+    ),
+    (
+        "a file that is too large to look through",
+        |left| {
+            let large = File::create(in_git(left, "large")).unwrap();
+            large.set_len(LARGEST_TEXT + 1).unwrap();
+        },
+        |left| fs::remove_file(in_git(left, "large")).unwrap(),
+    ),
+    (
+        "a link to a directory",
+        |left| {
+            let empty = left.building.directory.path().join("empty");
+            fs::create_dir_all(&empty).unwrap();
+            std::os::unix::fs::symlink(empty, in_git(left, "elsewhere")).unwrap();
+        },
+        |left| fs::remove_file(in_git(left, "elsewhere")).unwrap(),
+    ),
+    (
+        "a file beside it that Brig did not bring",
+        |left| write(&left.pack("bitmap"), ""),
+        |left| fs::remove_file(left.pack("bitmap")).unwrap(),
+    ),
+    (
+        "a garbage collection that runs",
+        |left| write(&in_git(left, "gc.pid"), "1 here\n"),
+        |left| fs::remove_file(in_git(left, "gc.pid")).unwrap(),
     ),
     (
         "a .keep file",
@@ -512,16 +617,20 @@ async fn a_move_that_begins_while_packs_are_aside_fetches_what_it_needs_itself()
     let left = Left::ended().await;
     let building = &left.building;
     let again = async || {
+        left.has_sandboxes(true).await;
         let task = start(building.coordinator(), building.worker).await;
         assert_eq!(task, building.task);
         building.plans(&["schema"]).await;
         building.implement_first(&left.head).await.unwrap();
+        left.has_sandboxes(false).await;
     };
     assert!(left.tidies_and(again).await);
     assert_eq!(left.packs().len(), 1);
     assert_eq!(building.refs().len(), 1);
     left.is_whole();
+    left.has_sandboxes(true).await;
     left.releases().await;
+    left.has_sandboxes(false).await;
     left.tidies().await;
     assert_eq!(left.packs(), [""; 0]);
     left.is_whole();
@@ -531,15 +640,23 @@ async fn a_move_that_begins_while_packs_are_aside_fetches_what_it_needs_itself()
 async fn a_pack_stays_while_another_claim_needs_a_commit_in_it() {
     let left = Left::ended().await;
     let building = &left.building;
+    left.has_sandboxes(true).await;
     start(building.coordinator(), building.worker).await;
     building.plans(&["schema"]).await;
     building.implement_first(&left.head).await.unwrap();
     assert_eq!(left.recorded().await.len(), 1);
+    left.has_sandboxes(false).await;
     assert!(!left.would_go().await);
     let hidden = format!("refs/brig/{}/schema", building.task);
     left.git(&["update-ref", "-d", &hidden]);
     assert!(!left.would_go().await);
+    let commits = building.coordinator().store.commits_of_untidied_claims();
+    let commits: BTreeSet<_> = commits.await.unwrap().into_iter().collect();
+    let expected = [left.head.clone(), building.start.clone()];
+    assert_eq!(commits, BTreeSet::from(expected));
+    left.has_sandboxes(true).await;
     left.releases().await;
+    left.has_sandboxes(false).await;
     assert!(left.would_go().await);
 }
 
@@ -609,6 +726,16 @@ async fn a_pack_the_operator_repacked_or_replaced_is_left_alone() {
         .unwrap();
     assert!(left.would_go().await);
 
+    let bytes = fs::read(&index).unwrap();
+    fs::set_permissions(&index, fs::Permissions::from_mode(0o644)).unwrap();
+    let mut others = bytes.clone();
+    let of_the_pack = others.len() - 2 * ID_BYTES;
+    others[of_the_pack] ^= 1;
+    fs::write(&index, others).unwrap();
+    assert!(!left.would_go().await);
+    fs::write(&index, bytes).unwrap();
+    assert!(left.would_go().await);
+
     left.git(&["branch", "x", &left.head]);
     left.git(&["repack", "--quiet", "-a", "-d"]);
     left.git(&["branch", "-D", "x"]);
@@ -642,6 +769,176 @@ async fn packs_that_a_crash_left_aside_go_back_at_the_start() {
 }
 
 #[tokio::test]
+async fn packs_that_are_aside_go_back_before_the_next_look() {
+    let left = Left::ended().await;
+    let (pack, index) = (left.pack("pack"), left.pack("idx"));
+    let aside = left.objects().join("brig-checking-0123456789abcdef");
+    write(&aside.join("brig.lock"), "");
+    write(&aside.join("info/alternates"), "..\n");
+    fs::create_dir(aside.join("pack")).unwrap();
+    for file in [&index, &pack] {
+        let name = file.file_name().unwrap();
+        fs::rename(file, aside.join("pack").join(name)).unwrap();
+    }
+    let other = File::open(aside.join("brig.lock")).unwrap();
+    other.lock().unwrap();
+    put_back_what_is_aside(&left.objects()).unwrap();
+    assert!(aside.exists() && !pack.exists());
+    other.unlock().unwrap();
+    left.has_sandboxes(true).await;
+    assert!(!left.building.coordinator().tidy_up_packs().await);
+    assert!(!aside.exists() && pack.exists() && index.exists());
+    assert_eq!(left.recorded().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_pack_goes_back_when_git_used_or_fetched_it_meanwhile() {
+    let left = Left::ended().await;
+    let before = left.packs();
+    let touch = async || {
+        let aside = left.aside().unwrap().join("pack");
+        let pack = File::open(aside.join(format!("{}.pack", before[0]))).unwrap();
+        let modified_at = pack.metadata().unwrap().modified().unwrap();
+        pack.set_modified(modified_at + Duration::from_secs(1))
+            .unwrap();
+    };
+    let fetch = async || {
+        for file in fs::read_dir(left.aside().unwrap().join("pack")).unwrap() {
+            let file = file.unwrap();
+            let place = left.objects().join("pack").join(file.file_name());
+            fs::copy(file.path(), place).unwrap();
+        }
+    };
+    assert!(left.tidies_and(fetch).await);
+    assert_eq!(left.packs(), before);
+    assert_eq!(left.recorded().await.len(), 1);
+    left.is_whole();
+    let sql = "UPDATE fetched_packs SET modified_at_ms = ?1";
+    let pool = left.building.coordinator().store.pool();
+    let now = modified_at(&left.pack("pack")).unwrap().as_millisecond();
+    sqlx::query(sql).bind(now).execute(pool).await.unwrap();
+    assert!(left.tidies_and(touch).await);
+    assert_eq!(left.packs(), before);
+    left.is_whole();
+}
+
+#[tokio::test]
+async fn the_packs_stay_while_a_sandbox_of_the_checkout_exists() {
+    let left = Left::ended().await;
+    left.has_sandboxes(true).await;
+    assert!(!left.would_go().await);
+    let link = left.building.directory.path().join("link");
+    std::os::unix::fs::symlink(left.building.checkout(), &link).unwrap();
+    let pool = left.building.coordinator().store.pool();
+    let made =
+        "INSERT INTO workers (name, checkout, token_hash, port, brig_worker_version, kit_hash)
+                SELECT 'bob', ?1, zeroblob(32), 1, brig_worker_version, kit_hash FROM workers LIMIT 1";
+    sqlx::query(made)
+        .bind(link.to_str().unwrap())
+        .execute(pool)
+        .await
+        .unwrap();
+    let freed = "UPDATE workers SET removed_at_ms = 1, name_freed_at_ms = 1 WHERE name = ?1";
+    sqlx::query(freed).bind("ada").execute(pool).await.unwrap();
+    assert!(!left.would_go().await);
+    sqlx::query(freed).bind("bob").execute(pool).await.unwrap();
+    assert!(left.would_go().await);
+    assert!(
+        !left
+            .tidies_and(async || left.has_sandboxes(true).await)
+            .await
+    );
+    assert_eq!(left.packs().len(), 1);
+    left.is_whole();
+}
+
+#[tokio::test]
+async fn git_itself_finds_what_a_ref_or_a_reflog_needs() {
+    let left = Left::ended().await;
+    assert_eq!(left.reached().await, 0);
+    left.git(&["update-ref", "refs/x", &left.head]);
+    assert_eq!(left.reached().await, 1);
+    left.git(&["update-ref", "-d", "refs/x"]);
+    assert_eq!(left.reached().await, 0);
+    left.git(&["update-ref", "refs/heads/x", &left.head]);
+    left.git(&["update-ref", "refs/heads/x", &left.building.start]);
+    assert_eq!(left.reached().await, 1);
+}
+
+#[tokio::test]
+async fn the_pack_of_an_edit_to_a_large_file_holds_nothing_the_checkout_has_and_goes() {
+    let (hands, clock) = Clock::set_at(Clock::system().now());
+    let building = Building::planning(clock, &["schema"]).await;
+    let lines: String = (0..3_000)
+        .flat_map(|line| [line.to_string(), "\n".into()])
+        .collect();
+    let checkout = building.checkout();
+    for (name, text) in [("large", &*lines), ("old", "old\n")] {
+        write(&checkout.join(name), text);
+        git(&checkout, &["add", "."]);
+        git(&checkout, &["commit", "--quiet", "--message", name]);
+    }
+    git(&checkout, &["rm", "--quiet", "old"]);
+    git(
+        &checkout,
+        &["commit", "--quiet", "--message", "Without old"],
+    );
+    write(&checkout.join("mine"), "mine\n");
+    let mine = git(&checkout, &["hash-object", "-w", "mine"]);
+    let start = git(&checkout, &["rev-parse", "HEAD"]);
+    git(&building.sandbox(), &["pull", "--quiet", "origin", "main"]);
+    let edited = format!("{lines}one more\n");
+    let head = building.commits(&[("large", &edited), ("old", "old\n"), ("x", "mine\n")]);
+    let implemented = building.implement("schema", Some(&start), &head).await;
+    implemented.unwrap();
+    let left = Left::new(building, head, hands);
+    let ids = ids_in_file(&left.pack("idx")).await.unwrap();
+    assert_eq!(ids.0.len(), 3);
+    left.is_whole();
+    left.releases().await;
+    left.has_sandboxes(false).await;
+    left.git(&["prune-packed"]);
+    assert!(!left.tidies().await);
+    assert_eq!(left.packs(), [""; 0]);
+    left.git(&["cat-file", "-e", &mine]);
+    left.is_whole();
+}
+
+#[tokio::test]
+async fn a_pack_that_may_hold_what_the_checkout_had_is_not_recorded() {
+    let building = Building::of(&["schema"]).await;
+    let checkout = building.checkout();
+    write(&checkout.join("mine"), "mine\n");
+    git(&checkout, &["hash-object", "-w", "mine"]);
+    git(&checkout, &["config", "pack.window", "odd"]);
+    let head = building.commits(&[("a", "a\n"), ("x", "mine\n")]);
+    building.implement_first(&head).await.unwrap();
+    let (hands, _) = Clock::set_at(Clock::system().now());
+    let left = Left::new(building, head, hands);
+    assert_eq!(left.packs().len(), 1);
+    assert_eq!(left.recorded().await, [""; 0]);
+}
+
+#[tokio::test]
+async fn other_packs_are_read_whatever_their_index_is() {
+    let left = Left::ended().await;
+    left.git(&["-c", "pack.indexVersion=1", "repack", "--quiet"]);
+    write(&left.objects().join("pack/pack-x.idx"), "without a pack");
+    assert!(left.would_go().await);
+    let tree = left.git(&["rev-parse", "HEAD^{tree}"]);
+    let top = left.git(&["commit-tree", &tree, "-p", &left.head, "-m", "x"]);
+    let list = left.building.directory.path().join("list");
+    write(&list, &format!("{top}\n"));
+    let packed = format!(
+        "git pack-objects -q --index-version=1 .git/objects/pack/pack < '{}' && git prune-packed",
+        list.display()
+    );
+    left.git(&["-c", &format!("alias.x=!{packed}"), "x"]);
+    assert!(!left.objects().join(&top[..2]).join(&top[2..]).exists());
+    assert_eq!(left.reached().await, 1);
+}
+
+#[tokio::test]
 async fn packs_that_a_crash_left_half_deleted_go_at_the_start() {
     let left = Left::ended().await;
     let deleted = left.objects().join("tmp_objdir-brig-0123456789abcdef");
@@ -664,7 +961,14 @@ async fn the_packs_go_in_the_background() {
     let coordinator = left.building.coordinator();
     let gone = async {
         left.releases().await;
-        assert_eq!(left.packs().len(), 1);
+        let removal = WorkerRemoval {
+            name: "ada".parse().unwrap(),
+            id: None,
+            is_forced: false,
+        };
+        let removed = coordinator.remove_worker(removal, Door::Socket);
+        let id = removed.await.unwrap().id;
+        coordinator.free_worker_name(id).await.unwrap();
         until(|| left.aside().is_some()).await;
         left.hands.pass(SETTLES_WITHIN);
         until(|| left.packs().is_empty() && left.aside().is_none()).await;

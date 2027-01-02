@@ -55,18 +55,22 @@ impl Store {
 
     pub async fn commits_of_untidied_claims(&self) -> Result<Vec<String>, StoreError> {
         query_scalar!(
-            r#"WITH commits (claim_id, base, head) AS (
-                   SELECT claim_id, base, head FROM moves
-                   UNION ALL SELECT claim_id, base, head FROM changes)
-               SELECT commits.base AS "id!" FROM commits JOIN claims ON claims.id = claim_id
-                   WHERE tidied_at_ms IS NULL AND commits.base IS NOT NULL
-               UNION SELECT commits.head FROM commits JOIN claims ON claims.id = claim_id
-                   WHERE tidied_at_ms IS NULL AND commits.head IS NOT NULL
-               UNION SELECT head FROM review_worktrees
-                   WHERE deleted_at_ms IS NULL AND head IS NOT NULL
-               UNION SELECT next_head FROM review_worktrees
-                   WHERE deleted_at_ms IS NULL AND next_head IS NOT NULL"#
+            r#"SELECT base AS "id!" FROM moves JOIN claims ON claims.id = claim_id
+                   WHERE tidied_at_ms IS NULL AND base IS NOT NULL
+               UNION SELECT head FROM moves JOIN claims ON claims.id = claim_id
+                   WHERE tidied_at_ms IS NULL AND head IS NOT NULL"#
         )
+        .fetch_all(&self.reading)
+        .await
+        .map_err(StoreError::Read)
+    }
+
+    pub async fn checkouts_with_sandboxes(&self) -> Result<Vec<PathBuf>, StoreError> {
+        query!(
+            r#"SELECT DISTINCT checkout AS "checkout!" FROM workers
+               WHERE name_freed_at_ms IS NULL AND checkout IS NOT NULL"#
+        )
+        .map(|row| PathBuf::from(row.checkout))
         .fetch_all(&self.reading)
         .await
         .map_err(StoreError::Read)

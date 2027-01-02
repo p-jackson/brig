@@ -236,6 +236,7 @@ impl Coordinator {
         to_its_end(async move {
             let at = coordinator.clock.now();
             coordinator.store.free_worker_name(id, at).await?;
+            coordinator.packs_to_tidy.notify_one();
             coordinator.feed.tell(Update::Workers);
             Ok(())
         })

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT base AS \"id!\" FROM moves JOIN claims ON claims.id = claim_id\n                   WHERE tidied_at_ms IS NULL AND base IS NOT NULL\n               UNION SELECT head FROM moves JOIN claims ON claims.id = claim_id\n                   WHERE tidied_at_ms IS NULL AND head IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "moves",
+            "name": "base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "ace4d2218f7114af1bc9fd5067a6d532e5b0c4575606cd7e0be8592df3fd8bbe"
+}

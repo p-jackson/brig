@@ -16,7 +16,9 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::checkout::{git_in, path_of};
 use crate::implementing::EarlierBuild;
-use crate::packs::{FetchedPack, ObjectStore, PackName, modified_at, put_back_what_is_aside};
+use crate::packs::{
+    FetchedPack, ObjectStore, PackName, files_in, ids_in_file, modified_at, put_back_what_is_aside,
+};
 use crate::review_worktree::is_gone;
 use crate::{ChangeSize, Clock};
 
@@ -57,6 +59,11 @@ const DIFF: [&str; 6] = [
     "--ignore-submodules=none",
 ];
 
+const HARMLESS_EXTENSIONS: [(&str, &[u8]); 3] = [
+    ("extensions.partialClone", b""),
+    ("extensions.preciousObjects", b"false"),
+    ("extensions.refStorage", b"files"),
+];
 const FETCH: [&str; 8] = [
     "fetch",
     "--quiet",
@@ -105,12 +112,15 @@ pub struct Fetched<'a> {
 
 pub struct FetchedCommit<'a> {
     pub bytes: u64,
+    holds_only_what_is_new: bool,
     quarantine: Quarantine<'a>,
 }
 
 impl FetchedCommit<'_> {
     pub fn let_out(&self) -> Result<Vec<FetchedPack>, GitError> {
-        Ok(self.quarantine.let_out()?)
+        let packs = self.quarantine.let_out()?;
+        let may_be_deleted = self.holds_only_what_is_new;
+        Ok(if may_be_deleted { packs } else { Vec::new() })
     }
 }
 
@@ -219,7 +229,16 @@ impl<'a> RegisteredCheckout<'a> {
             return Err(FetchError::TooManyBytes);
         }
         fetched?;
-        Ok(FetchedCommit { bytes, quarantine })
+        let leave_out = quarantine.leave_out_what_the_checkout_has(room);
+        let left_out = self.within(LONGEST_SMALL_STEP, leave_out).await;
+        if let Err(error) = &left_out {
+            tracing::warn!(%task, %error, "a fetched pack will stay in the checkout for good");
+        }
+        Ok(FetchedCommit {
+            bytes: quarantine.bytes().map_err(GitError::from)?,
+            holds_only_what_is_new: left_out.is_ok(),
+            quarantine,
+        })
     }
 
     pub async fn finish_what_was_cut_short(&self) -> Result<(), GitError> {
@@ -296,16 +315,19 @@ impl<'a> RegisteredCheckout<'a> {
 
     pub async fn object_store(&self) -> Result<ObjectStore<'a>, GitError> {
         let find = async {
-            let mut git = self.git();
-            git.args(["config", "--type=bool", "--get"])
-                .arg("extensions.preciousObjects");
-            let set = finish(git, &b""[..], LONGEST_ANSWER).await?;
-            let is_precious = !set.found_nothing() && set.answer()? != b"false\n";
+            let mut may_be_looked_through = true;
+            for (setting, harmless) in HARMLESS_EXTENSIONS {
+                let mut git = self.git();
+                git.args(["config", "--get", setting]);
+                let set = finish(git, &b""[..], LONGEST_ANSWER).await?;
+                may_be_looked_through &=
+                    set.found_nothing() || set.answer()?.trim_ascii_end() == harmless;
+            }
             Ok(ObjectStore {
                 checkout: self.path,
                 git_directory: self.path_to(&["--git-common-dir"]).await?,
                 objects: self.objects().await?,
-                is_precious,
+                may_be_looked_through,
             })
         };
         self.within(LONGEST_SMALL_STEP, find).await
@@ -424,6 +446,37 @@ impl<'a> Quarantine<'a> {
         let git = from_the_sandbox(&git, MOST_FETCHED_FOR_A_CLAIM);
         answer(git, &b""[..], LONGEST_ANSWER).await?;
         Ok(fs::remove_dir_all(empty)?)
+    }
+
+    async fn leave_out_what_the_checkout_has(&self, room: u64) -> Result<(), GitError> {
+        let packs = self.path.join("pack");
+        let fetched = files_in(&packs, "idx")?;
+        let mut ids = String::new();
+        for index in &fetched {
+            ids.push_str(&ids_in_file(index).await?.lines());
+        }
+        let mut git = safe_git(self.checkout);
+        git.args(["cat-file", "--batch-check=%(objectname)", "--buffer"]);
+        let looked_up = answer(git, ids.as_bytes(), usize::MAX - 1).await?;
+        let new: String = String::from_utf8_lossy(&looked_up)
+            .lines()
+            .filter_map(|line| line.strip_suffix(" missing"))
+            .flat_map(|id| [id, "\n"])
+            .collect();
+        if new.len() == ids.len() {
+            return Ok(());
+        }
+        let smaller = self.path.join("new");
+        fs::create_dir(&smaller)?;
+        if !new.is_empty() {
+            let mut git = self.git();
+            git.args(["pack-objects", "--quiet", "--delta-base-offset"])
+                .arg(smaller.join("pack"));
+            let git = with_files_of_at_most(&git, room);
+            answer(git, new.as_bytes(), LONGEST_ANSWER).await?;
+        }
+        fs::remove_dir_all(&packs)?;
+        Ok(fs::rename(smaller, packs)?)
     }
 
     fn bytes(&self) -> io::Result<u64> {
@@ -690,6 +743,12 @@ fn delete_if_abandoned(quarantine: &Path) -> io::Result<()> {
 }
 
 fn from_the_sandbox(git: &process::Command, largest_file: u64) -> process::Command {
+    let mut limited = with_files_of_at_most(git, largest_file);
+    limited.env_remove("SSH_AUTH_SOCK");
+    limited
+}
+
+fn with_files_of_at_most(git: &process::Command, largest_file: u64) -> process::Command {
     let mut limited = process::Command::new("sh");
     limited
         .args(["-c", WITH_FILES_OF_AT_MOST])
@@ -702,7 +761,6 @@ fn from_the_sandbox(git: &process::Command, largest_file: u64) -> process::Comma
             None => limited.env_remove(name),
         };
     }
-    limited.env_remove("SSH_AUTH_SOCK");
     limited
 }
 
