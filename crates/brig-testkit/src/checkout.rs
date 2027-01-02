@@ -9,6 +9,7 @@ pub fn fixture_checkout(directory: &Path, origin: &str) -> Result<()> {
     fs::create_dir_all(directory)?;
     git(directory, ["init", "--quiet", "--initial-branch", "main"])?;
     git(directory, ["remote", "add", "origin", origin])?;
+    git(directory, ["config", "receive.autoGC", "false"])?;
     fs::write(directory.join("README.md"), "A fixture\n")?;
     fs::write(directory.join(".gitignore"), "/target/\n.env\n")?;
     git(directory, ["add", "."])?;
@@ -99,5 +100,21 @@ mod tests {
         let quietly = ["--quiet", "--message", "Empty"];
         git(directory.path(), [&maintained[..], &quietly].concat()).unwrap();
         assert!(packs_in(directory.path()).unwrap() < 3);
+    }
+
+    #[test]
+    fn a_push_to_a_fixture_starts_no_maintenance_there() {
+        let directory = tempfile::tempdir().unwrap();
+        let (fixture, clone) = (directory.path().join("one"), directory.path().join("two"));
+        fixture_checkout(&fixture, "nowhere").unwrap();
+        git(directory.path(), ["clone", "--quiet", "one", "two"]).unwrap();
+        leave_packs_that_git_would_merge(&fixture).unwrap();
+        commit(&clone, &[("new", "new")]).unwrap();
+        let push = ["push", "--quiet", "origin"];
+        git(&clone, [&push[..], &["HEAD:refs/heads/next"]].concat()).unwrap();
+        assert_eq!(packs_in(&fixture).unwrap(), 3);
+        git(&fixture, ["config", "receive.autoGC", "true"]).unwrap();
+        git(&clone, [&push[..], &["HEAD:refs/heads/last"]].concat()).unwrap();
+        assert!(packs_in(&fixture).unwrap() < 3);
     }
 }
