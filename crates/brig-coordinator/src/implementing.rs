@@ -145,6 +145,7 @@ pub fn not_fetched(task: TaskId, error: &GitError) -> RefusalReason {
 #[cfg(test)]
 pub mod tests {
     use std::collections::BTreeSet;
+    use std::env;
     use std::fmt::Write;
     use std::fs::{self, File, Permissions};
     use std::os::unix::fs::PermissionsExt;
@@ -173,6 +174,8 @@ pub mod tests {
     use crate::server::tests::{Served, register_repository};
     use crate::{ChangeSize, Clock, Config, Door, ImplementedChange};
 
+    const SETTINGS_OF_ALL: &str = "GIT_CONFIG_GLOBAL";
+    const RUNS_AGAIN: &str = "BRIG_TEST_RUNS_AGAIN";
     const NOWHERE: &str = "0000000000000000000000000000000000000000";
 
     pub struct Building {
@@ -922,6 +925,13 @@ pub mod tests {
             [&name, events.as_bytes(), command.as_bytes()].concat()
         }
 
+        fn held_by_the_checkout(&self) -> String {
+            let held = self.commits(&[("a", "a\n")]);
+            let fetch = ["fetch", "--quiet", "../sandbox", &held];
+            git(&self.checkout(), &fetch);
+            held
+        }
+
         fn adds_settings(&self, text: &[u8]) {
             let file = self.checkout().join(".git/config");
             let text = [&fs::read(&file).unwrap(), text].concat();
@@ -932,31 +942,55 @@ pub mod tests {
     #[tokio::test]
     async fn a_hook_in_the_settings_of_the_checkout_neither_runs_nor_stops_a_move() {
         let building = Building::of(&["schema"]).await;
-        let git_directory = building.checkout().join(".git");
-        for name in [
-            &b"plain"[..],
-            b"",
-            b"Two words",
-            b"a.b.",
-            b"x=y",
-            b"q\\\"q\\\\",
-            b"\xff\xc3",
-            b"*",
-        ] {
-            building.adds_settings(&building.hook(name));
-        }
-        building.adds_settings(b"[include]\n\tpath = included\n");
-        fs::write(git_directory.join("included"), building.hook(b"included")).unwrap();
-        building.adds_settings(b"[extensions]\n\tworktreeConfig = true\n");
-        let of_worktree = git_directory.join("config.worktree");
-        fs::write(of_worktree, building.hook(b"of a worktree")).unwrap();
-
-        let head = building.commits(&[("a", "a\n")]);
-        building.implement_first(&head).await.unwrap();
+        let held = building.held_by_the_checkout();
+        building.adds_settings(&building.hook(b"one"));
+        building.implement_first(&held).await.unwrap();
+        let newer = building.commits(&[("b", "b\n")]);
+        building.implement_first(&newer).await.unwrap();
         assert_eq!(building.refs().len(), 1);
-        building.implement_first(&building.start).await.unwrap();
         cancel(building.coordinator(), building.task).await.unwrap();
         assert_eq!(building.refs(), [""; 0]);
+        assert!(!building.ran().exists());
+    }
+
+    #[tokio::test]
+    async fn a_hook_set_for_all_repositories_does_not_run_in_the_proof() {
+        let building = Building::of(&["schema"]).await;
+        let settings = env::var_os(SETTINGS_OF_ALL).map(PathBuf::from);
+        let Some(settings) = settings.filter(|_| env::var_os(RUNS_AGAIN).is_some()) else {
+            let settings = building.directory.path().join("settings");
+            let name =
+                "implementing::tests::a_hook_set_for_all_repositories_does_not_run_in_the_proof";
+            let again = Command::new(env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(SETTINGS_OF_ALL, settings)
+                .env(RUNS_AGAIN, "")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&again.stdout);
+            assert!(
+                again.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        };
+        let held = building.held_by_the_checkout();
+        git(
+            &building.checkout(),
+            &["checkout", "--quiet", "-b", "other"],
+        );
+        let included = building.directory.path().join("included");
+        fs::write(&included, building.hook(b"only on main")).unwrap();
+        let include = format!(
+            "[includeIf \"onbranch:main\"]\n\tpath = {}\n",
+            included.display()
+        );
+        fs::write(
+            &settings,
+            [&building.hook(b"one"), include.as_bytes()].concat(),
+        )
+        .unwrap();
+        building.implement_first(&held).await.unwrap();
         assert!(!building.ran().exists());
     }
 

@@ -80,6 +80,7 @@ pub use follow_ups::FollowUp;
 pub use overview::{Overview, WaitingTask};
 pub use panes::{HoldPaneError, PaneStanding};
 pub use paths::{Paths, PathsError};
+pub use programs_off::{ListHooksError, git_without_hooks_in};
 pub use project::Project;
 pub use refusals::{RefusalRow, ShownRefusals};
 pub use repositories::{CheckRepositoryError, Repository};

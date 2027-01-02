@@ -1,7 +1,8 @@
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::{self, Read};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::thread;
@@ -1045,6 +1046,47 @@ fn the_refs_sbx_left_for_a_worker_go_and_no_others() {
     for name in left {
         assert!(git(&checkout, ["show-ref", "--verify", "--quiet", name]).is_err());
     }
+}
+
+#[test]
+fn a_hook_neither_runs_nor_keeps_the_refs_sbx_left() {
+    let home = new_home().unwrap();
+    one_live_worker(home.paths()).unwrap();
+    let checkout = home.path().join("checkouts/brig");
+    let left = "refs/sandboxes/brig-brig-1/main";
+    git(&checkout, ["update-ref", left, "HEAD"]).unwrap();
+    let ran = home.path().join("ran");
+    let fails = format!("touch '{}'; exit 1", ran.display());
+    let hook = checkout.join(".git/hooks/reference-transaction");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, format!("#!/bin/sh\n{fails}\n")).unwrap();
+    fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
+    git(&checkout, ["config", "hook.one.command", &fails]).unwrap();
+    let event = ["config", "hook.one.event", "reference-transaction"];
+    git(&checkout, event).unwrap();
+    let file = checkout.join(".git/config");
+    let settings = fs::read_to_string(&file).unwrap();
+    let too_many = "[hook \"long\"]\n\tjobs = 1\n".repeat(80_000);
+    fs::write(&file, settings.clone() + &too_many).unwrap();
+    let _coordinator = home.start_coordinator().unwrap();
+    let stand_in = SbxStandIn::new().unwrap();
+    expect_removal(&stand_in, "brig-brig-1").unwrap();
+    worker(&home, &stand_in, &["remove", "brig-1"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+warning: could not delete the refs under refs/sandboxes/brig-brig-1/ in [HOME]/checkouts/brig: could not list the hooks to switch off: it printed too much
+error: the Worker brig-1 is removed, but not all that it left behind is: run `brig worker remove brig-1` again to finish, which frees its name
+
+"#]]);
+    fs::write(&file, settings).unwrap();
+    stand_in.expect(["ls"], &saying("[]")).unwrap();
+    worker(&home, &stand_in, &["remove", "brig-1"])
+        .code(0)
+        .stdout_eq("Removed the Worker brig-1\n")
+        .stderr_eq("");
+    assert!(git(&checkout, ["show-ref", "--verify", "--quiet", left]).is_err());
+    assert!(!ran.exists());
 }
 
 #[test]
