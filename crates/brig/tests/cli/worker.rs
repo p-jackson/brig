@@ -27,7 +27,7 @@ pub const STOCK_SETTINGS: &str = r#"{
   "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "sbx-claude-hook" }] }] },
   "permissions": { "defaultMode": "bypassPermissions" }
 }"#;
-const FILES_OF_THE_KIT: [&str; 11] = [
+const FILES_OF_THE_KIT: [&str; 12] = [
     "brig-worker.yaml",
     "brig-worker.dockerfile",
     "bin/brig-worker",
@@ -37,6 +37,7 @@ const FILES_OF_THE_KIT: [&str; 11] = [
     "skills/brig-work/report.md",
     "skills/brig-work/sensitive-areas.md",
     "skills/brig-work/ticket.md",
+    "skills/brig-work/update.md",
     "skills/brig-work/verdict.md",
     "skills/brig-review-interface/SKILL.md",
 ];
