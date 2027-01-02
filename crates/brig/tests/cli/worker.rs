@@ -27,6 +27,19 @@ pub const STOCK_SETTINGS: &str = r#"{
   "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "sbx-claude-hook" }] }] },
   "permissions": { "defaultMode": "bypassPermissions" }
 }"#;
+const FILES_OF_THE_KIT: [&str; 11] = [
+    "brig-worker.yaml",
+    "brig-worker.dockerfile",
+    "bin/brig-worker",
+    "skills/brig-work/SKILL.md",
+    "skills/brig-work/open.md",
+    "skills/brig-work/pull-request.md",
+    "skills/brig-work/report.md",
+    "skills/brig-work/sensitive-areas.md",
+    "skills/brig-work/ticket.md",
+    "skills/brig-work/verdict.md",
+    "skills/brig-review-interface/SKILL.md",
+];
 const STEPS: [&[&str]; 9] = [
     &["ls", "--quiet"],
     &["create", "claude", "--name", "brig-research-1"],
@@ -260,15 +273,7 @@ Next: brig worker open research-1
     let made: Vec<_> = calls.iter().map(words).collect();
     let kit = &kit(&calls).unwrap();
     assert!(kit.starts_with(home.paths().data_directory().to_str().unwrap()));
-    for file in [
-        "brig-worker.yaml",
-        "brig-worker.dockerfile",
-        "bin/brig-worker",
-        "skills/brig-work/SKILL.md",
-        "skills/brig-work/report.md",
-        "skills/brig-work/ticket.md",
-        "skills/brig-review-interface/SKILL.md",
-    ] {
+    for file in FILES_OF_THE_KIT {
         assert!(Path::new(kit).join(file).is_file(), "{file}");
     }
     let url = format!("BRIG_COORDINATOR_URL=http://host.docker.internal:{port}");

@@ -51,8 +51,12 @@ fn the_one_brig_copied_alone_has_everything_it_needs() {
     let directory = &directories[0];
     for file in [
         "brig-work/SKILL.md",
+        "brig-work/open.md",
+        "brig-work/pull-request.md",
         "brig-work/report.md",
+        "brig-work/sensitive-areas.md",
         "brig-work/ticket.md",
+        "brig-work/verdict.md",
         "brig-review-interface/SKILL.md",
     ] {
         let skills = directory.join("kits/brig-worker/skills");

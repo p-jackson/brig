@@ -106,7 +106,7 @@ enum Kind {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Plan {
+pub struct Plan {
     change: Vec<Entry>,
 }
 
@@ -124,7 +124,7 @@ struct Entry {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Call {
+pub struct Call {
     kind: Kind,
     chosen: String,
     rejected: String,
@@ -171,13 +171,13 @@ fn told_apart(names: Vec<String>) -> (Vec<i32>, Vec<String>) {
     (listed, custom)
 }
 
-fn listed_area(name: &str) -> Option<SensitiveArea> {
+pub fn listed_area(name: &str) -> Option<SensitiveArea> {
     (1..)
         .map_while(|number| SensitiveArea::try_from(number).ok())
         .find(|&area| area_in_words(area) == name)
 }
 
-fn area_in_words(area: SensitiveArea) -> String {
+pub fn area_in_words(area: SensitiveArea) -> String {
     words(area.as_str_name(), "SENSITIVE_AREA_")
 }
 

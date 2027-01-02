@@ -45,7 +45,7 @@ Leave `files` out of a Change that is to be read whole.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Verdict {
+pub struct Verdict {
     recommendation: Recommended,
     reasons: i64,
     change: Vec<Entry>,
