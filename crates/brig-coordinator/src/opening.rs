@@ -68,7 +68,7 @@ impl Building {
         (building, heads)
     }
 
-    async fn gets_all_through(
+    pub async fn gets_all_through(
         &self,
         changes: &[&str],
         recommendation: worker::Recommendation,

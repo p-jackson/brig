@@ -4,6 +4,8 @@ use brig_domain::{Move, NewMove, Progress};
 
 use crate::claims::WorkerCallError;
 use crate::decisions::Approved;
+use crate::git::{OnOrigin, RegisteredCheckout};
+use crate::store::CheckedBase;
 use crate::workers::to_its_end;
 use crate::{Coordinator, Update};
 
@@ -29,12 +31,32 @@ impl Coordinator {
         let coordinator = Arc::clone(self);
         to_its_end(async move {
             let at = coordinator.clock.now();
-            let accepted = coordinator.store.make_move(worker, &made, at);
+            let checked = coordinator.look_for_the_base_again(worker, &made).await;
+            let store = &coordinator.store;
+            let accepted = store.make_move(worker, &made, at, checked.as_ref());
             let accepted = coordinator.answer(worker, accepted).await?;
             coordinator.tell_of_a_move(&made).await;
             Ok(accepted)
         })
         .await
+    }
+
+    async fn look_for_the_base_again(&self, worker: i64, made: &NewMove) -> Option<CheckedBase> {
+        if made.kind() != Move::Verdict {
+            return None;
+        }
+        let found = self.store.unchecked_base(worker, made.task).await;
+        let unchecked = found.unwrap_or_else(|error| {
+            tracing::error!(%error, "could not read which base is not checked");
+            None
+        })?;
+        let checkout = RegisteredCheckout::at(&self.clock, &unchecked.checkout);
+        let found = checkout.look_for(&unchecked.base, &unchecked.known_starts);
+        Some(CheckedBase {
+            was_found: found.await == OnOrigin::Yes,
+            claim: unchecked.claim,
+            base: unchecked.base,
+        })
     }
 
     async fn tell_of_a_move(&self, made: &NewMove) {

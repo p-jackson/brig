@@ -939,6 +939,7 @@ impl From<TaskChange> for host::Change {
     fn from(change: TaskChange) -> Self {
         let implemented = change.implemented;
         let is_due_again = implemented.as_ref().is_some_and(|it| it.is_due_again);
+        let is_base_unchecked = implemented.as_ref().is_some_and(|it| it.is_base_unchecked);
         let (base, head, watched_paths) = match implemented {
             None => (None, None, Vec::new()),
             Some(it) => (Some(it.base), Some(it.head), it.watched_paths),
@@ -950,6 +951,7 @@ impl From<TaskChange> for host::Change {
             base,
             head,
             is_due_again,
+            is_base_unchecked,
             watched_paths: watched_paths.into_iter().map(on_the_wire).collect(),
             stage: change.stage.map(|stage| host::Stage::from(stage).into()),
             checks: change.checks.map(|checks| host::LatestChecks {

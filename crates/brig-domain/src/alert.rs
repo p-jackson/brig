@@ -98,6 +98,8 @@ pub enum NamedCause {
     SentBack,
     /// A later Move dropped an approval of the Task.
     ApprovalDropped,
+    /// The base of the lowest Change could not be checked.
+    BaseNotChecked,
     /// A Change is not through.
     NotThrough,
 }
@@ -140,6 +142,7 @@ impl NamedCause {
                 Cause::SentBack => named.extend([Self::SentBack]),
                 Cause::ApprovalDropped => named.extend([Self::ApprovalDropped]),
                 Cause::NotThrough => named.extend([Self::NotThrough]),
+                Cause::BaseNotChecked => named.extend([Self::BaseNotChecked]),
             }
         }
         named
@@ -159,6 +162,7 @@ impl NamedCause {
             Self::SentBack => "sent back before",
             Self::ApprovalDropped => "an approval was dropped",
             Self::NotThrough => "a Change is not through",
+            Self::BaseNotChecked => "a base could not be checked",
         }
     }
 }
@@ -316,7 +320,8 @@ mod tests {
         SensitiveArea::AgentRules,
         SensitiveArea::WeakenedVerification,
     ];
-    const EVERY_CAUSE: [Cause; 10] = [
+    const EVERY_CAUSE: [Cause; 11] = [
+        Cause::BaseNotChecked,
         Cause::ApprovalDropped,
         Cause::SentBack,
         Cause::NotThrough,
@@ -397,6 +402,7 @@ mod tests {
             "Ask Grace",
             "sent back before",
             "an approval was dropped",
+            "a base could not be checked",
             "a Change is not through",
         ];
         assert_eq!(names_of(&causes), expected);

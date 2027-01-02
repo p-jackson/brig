@@ -6,6 +6,8 @@ mod board_listener;
 mod board_sessions;
 mod call_rate;
 mod changes;
+#[cfg(test)]
+mod checked_bases;
 mod checkout;
 mod claims;
 mod clock;

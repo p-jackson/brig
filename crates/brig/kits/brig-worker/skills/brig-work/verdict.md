@@ -45,7 +45,7 @@ If `brig-worker` can't reach the Coordinator, run `sleep 300` with a Bash timeou
 | `finding-open`: a finding that blocks is still open | You |
 | `rounds-exhausted`: the Change isn't through, and its checks are at round 3 or more | You |
 | A Risk Level of high, a Sensitive Area, a Judgement Call | The Coordinator, from what is declared |
-| A Watched Path, a Change that isn't through, a Task that was sent back, an approval that was dropped | The Coordinator |
+| A Watched Path, a Change that isn't through, a Task that was sent back, an approval that was dropped, a base that could not be checked against `origin` | The Coordinator |
 
 With any one of them it is `review-first`. A cause is a fact, and not for you to weigh: how good the work is doesn't outweigh it. Checks that were `none` and an interface review that `could-not-run` are no causes. They go in the reasons.
 

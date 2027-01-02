@@ -24,6 +24,12 @@ pub struct RecordedCommits {
     /// one below has now, or because it is the lowest now and another was built as the
     /// lowest last.
     pub is_due_again: bool,
+    /// Whether it is the lowest and the Coordinator has found its base neither on the default branch
+    /// of `origin` nor at the head of a pull request of a dependency.
+    pub is_base_unchecked: bool,
+    /// Whether the Coordinator has looked for its base. It has not for one that was recorded before
+    /// the Coordinator checked bases.
+    pub was_base_looked_for: bool,
 }
 
 /// What the last accepted checks Move on a Change said.
@@ -338,6 +344,8 @@ pub mod tests {
             head: commit(head),
             fingerprint: fingerprint.into(),
             is_due_again: false,
+            is_base_unchecked: false,
+            was_base_looked_for: true,
         });
     }
 

@@ -61,6 +61,9 @@ pub async fn changes_of_claim(
 ) -> Result<Vec<ChangeProgress>, sqlx::Error> {
     let rows = query!(
         r#"SELECT key, declared AS "declared: Json<ChangeValues>", base, head, fingerprint,
+               (SELECT was_found FROM checked_bases
+                WHERE claim_id = changes.claim_id AND base = changes.base)
+                   AS "was_base_found: bool",
                built_as_lowest AS "built_as_lowest: bool",
                EXISTS (SELECT 1 FROM watched_path_matches
                        WHERE claim_id = changes.claim_id AND change_key = changes.key)
@@ -83,7 +86,10 @@ pub async fn changes_of_claim(
                     None => row.built_as_lowest,
                     Some(head) => head.as_ref() == Some(&base),
                 };
+                let is_to_be_found = head_below.is_none() && is_on_what_is_below;
                 Some(RecordedCommits {
+                    is_base_unchecked: is_to_be_found && row.was_base_found != Some(true),
+                    was_base_looked_for: row.was_base_found.is_some(),
                     is_due_again: !is_on_what_is_below,
                     base,
                     head: head.parse().map_err(undecodable)?,

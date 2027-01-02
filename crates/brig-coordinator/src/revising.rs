@@ -16,7 +16,7 @@ use crate::{Task, TaskChange};
 const LOW: worker::RiskLevel = worker::RiskLevel::Low;
 
 impl Building {
-    async fn revises(&self, changes: Vec<PlannedChange>) -> Result<Accepted, WorkerCallError> {
+    pub async fn revises(&self, changes: Vec<PlannedChange>) -> Result<Accepted, WorkerCallError> {
         let attachment = self.attach(AttachmentLabel::Plan).await;
         let made = plan(self.task, attachment, changes);
         self.coordinator().make_move(self.worker, made).await

@@ -152,6 +152,8 @@ fn make_checkouts(directory: &Path) {
         let clone = ["clone", "--quiet", "--no-local", "--no-tags", "--template="];
         let of_the_start = ["--single-branch", "--branch", "c0", from, name];
         git(directory, &[&clone[..], &of_the_start].concat());
+        let (head, c0) = ("refs/remotes/origin/HEAD", "refs/remotes/origin/c0");
+        git(&directory.join(name), &["symbolic-ref", head, c0]);
         let settings = directory.join(name).join(".git/config");
         let mut text = fs::read_to_string(&settings).unwrap();
         for (worker, _) in WORKERS.iter().filter(|(_, of)| *of == Some(repository)) {
@@ -162,6 +164,14 @@ fn make_checkouts(directory: &Path) {
             text.push_str(&remote);
         }
         fs::write(settings, text).unwrap();
+    }
+}
+
+fn comes_from(table: &str, request: &Request) -> bool {
+    match request {
+        Request::Implement(_) => true,
+        Request::Verdict(_) => table == "checked_bases",
+        _ => false,
     }
 }
 
@@ -536,8 +546,8 @@ impl Driven {
             ("fetched_packs", true) => {
                 is_own_claim() && matches!(request, Request::Implement(_) | Request::Report(_))
             }
-            ("watched_path_matches", _) => {
-                is_a_move && is_own_claim() && matches!(request, Request::Implement(_))
+            ("watched_path_matches" | "checked_bases", _) => {
+                is_a_move && is_own_claim() && comes_from(table, request)
             }
             _ => false,
         }

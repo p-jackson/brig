@@ -175,6 +175,7 @@ fn why_it_waits(causes: &BTreeSet<Cause>) -> String {
         (Cause::SentBack, "you sent it back before"),
         (Cause::ApprovalDropped, "your approval was dropped"),
         (Cause::WatchedPath, "a Watched Path matched"),
+        (Cause::BaseNotChecked, "a base could not be checked"),
         (Cause::NotThrough, "a Change is not through"),
     ];
     let found = found.into_iter();
@@ -570,6 +571,10 @@ mod tests {
             (
                 &[Cause::WatchedPath, Cause::ApprovalDropped],
                 "Review first: your approval was dropped, a Watched Path matched",
+            ),
+            (
+                &[Cause::NotThrough, Cause::BaseNotChecked],
+                "Review first: a base could not be checked, a Change is not through",
             ),
             (
                 &[Cause::WatchedPath, Cause::SentBack],

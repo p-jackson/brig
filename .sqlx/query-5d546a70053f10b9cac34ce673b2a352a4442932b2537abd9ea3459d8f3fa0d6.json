@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO checked_bases (claim_id, base, was_found) VALUES (?1, ?2, ?3)\n         ON CONFLICT DO UPDATE SET was_found = excluded.was_found WHERE was_found = 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5d546a70053f10b9cac34ce673b2a352a4442932b2537abd9ea3459d8f3fa0d6"
+}

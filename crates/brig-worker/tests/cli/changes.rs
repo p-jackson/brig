@@ -306,6 +306,7 @@ fn the_host_side_reads_the_changes_as_json_with_who_wrote_each_text() {
       "base": null,
       "head": null,
       "is_due_again": false,
+      "is_base_unchecked": false,
       "watched_paths": [],
       "checks": null,
       "required_reviews": [

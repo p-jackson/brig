@@ -370,13 +370,26 @@ The skill chooses where a Task's work starts, always from `origin` and never fro
 
 ### Implement
 
-- **The base is the Worker's word, checked for shape.**
+- **The base is the Worker's word, and the Coordinator checks it.**
   - The Coordinator fetches the head by id into the Change's hidden ref, inside the call. A failed fetch is a Refusal the Worker may retry.
   - The base must be an ancestor of the head.
   - For a Change above another, the base must be the recorded head of the one below. When a lower Change moves, the ones above fall due again by this rule alone.
-  - For the first Change the base is whatever the Worker says, unless it holds commits that an implement Move under the same Claim gave to another Change, a dropped one included: no Change's own diff would show them. The Refusal names the base to give.
+  - For the first Change the base has to be one of [the starting points](#starting-point). The Coordinator takes it as checked when it is
+    - a commit of `origin`'s default branch, the newest one or any before it;
+    - or the recorded head of a pull request that a dependency in the same Repository opened, of any Change in its stack. That counts for every head recorded for that pull request, so also for one that a later Task updated;
+    - or a base that was checked before under the same Claim. It stays checked when its branch is merged, squashed or forced elsewhere.
+  - **What `origin` is** the Coordinator takes from the Operator's checkout alone: the branch that `refs/remotes/origin/HEAD` names there, and where that one's `refs/remotes/origin/` ref is. It asks nothing of a Worker's Sandbox for it. Replace refs and grafts don't count, and neither does a tag or a branch that only bears the name of one of those refs. It doesn't ask `origin` itself, because it holds no credentials and has no SSH agent. So it knows what the Operator's last fetch or `brig worker add` in that checkout brought, and nothing newer.
+  - **A base that is shown to be wrong is refused,** and the Refusal names the base to give. It is wrong when it isn't checked and holds commits that an implement Move under the same Claim gave to another Change, a dropped one included, or all that one gave to the Change itself: no Change's own diff would show them. The base it names is where the lowest of those builds began, so it isn't refused in turn.
+  - **Any other base is accepted as not checked.** The checkout may only be older than the Worker's clone, or the look may have taken longer than three seconds or failed, as it does when git can't compare the two. A look that failed shows nothing, and never leads to a Refusal. Then nothing is shown to be wrong. The work goes on, and "the base could not be checked" is [a cause](#verdict) for the Operator's review.
+  - **It is looked for again at the Verdict,** so a checkout that has learned of the base by then takes the cause away.
+  - **Work from before the Coordinator checked bases** has one that nobody looked for. Nothing is said about it. It is looked for at the next Verdict, like any other.
+  - The check is for the Change that is the first now. One that a revised split puts first needs an implement Move that says its base, which is checked like any other, and the cause doesn't stay for a Change that was dropped.
 - **The Change's own diff** is base to head. The answer names the Watched Paths that matched, their labels and the files.
-- **The limit.** A Worker could name a later base to hide a file. Watched Paths catch misjudgement.
+- **The limit.** A Worker can't hide a file behind a base of its own and still get a Verdict of "open": such a base is refused or sends the Task to the Operator. What is left:
+  - A later base than the one it built on is accepted when `origin`'s default branch holds it. So whoever can push to that branch can hide a commit there, a Worker with such access included, and the commit may be gone from the branch again.
+  - The head of a dependency's pull request is accepted whether or not it is the top one or still open. What is below it went through that Task's own Verdict.
+  - When the checkout knows an older `origin` than the Worker, an honest base is sent to the Operator too. One that holds an earlier build of the same Claim, because `origin` has merged it by now, is even refused until the checkout knows of that. The Worker goes on with the base that the Refusal names.
+  - None of it holds back a Worker that opens pull requests without asking.
 - **Before the Verdict only commands that do not push may run:** plain git, or `gh stack init`, `add` and `rebase --no-trunk`. Plain `gh stack rebase` is never used before the Verdict, because it would move a Task onto a newer `main` in the middle of its work.
 
 ### Checks
@@ -428,6 +441,7 @@ The skill chooses where a Task's work starts, always from `origin` and never fro
 | Watched Path | The Coordinator | yes |
 | The Task was sent back before | The Coordinator | |
 | An approval was dropped | The Coordinator | |
+| The base of the first Change could not be checked | The Coordinator | |
 | A Change is not through | The Coordinator | |
 
 - **Through.** A Change is through when it has a current implement Move, checks that passed or found none on its head, and a current Self-review in which every required result passes.
@@ -826,6 +840,7 @@ Every value in [the limits](#75-limits) that is not one of the first five keys i
 The Coordinator runs git against a Repository's registered checkout, and nothing else of the Operator's.
 
 - **Fetching.** Inside an implement or report Move it fetches the reported commit by id from the Sandbox, through the `sbx` binary, into a hidden ref named by Task and Change (for example `refs/brig/<task>/<change>`, and `refs/brig/<task>/report` for a report's commit). Only a fetch by id leaves no stray refs. A Move whose commit cannot be fetched is refused as "try again".
+- **Never from `origin`.** It reads what the checkout knows of `origin` to check [the base of a first Change](#implement), and changes none of it.
 - **Never branches,** and nothing is fetched into the Operator's own working repository.
 - **The fetch works only while the Sandbox runs.** The Worker's request is in flight at that moment, so it does.
 - **Path check.** It lists the paths a Change's own diff touches and matches them against the Watched Paths.
@@ -872,7 +887,7 @@ An Alert is a desktop notification the Coordinator raises by running a command f
 - **What does not raise one.** Finished work: a pull request opened unattended and a report handed in are never announced. Every other Refusal. A refused "open" Verdict. "Approved, not yet opened". Nothing is sent to the Lead.
 - **Fixed words and host-written text only.** The causes shown are the twelve fixed Sensitive Area names, Watched Path labels and the Judgement Call kind. A Sensitive Area that a repository's own instructions define is shown as "a repository-defined Sensitive Area". A stuck Worker's reason is never in an Alert.
   - The causes are in the order of [the Verdict's table](#verdict), with "A Change is not through" last. Sensitive Areas are in the order of [their list](#sensitive-areas), by the name in bold there, and a repository-defined one comes after them. Labels are in the order of their characters without regard to case, so one that starts with an accented letter comes after `z`. Of two that differ in case alone, the one with the capital is first.
-  - The others are in fixed words: "a high Risk Level", "a product Judgement Call" or "a design Judgement Call", "a criterion not met", "a blocking finding left open", "rounds exhausted", "sent back before", "an approval was dropped" and "a Change is not through".
+  - The others are in fixed words: "a high Risk Level", "a product Judgement Call" or "a design Judgement Call", "a criterion not met", "a blocking finding left open", "rounds exhausted", "sent back before", "an approval was dropped", "a base could not be checked" and "a Change is not through".
   - What several Changes share is named and counted once, and so is a label that reads the same as a Sensitive Area's name. A dropped Change still gives its causes. However many areas a repository defines, they are one cause here.
 - **The words.** The four titles are fixed and never cut. The body's parts are joined with ` · ` in the order the table gives, and the causes with `, `.
   - Control characters are removed from each part first, and so are characters that are not drawn or that change the direction of the text.
@@ -1781,6 +1796,7 @@ Observed in the trials and not stated elsewhere in this spec.
 Each is stated where it belongs in this spec; they are gathered here for the slicing.
 
 - A steered Worker can push and open a pull request at any time.
+- A base that is newer than what the checkout knows of `origin` sends an honest Task to the Operator.
 - A Worker has the Operator's whole Claude account.
 - Usage is lost when an export is refused or the Coordinator is down, with no sign in the Session, and a request cut off in the middle of an answer is recorded nowhere.
 - A single tool call longer than 15 minutes reads as silent.

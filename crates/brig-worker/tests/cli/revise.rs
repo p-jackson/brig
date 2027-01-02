@@ -180,7 +180,7 @@ fn a_base_that_holds_a_dropped_change_is_refused_with_the_base_to_give() {
     builder.attach("evidence").unwrap();
     let refused = builder.implements("web", "6", &["--base", &schema]);
     let expected = format!(
-        "refused: out of order: the base holds commits of another Change: `base`: Change \
+        "refused: out of order: the base holds commits that an earlier implement Move gave to a Change: `base`: Change \
          `schema`: the base to give is {}\nAccepted next: implement\n",
         builder.start
     );

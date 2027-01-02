@@ -63,7 +63,7 @@ impl HostService for WithTrouble {
         Ok(Response::new(GetStatusResponse {
             version: "0.1.0".into(),
             commit: "a-commit".into(),
-            protocol_version: 20,
+            protocol_version: 21,
             uptime_ms: Some(61_000),
             alert_command: AlertCommandStanding::Worked.into(),
             needs_you: self.is_read.then(NeedsYou::default),
@@ -99,7 +99,7 @@ fn a_database_that_cannot_be_read_hides_nothing_else_and_exits_1() {
 Needs you: not known, because the Coordinator could not read the database: the Coordinator's log says why
 
 Version: [VERSION] (a-commit)
-Protocol version: 20
+Protocol version: 21
 Up for: 1m 1s
 Alerts: the command worked when it last ran
 Lead's skills: not installed: run `brig skill install`
@@ -118,7 +118,7 @@ error: the Coordinator could not read the database: the Coordinator's log says w
   "needs_you_failure": "could not read the database: the Coordinator's log says why",
   "version": "[VERSION]",
   "commit": "a-commit",
-  "protocol_version": 20,
+  "protocol_version": 21,
   "uptime_ms": 61000,
   "alert_command": "worked",
   "lead_skills": "not_installed"
@@ -159,7 +159,7 @@ fn a_running_coordinator_is_shown() {
 Needs you: nothing
 
 Version: [VERSION] ([COMMIT])
-Protocol version: 20
+Protocol version: 21
 Up for: [..]s
 Alerts: none sent since the Coordinator started: `brig alert test` sends a sample
 Lead's skills: not installed: run `brig skill install`
@@ -192,7 +192,7 @@ fn json_holds_the_same() {
   },
   "version": "[VERSION]",
   "commit": "[COMMIT]",
-  "protocol_version": 20,
+  "protocol_version": 21,
   "uptime_ms": [..],
   "alert_command": "not_run",
   "lead_skills": "not_installed",

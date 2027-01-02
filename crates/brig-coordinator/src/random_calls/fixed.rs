@@ -476,7 +476,7 @@ fn a_move_that_drops_an_approval_ends_what_it_allowed_and_marks_the_claim() {
         sequence.does(ADA, build('a', Some(0), 1));
         sequence.does(ADA, verdict(Recommendation::ReviewFirst, &[('a', 1)]));
         sequence.host_side(HostSide::Approves, 1);
-        let on_nothing = build('a', Some(2), 1);
+        let on_nothing = build('a', Some(9), 1);
         sequence.is_refused(ADA, on_nothing, RefusalReason::BaseNotAnAncestor);
         sequence.calls(ADA, &[], Request::NextTask(NextTaskRequest::default()));
         assert!(sequence.world.held_claim(ADA).unwrap().approved().is_some());

@@ -1011,6 +1011,10 @@ message Change {
   repeated LatestReview reviews = 10;
   // The reviewers a Self-review of it needs.
   repeated Reviewer required_reviews = 11;
+  // Whether it is the lowest and the Coordinator looked for its base and found it
+  // neither on the default branch of `origin` nor at the head of a pull request of a
+  // dependency. That is a cause for the Operator's review.
+  bool is_base_unchecked = 12;
 }
 
 // What the last checks Move on a Change said.
@@ -1381,6 +1385,10 @@ enum Cause {
   CAUSE_SENT_BACK = 9;
   // The Coordinator knows that a Move under this Claim dropped the Operator's approval.
   CAUSE_APPROVAL_DROPPED = 10;
+  // The Coordinator found the base of the lowest Change neither on the default branch
+  // of `origin` nor at the head of a pull request of a dependency. What it knows of
+  // `origin` may be old.
+  CAUSE_BASE_NOT_CHECKED = 11;
 }
 
 // What a Worker recommends to do with the Changes of its Task.

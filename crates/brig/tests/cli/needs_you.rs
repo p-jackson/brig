@@ -186,7 +186,7 @@ Needs you:
   2 rows of Refusals that you have not seen
 
 Version: [VERSION] ([COMMIT])
-Protocol version: 20
+Protocol version: 21
 Up for: 16m[..]
 Alerts: [..]
 Lead's skills: not installed: run `brig skill install`

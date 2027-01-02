@@ -13,7 +13,14 @@ pub fn fixture_checkout(directory: &Path, origin: &str) -> Result<()> {
     fs::write(directory.join("README.md"), "A fixture\n")?;
     fs::write(directory.join(".gitignore"), "/target/\n.env\n")?;
     git(directory, ["add", "."])?;
-    git(directory, ["commit", "--quiet", "--message", "Start"])
+    git(directory, ["commit", "--quiet", "--message", "Start"])?;
+    knows_origin_as_it_is(directory)
+}
+
+fn knows_origin_as_it_is(checkout: &Path) -> Result<()> {
+    let (head, main) = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    git(checkout, ["update-ref", main, "HEAD"])?;
+    git(checkout, ["symbolic-ref", head, main])
 }
 
 pub const SANDBOX_UPLOAD: [&str; 2] = ["fixture-upload", "of-a-sandbox"];

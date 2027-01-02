@@ -233,6 +233,7 @@ impl TaskChange {
                 head: commits.head.to_string(),
                 size,
                 is_due_again: commits.is_due_again,
+                is_base_unchecked: commits.is_base_unchecked && commits.was_base_looked_for,
                 watched_paths,
             }),
         }
@@ -290,6 +291,9 @@ pub struct ImplementedChange {
     /// Whether it needs another implement Move, because its base is not the head that the Change
     /// below it has now, or because it is the lowest now and another was built as the lowest last.
     pub is_due_again: bool,
+    /// Whether it is the lowest and the Coordinator looked for its base and found it neither on the
+    /// default branch of `origin` nor at the head of a pull request of a dependency.
+    pub is_base_unchecked: bool,
     /// The Watched Paths that matched a file of its own diff in any implement Move on it.
     pub watched_paths: Vec<MatchedPath>,
 }

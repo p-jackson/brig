@@ -6,8 +6,7 @@ use std::{process, thread};
 
 use anyhow::{Context, Result};
 use brig_testkit::{
-    BrigHome, LiveWorker, RunningCoordinator, fixture_checkout, git,
-    live_workers_with_no_repository, one_live_worker,
+    BrigHome, LiveWorker, RunningCoordinator, git, live_workers_with_no_repository, one_live_worker,
 };
 use snapbox::cmd::Command;
 use snapbox::str;
@@ -207,7 +206,12 @@ impl AgentWithAClone {
         let coordinator = start(&home)?;
         home.brig(["project", "add", "web"]).assert().code(0);
         let clone = home.path().join("clone");
-        fixture_checkout(&home.path().join("origin"), "nowhere")?;
+        git(
+            home.path(),
+            ["clone", "--quiet", "checkouts/brig", "origin"],
+        )?;
+        let origin = home.path().join("origin");
+        git(&origin, ["config", "receive.autoGC", "false"])?;
         git(home.path(), ["clone", "--quiet", "origin", "clone"])?;
         Ok(Self {
             home,

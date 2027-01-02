@@ -25,7 +25,7 @@ const MOST_TRIES_TO_SHORTEN: u32 = 5_000;
 const LONGEST_SHORTENING: u32 = 60 * 1000;
 const SEQUENCES_LOOKED_AT: usize = 200;
 const LEAST_REACHED: usize = 5;
-const FAR_FROM_THE_START: [&str; 35] = [
+const FAR_FROM_THE_START: [&str; 36] = [
     "no longer held",
     "a Move made again",
     "claimed with a dependency",
@@ -41,6 +41,7 @@ const FAR_FROM_THE_START: [&str; 35] = [
     "a Verdict to review first",
     "a Verdict on a Change that is not through",
     "a Verdict whose causes were dropped",
+    "a Verdict on a base that could not be checked",
     "a held Wait",
     "Waits of two Workers at once",
     "a Wait that ends an older one",

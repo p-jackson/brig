@@ -36,6 +36,8 @@ const WITH_FILES_OF_AT_MOST: &str = r#"ulimit -c 0; ulimit -f "$0"; exec "$@""#;
 const BETWEEN_LOOKS: Duration = Duration::from_millis(2);
 const LOOKS_BEFORE_IT_IS_KILLED: usize = 500;
 pub const OF_A_REPORT: &str = "report";
+const HEAD_OF_ORIGIN: &str = "refs/remotes/origin/HEAD";
+const BRANCHES_OF_ORIGIN: &str = "refs/remotes/origin/";
 pub const QUARANTINE: &str = "tmp_objdir-brig-";
 pub const LOCK: &str = "brig.lock";
 const SETTINGS: [&str; 11] = [
@@ -96,7 +98,7 @@ pub enum FetchError {
     #[error("the base is not an ancestor of the head")]
     BaseNotAnAncestor,
     #[error("the base holds commits of the Change {}", .0.change)]
-    BaseHoldsAnotherChange(EarlierBuild),
+    BaseHoldsAChange(EarlierBuild),
     #[error("the diff is too large to read")]
     TooLarge,
     #[error("the Claim has no room for what it holds")]
@@ -105,7 +107,21 @@ pub enum FetchError {
     Git(#[from] GitError),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnOrigin {
+    Yes,
+    No,
+    NotKnown,
+}
+
+pub struct LowestChange<'a> {
+    pub known_starts: &'a [CommitId],
+    pub builds_of_others: &'a [EarlierBuild],
+    pub own_builds: &'a [EarlierBuild],
+}
+
 pub struct Fetched<'a> {
+    pub was_base_found: Option<bool>,
     pub fingerprint: String,
     pub files: Vec<u8>,
     pub size: ChangeSize,
@@ -185,20 +201,98 @@ impl<'a> RegisteredCheckout<'a> {
         base: &CommitId,
         head: &CommitId,
         room: u64,
-        builds_of_others: &[EarlierBuild],
+        lowest: Option<&LowestChange<'_>>,
     ) -> Result<Fetched<'a>, FetchError> {
-        let fetched = self.bring_in(worker, task, head, room).await?;
-        let read = fetched.quarantine.read(base, head, builds_of_others);
+        let look = async {
+            match lowest {
+                Some(lowest) => Some(self.look_for(base, lowest.known_starts).await),
+                None => None,
+            }
+        };
+        let (fetched, found) = tokio::join!(self.bring_in(worker, task, head, room), look);
+        let fetched = fetched?;
+        let lowest = lowest.filter(|_| found == Some(OnOrigin::No));
+        let read = fetched.quarantine.read(base, head, lowest);
         let (fingerprint, files, size) = tokio::select! {
             read = read => read?,
             () = self.clock.sleep(LONGEST_READ) => return Err(FetchError::TooLarge),
         };
         Ok(Fetched {
+            was_base_found: found.map(|found| found == OnOrigin::Yes),
             fingerprint,
             files,
             size,
             head: fetched,
         })
+    }
+
+    pub async fn look_for(&self, base: &CommitId, known_starts: &[CommitId]) -> OnOrigin {
+        if known_starts.contains(base) {
+            return OnOrigin::Yes;
+        }
+        let look = self.within(LONGEST_SMALL_STEP, self.is_on_default_branch(base));
+        match look.await {
+            Ok(true) => OnOrigin::Yes,
+            Ok(false) => OnOrigin::No,
+            Err(error) => {
+                let checkout = self.path.display();
+                tracing::warn!(%checkout, %error, "could not look for a base on `origin`");
+                OnOrigin::NotKnown
+            }
+        }
+    }
+
+    async fn is_on_default_branch(&self, commit: &CommitId) -> Result<bool, GitError> {
+        let mut git = self.git();
+        git.args(["symbolic-ref", "--quiet", HEAD_OF_ORIGIN]);
+        let named = finish(git, &b""[..], LONGEST_ANSWER).await?;
+        if named.found_nothing() {
+            return Ok(false);
+        }
+        let named = named.answer()?;
+        let named = String::from_utf8_lossy(&named);
+        let branch = named.trim_end_matches('\n');
+        if !branch.starts_with(BRANCHES_OF_ORIGIN) {
+            return Ok(false);
+        }
+        self.leads_to(branch, commit).await
+    }
+
+    async fn leads_to(&self, name: &str, commit: &CommitId) -> Result<bool, GitError> {
+        let Some(newest) = self.commit_of(name).await? else {
+            return Ok(false);
+        };
+        let mut git = self.git();
+        git.args(["cat-file", "-e", commit.as_str()]);
+        let there = finish(git, &b""[..], LONGEST_ANSWER).await?;
+        if there.found_nothing() {
+            return Ok(false);
+        }
+        there.answer()?;
+        let mut git = self.git();
+        git.env("GIT_GRAFT_FILE", "/dev/null").args([
+            "merge-base",
+            "--is-ancestor",
+            commit.as_str(),
+            newest.as_str(),
+        ]);
+        finish(git, &b""[..], LONGEST_ANSWER).await?.yes_or_no()
+    }
+
+    async fn commit_of(&self, name: &str) -> Result<Option<CommitId>, GitError> {
+        let mut git = self.git();
+        git.args(["for-each-ref", "--format=%(refname) %(objectname)", name]);
+        let listed = finish(git, &b""[..], LONGEST_ANSWER).await?;
+        let refs = String::from_utf8_lossy(&listed.stdout);
+        let id = refs.lines().find_map(|line| {
+            let (found, id) = line.split_once(' ')?;
+            (found == name).then(|| id.parse().ok())?
+        });
+        if id.is_some() || (listed.status.success() && listed.stderr.is_empty()) {
+            Ok(id)
+        } else {
+            Err(listed.failure())
+        }
     }
 
     pub async fn fetch_alone(
@@ -513,7 +607,7 @@ impl<'a> Quarantine<'a> {
         &self,
         base: &CommitId,
         head: &CommitId,
-        builds_of_others: &[EarlierBuild],
+        lowest: Option<&LowestChange<'_>>,
     ) -> Result<(String, Vec<u8>, ChangeSize), FetchError> {
         if !self.is_a_commit(head).await? {
             return Err(FetchError::HeadNotACommit);
@@ -521,8 +615,14 @@ impl<'a> Quarantine<'a> {
         if !self.is_a_commit(base).await? || !self.is_ancestor(base, head).await? {
             return Err(FetchError::BaseNotAnAncestor);
         }
-        if let Some(held) = self.first_held_by(base, builds_of_others).await? {
-            return Err(FetchError::BaseHoldsAnotherChange(held.clone()));
+        if let Some(lowest) = lowest {
+            let mut earlier = self.first_held_by(base, lowest.builds_of_others).await?;
+            if earlier.is_none() {
+                earlier = self.last_whole_in(base, lowest.own_builds).await?;
+            }
+            if let Some(earlier) = earlier {
+                return Err(FetchError::BaseHoldsAChange(earlier.clone()));
+            }
         }
         let mut git = self.git();
         git.args(DIFF)
@@ -555,18 +655,35 @@ impl<'a> Quarantine<'a> {
             if starts_above.contains(build.base.as_str()) {
                 continue;
             }
-            if self.is_known_ancestor(base.as_str(), &build.base).await? {
+            let starts_above_it = self.is_known_ancestor(base.as_str(), &build.base);
+            if starts_above_it.await? == Some(true) {
                 starts_above.insert(build.base.as_str());
                 continue;
             }
             let latest = builds.iter().find(|latest| latest.change == build.change);
             let latest_base = latest.map_or(&build.base, |latest| &latest.base);
             for shared in self.last_shared(base, &build.head).await? {
-                if !self.is_known_ancestor(&shared, &build.base).await?
-                    && !self.is_known_ancestor(&shared, latest_base).await?
+                if self.is_known_ancestor(&shared, &build.base).await? == Some(false)
+                    && self.is_known_ancestor(&shared, latest_base).await? == Some(false)
                 {
                     return Ok(Some(build));
                 }
+            }
+        }
+        Ok(None)
+    }
+
+    async fn last_whole_in<'b>(
+        &self,
+        base: &CommitId,
+        builds: &'b [EarlierBuild],
+    ) -> Result<Option<&'b EarlierBuild>, GitError> {
+        for build in builds.iter().filter(|build| build.head != build.base) {
+            let (base_of_it, head) = (&build.base, build.head.as_str());
+            if self.is_known_ancestor(head, base).await? == Some(true)
+                && self.is_known_ancestor(base.as_str(), base_of_it).await? == Some(false)
+            {
+                return Ok(Some(build));
             }
         }
         Ok(None)
@@ -580,11 +697,15 @@ impl<'a> Quarantine<'a> {
         Ok(shared.lines().map(Into::into).collect())
     }
 
-    async fn is_known_ancestor(&self, one: &str, other: &CommitId) -> Result<bool, GitError> {
+    async fn is_known_ancestor(
+        &self,
+        one: &str,
+        other: &CommitId,
+    ) -> Result<Option<bool>, GitError> {
         let mut git = self.git();
         git.args(["merge-base", "--is-ancestor", one, other.as_str()]);
         let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
-        Ok(done.status.success())
+        Ok(done.yes_or_no().ok())
     }
 
     async fn is_a_commit(&self, id: &CommitId) -> Result<bool, GitError> {
@@ -598,12 +719,7 @@ impl<'a> Quarantine<'a> {
     async fn is_ancestor(&self, base: &CommitId, head: &CommitId) -> Result<bool, GitError> {
         let mut git = self.git();
         git.args(["merge-base", "--is-ancestor", base.as_str(), head.as_str()]);
-        let done = finish(git, &b""[..], LONGEST_ANSWER).await?;
-        match done.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(done.failure()),
-        }
+        finish(git, &b""[..], LONGEST_ANSWER).await?.yes_or_no()
     }
 
     async fn fingerprint(&self, base: &CommitId, head: &CommitId) -> Result<String, GitError> {
@@ -806,6 +922,14 @@ impl Done {
 
     pub fn found_nothing(&self) -> bool {
         self.status.code() == Some(1)
+    }
+
+    fn yes_or_no(&self) -> Result<bool, GitError> {
+        match self.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(self.failure()),
+        }
     }
 
     pub fn answer(self) -> Result<Vec<u8>, GitError> {

@@ -23,6 +23,7 @@ pub const WORKERS: [(&str, Option<usize>); 5] = [
 ];
 pub const PENDING: usize = 4;
 const ON_EVERY_TASK: char = 'd';
+const ORIGIN: usize = 0;
 const MOST_CHANGES_OF_A_CLAIM: usize = 48;
 
 #[derive(Debug, Clone)]
@@ -118,6 +119,7 @@ pub struct Claim {
     keys: usize,
     built_as_lowest: Option<String>,
     builds: Vec<Build>,
+    starts: BTreeSet<usize>,
     pub last_move: Option<Request>,
     pub verdict: Option<Verdict>,
     pub sent_back: Option<SentBack>,
@@ -364,6 +366,7 @@ impl Claim {
             keys: 0,
             built_as_lowest: None,
             builds: vec![],
+            starts: [ORIGIN].into(),
             last_move: None,
             verdict: None,
             sent_back: None,
@@ -390,7 +393,8 @@ impl Claim {
     }
 
     fn has_only_dropped_causes(&self) -> bool {
-        let is_a_cause_now = self.changes.iter().any(Change::is_a_cause);
+        let is_a_cause_now =
+            self.is_base_unchecked() || self.changes.iter().any(Change::is_a_cause);
         let has_a_mark = self.sent_back.is_some() || self.was_approval_dropped;
         self.has_cause() && !has_a_mark && !is_a_cause_now
     }
@@ -492,11 +496,27 @@ impl Claim {
         self.sent_back.is_some()
             || self.was_approval_dropped
             || self.first_due().is_some()
+            || self.is_base_unchecked()
             || self
                 .changes
                 .iter()
                 .chain(&self.dropped)
                 .any(Change::is_a_cause)
+    }
+
+    fn is_base_unchecked(&self) -> bool {
+        let lowest = self.changes.first().filter(|_| self.is_current(0));
+        let base = lowest.and_then(|it| it.built).map(|(base, _)| base);
+        base.is_some_and(|base| !self.starts.contains(&base))
+    }
+
+    fn holds_an_earlier_build(&self, base: usize, change: &str) -> bool {
+        let own = self.builds.iter().filter(|it| it.change == change);
+        let mut own = own.filter(|it| it.head != it.base);
+        let holds_its_own = own
+            .any(|it| commits::is_built_on(base, it.head) && !commits::is_built_on(it.base, base));
+        let is_checked = self.starts.contains(&base);
+        !is_checked && (holds_its_own || self.holds_another_change(base, change))
     }
 
     fn holds_another_change(&self, base: usize, change: &str) -> bool {
@@ -961,6 +981,7 @@ impl World {
             ..Worker::default()
         };
         self.claims.push(Claim::new(worker, task));
+        self.look_for_starts();
         Expected::Holds {
             task,
             is_newly_claimed: true,
@@ -1320,6 +1341,27 @@ impl World {
         }
     }
 
+    fn look_for_starts(&mut self) {
+        for index in 0..self.claims.len() {
+            let task = self.task(self.claims[index].task).unwrap();
+            let in_its_repository = |id: &&i64| {
+                let dependency = self.task(**id).unwrap();
+                dependency.new.repository == task.new.repository
+            };
+            let dependencies = task.new.depends_on.iter().filter(in_its_repository);
+            let urls: BTreeSet<_> = dependencies
+                .flat_map(|id| &self.task(*id).unwrap().pull_requests)
+                .map(|it| &it.url)
+                .collect();
+            let all = self.tasks.iter().flat_map(|task| &task.pull_requests);
+            let followed = all.filter(|it| urls.contains(&it.url));
+            let starts: Vec<_> = followed
+                .map(|it| commits::index_of(&it.head).unwrap())
+                .collect();
+            self.claims[index].starts.extend(starts);
+        }
+    }
+
     fn refused_for_its_build(
         &self,
         index: usize,
@@ -1343,7 +1385,7 @@ impl World {
             .zip(base)
             .is_some_and(|(head, base)| commits::is_built_on(head, base));
         let hides = below.is_none()
-            && base.is_some_and(|base| claim.holds_another_change(base, &built.change));
+            && base.is_some_and(|base| claim.holds_an_earlier_build(base, &built.change));
         refused_for([
             (is_elsewhere, RefusalReason::BaseNotTheHeadBelow),
             (head.is_none(), RefusalReason::NotFetched),
@@ -1512,6 +1554,7 @@ impl World {
     fn recommends(&mut self, index: usize, given: &VerdictRequest) {
         let claim = &self.claims[index];
         let is_through = claim.first_due().is_none();
+        let is_base_unchecked = claim.is_base_unchecked();
         let was_sent_back = claim.sent_back.is_some();
         let was_approval_dropped = claim.was_approval_dropped;
         let says_none = !given.changes.iter().any(states_a_cause);
@@ -1538,6 +1581,9 @@ impl World {
         }
         if !is_through {
             self.reach("a Verdict on a Change that is not through");
+        }
+        if is_base_unchecked {
+            self.reach("a Verdict on a base that could not be checked");
         }
         if was_sent_back {
             self.reach("another Verdict after a send-back");
@@ -1597,6 +1643,7 @@ impl World {
         let pull_requests = in_order.collect();
         self.complete(index);
         self.task_mut(task).pull_requests = pull_requests;
+        self.look_for_starts();
         self.reach("a Task completed with pull requests");
         if is_approved {
             self.reach("approved pull requests");

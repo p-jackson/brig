@@ -165,7 +165,7 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
     let revised = commit(clone, &[(".envrc", "use nix\n")]).unwrap();
     builder.attach("evidence").unwrap();
     builder.uploads().unwrap();
-    let implemented = builder.implements("schema", "4", &["--base", &schema]);
+    let implemented = builder.implements("schema", "4", &["--base", start]);
     implemented.code(0);
     builder.runs(&["next"]).code(0).stdout_eq(format!(
         "accepted\n...\n\
@@ -176,7 +176,7 @@ fn a_worker_implements_its_changes_and_the_host_side_sees_them() {
              Stage: checks\n    \
              Risk Level: low\n    \
              Touches the interface: no\n    \
-             Base: {schema}\n    \
+             Base: {start}\n    \
              Head: {revised}\n    \
              Reviews needed: code, security\n  \
            api\n    \
@@ -230,6 +230,7 @@ Attachments:
       "base": "[..]",
       "head": "[..]",
       "is_due_again": false,
+      "is_base_unchecked": false,
       "watched_paths": [
         {
           "pattern": ".github/workflows/**",
@@ -244,6 +245,7 @@ Attachments:
         },
 ...
       "is_due_again": true,
+      "is_base_unchecked": false,
       "watched_paths": [],
 ...
 "#]]);

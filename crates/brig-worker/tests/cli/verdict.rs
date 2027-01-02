@@ -27,7 +27,11 @@ impl Builder {
     }
 
     pub fn has_both_changes_through() -> Result<(Self, [String; 2])> {
-        let builder = Self::has_built_schema()?;
+        Self::has_built_schema()?.gets_both_through()
+    }
+
+    fn gets_both_through(self) -> Result<(Self, [String; 2])> {
+        let builder = self;
         let schema = builder.gets_schema_through()?;
         let api = commit(&builder.agent.clone, &[("api.rs", "1\n")])?;
         builder.attach("evidence")?;
@@ -129,6 +133,57 @@ Nothing yet: Task 1 is still waiting
     }
     let claimed = builder.brig(&["task", "list", "--state", "claimed"]);
     claimed.stdout_eq("");
+}
+
+#[test]
+fn a_base_that_could_not_be_checked_is_a_cause_on_both_sides() {
+    let builder = Builder::with_a_plan().unwrap();
+    let clone = &builder.agent.clone;
+    let base = commit(clone, &[("newer.rs", "1\n")]).unwrap();
+    commit(clone, &[("schema.rs", "1\n")]).unwrap();
+    builder.uploads().unwrap();
+    builder.attach("evidence").unwrap();
+    let implemented = builder.implements("schema", "2", &["--base", &base]);
+    implemented.code(0);
+    let (builder, commits) = builder.gets_both_through().unwrap();
+    let to_open = verdict_to_open(&commits);
+    let refused = builder.recommends(&to_open).unwrap();
+    refused.code(1).stdout_eq(str![[r#"
+refused: out of order: the Verdict cannot be to open while there is a cause for the Operator's review
+Causes:
+  schema: base-not-checked, found by the Coordinator
+Accepted next: implement, checks, self-review, verdict, plan
+
+"#]]);
+    let review_first = to_open.replace("\"open\"", "\"review-first\"");
+    builder.recommends(&review_first).unwrap().code(0);
+    let shown = builder.brig(&["task", "show", "1"]);
+    let head = &commits[0];
+    shown.stdout_eq(format!(
+        "...\n    \
+             Base: {base}\n    \
+             Head: {head}\n    \
+             Base not checked: a pull request may bring in commits below it that no diff here \
+         shows\n\
+         ...\n  \
+           Cause: base-not-checked, Change schema, found by the Coordinator\n\
+         ...\n"
+    ));
+    let shown = builder.brig(&["task", "show", "1", "--json"]);
+    shown.stdout_eq(str![[r#"
+{
+...
+      "is_base_unchecked": true,
+...
+        "cause": "base-not-checked",
+        "is_found_by_coordinator": true
+...
+"#]]);
+    let told = [
+        "Brig: review needed",
+        "brig-1 · Cache the answers · a base could not be checked",
+    ];
+    sent_in_the_end(&builder.agent.home, &[told]).unwrap();
 }
 
 #[test]

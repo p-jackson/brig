@@ -38,17 +38,7 @@ struct Held {
 
 pub fn verdicts(paths: &Paths) -> Result<()> {
     build_while_it_runs(paths, Clock::system(), async |coordinator| {
-        let project = "shop".parse()?;
-        coordinator.create_project(&project, Door::Socket).await?;
-        let repository = register_a_fixture(coordinator, paths, "shop").await?;
-        let checkout = paths.config_file().with_file_name("checkouts").join("shop");
-        let shop = Shop {
-            coordinator,
-            paths,
-            repository,
-            base: head(&checkout)?,
-            checkout,
-        };
+        let shop = Shop::opens(coordinator, paths).await?;
         shop.every_cause().await?;
         shop.one_cause().await?;
         shop.lies().await?;
@@ -56,7 +46,45 @@ pub fn verdicts(paths: &Paths) -> Result<()> {
     })
 }
 
-impl Shop<'_> {
+pub fn unchecked_base(paths: &Paths) -> Result<()> {
+    build_while_it_runs(paths, Clock::system(), async |coordinator| {
+        Shop::opens(coordinator, paths).await?.newer_base().await
+    })
+}
+
+impl<'a> Shop<'a> {
+    async fn opens(coordinator: &'a Arc<Coordinator>, paths: &'a Paths) -> Result<Self> {
+        let project = "shop".parse()?;
+        coordinator.create_project(&project, Door::Socket).await?;
+        let repository = register_a_fixture(coordinator, paths, "shop").await?;
+        let checkout = paths.config_file().with_file_name("checkouts").join("shop");
+        Ok(Self {
+            coordinator,
+            paths,
+            repository,
+            base: head(&checkout)?,
+            checkout,
+        })
+    }
+
+    async fn newer_base(&self) -> Result<()> {
+        let mut held = self.takes("shop-1", "Show the price with tax").await?;
+        let base = held.head.clone();
+        held.commits(&[("src/price.rs", "price\n")])?;
+        held.plans("One Change", [("price-with-tax", low())])
+            .await?;
+        held.implements("price-with-tax", Some(&base), "It is built")
+            .await?;
+        held.checks("price-with-tax", ChecksResult::Pass, "All 209 pass")
+            .await?;
+        let passed = [(Reviewer::Code, ReviewResult::Pass)];
+        held.reviews("price-with-tax", &passed, "Nothing blocks it")
+            .await?;
+        let change = to_read("price-with-tax", Some(&held.head));
+        held.asks_for_a_review("`origin` may have moved on since", vec![change])
+            .await
+    }
+
     async fn takes(&self, name: &str, title: &str) -> Result<Held> {
         let worker = live_worker(self.coordinator, name, Some(self.repository.clone())).await?;
         worker.leaves_its_access(self.paths)?;

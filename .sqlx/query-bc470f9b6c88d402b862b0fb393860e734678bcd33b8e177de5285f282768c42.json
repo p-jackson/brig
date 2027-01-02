@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT key, declared AS \"declared: Json<ChangeValues>\", base, head, fingerprint,\n               built_as_lowest AS \"built_as_lowest: bool\",\n               EXISTS (SELECT 1 FROM watched_path_matches\n                       WHERE claim_id = changes.claim_id AND change_key = changes.key)\n                   AS \"is_watched!: bool\"\n           FROM changes WHERE claim_id = ?1 AND dropped_by IS NULL ORDER BY position",
+  "query": "SELECT key, declared AS \"declared: Json<ChangeValues>\", base, head, fingerprint,\n               (SELECT was_found FROM checked_bases\n                WHERE claim_id = changes.claim_id AND base = changes.base)\n                   AS \"was_base_found: bool\",\n               built_as_lowest AS \"built_as_lowest: bool\",\n               EXISTS (SELECT 1 FROM watched_path_matches\n                       WHERE claim_id = changes.claim_id AND change_key = changes.key)\n                   AS \"is_watched!: bool\"\n           FROM changes WHERE claim_id = ?1 AND dropped_by IS NULL ORDER BY position",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,19 @@
         }
       },
       {
-        "name": "built_as_lowest: bool",
+        "name": "was_base_found: bool",
         "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "checked_bases",
+            "name": "was_found"
+          }
+        }
+      },
+      {
+        "name": "built_as_lowest: bool",
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "is_watched!: bool",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": "Expression"
       }
@@ -85,9 +96,10 @@
       true,
       true,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "2c039536132daebf2ed40f20b90dc5a23c523ba5a7f73f754a5b46d5dd73e947"
+  "hash": "bc470f9b6c88d402b862b0fb393860e734678bcd33b8e177de5285f282768c42"
 }

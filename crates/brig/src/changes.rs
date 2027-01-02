@@ -18,6 +18,7 @@ pub struct Change {
     base: Option<String>,
     head: Option<String>,
     is_due_again: bool,
+    is_base_unchecked: bool,
     watched_paths: Vec<WatchedPath>,
     checks: Option<Checks>,
     required_reviews: Vec<&'static str>,
@@ -157,6 +158,7 @@ impl From<host::Change> for Change {
             base: change.base,
             head: change.head,
             is_due_again: change.is_due_again,
+            is_base_unchecked: change.is_base_unchecked,
             watched_paths: watched_paths(&change.worker, change.watched_paths),
             key: change.key,
         }
@@ -193,6 +195,12 @@ pub fn print_change(out: &mut impl Write, mark: &Mark, change: &Change) -> io::R
     if let (Some(base), Some(head)) = (&change.base, &change.head) {
         writeln!(out, "    Base: {base}")?;
         writeln!(out, "    Head: {head}")?;
+    }
+    if change.is_base_unchecked {
+        writeln!(
+            out,
+            "    Base not checked: a pull request may bring in commits below it that no diff here shows"
+        )?;
     }
     if change.is_due_again {
         writeln!(out, "    Due again: what is below it has changed")?;
