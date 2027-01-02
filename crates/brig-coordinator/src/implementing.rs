@@ -93,7 +93,8 @@ impl Coordinator {
         let (claim, bytes) = (found.source.claim, fetched.head.bytes);
         self.store.count_fetched(claim, bytes).await?;
         let let_out = fetched.head.let_out();
-        let_out.map_err(|error| refusing(not_fetched(task, &error).into()))?;
+        let packs = let_out.map_err(|error| refusing(not_fetched(task, &error).into()))?;
+        self.store.record_packs(claim, &packs).await?;
         let keep = checkout.keep(task, change.as_str(), &head);
         let at = self.clock.now();
         let store = &self.store;

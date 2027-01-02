@@ -131,6 +131,7 @@ async fn run_on<B: Future<Output = ()>>(
         never = coordinator.send_alerts() => never,
         never = coordinator.tell_when_panes_are_known() => never,
         () = tidy_up => Ok(()),
+        never = coordinator.tidy_up_packs_when_told() => never,
     };
     coordinator.let_the_last_alert_go().await;
     coordinator.record_stop(run).await;

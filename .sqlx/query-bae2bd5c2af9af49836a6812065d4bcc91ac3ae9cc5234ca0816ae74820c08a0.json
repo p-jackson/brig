@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH commits (claim_id, base, head) AS (\n                   SELECT claim_id, base, head FROM moves\n                   UNION ALL SELECT claim_id, base, head FROM changes)\n               SELECT commits.base AS \"id!\" FROM commits JOIN claims ON claims.id = claim_id\n                   WHERE tidied_at_ms IS NULL AND commits.base IS NOT NULL\n               UNION SELECT commits.head FROM commits JOIN claims ON claims.id = claim_id\n                   WHERE tidied_at_ms IS NULL AND commits.head IS NOT NULL\n               UNION SELECT head FROM review_worktrees\n                   WHERE deleted_at_ms IS NULL AND head IS NOT NULL\n               UNION SELECT next_head FROM review_worktrees\n                   WHERE deleted_at_ms IS NULL AND next_head IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "changes",
+            "name": "base"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "bae2bd5c2af9af49836a6812065d4bcc91ac3ae9cc5234ca0816ae74820c08a0"
+}

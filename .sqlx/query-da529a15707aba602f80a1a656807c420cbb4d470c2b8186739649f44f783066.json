@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT fetched_packs.id, fetched_packs.name, modified_at_ms, workers.checkout AS \"checkout!\"\n               FROM fetched_packs JOIN claims ON claims.id = fetched_packs.claim_id\n                   JOIN workers ON workers.id = claims.worker_id\n               WHERE claims.tidied_at_ms IS NOT NULL AND workers.checkout IS NOT NULL\n               ORDER BY workers.checkout, fetched_packs.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fetched_packs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "fetched_packs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "modified_at_ms",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "fetched_packs",
+            "name": "modified_at_ms"
+          }
+        }
+      },
+      {
+        "name": "checkout!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workers",
+            "name": "checkout"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "da529a15707aba602f80a1a656807c420cbb4d470c2b8186739649f44f783066"
+}

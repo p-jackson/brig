@@ -26,6 +26,7 @@ mod moves;
 #[cfg(test)]
 mod opening;
 mod overview;
+mod packs;
 mod panes;
 mod paths;
 mod project;

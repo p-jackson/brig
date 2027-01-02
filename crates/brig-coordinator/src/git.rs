@@ -12,10 +12,11 @@ use brig_domain::{CommitId, TaskId, sandbox_name};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::checkout::{git_in, path_of};
 use crate::implementing::EarlierBuild;
+use crate::packs::{FetchedPack, ObjectStore, PackName, modified_at, put_back_what_is_aside};
 use crate::review_worktree::is_gone;
 use crate::{ChangeSize, Clock};
 
@@ -32,8 +33,8 @@ const WITH_FILES_OF_AT_MOST: &str = r#"ulimit -c 0; ulimit -f "$0"; exec "$@""#;
 const BETWEEN_LOOKS: Duration = Duration::from_millis(2);
 const LOOKS_BEFORE_IT_IS_KILLED: usize = 500;
 pub const OF_A_REPORT: &str = "report";
-const QUARANTINE: &str = "tmp_objdir-brig-";
-const LOCK: &str = "brig.lock";
+pub const QUARANTINE: &str = "tmp_objdir-brig-";
+pub const LOCK: &str = "brig.lock";
 const SETTINGS: [&str; 11] = [
     "core.alternateRefsPrefixes=refs/heads refs/remotes refs/tags",
     "core.hooksPath=/dev/null",
@@ -108,13 +109,19 @@ pub struct FetchedCommit<'a> {
 }
 
 impl FetchedCommit<'_> {
-    pub fn let_out(&self) -> Result<(), GitError> {
+    pub fn let_out(&self) -> Result<Vec<FetchedPack>, GitError> {
         Ok(self.quarantine.let_out()?)
     }
 }
 
 #[derive(Default)]
-pub struct Fetches(Mutex<BTreeSet<i64>>);
+pub struct Fetches(Mutex<InFlight>);
+
+#[derive(Default)]
+struct InFlight {
+    workers: BTreeSet<i64>,
+    begun: u64,
+}
 
 pub struct OneFetch<'a> {
     of: &'a Fetches,
@@ -123,17 +130,29 @@ pub struct OneFetch<'a> {
 
 impl Fetches {
     pub fn begin(&self, worker: i64) -> Option<OneFetch<'_>> {
-        let mut workers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        workers
-            .insert(worker)
-            .then(|| OneFetch { of: self, worker })
+        let mut in_flight = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        in_flight.workers.insert(worker).then(|| {
+            in_flight.begun += 1;
+            OneFetch { of: self, worker }
+        })
+    }
+
+    pub fn begun(&self) -> u64 {
+        let in_flight = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        in_flight.begun
+    }
+
+    pub fn if_none_since<T>(&self, begun: u64, act: impl FnOnce() -> T) -> Option<T> {
+        let in_flight = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_quiet = in_flight.workers.is_empty() && in_flight.begun == begun;
+        is_quiet.then(act)
     }
 }
 
 impl Drop for OneFetch<'_> {
     fn drop(&mut self) {
-        let mut workers = self.of.0.lock().unwrap_or_else(PoisonError::into_inner);
-        workers.remove(&self.worker);
+        let mut in_flight = self.of.0.lock().unwrap_or_else(PoisonError::into_inner);
+        in_flight.workers.remove(&self.worker);
     }
 }
 
@@ -203,11 +222,14 @@ impl<'a> RegisteredCheckout<'a> {
         Ok(FetchedCommit { bytes, quarantine })
     }
 
-    pub async fn delete_abandoned_fetches(&self) -> Result<(), GitError> {
+    pub async fn finish_what_was_cut_short(&self) -> Result<(), GitError> {
         let objects = self.within(LONGEST_SMALL_STEP, self.objects()).await?;
+        put_back_what_is_aside(&objects)?;
         for entry in fs::read_dir(objects)? {
             let entry = entry?;
-            if entry.file_type()?.is_dir() && is_quarantine(&entry.file_name().to_string_lossy()) {
+            if entry.file_type()?.is_dir()
+                && is_named(&entry.file_name().to_string_lossy(), QUARANTINE)
+            {
                 delete_if_abandoned(&entry.path())?;
             }
         }
@@ -269,16 +291,33 @@ impl<'a> RegisteredCheckout<'a> {
     }
 
     async fn objects(&self) -> Result<PathBuf, GitError> {
+        self.path_to(&["--git-path", "objects"]).await
+    }
+
+    pub async fn object_store(&self) -> Result<ObjectStore<'a>, GitError> {
+        let find = async {
+            let mut git = self.git();
+            git.args(["config", "--type=bool", "--get"])
+                .arg("extensions.preciousObjects");
+            let set = finish(git, &b""[..], LONGEST_ANSWER).await?;
+            let is_precious = !set.found_nothing() && set.answer()? != b"false\n";
+            Ok(ObjectStore {
+                checkout: self.path,
+                git_directory: self.path_to(&["--git-common-dir"]).await?,
+                objects: self.objects().await?,
+                is_precious,
+            })
+        };
+        self.within(LONGEST_SMALL_STEP, find).await
+    }
+
+    async fn path_to(&self, place: &[&str]) -> Result<PathBuf, GitError> {
         let mut git = self.git();
-        git.args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ]);
-        let objects = answer(git, &b""[..], LONGEST_ANSWER).await?;
-        let objects = objects.strip_suffix(b"\n").unwrap_or(&objects);
-        Ok(path_of(objects).into())
+        git.args(["rev-parse", "--path-format=absolute"])
+            .args(place);
+        let path = answer(git, &b""[..], LONGEST_ANSWER).await?;
+        let path = path.strip_suffix(b"\n").unwrap_or(&path);
+        Ok(path_of(path).into())
     }
 }
 
@@ -291,9 +330,7 @@ struct Quarantine<'a> {
 
 impl<'a> Quarantine<'a> {
     fn inside(checkout: &'a Path, objects: &Path) -> io::Result<Self> {
-        let mut bits = [0; 8];
-        getrandom::fill(&mut bits)?;
-        let path = objects.join(format!("{QUARANTINE}{:016x}", u64::from_ne_bytes(bits)));
+        let path = objects.join(new_name(QUARANTINE)?);
         fs::create_dir(&path)?;
         let lock = File::create(path.join(LOCK))?;
         lock.try_lock()?;
@@ -533,9 +570,9 @@ impl<'a> Quarantine<'a> {
         Ok(format!("{id}-{digest}"))
     }
 
-    fn let_out(&self) -> io::Result<()> {
+    fn let_out(&self) -> io::Result<Vec<FetchedPack>> {
         let packs = match fs::read_dir(self.path.join("pack")) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             packs => packs?,
         };
         let mut files: Vec<PathBuf> = packs
@@ -548,13 +585,23 @@ impl<'a> Quarantine<'a> {
         files.sort_by_key(|file| file.extension().is_some_and(|extension| extension == "idx"));
         let packs = self.objects.join("pack");
         fs::create_dir_all(&packs)?;
+        let mut let_out = Vec::new();
         for file in files {
             let kept = packs.join(file.file_name().unwrap_or_default());
-            if !kept.exists() {
-                fs::rename(&file, kept)?;
+            if kept.exists() {
+                continue;
+            }
+            fs::rename(&file, &kept)?;
+            if kept
+                .extension()
+                .is_some_and(|extension| extension == "pack")
+                && let Some(name) = PackName::of_file(&kept)
+            {
+                let modified_at = modified_at(&kept)?;
+                let_out.push(FetchedPack { name, modified_at });
             }
         }
-        Ok(())
+        Ok(let_out)
     }
 }
 
@@ -619,8 +666,14 @@ pub fn safe_git(directory: &Path) -> process::Command {
     git
 }
 
-fn is_quarantine(name: &str) -> bool {
-    let bits = name.strip_prefix(QUARANTINE);
+pub fn new_name(prefix: &str) -> io::Result<String> {
+    let mut bits = [0; 8];
+    getrandom::fill(&mut bits)?;
+    Ok(format!("{prefix}{:016x}", u64::from_ne_bytes(bits)))
+}
+
+pub fn is_named(name: &str, prefix: &str) -> bool {
+    let bits = name.strip_prefix(prefix);
     bits.is_some_and(|bits| bits.len() == 16 && bits.chars().all(|bit| bit.is_ascii_hexdigit()))
 }
 
@@ -757,6 +810,40 @@ pub async fn finish(
         stderr,
         input_held_a_nul,
     })
+}
+
+pub async fn converse<T>(
+    mut git: process::Command,
+    tell: impl AsyncFnOnce(&mut ChildStdin) -> Result<(), GitError>,
+    hear: impl AsyncFnOnce(ChildStdout) -> Result<T, GitError>,
+) -> Result<T, GitError> {
+    git.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut running = Running::start(git)?;
+    let pipes = running.child.stdin.take().zip(running.child.stdout.take());
+    let (mut stdin, stdout) = pipes.ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
+    let stderr = running.child.stderr.take();
+    let (status, (), heard, stderr) = tokio::try_join!(
+        async { Ok(running.child.wait().await?) },
+        async move {
+            match tell(&mut stdin).await {
+                Err(GitError::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                told => told,
+            }
+        },
+        hear(stdout),
+        read_the_end(stderr),
+    )?;
+    running.has_ended();
+    let done = Done {
+        status,
+        stdout: Vec::new(),
+        stderr,
+        input_held_a_nul: false,
+    };
+    done.answer()?;
+    Ok(heard)
 }
 
 async fn send(

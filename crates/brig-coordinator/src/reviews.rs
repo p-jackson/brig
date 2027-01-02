@@ -297,6 +297,7 @@ impl Coordinator {
             coordinator.feed.tell(Update::Task(task));
             coordinator.tidy_up_refs(Some(task)).await;
             coordinator.tidy_up_worktrees(Some(task)).await;
+            coordinator.packs_to_tidy.notify_one();
             let mut left = coordinator.leftovers().await?.into_iter();
             Ok(DeletedLeftover {
                 remaining_ref,
@@ -602,6 +603,7 @@ impl Coordinator {
         loop {
             self.worktrees_to_tidy.notified().await;
             self.tidy_up_worktrees(None).await;
+            self.packs_to_tidy.notify_one();
         }
     }
 
