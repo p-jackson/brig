@@ -1,10 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitStatus, Stdio};
-use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, wa
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, watch};
 
 use crate::checkout::{git_in, path_of};
 use crate::implementing::EarlierBuild;
@@ -129,12 +128,18 @@ impl FetchedCommit<'_> {
 }
 
 #[derive(Default)]
-pub struct Fetches(Mutex<InFlight>);
+pub struct Fetches(watch::Sender<InFlight>);
 
 #[derive(Default)]
 struct InFlight {
-    workers: BTreeSet<i64>,
+    workers: BTreeMap<i64, Step>,
     begun: u64,
+}
+
+#[derive(PartialEq, Eq)]
+enum Step {
+    Fetching,
+    Fetched,
 }
 
 pub struct OneFetch<'a> {
@@ -144,29 +149,49 @@ pub struct OneFetch<'a> {
 
 impl Fetches {
     pub fn begin(&self, worker: i64) -> Option<OneFetch<'_>> {
-        let mut in_flight = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        in_flight.workers.insert(worker).then(|| {
-            in_flight.begun += 1;
-            OneFetch { of: self, worker }
-        })
+        let has_begun = self.0.send_if_modified(|in_flight| {
+            let is_alone = !in_flight.workers.contains_key(&worker);
+            if is_alone {
+                in_flight.workers.insert(worker, Step::Fetching);
+                in_flight.begun += 1;
+            }
+            is_alone
+        });
+        has_begun.then_some(OneFetch { of: self, worker })
+    }
+
+    pub async fn what_is_fetched_is_done_with(&self, worker: i64) {
+        let is_done = |in_flight: &InFlight| {
+            let step = in_flight.workers.get(&worker);
+            step != Some(&Step::Fetched)
+        };
+        let _ = self.0.subscribe().wait_for(is_done).await;
     }
 
     pub fn begun(&self) -> u64 {
-        let in_flight = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        in_flight.begun
+        self.0.borrow().begun
     }
 
     pub fn if_none_since<T>(&self, begun: u64, act: impl FnOnce() -> T) -> Option<T> {
-        let in_flight = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let in_flight = self.0.borrow();
         let is_quiet = in_flight.workers.is_empty() && in_flight.begun == begun;
         is_quiet.then(act)
     }
 }
 
+impl OneFetch<'_> {
+    pub fn is_fetched(&self) {
+        self.of.0.send_modify(|in_flight| {
+            in_flight.workers.insert(self.worker, Step::Fetched);
+        });
+    }
+}
+
 impl Drop for OneFetch<'_> {
     fn drop(&mut self) {
-        let mut in_flight = self.of.0.lock().unwrap_or_else(PoisonError::into_inner);
-        in_flight.workers.remove(&self.worker);
+        self.of.0.send_modify(|in_flight| {
+            in_flight.workers.remove(&self.worker);
+        });
     }
 }
 

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use brig_domain::{AttachmentId, FollowUpFilter, TaskId};
 
 use crate::{ChangeError, Coordinator, Door, ReadError, Update};
@@ -26,19 +28,24 @@ impl Coordinator {
     }
 
     /// Marks a Follow-up as dealt with, or takes the mark away with the Task it names, and records
-    /// it. One that stands so already is left as it is, and nothing is recorded.
+    /// it. One that stands so already is left as it is, and nothing is recorded. Once begun this runs
+    /// to its end, also when the caller stops waiting for it.
     pub async fn mark_follow_up(
-        &self,
+        self: &Arc<Self>,
         id: AttachmentId,
         is_dealt_with: bool,
         door: Door,
     ) -> Result<(), ChangeError> {
-        let at = self.clock.now();
-        let marked = self.store.mark_follow_up(id, is_dealt_with, at, door);
-        if let Some(task) = marked.await? {
-            self.feed.tell(Update::Task(task));
-        }
-        Ok(())
+        self.to_its_end(move |coordinator| async move {
+            let at = coordinator.clock.now();
+            let store = &coordinator.store;
+            let marked = store.mark_follow_up(id, is_dealt_with, at, door);
+            if let Some(task) = marked.await? {
+                coordinator.tell(Update::Task(task));
+            }
+            Ok(())
+        })
+        .await
     }
 }
 

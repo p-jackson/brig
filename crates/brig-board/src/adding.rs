@@ -115,9 +115,8 @@ async fn add_task(cx: &Cx, Form(sent): Form<Sent>) -> Result<Response> {
         Ok(tasks) => tasks,
         Err(words) => return (StatusCode::BAD_REQUEST, words).into_response(cx),
     };
-    let coordinator = coordinator(cx).clone();
-    let added = tokio::spawn(async move { coordinator.add_tasks(&tasks, Door::Board).await });
-    match added.await? {
+    let added = coordinator(cx).add_tasks(&tasks, Door::Board).await;
+    match added {
         Ok(_) => see_other(address.added(id)).into_response(cx),
         Err(ChangeError::FollowUpDealtWith(_)) => see_other(address.adding(id)).into_response(cx),
         Err(error @ ChangeError::Store(_)) => Ok(logged(Err(error))?),

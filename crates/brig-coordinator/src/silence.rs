@@ -8,7 +8,8 @@ use jiff::Timestamp;
 use tokio::sync::Notify;
 
 use crate::clock::Moment;
-use crate::{Clock, Coordinator, Update};
+use crate::feed::Unstored;
+use crate::{Clock, Coordinator};
 
 const SHORTEST_SLEEP: Duration = Duration::from_secs(1);
 const LONGEST_BETWEEN_LOOKS: Duration = Duration::from_secs(60);
@@ -200,7 +201,7 @@ impl Coordinator {
                     }
                     if silent != silent_now {
                         silent = silent_now;
-                        self.feed.tell(Update::Silence);
+                        self.feed.tell_unstored(Unstored::Silence);
                         self.alerts.look_again();
                     }
                 }
@@ -226,6 +227,7 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
+    use crate::Update;
     use crate::claims::WorkerCallError;
     use crate::claims::tests::{
         add, execute, hand_in_a_report, live, next, release, served_as, start,

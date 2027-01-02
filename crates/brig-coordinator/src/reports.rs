@@ -1,20 +1,24 @@
 use brig_domain::NewMove;
 use brig_proto::worker::{Refusal, RefusalReason};
 
-use crate::Coordinator;
 use crate::claims::WorkerCallError;
 use crate::git::{FetchError, OF_A_REPORT, RegisteredCheckout};
 use crate::implementing::{not_fetched, reason_for, refused};
 use crate::moves::Accepted;
 use crate::store::BegunReport;
+use crate::to_its_end::ToItsEnd;
 
-impl Coordinator {
-    pub(crate) async fn fetch_and_hand_in(
+impl ToItsEnd {
+    pub async fn fetch_and_hand_in(
         &self,
         worker: i64,
         made: &NewMove,
     ) -> Result<Accepted, WorkerCallError> {
         let task = made.task;
+        let earlier = self.fetches.what_is_fetched_is_done_with(worker);
+        if self.while_awaited(earlier).await.is_none() {
+            return Err(RefusalReason::NotFetched.into());
+        }
         let begun = self.store.begin_report(worker, made, self.clock.now());
         let (source, accepted_next) = match begun.await? {
             BegunReport::Accepted => return Ok(Accepted::default()),
@@ -25,12 +29,15 @@ impl Coordinator {
         };
         let commit = made.commit_to_keep();
         let commit = commit.ok_or(RefusalReason::CoordinatorFailed)?;
-        let Some(_alone) = self.fetches.begin(worker) else {
+        let Some(alone) = self.fetches.begin(worker) else {
             return Err(refused(task, RefusalReason::NotFetched, &accepted_next));
         };
         let checkout = RegisteredCheckout::at(&self.clock, &source.checkout);
         let fetched = checkout.fetch_alone(&source.worker_name, task, commit, source.room);
-        let fetched = fetched.await.map_err(|error| {
+        let Some(fetched) = self.while_awaited(fetched).await else {
+            return Err(refused(task, RefusalReason::NotFetched, &accepted_next));
+        };
+        let fetched = fetched.map_err(|error| {
             let refusal = Refusal::from(reason_for(task, &error));
             let refusal = match error {
                 FetchError::HeadNotACommit => refusal.naming("commit"),
@@ -39,6 +46,7 @@ impl Coordinator {
             let refusal = refusal.accepting(accepted_next.iter().copied());
             WorkerCallError::from(refusal).about(task)
         })?;
+        alone.is_fetched();
         self.store
             .count_fetched(source.claim, fetched.bytes)
             .await?;
@@ -82,7 +90,7 @@ mod tests {
             self.coordinator().make_move(self.worker, made).await
         }
 
-        async fn report(&self, commit: Option<&str>, branch: Option<&str>) -> NewMove {
+        pub async fn report(&self, commit: Option<&str>, branch: Option<&str>) -> NewMove {
             let request = ReportRequest {
                 task_id: self.task,
                 report_attachment_id: self.attach(AttachmentLabel::Report).await,

@@ -11,9 +11,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tonic::transport::Server;
 use tonic::transport::server::Connected;
 
-use crate::feed::Feed;
+use crate::Clock;
+use crate::feed::{Feed, Unstored};
 use crate::refusals::{Detail, Recorder};
-use crate::{Clock, Update};
 
 const BETWEEN_PINGS: Duration = Duration::from_secs(30);
 const TIME_TO_ANSWER_A_PING: Duration = Duration::from_secs(20);
@@ -107,7 +107,7 @@ impl Presence {
 impl Drop for Presence {
     fn drop(&mut self) {
         if let Some(feed) = self.0.get() {
-            feed.tell(Update::Panes);
+            feed.tell_unstored(Unstored::Panes);
         }
     }
 }

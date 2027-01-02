@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use brig_domain::{Move, NewMove, Progress, Stage, TaskId, TaskState};
 use brig_proto::host::{self, AddTasksRequest};
 use brig_proto::worker::{self, OpenedChange, OpenedRequest, RefusalReason};
@@ -36,7 +38,7 @@ fn shown(change: &str, number: u32, head: &str) -> OpenedPullRequest {
     }
 }
 
-pub async fn add_on_top_of(coordinator: &Coordinator, dependency: i64) -> i64 {
+pub async fn add_on_top_of(coordinator: &Arc<Coordinator>, dependency: i64) -> i64 {
     let task = host::NewTask {
         project: "web".into(),
         kind: host::TaskKind::PullRequest.into(),

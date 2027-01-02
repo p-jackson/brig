@@ -7,8 +7,8 @@ use std::time::Duration;
 use brig_domain::{PaneHold, TaskId, WorkStanding, WorkerName};
 
 use crate::connection::{Caller, Presence};
-use crate::feed::Feed;
-use crate::{Coordinator, StoreError, Unknown, Update};
+use crate::feed::{Feed, Unstored};
+use crate::{Coordinator, StoreError, Unknown};
 
 const TIME_TO_HOLD_AGAIN: Duration = Duration::from_secs(5);
 
@@ -108,7 +108,7 @@ impl Panes {
         panes.insert(worker, pane);
         drop(panes);
         if now != before {
-            self.feed.tell(Update::Panes);
+            self.feed.tell_unstored(Unstored::Panes);
         }
         Some(HeldPane {
             panes: self,
@@ -148,7 +148,7 @@ impl Drop for HeldPane<'_> {
         let newest = panes.get(&self.worker);
         if newest.is_some_and(|newest| Arc::ptr_eq(&newest.call, &self.call)) {
             panes.remove(&self.worker);
-            self.panes.feed.tell(Update::Panes);
+            self.panes.feed.tell_unstored(Unstored::Panes);
         }
     }
 }
@@ -157,7 +157,7 @@ impl Coordinator {
     pub(crate) async fn tell_when_panes_are_known(&self) -> ! {
         self.clock.sleep(TIME_TO_HOLD_AGAIN).await;
         self.panes.are_known.store(true, Ordering::Relaxed);
-        self.feed.tell(Update::Panes);
+        self.feed.tell_unstored(Unstored::Panes);
         pending().await
     }
 
@@ -197,6 +197,7 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
+    use crate::Update;
     use crate::claims::tests::{add, cancel, live, next, release, served};
     use crate::implementing::tests::Building;
     use crate::opening::{add_on_top_of, opens};

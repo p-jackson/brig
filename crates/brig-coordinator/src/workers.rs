@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
-use std::future::pending;
 use std::io;
 use std::ops::RangeInclusive;
-use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,6 +10,7 @@ use jiff::Timestamp;
 use crate::coordinator::Coordinator;
 use crate::silence::Silence;
 use crate::store::StoredWorker;
+use crate::to_its_end::ToItsEnd;
 use crate::worker_port::{WorkerPort, listen_on_free_port};
 use crate::{ChangeError, Door, PaneStanding, StoreError, Update};
 
@@ -121,10 +120,12 @@ impl Coordinator {
         worker: NewWorker,
         door: Door,
     ) -> Result<Registration, RegisterWorkerError> {
-        let coordinator = Arc::clone(self);
-        to_its_end(async move { coordinator.register(worker, door).await }).await
+        self.to_its_end(move |coordinator| async move { coordinator.register(worker, door).await })
+            .await
     }
+}
 
+impl ToItsEnd {
     async fn register(
         &self,
         worker: NewWorker,
@@ -169,7 +170,7 @@ impl Coordinator {
             token_hash,
             listener,
         });
-        self.feed.tell(Update::Workers);
+        self.tell(Update::Workers);
         Ok(Registration {
             worker: id,
             name,
@@ -178,6 +179,26 @@ impl Coordinator {
         })
     }
 
+    async fn remove(
+        &self,
+        removal: &WorkerRemoval,
+        door: Door,
+    ) -> Result<RemovedWorker, ChangeError> {
+        let at = self.clock.now();
+        let (removed, released) = self.store.remove_worker(removal, at, door).await?;
+        if let Some(task) = released {
+            self.tell(Update::Task(task));
+        }
+        self.tell(Update::Workers);
+        self.close(removed.id).await;
+        self.let_waits_look_again();
+        self.tidy_up(None).await;
+        tracing::info!(worker = removal.name.as_str(), "removed a Worker");
+        Ok(removed)
+    }
+}
+
+impl Coordinator {
     /// Makes a pending Worker live and records it. Confirming it again changes nothing.
     ///
     /// Once begun this runs to its end, also when the caller stops waiting for it.
@@ -186,11 +207,11 @@ impl Coordinator {
         name: &WorkerName,
         door: Door,
     ) -> Result<(), ChangeError> {
-        let (coordinator, name) = (Arc::clone(self), name.clone());
-        to_its_end(async move {
+        let name = name.clone();
+        self.to_its_end(move |coordinator| async move {
             let at = coordinator.clock.now();
             coordinator.store.confirm_worker(&name, at, door).await?;
-            coordinator.feed.tell(Update::Workers);
+            coordinator.tell(Update::Workers);
             Ok(())
         })
         .await
@@ -206,38 +227,19 @@ impl Coordinator {
         removal: WorkerRemoval,
         door: Door,
     ) -> Result<RemovedWorker, ChangeError> {
-        let coordinator = Arc::clone(self);
-        to_its_end(async move { coordinator.remove(&removal, door).await }).await
-    }
-
-    async fn remove(
-        &self,
-        removal: &WorkerRemoval,
-        door: Door,
-    ) -> Result<RemovedWorker, ChangeError> {
-        let at = self.clock.now();
-        let (removed, released) = self.store.remove_worker(removal, at, door).await?;
-        if let Some(task) = released {
-            self.feed.tell(Update::Task(task));
-        }
-        self.feed.tell(Update::Workers);
-        self.close(removed.id).await;
-        self.waits.look_again();
-        self.tidy_up(None).await;
-        tracing::info!(worker = removal.name.as_str(), "removed a Worker");
-        Ok(removed)
+        self.to_its_end(move |coordinator| async move { coordinator.remove(&removal, door).await })
+            .await
     }
 
     /// Frees the name of a removed Worker, once nothing is left of its Sandbox.
     ///
     /// Once begun this runs to its end, also when the caller stops waiting for it.
     pub async fn free_worker_name(self: &Arc<Self>, id: i64) -> Result<(), ChangeError> {
-        let coordinator = Arc::clone(self);
-        to_its_end(async move {
+        self.to_its_end(move |coordinator| async move {
             let at = coordinator.clock.now();
             coordinator.store.free_worker_name(id, at).await?;
             coordinator.packs_to_tidy.notify_one();
-            coordinator.feed.tell(Update::Workers);
+            coordinator.tell(Update::Workers);
             Ok(())
         })
         .await
@@ -285,16 +287,6 @@ impl Coordinator {
         } else {
             WorkerStanding::Live
         }
-    }
-}
-
-pub async fn to_its_end<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
-    match tokio::spawn(work).await {
-        Ok(done) => done,
-        Err(error) => match error.try_into_panic() {
-            Ok(panic) => resume_unwind(panic),
-            Err(_) => pending().await,
-        },
     }
 }
 

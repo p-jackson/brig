@@ -35,7 +35,6 @@ use crate::server::hold;
 use crate::usage::UsageDoor;
 use crate::waiting::Waited;
 use crate::worker_port::WorkerPort;
-use crate::workers::to_its_end;
 use crate::{
     Approved, Attachment, Coordinator, Dependency, DroppedTaskChange, OpenedPullRequest, Task,
     TaskChange, TaskSummary,
@@ -208,7 +207,7 @@ impl WorkerService for Caller {
     ) -> Result<Response<DeclareResponse>, Status> {
         let declaration = NewDeclaration::try_from(request.into_inner());
         let declaration = declaration.map_err(|error| malformed(&error))?;
-        let declared = self.coordinator.declare(self.worker, &declaration).await;
+        let declared = self.coordinator.declare(self.worker, declaration).await;
         Ok(Response::new(match unless_lost(declared)? {
             Ok(change) => DeclareResponse {
                 is_held_by_caller: true,
@@ -400,9 +399,8 @@ impl AttachmentService for Caller {
         let most_bytes = self.coordinator.config.attachment_bytes;
         let attachment = NewAttachment::checked(request.into_inner(), most_bytes);
         let attachment = attachment.map_err(|error| malformed(&error))?;
-        let (coordinator, worker) = (Arc::clone(&self.coordinator), self.worker);
-        let added = async move { coordinator.add_attachment(worker, &attachment).await };
-        Ok(Response::new(match unless_lost(to_its_end(added).await)? {
+        let added = self.coordinator.add_attachment(self.worker, attachment);
+        Ok(Response::new(match unless_lost(added.await)? {
             Ok(id) => AddAttachmentResponse {
                 is_held_by_caller: true,
                 attachment_id: id.0,

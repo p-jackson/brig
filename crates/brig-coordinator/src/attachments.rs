@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use brig_domain::{
     AttachmentId, AttachmentLabel, Examination, NewAttachment, NewGuidance, Outcome, TaskId,
@@ -72,31 +73,43 @@ impl Coordinator {
     }
 
     /// Adds guidance to a Task that has not ended, and records it. A Worker that waits on the Task
-    /// hears of it at once.
+    /// hears of it at once. Once begun this runs to its end, also when the caller stops waiting for
+    /// it.
     pub async fn add_guidance(
-        &self,
+        self: &Arc<Self>,
         guidance: &NewGuidance,
         door: Door,
     ) -> Result<AttachmentId, ChangeError> {
-        let silence = self.silence();
-        let id = self.store.add_guidance(guidance, &silence, door).await?;
-        self.waits.look_again();
-        self.feed.tell(Update::Task(guidance.task));
-        Ok(id)
+        let guidance = guidance.clone();
+        self.to_its_end(move |coordinator| async move {
+            let silence = coordinator.silence();
+            let added = coordinator.store.add_guidance(&guidance, &silence, door);
+            let id = added.await?;
+            coordinator.let_waits_look_again();
+            coordinator.tell(Update::Task(guidance.task));
+            Ok(id)
+        })
+        .await
     }
 
     pub(crate) async fn add_attachment(
-        &self,
+        self: &Arc<Self>,
         worker: i64,
-        attachment: &NewAttachment,
+        attachment: NewAttachment,
     ) -> Result<AttachmentId, WorkerCallError> {
-        let (most, at) = (self.config.attachments_per_claim, self.clock.now());
-        let added = self.store.add_attachment(worker, attachment, most, at);
-        let (id, is_new) = self.answer(worker, added).await?;
-        if is_new {
-            self.feed.tell(Update::Task(attachment.task));
-        }
-        Ok(id)
+        self.to_its_end(move |coordinator| async move {
+            let most = coordinator.config.attachments_per_claim;
+            let at = coordinator.clock.now();
+            let added = coordinator
+                .store
+                .add_attachment(worker, &attachment, most, at);
+            let (id, is_new) = coordinator.answer(worker, added).await?;
+            if is_new {
+                coordinator.tell(Update::Task(attachment.task));
+            }
+            Ok(id)
+        })
+        .await
     }
 
     pub(crate) async fn attachment_for_worker(
@@ -124,7 +137,7 @@ pub mod tests {
     use crate::{Clock, Config};
 
     pub async fn attach(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         worker: i64,
         task_id: i64,
         label: AttachmentLabel,
@@ -137,11 +150,15 @@ pub mod tests {
             change: None,
         };
         let checked = NewAttachment::checked(request, coordinator.config.attachment_bytes);
-        let added = coordinator.add_attachment(worker, &checked.unwrap()).await;
+        let added = coordinator.add_attachment(worker, checked.unwrap()).await;
         added.map(|id| id.0)
     }
 
-    pub async fn guide(coordinator: &Coordinator, id: i64, text: &str) -> Result<i64, ChangeError> {
+    pub async fn guide(
+        coordinator: &Arc<Coordinator>,
+        id: i64,
+        text: &str,
+    ) -> Result<i64, ChangeError> {
         let text = text.into();
         let request = AddGuidanceRequest { id, text };
         let checked = NewGuidance::checked(request, coordinator.config.attachment_bytes).unwrap();
@@ -156,7 +173,7 @@ pub mod tests {
     }
 
     async fn read(
-        coordinator: &Coordinator,
+        coordinator: &Arc<Coordinator>,
         worker: i64,
         id: i64,
     ) -> Result<(Attachment, String), WorkerCallError> {

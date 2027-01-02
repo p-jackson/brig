@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use brig_domain::{BoardSecret, BoardSecretHash};
 use jiff::{SignedDuration, Timestamp};
@@ -128,15 +129,20 @@ impl Coordinator {
             .await
     }
 
-    /// Ends every board session, and every one-time link that was not redeemed.
-    pub async fn end_board_sessions(&self) -> Result<(), StoreError> {
-        let mut links = self.board_links.0.lock().await;
-        links.clear();
-        self.store.end_board_sessions(self.clock.now()).await?;
-        drop(links);
-        tracing::info!("every board session has ended");
-        self.feed.tell(Update::BoardSessions);
-        Ok(())
+    /// Ends every board session, and every one-time link that was not redeemed. Once begun this runs
+    /// to its end, also when the caller stops waiting for it.
+    pub async fn end_board_sessions(self: &Arc<Self>) -> Result<(), StoreError> {
+        self.to_its_end(|coordinator| async move {
+            let mut links = coordinator.board_links.0.lock().await;
+            links.clear();
+            let at = coordinator.clock.now();
+            coordinator.store.end_board_sessions(at).await?;
+            drop(links);
+            tracing::info!("every board session has ended");
+            coordinator.tell(Update::BoardSessions);
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -209,7 +215,7 @@ mod tests {
             }
         }
 
-        fn coordinator(&self) -> &Coordinator {
+        fn coordinator(&self) -> &Arc<Coordinator> {
             &self.served.coordinator
         }
 

@@ -16,7 +16,6 @@ use tonic::{Code, Status};
 
 use crate::alerts::Alerts;
 use crate::store::Store;
-use crate::workers::to_its_end;
 use crate::{Coordinator, StoreError, Update};
 
 const BETWEEN_WRITES: Duration = Duration::from_secs(1);
@@ -188,10 +187,9 @@ impl Coordinator {
         self: &Arc<Self>,
         shown: Vec<ShownRefusals>,
     ) -> Result<(), StoreError> {
-        let coordinator = Arc::clone(self);
-        to_its_end(async move {
+        self.to_its_end(move |coordinator| async move {
             if coordinator.store.mark_refusals_seen(&shown).await? {
-                coordinator.feed.tell(Update::Refusals);
+                coordinator.tell(Update::Refusals);
             }
             Ok(())
         })
@@ -214,11 +212,14 @@ impl Coordinator {
         }
     }
 
-    pub(crate) async fn keep_writing_refusals(&self) -> ! {
+    pub(crate) async fn keep_writing_refusals(self: &Arc<Self>) -> ! {
         loop {
             self.refusals.added.notified().await;
-            self.write_refusals_or_log().await;
-            self.feed.tell(Update::Refusals);
+            self.to_its_end(|coordinator| async move {
+                coordinator.write_refusals_or_log().await;
+                coordinator.tell(Update::Refusals);
+            })
+            .await;
             self.clock.sleep(BETWEEN_WRITES).await;
         }
     }

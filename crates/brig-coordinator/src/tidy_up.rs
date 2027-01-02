@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::sync::Arc;
 
 use brig_domain::TaskId;
 
@@ -20,7 +21,7 @@ impl From<sqlx::Error> for TidyUpError {
 }
 
 impl Coordinator {
-    pub(crate) async fn tidy_up_after_the_last_run(&self) {
+    pub(crate) async fn tidy_up_after_the_last_run(self: &Arc<Self>) {
         match self.store.checkouts().await {
             Ok(checkouts) => {
                 for path in checkouts {
@@ -40,11 +41,6 @@ impl Coordinator {
         self.finish_worktrees_that_were_cut_short().await;
         self.tidy_up_worktrees(None).await;
         self.packs_to_tidy.notify_one();
-    }
-
-    pub(crate) async fn tidy_up(&self, task: Option<TaskId>) {
-        self.tidy_up_refs(task).await;
-        self.worktrees_to_tidy.notify_one();
     }
 
     pub(crate) async fn tidy_up_refs(&self, task: Option<TaskId>) {

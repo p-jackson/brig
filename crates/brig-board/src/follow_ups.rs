@@ -606,13 +606,9 @@ struct Mark {
 async fn mark_follow_up(cx: &Cx, Form(sent): Form<Mark>) -> Result<Response> {
     let address = Address::from_link(&sent.at);
     let address = address.unwrap_or(Address::of(BoardView::FollowUps));
-    let coordinator = coordinator(cx).clone();
-    let marked = tokio::spawn(async move {
-        let id = AttachmentId(sent.follow_up);
-        let marked = coordinator.mark_follow_up(id, sent.is_dealt_with, Door::Board);
-        marked.await
-    });
-    match marked.await? {
+    let id = AttachmentId(sent.follow_up);
+    let marked = coordinator(cx).mark_follow_up(id, sent.is_dealt_with, Door::Board);
+    match marked.await {
         Ok(()) => see_other(address.not_adding(address.view.id())).into_response(cx),
         Err(error @ (ChangeError::Unknown(_) | ChangeError::NotAFollowUp { .. })) => {
             let words = format!("{error}. Nothing was changed.");

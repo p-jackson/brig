@@ -52,6 +52,7 @@ mod status;
 mod store;
 mod task;
 mod tidy_up;
+mod to_its_end;
 mod usage;
 mod usage_updates;
 mod verdicts;

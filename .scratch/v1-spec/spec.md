@@ -820,6 +820,7 @@ Every value in [the limits](#75-limits) that is not one of the first five keys i
 - **The functions in `brig-coordinator` are the interface.** The board, the socket's gRPC handlers and the test scenario builder all call the same ones.
 - **The socket offers every function except three**, which only the board calls: approve, mark Refusals seen, and redeeming a board link.
 - **The board follows a feed inside the process** that says which Task, Worker or view changed, and then reads again through the same functions. The socket carries no stream.
+- **A stored change is always told.** What a caller began runs to its end when the caller goes away: the change, then the Workers that wait, the Alerts and the feed. What only its caller needs is given up with it: a commit that is still being fetched, and a Claim that is not stored yet. When the Coordinator stops, a change that waits for its turn to be written is still made, but a Move whose commit was just fetched can be lost, because it is stored in more than one step. Nothing is told of it then, and the Worker makes it again. An update says what changed and not how, so the order in which two of them are told does not matter.
 
 ### Git on the host
 

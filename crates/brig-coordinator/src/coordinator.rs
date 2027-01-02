@@ -16,16 +16,16 @@ use tokio::sync::watch;
 
 use crate::alerts::Alerts;
 use crate::board_sessions::BoardLinks;
-use crate::feed::Feed;
+use crate::feed::{Feed, Unstored};
 use crate::git::Fetches;
 use crate::panes::Panes;
 use crate::refusals::Refusals;
 use crate::reviews::Reviewing;
 use crate::silence::Listening;
 use crate::store::Store;
+use crate::to_its_end::ToItsEnd;
 use crate::waiting::Waits;
 use crate::worker_port::{OpenPort, WorkerPort};
-use crate::workers::to_its_end;
 use crate::{
     AddedTasks, COMMIT, ChangeError, Clock, Config, Door, HostSideChange, PastClaim, Paths,
     Project, ReadError, Status, StoreError, Task, TaskSummary, Update, Updates, VERSION,
@@ -135,26 +135,38 @@ impl Coordinator {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Creates a Project and records it.
-    pub async fn create_project(&self, name: &ProjectName, door: Door) -> Result<(), ChangeError> {
-        self.store
-            .create_project(name, self.clock.now(), door)
-            .await?;
-        self.feed.tell(Update::Project);
-        Ok(())
+    /// Creates a Project and records it. Once begun this runs to its end, also when the caller stops
+    /// waiting for it.
+    pub async fn create_project(
+        self: &Arc<Self>,
+        name: &ProjectName,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let name = name.clone();
+        self.to_its_end(move |coordinator| async move {
+            let at = coordinator.clock.now();
+            coordinator.store.create_project(&name, at, door).await?;
+            coordinator.tell(Update::Project);
+            Ok(())
+        })
+        .await
     }
 
-    /// Gives a Project another name and records it.
+    /// Gives a Project another name and records it. Once begun this runs to its end, also when the
+    /// caller stops waiting for it.
     pub async fn rename_project(
-        &self,
+        self: &Arc<Self>,
         rename: &ProjectRename,
         door: Door,
     ) -> Result<(), ChangeError> {
-        self.store
-            .rename_project(rename, self.clock.now(), door)
-            .await?;
-        self.feed.tell(Update::Project);
-        Ok(())
+        let rename = rename.clone();
+        self.to_its_end(move |coordinator| async move {
+            let at = coordinator.clock.now();
+            coordinator.store.rename_project(&rename, at, door).await?;
+            coordinator.tell(Update::Project);
+            Ok(())
+        })
+        .await
     }
 
     /// Every Project, by name.
@@ -162,47 +174,81 @@ impl Coordinator {
         self.store.projects().await
     }
 
-    /// Adds Tasks, all or none, and records each.
-    pub async fn add_tasks(&self, tasks: &NewTasks, door: Door) -> Result<AddedTasks, ChangeError> {
-        let added = self.store.add_tasks(tasks, self.clock.now(), door);
-        let (added, came_from) = added.await?;
-        self.waits.look_again();
-        for &id in added.ids.iter().chain(&came_from) {
-            self.feed.tell(Update::Task(id));
-        }
-        Ok(added)
+    /// Adds Tasks, all or none, and records each. Once begun this runs to its end, also when the
+    /// caller stops waiting for it.
+    pub async fn add_tasks(
+        self: &Arc<Self>,
+        tasks: &NewTasks,
+        door: Door,
+    ) -> Result<AddedTasks, ChangeError> {
+        let tasks = tasks.clone();
+        self.to_its_end(move |coordinator| async move {
+            let at = coordinator.clock.now();
+            let added = coordinator.store.add_tasks(&tasks, at, door);
+            let (added, came_from) = added.await?;
+            coordinator.let_waits_look_again();
+            for &id in added.ids.iter().chain(&came_from) {
+                coordinator.tell(Update::Task(id));
+            }
+            Ok(added)
+        })
+        .await
     }
 
     /// Edits a Task that no Worker holds, and records what changed. An edit that changes nothing is
-    /// not recorded.
-    pub async fn edit_task(&self, edit: &TaskEdit, door: Door) -> Result<(), ChangeError> {
-        self.store.edit_task(edit, &self.silence(), door).await?;
-        self.waits.look_again();
-        self.feed.tell(Update::Task(edit.task));
-        Ok(())
+    /// not recorded. Once begun this runs to its end, also when the caller stops waiting for it.
+    pub async fn edit_task(
+        self: &Arc<Self>,
+        edit: &TaskEdit,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let edit = edit.clone();
+        self.to_its_end(move |coordinator| async move {
+            let silence = coordinator.silence();
+            coordinator.store.edit_task(&edit, &silence, door).await?;
+            coordinator.let_waits_look_again();
+            coordinator.tell(Update::Task(edit.task));
+            Ok(())
+        })
+        .await
     }
 
-    /// Ends a Task for good, and the Claim on it when there is one, and records it.
-    pub async fn cancel_task(&self, cancel: &TaskAndReason, door: Door) -> Result<(), ChangeError> {
-        let silence = self.silence();
-        let waited = self.store.cancel_task(cancel, &silence, door).await?;
-        self.stop_waiting(waited).await;
-        self.waits.look_again();
-        self.feed.tell(Update::Task(cancel.task));
-        self.tidy_up(Some(cancel.task)).await;
-        Ok(())
+    /// Ends a Task for good, and the Claim on it when there is one, and records it. Once begun this
+    /// runs to its end, also when the caller stops waiting for it.
+    pub async fn cancel_task(
+        self: &Arc<Self>,
+        cancel: &TaskAndReason,
+        door: Door,
+    ) -> Result<(), ChangeError> {
+        let cancel = cancel.clone();
+        self.to_its_end(move |coordinator| async move {
+            let silence = coordinator.silence();
+            let cancelled = coordinator.store.cancel_task(&cancel, &silence, door);
+            coordinator
+                .tell_claim_ended(cancelled.await?, cancel.task)
+                .await;
+            Ok(())
+        })
+        .await
     }
 
-    /// Ends the Claim on a Task, so that it can be claimed again, and records it.
+    /// Ends the Claim on a Task, so that it can be claimed again, and records it. Once begun this runs
+    /// to its end, also when the caller stops waiting for it.
     pub async fn release_task(
-        &self,
+        self: &Arc<Self>,
         release: &TaskAndReason,
         door: Door,
     ) -> Result<(), ChangeError> {
-        let silence = self.silence();
-        let waited = self.store.release_task(release, &silence, door).await?;
-        self.tell_released(waited, release.task).await;
-        Ok(())
+        let release = release.clone();
+        self.to_its_end(move |coordinator| async move {
+            let silence = coordinator.silence();
+            let released = coordinator.store.release_task(&release, &silence, door);
+            coordinator
+                .tell_claim_ended(released.await?, release.task)
+                .await;
+            Ok(())
+        })
+        .await
     }
 
     /// Releases a Task for the Operator at the board: ends the Claim that the page showed, and
@@ -214,23 +260,16 @@ impl Coordinator {
         release: &TaskAndReason,
         claim: ShownClaim,
     ) -> Result<(), ChangeError> {
-        let (coordinator, release) = (Arc::clone(self), release.clone());
-        to_its_end(async move {
+        let release = release.clone();
+        self.to_its_end(move |coordinator| async move {
             let silence = coordinator.silence();
             let released = coordinator.store.release_claim(&release, claim, &silence);
             coordinator
-                .tell_released(released.await?, release.task)
+                .tell_claim_ended(released.await?, release.task)
                 .await;
             Ok(())
         })
         .await
-    }
-
-    async fn tell_released(&self, waited: Option<i64>, task: TaskId) {
-        self.stop_waiting(waited).await;
-        self.waits.look_again();
-        self.feed.tell(Update::Task(task));
-        self.tidy_up(Some(task)).await;
     }
 
     /// A Claim there is or was on a Task. None when the Task never had it.
@@ -322,7 +361,7 @@ impl Coordinator {
                 () = next => {
                     last_alive_at = self.clock.now();
                     self.record_alive(run, last_alive_at).await;
-                    self.feed.tell(Update::Status);
+                    self.feed.tell_unstored(Unstored::Status);
                 }
                 () = self.listening.woke() => {}
             }
@@ -352,6 +391,15 @@ impl Coordinator {
             }
             self.listening.forget_recorded_wake(woke_at);
         }
+    }
+}
+
+impl ToItsEnd {
+    async fn tell_claim_ended(&self, waited: Option<i64>, task: TaskId) {
+        self.stop_waiting(waited).await;
+        self.let_waits_look_again();
+        self.tell(Update::Task(task));
+        self.tidy_up(Some(task)).await;
     }
 }
 

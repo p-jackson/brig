@@ -14,7 +14,6 @@ use tokio::task::spawn_blocking;
 use tonic::{Request, Response, Status};
 
 use crate::worker_port::WorkerPort;
-use crate::workers::to_its_end;
 use crate::{Coordinator, ReadError, StoreError};
 
 /// One request to the model that a Worker's Claude Code reported.
@@ -185,21 +184,22 @@ impl LogsService for UsageDoor {
         request: Request<UnreadExport>,
     ) -> Result<Response<ExportLogsServiceResponse>, Status> {
         let export = request.into_inner();
-        let (coordinator, worker) = (Arc::clone(&self.coordinator), self.worker);
-        let is_confirmed = coordinator.store.is_confirmed(worker).await;
+        let worker = self.worker;
+        let is_confirmed = self.coordinator.store.is_confirmed(worker).await;
         if !is_confirmed.map_err(failed)? {
             return Err(RefusalReason::WorkerPending.status());
         }
         let turn = Arc::clone(&self.one_at_a_time).lock_owned();
-        to_its_end(async move {
-            let _turn = turn.await;
-            let arrived_at = coordinator.clock.now();
-            let read = spawn_blocking(move || Usage::read(&export, arrived_at)).await;
-            let usage = read.map_err(|_| RefusalReason::CoordinatorFailed.status())??;
-            let added = coordinator.add_usage(worker, &usage, arrived_at).await;
-            added.map_err(failed)
-        })
-        .await?;
+        self.coordinator
+            .to_its_end(move |coordinator| async move {
+                let _turn = turn.await;
+                let arrived_at = coordinator.clock.now();
+                let read = spawn_blocking(move || Usage::read(&export, arrived_at)).await;
+                let usage = read.map_err(|_| RefusalReason::CoordinatorFailed.status())??;
+                let added = coordinator.add_usage(worker, &usage, arrived_at).await;
+                added.map_err(failed)
+            })
+            .await?;
         Ok(Response::new(ExportLogsServiceResponse::default()))
     }
 }

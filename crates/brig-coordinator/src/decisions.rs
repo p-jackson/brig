@@ -4,7 +4,7 @@ use brig_domain::{
     AttachmentId, CoveredCommits, NewApproval, NewRejection, NewSendBack, TaskId, VerdictId,
 };
 
-use crate::workers::to_its_end;
+use crate::to_its_end::ToItsEnd;
 use crate::{ChangeError, Coordinator, Door, ReadError, Update};
 
 /// The last time the Operator sent a claimed Task back.
@@ -53,14 +53,14 @@ impl Coordinator {
     /// call this. Refused when a Change that the Verdict names has no commit. Once begun this runs
     /// to its end, also when the caller stops waiting for it.
     pub async fn approve(self: &Arc<Self>, approval: &NewApproval) -> Result<Decided, ChangeError> {
-        let (coordinator, approval) = (Arc::clone(self), *approval);
-        to_its_end(async move {
+        let approval = *approval;
+        self.to_its_end(move |coordinator| async move {
             let silence = coordinator.silence();
             let decided = coordinator
                 .store
                 .approve(&approval, &silence, &coordinator.waits);
             let decided = decided.await;
-            Ok(coordinator.tell(decided?, approval.task).await)
+            Ok(coordinator.tell_decided(decided?, approval.task).await)
         })
         .await
     }
@@ -73,15 +73,18 @@ impl Coordinator {
         sent: &NewSendBack,
         door: Door,
     ) -> Result<(Decided, AttachmentId), ChangeError> {
-        let (coordinator, sent) = (Arc::clone(self), sent.clone());
-        to_its_end(async move {
+        let sent = sent.clone();
+        self.to_its_end(move |coordinator| async move {
             let silence = coordinator.silence();
             let store = &coordinator.store;
             let decided = store
                 .send_back(&sent, &silence, &coordinator.waits, door)
                 .await;
             let (answered, feedback) = decided?;
-            Ok((coordinator.tell(answered, sent.task).await, feedback))
+            Ok((
+                coordinator.tell_decided(answered, sent.task).await,
+                feedback,
+            ))
         })
         .await
     }
@@ -93,24 +96,26 @@ impl Coordinator {
         rejection: &NewRejection,
         door: Door,
     ) -> Result<Decided, ChangeError> {
-        let (coordinator, rejection) = (Arc::clone(self), rejection.clone());
-        to_its_end(async move {
+        let rejection = rejection.clone();
+        self.to_its_end(move |coordinator| async move {
             let silence = coordinator.silence();
             let store = &coordinator.store;
             let decided = store
                 .reject(&rejection, &silence, &coordinator.waits, door)
                 .await;
-            let decided = coordinator.tell(decided?, rejection.task).await;
+            let decided = coordinator.tell_decided(decided?, rejection.task).await;
             coordinator.tidy_up(Some(rejection.task)).await;
             Ok(decided)
         })
         .await
     }
+}
 
-    async fn tell(&self, answered: AnsweredWorker, task: TaskId) -> Decided {
+impl ToItsEnd {
+    async fn tell_decided(&self, answered: AnsweredWorker, task: TaskId) -> Decided {
         self.stop_waiting(Some(answered.id)).await;
-        self.waits.look_again();
-        self.feed.tell(Update::Task(task));
+        self.let_waits_look_again();
+        self.tell(Update::Task(task));
         Decided {
             worker: answered.name,
             is_listening: answered.is_listening,
@@ -1487,7 +1492,10 @@ pub mod tests {
                 sent.await.unwrap().0
             };
             assert_eq!(silences().await, []);
-            coordinator.tell(answered, task).await;
+            let told = coordinator.to_its_end(move |coordinator| async move {
+                coordinator.tell_decided(answered, task).await
+            });
+            told.await;
             time.pass(14 * MINUTE);
             assert_eq!(silences().await, []);
             time.pass(MINUTE);

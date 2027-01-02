@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::Arc;
 
 use anyhow::Result;
 use brig_coordinator::{Clock, Coordinator, Door, with_coordinator};
@@ -40,7 +41,7 @@ impl HostService for WithALongRecord {
 fn home_with_changes() -> Result<BrigHome> {
     let home = new_home()?;
     let (time, clock) = Clock::set_at("2026-12-28T10:59:59Z".parse()?);
-    let act = async |coordinator: &Coordinator| {
+    let act = async |coordinator: &Arc<Coordinator>| {
         let web = "web".parse()?;
         coordinator.create_project(&web, Door::Socket).await?;
         time.set("2026-12-28T11:00:00Z".parse()?);
@@ -138,7 +139,7 @@ fn a_change_made_by_a_command_came_through_the_socket() {
 fn many_edits_of_a_long_description_can_still_be_read() {
     const EDITS: usize = 40;
     let home = new_home().unwrap();
-    let act = async |coordinator: &Coordinator| {
+    let act = async |coordinator: &Arc<Coordinator>| {
         coordinator
             .create_project(&"web".parse()?, Door::Socket)
             .await?;

@@ -7,7 +7,7 @@ use tokio::sync::{Notify, watch};
 
 use crate::claims::WorkerCallError;
 use crate::decisions::Approved;
-use crate::workers::to_its_end;
+use crate::to_its_end::ToItsEnd;
 use crate::{Coordinator, Update};
 
 /// What a Worker said when it could not carry on.
@@ -76,7 +76,7 @@ impl Waits {
         self.lock().contains_key(&worker)
     }
 
-    pub fn look_again(&self) {
+    pub fn look_again(&self, _: &ToItsEnd) {
         self.changes.send_replace(());
     }
 
@@ -118,25 +118,32 @@ impl Coordinator {
         worker: i64,
         stuck: &NewStuckReason,
     ) -> Result<(), WorkerCallError> {
-        let (coordinator, stuck) = (Arc::clone(self), stuck.clone());
-        to_its_end(async move {
+        let stuck = stuck.clone();
+        self.to_its_end(move |coordinator| async move {
             let at = coordinator.clock.now();
             let said = coordinator.store.say_stuck(worker, &stuck, at);
             coordinator.answer(worker, said).await?;
             coordinator.alerts.look_again();
-            coordinator.feed.tell(Update::Task(stuck.task));
+            coordinator.tell(Update::Task(stuck.task));
             Ok(())
         })
         .await
     }
 
-    pub(crate) async fn resume(&self, worker: i64, task: TaskId) -> Result<(), WorkerCallError> {
-        let at = self.clock.now();
-        self.answer(worker, self.store.resume(worker, task, at))
-            .await?;
-        self.waits.look_again();
-        self.feed.tell(Update::Task(task));
-        Ok(())
+    pub(crate) async fn resume(
+        self: &Arc<Self>,
+        worker: i64,
+        task: TaskId,
+    ) -> Result<(), WorkerCallError> {
+        self.to_its_end(move |coordinator| async move {
+            let at = coordinator.clock.now();
+            let resumed = coordinator.store.resume(worker, task, at);
+            coordinator.answer(worker, resumed).await?;
+            coordinator.let_waits_look_again();
+            coordinator.tell(Update::Task(task));
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn wait(&self, worker: i64, wait: NewWait) -> Result<Waited, WorkerCallError> {

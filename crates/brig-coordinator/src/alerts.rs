@@ -8,8 +8,8 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::sync::{Notify, OwnedMutexGuard};
 
 use crate::command_line::run_filled_in;
-use crate::workers::to_its_end;
-use crate::{Clock, CommandError, CommandLine, Coordinator, StoreError, Update};
+use crate::feed::Unstored;
+use crate::{Clock, CommandError, CommandLine, Coordinator, StoreError};
 
 pub const REVIEW_NEEDED: &str = "review-needed";
 pub const STUCK: &str = "worker-stuck";
@@ -157,8 +157,7 @@ impl Coordinator {
     pub async fn test_alert(self: &Arc<Self>) -> Result<(), TestAlertError> {
         let command = self.config.alert_command.clone();
         let command = command.ok_or(TestAlertError::Off)?;
-        let coordinator = Arc::clone(self);
-        to_its_end(async move {
+        self.to_its_end(move |coordinator| async move {
             let turn = coordinator.alerts.turn(&coordinator.clock).await;
             Ok(coordinator.send(&command, &Alert::Sample, turn).await?)
         })
@@ -214,8 +213,8 @@ impl Coordinator {
                 Due::Never => {}
                 Due::In(wait) => until_next_look = until_next_look.min(wait),
                 Due::Now => {
-                    let (coordinator, command) = (Arc::clone(self), command.clone());
-                    let sent = to_its_end(async move {
+                    let command = command.clone();
+                    let sent = self.to_its_end(move |coordinator| async move {
                         coordinator.store.record_alert(&cause, now).await?;
                         let sent = coordinator.send(&command, &cause.alert, turn).await;
                         let (title, body) = (cause.alert.title(), cause.alert.body());
@@ -246,7 +245,7 @@ impl Coordinator {
         let before = self.alert_command_standing();
         *self.alerts.last_result() = Some(sent.as_ref().copied().map_err(ToString::to_string));
         if self.alert_command_standing() != before {
-            self.feed.tell(Update::Status);
+            self.feed.tell_unstored(Unstored::Status);
         }
         *turn = Some(self.clock.now());
         sent
@@ -275,6 +274,7 @@ pub mod tests {
     use tokio::task::{JoinHandle, yield_now};
 
     use super::*;
+    use crate::Update;
     use crate::attachments::tests::attach;
     use crate::claims::tests::{
         add, cancel, execute, live, made, next, pending as registered, release, served_as, start,
