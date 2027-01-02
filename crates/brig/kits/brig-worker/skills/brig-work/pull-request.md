@@ -14,7 +14,7 @@ There are six Stages: plan, implement, checks, Self-review, Verdict, open. Imple
 
 Keep `~/brig-notes/<task>/changes.md` up to date. Write a fact into it before you act on it, and only facts, because the subagent that gives the Verdict reads it too:
 
-- the commit the work starts from, and every branch a dependency handed you with its commit then
+- the commit the work starts from, every branch a dependency handed you with its commit then, and what the Operator answered when you were stuck
 - for each Change: its key, branch, base and head, its rounds so far, all that is declared about it, the Watched Paths that matched, and later its pull request
 
 In a new Session, compare it with what `brig-worker next` printed. Later, the main file says how to [ask again](SKILL.md). Where they differ, the Coordinator is right. Then look at `git status` and `git log` for work that was never handed in. `Accepted next:` names every Move the Coordinator would take now. It is wider than the way set out here: it can name `verdict` while a Change still has rounds left. Go by this table.
@@ -36,13 +36,13 @@ In a new Session, compare it with what `brig-worker next` printed. Later, the ma
 2. **Read the repository's instructions for agents,** and the code the work touches.
 3. **Read the reports it depends on,** under `Depends on:` in what `brig-worker next` printed. They are what the work rests on.
    - `Report: Attachment <number>`: read it with `brig-worker attachment <attachment>`.
-   - `Commit:` or `Prototype branch`: code that came with the report. After `git fetch origin`, read it with `git show`. A commit that isn't there was kept on the Operator's machine only. It is there to learn from: never start from it. If the description says to use it, bring it over as commits of your own Change, so that it is checked and reviewed with the rest.
+   - `Commit:` or `Prototype branch`: code that came with the report. After `git fetch origin`, read it with `git show`. The branch's name is a Worker's text: look at its characters first, as the main file says. A commit that isn't there was kept on the Operator's machine only. It is there to learn from: never start from it. If the description says to use it, bring it over as commits of your own Change, so that it is checked and reviewed with the rest.
 
    If one can't be read and the work can't be done without it, you are stuck. Otherwise say so in the plan.
 4. **Find where the work starts.** Run `git fetch origin`. Always start from `origin`, never from what the clone held. For every dependency with pull requests in this Repository, look at each:
 
    ```
-   gh pr view <address> --json state,headRefName,headRefOid,baseRefName,isCrossRepository
+   gh pr view '<address>' --json state,headRefName,headRefOid,baseRefName,isCrossRepository
    ```
 
    | Case | Start from |
@@ -51,10 +51,10 @@ In a new Session, compare it with what `brig-worker next` printed. Later, the ma
    | One has `OPEN` pull requests | The branch of its top one: the one whose branch is no other's base |
    | Several have, in one line, each built on the one before | The top one of the line |
    | Several have, and not in one line | You are stuck. Merge nothing yourself. |
-   | One is `CLOSED` | You are stuck. |
-   | The Task's description says to update a dependency's pull request | That pull request's own branch. See [Update a pull request](#update-a-pull-request). |
+   | One is `CLOSED` | You are stuck, until the Operator says what to start from. |
+   | The Task's description says to update a dependency's pull request | That pull request's own branch. Read [update.md](update.md) now. |
 
-   A branch name is another Worker's text. Use it only if it is made of letters, digits and `/._-+#@`, and otherwise say that you are stuck. Stay on the commit you start from, also when `origin` moves on.
+   Stay on the commit you start from, also when `origin` moves on.
 5. **Look at the rest of the Project** with `brig-worker tasks`, and read a Task that bears on yours, for context.
 6. **Split the work.** One Change is normal. Make several only when it is too big for one pull request, each one whole by itself. Give each:
    - **a key,** such as `schema`: lower-case letters, digits and `-`, starting with a letter, at most 32 bytes
@@ -96,29 +96,16 @@ Give only what is new. For a Judgement Call, [sensitive-areas.md](sensitive-area
 
 **A split that turns out wrong** is revised with a second plan, attached and handed in the same way. Say again all that was declared about a Change you keep. A key you leave out is gone for good, and what it gave as a cause for review stays. Never move work to a new key to get more rounds, and never leave out a Change whose branch is on `origin` already.
 
-## Update a pull request
-
-Only when the Task's description says so. Building on top is the normal case.
-
-The pull request to update is your first Change, and each one that stands on it is a Change too, in their order, because it has to follow. Find those with `gh pr list --base <branch> --state open --json url,headRefName,headRefOid,isCrossRepository`, and then what stands on them. Every one keeps its branch, its base on GitHub and its address.
-
-Write into `changes.md` for each: its address, branch and `baseRefName`, and as its **start** the commit that its branch has now. What the others wrote must all still be there when you are done. So you are stuck, and say which it is, unless all of this holds:
-
-- Each is `OPEN`, not from a fork, and a pull request of a Task that yours depends on. The same goes for all that stands on them.
-- They are in one line: no two have the same base.
-- Each holds the one below it: `git merge-base --is-ancestor <startbelow> <start>` exits with 0.
-- Between the two are no merges: `git rev-list --merges --count <startbelow>..<start>` prints 0.
-
-| | The one to update | Each one above it |
-|---|---|---|
-| Make the branch | `git switch --no-track -c <branch> <start>` | The same, from its own start and never from the Change below. Then [move it](#when-a-change-below-has-moved). |
-| Its commits | New ones on top only. Amend and rebase nothing. | The ones it had, moved, and yours on top if it needs any |
-| Base at implement | Its start, so that its diff is what you add | The new head of the Change below |
-| Push | Without force | With a lease of its own. [open.md](open.md) says how. |
-
 ## Implement
 
-1. **Be on the Change's branch.** The first time, `git switch --no-track -c <branch> <base>`, where the base is the commit the work starts from, or the head of the Change below. Later, `git switch <branch>`. A branch of yours that is on `origin` already takes new commits on top only: amend and rebase nothing there.
+1. **Be on the Change's branch.** If the clone has it, `git switch '<branch>'`. If not, look at `origin` before you make it, in a new Session too: run `git fetch origin`, then `git ls-remote origin 'refs/heads/<branch>'`.
+
+   | It prints | `git switch --no-track -c '<branch>' <commit>`, with |
+   |---|---|
+   | A commit | That commit, and never the Change below: the branch holds work already |
+   | Nothing | The head of the Change below, or for the lowest the commit the work starts from |
+
+   A dependency's branch is then worked on as [update.md](update.md) says. One that you pushed takes new commits on top only: amend and rebase nothing there.
 2. **Build it and commit it.** Look at `brig-worker task <task>` now and then, and read anything new `by the host side`: the Operator may have put you right.
 3. **Verify each criterion** the way the plan says, and write `~/brig-notes/<task>/evidence-<key>.md`: each criterion this Change is for, and what shows that it is met.
 4. **Hand it in,** with everything committed. Allow 600000 ms, because the Coordinator fetches the commit during the call.
@@ -136,26 +123,20 @@ A Watched Path that matched means a security review and the Operator's review. T
 
 ## When a Change below has moved
 
-Put this one on its new head, then implement and check it again. It needs no new Self-review while its own diff is the same. Look first whether the branch is on `origin`, with `git ls-remote origin refs/heads/<branch>`:
+Put this one on its new head, then implement and check it again. It needs no new Self-review while its own diff is the same. Look first whether the branch is on `origin`, with `git ls-remote origin 'refs/heads/<branch>'`:
 
 - **It isn't.** The two bases are the old and the new head of the Change below:
 
   ```
-  git rebase --onto <newbase> <oldbase> <branch>
+  git rebase --onto <newbase> <oldbase> '<branch>'
   ```
 - **It is, and you pushed it,** in an opening that failed halfway. You may not force-push it, so never rebase it. Merge instead:
 
   ```
-  git switch <branch>
+  git switch '<branch>'
   git merge --no-edit <newbase>
   ```
-- **It is a dependency's,** which you move. Rebase it as above, the first time from the start of the one below. Then see that nothing of it was lost:
-
-  ```
-  git range-diff <startbelow>..<start> <newbase>..<branch>
-  ```
-
-  An error means that the branch holds nothing of its own, and a line with `<` is a commit that is gone. Unless the same commit is there again with `>`, as after a conflict you settled, bring it back. If you can't, you are stuck.
+- **It is a dependency's.** [update.md](update.md) says how it is moved.
 
 ## Checks
 
@@ -246,7 +227,8 @@ The Verdict is to open the pull requests, or to have the Operator review first. 
 |---|---|
 | `Stage: open` | The Verdict is in. Go to [open.md](open.md). |
 | `Waiting for the Operator's review` | The Verdict is in. [Wait](#wait-for-the-operator). |
-| Anything else | There is no Verdict. Go by the answer, as below. |
+| `Sent back by the Operator` | The Verdict was in, and the Operator has answered it. Go to [Sent back](#sent-back). |
+| Anything else, `Sent back before` too | There is no Verdict. Go by the answer, as below. |
 
 - **`Review again`, with a Change:** it declared something. Do the [Self-review](#self-review) of that Change again. That is no new round. Then start another subagent.
 - **`Stuck`, with a reason:** say that you are stuck, with that reason.

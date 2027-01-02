@@ -12,7 +12,7 @@ Work in the directory the Session started in. With a repository that is a clone,
 2. **Read what the Task depends on**, under `Depends on:` in what `brig-worker next` printed.
    - `Report: Attachment <number>`: read it with `brig-worker attachment <attachment>`.
    - `Pull requests of Task <number>:` each with its address and its commit, and then the branches. Read it with `gh pr view <address> --json title,body,state,mergedAt`. A Task is complete once its pull requests are open, so they may not be merged. Two that are not built on each other, or one closed without merging, are no reason to stop: read each as it is. Note the commit and the state, for the report.
-   - `Commit:` or `Prototype branch`: code that came with a report. Look for it in the clone after `git fetch origin`. A commit that isn't there was kept on the Operator's machine only.
+   - `Commit:` or `Prototype branch`: code that came with a report. Look for it in the clone after `git fetch origin`, once you have looked at the characters of the branch's name, as the main file says. A commit that isn't there was kept on the Operator's machine only.
 
    If something here can't be read, go on without it and say so in the report. You are stuck only when the question can't be answered without it.
 3. **Look at the rest of the Project** with `brig-worker tasks`, and read a Task that bears on yours with `brig-worker task <other>`. They are there for context. Don't do their work.

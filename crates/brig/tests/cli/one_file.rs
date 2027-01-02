@@ -56,6 +56,7 @@ fn the_one_brig_copied_alone_has_everything_it_needs() {
         "brig-work/report.md",
         "brig-work/sensitive-areas.md",
         "brig-work/ticket.md",
+        "brig-work/update.md",
         "brig-work/verdict.md",
         "brig-review-interface/SKILL.md",
     ] {
