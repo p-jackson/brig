@@ -331,6 +331,7 @@ dependencies = [
  "brig-coordinator",
  "brig-domain",
  "brig-proto",
+ "clap",
  "jiff",
  "rustix",
  "serde_json",

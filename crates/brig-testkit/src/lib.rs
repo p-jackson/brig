@@ -12,6 +12,7 @@ mod program;
 mod refusals;
 mod sbx;
 mod scenario;
+mod skills;
 mod usage;
 mod usage_by_stage;
 mod verdicts;
@@ -29,5 +30,6 @@ pub use scenario::{
     LiveWorker, build_scenario, live_workers_of_a_repository, live_workers_with_no_repository,
     one_live_worker, one_pending_worker, worker_holding_a_pull_request_task, worker_holding_a_task,
 };
+pub use skills::{SkillsOf, Written, files_under, here_documents, with_numbers_for_placeholders};
 pub use usage::{NEVER_KEPT, add_usage, export_of, request, stand_in_for_claude_codes_exports};
 pub use worker::CallingWorker;

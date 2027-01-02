@@ -96,8 +96,12 @@ pub fn read(file: &Path) -> Result<Vec<NewTask>> {
         fs::read(file)
     };
     let bytes = bytes.with_context(|| format!("could not read {origin}"))?;
+    parse(&bytes, origin)
+}
+
+pub fn parse(bytes: &[u8], origin: String) -> Result<Vec<NewTask>> {
     let batch: Batch =
-        toml::from_slice(&bytes).map_err(|source| BadBatch::Toml { origin, source })?;
+        toml::from_slice(bytes).map_err(|source| BadBatch::Toml { origin, source })?;
     batch.task.into_iter().map(Entry::into_new_task).collect()
 }
 

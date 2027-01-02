@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-const LEAD_SKILLS: [(&str, &str); 2] = [
+pub const LEAD_SKILLS: [(&str, &str); 2] = [
     ("brig/SKILL.md", include_str!("../skills/brig/SKILL.md")),
     (
         "brig-plan/SKILL.md",

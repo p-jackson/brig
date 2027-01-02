@@ -25,6 +25,8 @@ mod review;
 mod sbx;
 mod signals;
 mod skill;
+#[cfg(test)]
+mod skills;
 mod status;
 mod task;
 mod terminal;
