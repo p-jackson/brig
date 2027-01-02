@@ -49,9 +49,14 @@ fn the_one_brig_copied_alone_has_everything_it_needs() {
     let directories = unpacked(&home).unwrap();
     assert_eq!(directories.len(), 1, "{directories:?}");
     let directory = &directories[0];
-    for skill in ["brig-work", "brig-review-interface"] {
-        let skill = format!("kits/brig-worker/skills/{skill}/SKILL.md");
-        assert!(directory.join(&skill).is_file(), "{skill}");
+    for file in [
+        "brig-work/SKILL.md",
+        "brig-work/report.md",
+        "brig-work/ticket.md",
+        "brig-review-interface/SKILL.md",
+    ] {
+        let skills = directory.join("kits/brig-worker/skills");
+        assert!(skills.join(file).is_file(), "{file}");
     }
 
     let worker = one_live_worker(home.paths()).unwrap();
