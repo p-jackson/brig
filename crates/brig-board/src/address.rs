@@ -389,6 +389,10 @@ impl Address {
     }
 
     fn at(&self, fragment: &str) -> String {
+        format!("{}#{fragment}", self.without_a_fragment())
+    }
+
+    pub fn without_a_fragment(&self) -> String {
         let mut path = self.view.path().to_owned();
         let mut separator = '?';
         let mut add = |name: &str, value: &str| {
@@ -419,7 +423,6 @@ impl Address {
         for fold in &self.unfolded {
             add("unfolded", &fold.to_string());
         }
-        let _ = write!(path, "#{fragment}");
         path
     }
 }
@@ -630,6 +633,33 @@ mod tests {
         assert_eq!(done, "/in-progress?task=7&released=3#released");
         let address = Address::from_link(&done).unwrap();
         assert_eq!(address.act, Some(Act::Released(ClaimId(3))));
+    }
+
+    #[test]
+    fn what_a_page_was_drawn_for_reads_as_the_same_address() {
+        for (view, query, expected) in [
+            (View::InProgress, "", "/in-progress"),
+            (
+                View::InProgress,
+                "task=7&release=3.12.900000",
+                "/in-progress?task=7&release=3.12.900000",
+            ),
+            (
+                View::AllTasks,
+                "unfolded=3&other=1&task=7&filter=ready&attachment=31&approve=5&unfolded=1",
+                "/tasks?filter=ready&task=7&attachment=31&approve=5&unfolded=1&unfolded=3",
+            ),
+            (
+                View::FollowUps,
+                "task=7&add=4&title=Mine&dealt-with=shown",
+                "/follow-ups?task=7&add=4&dealt-with=shown",
+            ),
+            (View::Refusals, "task=7", "/refusals?task=7"),
+        ] {
+            let address = Address::from_query(view, query);
+            assert_eq!(address.without_a_fragment(), expected);
+            assert_eq!(Address::from_link(expected), Some(address));
+        }
     }
 
     #[test]

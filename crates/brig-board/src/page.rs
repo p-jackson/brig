@@ -32,6 +32,7 @@ pub async fn head_of_every_page(cx: &Cx) -> Result<impl Markup> {
 pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl Markup> {
     let shown = address.view;
     let counted = address.clone();
+    let drawn_for = address.without_a_fragment();
     let used_for = address.picked.filter(|_| address.opened.is_none());
     let in_the_panel = address.picked.map(|task| match address.opened {
         Some(attachment) => format!("{task}/{attachment}"),
@@ -48,7 +49,7 @@ pub async fn frame(cx: &Cx, address: Address, child: Child<'_>) -> Result<impl M
                 <script src=(VERDICT_SCRIPT)></script>
                 script()
             </head>
-            <body class="board">
+            <body class="board" data-address=(drawn_for)>
                 <p id="lost-connection" role="alert" hidden="">
                     "The Coordinator is not answering. This is how things stood at "
                     <time></time>
