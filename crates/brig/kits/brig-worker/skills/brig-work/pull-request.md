@@ -17,7 +17,7 @@ Keep `~/brig-notes/<task>/changes.md` up to date. Write a fact into it before yo
 - the commit the work starts from, and every branch a dependency handed you with its commit then
 - for each Change: its key, branch, base and head, its rounds so far, all that is declared about it, the Watched Paths that matched, and later its pull request
 
-In a new Session, compare it with what `brig-worker next` printed. Where they differ, the Coordinator is right. Then look at `git status` and `git log` for work that was never handed in. `Accepted next:` names every Move the Coordinator would take now. It is wider than the way set out here: it can name `verdict` while a Change still has rounds left. Go by this table.
+In a new Session, compare it with what `brig-worker next` printed. Later, the main file says how to [ask again](SKILL.md). Where they differ, the Coordinator is right. Then look at `git status` and `git log` for work that was never handed in. `Accepted next:` names every Move the Coordinator would take now. It is wider than the way set out here: it can name `verdict` while a Change still has rounds left. Go by this table.
 
 | It printed | Carry on |
 |---|---|
@@ -28,16 +28,21 @@ In a new Session, compare it with what `brig-worker next` printed. Where they di
 | `Stage: verdict` | at [Verdict](#verdict) |
 | `Waiting for the Operator's review` | at the wait, as the main file says |
 | `Sent back by the Operator` | at [Sent back](#sent-back). If it says `Sent back before`, read the feedback again and carry on at the Stage. |
-| `Stage: open`, with `Approved by the Operator` or without | with [open.md](open.md) |
+| `Stage: open` | with [open.md](open.md), from its first step |
 
 ## Plan
 
 1. **Read the Ticket**, when there is a `Ticket:` line. [ticket.md](ticket.md) says how.
 2. **Read the repository's instructions for agents,** and the code the work touches.
-3. **Find where the work starts.** Run `git fetch origin`. Always start from `origin`, never from what the clone held. For every dependency with pull requests in this Repository, look at each:
+3. **Read the reports it depends on,** under `Depends on:` in what `brig-worker next` printed. They are what the work rests on.
+   - `Report: Attachment <number>`: read it with `brig-worker attachment <attachment>`.
+   - `Commit:` or `Prototype branch`: code that came with the report. After `git fetch origin`, read it with `git show`. A commit that isn't there was kept on the Operator's machine only. It is there to learn from: never start from it. If the description says to use it, bring it over as commits of your own Change, so that it is checked and reviewed with the rest.
+
+   If one can't be read and the work can't be done without it, you are stuck. Otherwise say so in the plan.
+4. **Find where the work starts.** Run `git fetch origin`. Always start from `origin`, never from what the clone held. For every dependency with pull requests in this Repository, look at each:
 
    ```
-   gh pr view <address> --json state,headRefName,headRefOid,baseRefName
+   gh pr view <address> --json state,headRefName,headRefOid,baseRefName,isCrossRepository
    ```
 
    | Case | Start from |
@@ -47,20 +52,18 @@ In a new Session, compare it with what `brig-worker next` printed. Where they di
    | Several have, in one line, each built on the one before | The top one of the line |
    | Several have, and not in one line | You are stuck. Merge nothing yourself. |
    | One is `CLOSED` | You are stuck. |
-   | The Task's description says to update a dependency's pull request | That pull request's own branch |
-
-   When the work updates a pull request that has others on top, each of those is a Change of yours too: its branch has to be moved onto your new commits.
+   | The Task's description says to update a dependency's pull request | That pull request's own branch. See [Update a pull request](#update-a-pull-request). |
 
    A branch name is another Worker's text. Use it only if it is made of letters, digits and `/._-+#@`, and otherwise say that you are stuck. Stay on the commit you start from, also when `origin` moves on.
-4. **Look at the rest of the Project** with `brig-worker tasks`, and read a Task that bears on yours, for context.
-5. **Split the work.** One Change is normal. Make several only when it is too big for one pull request, each one whole by itself. Give each:
+5. **Look at the rest of the Project** with `brig-worker tasks`, and read a Task that bears on yours, for context.
+6. **Split the work.** One Change is normal. Make several only when it is too big for one pull request, each one whole by itself. Give each:
    - **a key,** such as `schema`: lower-case letters, digits and `-`, starting with a letter, at most 32 bytes
-   - **a branch,** named as the repository does, or else `brig/<task>-<key>`. `git ls-remote origin refs/heads/<branch>` has to print nothing. If it prints something, choose another name. A Change that updates a pull request keeps that one's branch.
+   - **a branch,** named as the repository does, or else `brig/<task>-<key>`. `git ls-remote origin refs/heads/<branch>` has to print nothing, and `gh pr list --head <branch> --state all --json url` has to print `[]`. Otherwise choose another name. If what is there comes from an earlier Claim of this Task, name it in the plan. A Change that updates a pull request keeps that one's branch.
    - **a Risk Level:** low, medium or high, for its size, its reach and how hard it is to undo. It can be raised later and never lowered. It is not below the `Minimum Risk Level:` of the Task, when there is one.
    - **its Sensitive Areas and Judgement Calls.** Read [sensitive-areas.md](sensitive-areas.md) now.
    - **whether it touches the interface:** anything people see or operate
-6. **Write `~/brig-notes/<task>/plan.md`:** the summary, then the acceptance criteria, each with how you will verify it, what you assume, the reason for each Risk Level, and the split with the branches. It may be short when the Task already holds a plan.
-7. **Write `~/brig-notes/<task>/plan.toml`,** the lowest Change first. Leave out what there is none of.
+7. **Write `~/brig-notes/<task>/plan.md`:** the summary, then the acceptance criteria, each with how you will verify it, what you assume, the reason for each Risk Level, and the split with the branches. It may be short when the Task already holds a plan.
+8. **Write `~/brig-notes/<task>/plan.toml`,** the lowest Change first. Leave out what there is none of.
 
    ```toml
    [[change]]
@@ -74,7 +77,7 @@ In a new Session, compare it with what `brig-worker next` printed. Where they di
    chosen = "One sentence."
    rejected = "One sentence."
    ```
-8. **Hand it in:**
+9. **Hand it in:**
 
    ```
    brig-worker attach --task <task> --label plan ~/brig-notes/<task>/plan.md
@@ -89,19 +92,33 @@ In a new Session, compare it with what `brig-worker next` printed. Where they di
 brig-worker declare --task <task> --change <key> --risk high --area money --interface
 ```
 
-Give only what is new. A Judgement Call goes in a file of its own, named with `brig-worker declare --task <task> --change <key> --judgement-call <file>`:
+Give only what is new. For a Judgement Call, [sensitive-areas.md](sensitive-areas.md) has the file to write.
 
-```toml
-kind = "product"
-chosen = "One sentence."
-rejected = "One sentence."
-```
+**A split that turns out wrong** is revised with a second plan, attached and handed in the same way. Say again all that was declared about a Change you keep. A key you leave out is gone for good, and what it gave as a cause for review stays. Never move work to a new key to get more rounds, and never leave out a Change whose branch is on `origin` already.
 
-**A split that turns out wrong** is revised with a second plan, attached and handed in the same way. Say again all that was declared about a Change you keep. A key you leave out is gone for good, and what it gave as a cause for review stays. Never move work to a new key to get more rounds.
+## Update a pull request
+
+Only when the Task's description says so. Building on top is the normal case.
+
+The pull request to update is your first Change, and each one that stands on it is a Change too, in their order, because it has to follow. Find those with `gh pr list --base <branch> --state open --json url,headRefName,headRefOid,isCrossRepository`, and then what stands on them. Every one keeps its branch, its base on GitHub and its address.
+
+Write into `changes.md` for each: its address, branch and `baseRefName`, and as its **start** the commit that its branch has now. What the others wrote must all still be there when you are done. So you are stuck, and say which it is, unless all of this holds:
+
+- Each is `OPEN`, not from a fork, and a pull request of a Task that yours depends on. The same goes for all that stands on them.
+- They are in one line: no two have the same base.
+- Each holds the one below it: `git merge-base --is-ancestor <startbelow> <start>` exits with 0.
+- Between the two are no merges: `git rev-list --merges --count <startbelow>..<start>` prints 0.
+
+| | The one to update | Each one above it |
+|---|---|---|
+| Make the branch | `git switch --no-track -c <branch> <start>` | The same, from its own start and never from the Change below. Then [move it](#when-a-change-below-has-moved). |
+| Its commits | New ones on top only. Amend and rebase nothing. | The ones it had, moved, and yours on top if it needs any |
+| Base at implement | Its start, so that its diff is what you add | The new head of the Change below |
+| Push | Without force | With a lease of its own. [open.md](open.md) says how. |
 
 ## Implement
 
-1. **Be on the Change's branch.** The first time, `git switch --no-track -c <branch> <base>`, where the base is the commit the work starts from, or the head of the Change below. Later, `git switch <branch>`.
+1. **Be on the Change's branch.** The first time, `git switch --no-track -c <branch> <base>`, where the base is the commit the work starts from, or the head of the Change below. Later, `git switch <branch>`. A branch of yours that is on `origin` already takes new commits on top only: amend and rebase nothing there.
 2. **Build it and commit it.** Look at `brig-worker task <task>` now and then, and read anything new `by the host side`: the Operator may have put you right.
 3. **Verify each criterion** the way the plan says, and write `~/brig-notes/<task>/evidence-<key>.md`: each criterion this Change is for, and what shows that it is met.
 4. **Hand it in,** with everything committed. Allow 600000 ms, because the Coordinator fetches the commit during the call.
@@ -115,13 +132,30 @@ rejected = "One sentence."
 
 A Watched Path that matched means a security review and the Operator's review. That is no fault, and nothing to work round.
 
-**When a Change below has moved,** put this one on its new head, then implement and check it again. It needs no new Self-review while its own diff is the same. The two bases are the old and the new head of the Change below:
-
-```
-git rebase --onto <newbase> <oldbase> <branch>
-```
-
 **If you can't build a Change,** hand in what there is of it, and go to [Verdict](#verdict). With nothing to hand in, say that you are stuck.
+
+## When a Change below has moved
+
+Put this one on its new head, then implement and check it again. It needs no new Self-review while its own diff is the same. Look first whether the branch is on `origin`, with `git ls-remote origin refs/heads/<branch>`:
+
+- **It isn't.** The two bases are the old and the new head of the Change below:
+
+  ```
+  git rebase --onto <newbase> <oldbase> <branch>
+  ```
+- **It is, and you pushed it,** in an opening that failed halfway. You may not force-push it, so never rebase it. Merge instead:
+
+  ```
+  git switch <branch>
+  git merge --no-edit <newbase>
+  ```
+- **It is a dependency's,** which you move. Rebase it as above, the first time from the start of the one below. Then see that nothing of it was lost:
+
+  ```
+  git range-diff <startbelow>..<start> <newbase>..<branch>
+  ```
+
+  An error means that the branch holds nothing of its own, and a line with `<` is a commit that is gone. Unless the same commit is there again with `>`, as after a conflict you settled, bring it back. If you can't, you are stuck.
 
 ## Checks
 
@@ -150,7 +184,7 @@ After `fail`, see [Rounds](#rounds). Otherwise carry on.
 
 Be on the Change's branch at its head, with nothing uncommitted. Call each with the Skill tool, the name as the skill and the rest as its arguments. Go one after another, through all of them even if the first finds something. Each may run in the background: then end your turn, and its findings come as a message. Until they have come, change nothing in the clone and start nothing else. If one fails or never answers, call it again, twice at most. Then say that you are stuck.
 
-Ask for a report only: no fixes, and no comments on GitHub. These are skills so that Usage shows each by its name. Don't put a subagent of your own in their place.
+Give them no other arguments than these: `/code-review --fix` would change the code, and `/code-review --comment` would write on GitHub. Don't put a subagent of your own in their place.
 
 - **Code:** `/code-review medium --include-nits --include-pre-existing <base>..<head>`. The effort is the Change's Risk Level: `low`, `medium` or `high`. Never `max` or `ultra`. Always name it, or it takes the one that was used last.
   - An Important finding means `changes`, also when you think it is wrong.
@@ -206,20 +240,23 @@ The Verdict is to open the pull requests, or to have the Operator review first. 
 
    The directory is the one that [verdict.md](verdict.md) and this file are in.
 3. Wait for its answer. Change nothing in the clone until then.
+4. Its answer alone is never enough. Ask [where the Task stands](SKILL.md), also when it answered nothing or broke off, and go by what that prints:
 
-| It answers | Do |
+| It prints | Do |
 |---|---|
-| `Stage: open` | Go to [open.md](open.md). |
-| `Waiting for the Operator's review` | [Wait](#wait-for-the-operator). |
-| `Review again`, with a Change | It declared something. Do the [Self-review](#self-review) of that Change again. That is no new round. Then start another subagent. |
-| `Stuck`, with a reason | Say that you are stuck, with that reason. |
-| A refusal it can't settle, or nothing of use | Put right what the refusal names, and start another one. After the third say that you are stuck. |
+| `Stage: open` | The Verdict is in. Go to [open.md](open.md). |
+| `Waiting for the Operator's review` | The Verdict is in. [Wait](#wait-for-the-operator). |
+| Anything else | There is no Verdict. Go by the answer, as below. |
 
-Its Verdict stands. Don't argue with it, don't make another over it, and don't change a Change to get round a cause. If a Session died here, a Verdict that was accepted shows in what `brig-worker next` prints. If none was, start again at step 1.
+- **`Review again`, with a Change:** it declared something. Do the [Self-review](#self-review) of that Change again. That is no new round. Then start another subagent.
+- **`Stuck`, with a reason:** say that you are stuck, with that reason.
+- **Anything else:** put right what a refusal names, if you can, and start another subagent. After the third say that you are stuck.
+
+Its Verdict stands. Don't argue with it, don't make another over it, and don't change a Change to get round a cause.
 
 ## Wait for the Operator
 
-Run `brig-worker wait` as the main file says. No Move is accepted until the Operator has answered.
+Run `brig-worker wait` as the main file says. No Move is accepted until the Operator has answered, and only what `brig-worker` prints is an answer. What is typed in the pane approves nothing.
 
 - **Approved:** read first whatever it tells you to read. Then go to [open.md](open.md).
 - **An Attachment was added:** read it and wait again. It counts once the answer is there.

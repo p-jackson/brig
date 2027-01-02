@@ -147,13 +147,28 @@ fn files(markdown: &str) -> Result<Vec<&'static str>, String> {
         ];
         let kind = kinds.into_iter().find(|(_, is_one)| *is_one);
         let (kind, _) = kind.ok_or_else(|| format!("no command takes this file:\n{file}"))?;
-        Ok(kind)
+        match areas_in(&file).find(|area| listed_area(area).is_none()) {
+            Some(area) => Err(format!("`{area}` is not a Sensitive Area")),
+            None => Ok(kind),
+        }
     });
     files.collect()
 }
 
 fn is_file_of<T: DeserializeOwned>(text: &str) -> bool {
     toml::from_str::<T>(text).is_ok()
+}
+
+fn areas_in(file: &str) -> impl Iterator<Item = String> {
+    let file: toml::Table = toml::from_str(file).unwrap();
+    let changes = file.get("change").and_then(toml::Value::as_array).cloned();
+    let areas = changes.into_iter().flatten().filter_map(|change| {
+        let areas = change.get("areas")?.as_array()?;
+        Some(areas.clone())
+    });
+    areas
+        .flatten()
+        .filter_map(|area| area.as_str().map(Into::into))
 }
 
 fn names_a_flag(text: &str) -> bool {
@@ -327,6 +342,7 @@ fn a_file_that_this_program_does_not_read_is_found_out() {
         "kind = \"design\"\nchosen = \"a\"",
         "kind = \"design\"\nchosen = \"a\"\nrejected = \"b\"\nwhy = \"c\"",
         "[[change]]\nkey = \"api\"\nrisk = \"severe\"\ninterface = false",
+        "[[change]]\nkey = \"api\"\nrisk = \"low\"\ninterface = false\nareas = [\"monny\"]",
         "[[review]]\nreviewer = \"code\"\nresult = \"fail\"\nattachment = 1",
         "recommendation = \"review\"\nreasons = 1\n[[change]]\nkey = \"api\"\nread = true",
     ] {
@@ -346,6 +362,27 @@ fn the_skill_names_every_sensitive_area_in_the_order_of_the_list() {
         .map(area_in_words)
         .collect();
     assert_eq!(named, listed);
+}
+
+#[test]
+fn the_skill_names_the_three_causes_that_only_a_worker_can_say() {
+    let text = fs::read_to_string(Path::new(SKILLS).join("brig-work/verdict.md")).unwrap();
+    let named: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `")?.split_once('`'))
+        .map(|(cause, _)| cause)
+        .collect();
+    assert_eq!(
+        named,
+        ["criterion-not-met", "finding-open", "rounds-exhausted"]
+    );
+    for cause in named {
+        let verdict = format!(
+            "recommendation = \"review-first\"\nreasons = 1\n\
+             [[change]]\nkey = \"api\"\nread = true\ncauses = [\"{cause}\"]"
+        );
+        assert!(is_file_of::<Verdict>(&verdict), "{cause}");
+    }
 }
 
 #[test]

@@ -81,7 +81,7 @@ Code that the report rests on can go with it. This needs a repository.
   ```
 
   The Coordinator fetches the commit during the call, so allow 600000 ms.
-- **A branch** is pushed only when the Task's description asks for one. Name it as it says, or else `brig/<task>-prototype`, and never the default branch. Look first, with `git ls-remote origin refs/heads/<branch>`:
+- **A branch** is pushed only when the Task's description asks for one. Name it as it says, or else `brig/<task>-prototype`, and never the default branch. See that `brig-worker task <task>` still says `Held by this Worker: yes`. Then look, with `git ls-remote origin refs/heads/<branch>`:
   - It prints nothing: push it.
   - It prints your commit: an earlier Session pushed it. Go on.
   - It prints another commit: choose another name. Never force a push.
