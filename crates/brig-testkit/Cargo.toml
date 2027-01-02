@@ -13,6 +13,7 @@ brig-board.workspace = true
 brig-coordinator.workspace = true
 brig-domain.workspace = true
 brig-proto.workspace = true
+clap.workspace = true
 jiff.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
